@@ -14,7 +14,6 @@ a cause the run never had.
 The tree is now written into a directory of the execution's own, and this
 file holds the tests that keep it that way.
 """
-
 from __future__ import annotations
 
 import json
@@ -43,19 +42,15 @@ _UNNAMED_FAILURE = (
 _STALE_SELECTOR = "task_item_stale_element"
 
 #: What the runner writes into the JUnit file of a failed flow.
-_FAILED_REPORT = (
-    """<?xml version='1.0' encoding='UTF-8'?>
+_FAILED_REPORT = """<?xml version='1.0' encoding='UTF-8'?>
 <testsuites>
   <testsuite name="Test Suite" device="RMX3938" tests="1" failures="1">
     <testcase id="flow" name="flow" status="ERROR">
-      <failure>"""
-    + _UNNAMED_FAILURE
-    + """</failure>
+      <failure>""" + _UNNAMED_FAILURE + """</failure>
     </testcase>
   </testsuite>
 </testsuites>
 """
-)
 
 #: The tree the runner writes for the command that failed.
 _REPORT_TREE = {

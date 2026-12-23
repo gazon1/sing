@@ -41,7 +41,6 @@ Exit codes:
         catalogue is unreadable, the shards disagree about the run, or the
         output path is not a directory this tool wrote.
 """
-
 from __future__ import annotations
 
 import argparse
@@ -200,9 +199,7 @@ def summary_flows(shards: list[dict], findings: list[dict]) -> tuple[set[str], s
     return retried, not_measured
 
 
-def resolve_stems(
-    stems: set[str], catalogue: list[str], findings: list[dict], field: str
-) -> set[str]:
+def resolve_stems(stems: set[str], catalogue: list[str], findings: list[dict], field: str) -> set[str]:
     """The flows a summary's stems name, refusing to guess when a stem is shared.
 
     The summary records a flow by its file stem, and two flows can share one.
@@ -313,9 +310,7 @@ def scope_flows(
     return selected
 
 
-def labels_for(
-    flow: str, tags: list[str], scope: str, shard: int | None, retried: bool
-) -> list[dict]:
+def labels_for(flow: str, tags: list[str], scope: str, shard: int | None, retried: bool) -> list[dict]:
     """The Allure labels of one flow. Presentation and filtering, never identity."""
     labels = [
         {"name": "parentSuite", "value": "maestro"},
@@ -423,9 +418,7 @@ def write_attachment(
     return {"name": name, "source": source, "type": kind, "size": len(data)}
 
 
-def attach_evidence(
-    result: dict, report: pathlib.Path, out: pathlib.Path, findings: list[dict]
-) -> list[dict]:
+def attach_evidence(result: dict, report: pathlib.Path, out: pathlib.Path, findings: list[dict]) -> list[dict]:
     """The failure evidence of one flow, copied next to its Allure result.
 
     The evidence directory is the one the runner wrote — `<results>/<stem>/`,
@@ -458,9 +451,7 @@ def attach_evidence(
                 )
             else:
                 attachments.append(
-                    write_attachment(
-                        out, result["uuid"], "png", data, "failure screenshot", "image/png"
-                    )
+                    write_attachment(out, result["uuid"], "png", data, "failure screenshot", "image/png")
                 )
 
     logcat = directory / f"{stem}_logcat.txt"
@@ -482,13 +473,9 @@ def attach_evidence(
                 # re-encoded tail can be three times the cut. The cap is the promise,
                 # so it is applied to the bytes that are written; the cut lands on a
                 # character boundary, because half a character is corruption.
-                payload = (
-                    payload[:MAX_LOGCAT_BYTES].decode("utf-8", errors="ignore").encode("utf-8")
-                )
+                payload = payload[:MAX_LOGCAT_BYTES].decode("utf-8", errors="ignore").encode("utf-8")
             attachments.append(
-                write_attachment(
-                    out, result["uuid"], "txt", payload, "device logcat (tail)", "text/plain"
-                )
+                write_attachment(out, result["uuid"], "txt", payload, "device logcat (tail)", "text/plain")
             )
     return attachments
 
@@ -552,18 +539,13 @@ def convert(
 
     for shard in shards:
         shard_no = shard["environment"].get("shard")
-        shard_no = (
-            shard_no if isinstance(shard_no, int) and not isinstance(shard_no, bool) else None
-        )
+        shard_no = shard_no if isinstance(shard_no, int) and not isinstance(shard_no, bool) else None
         for xml, cases in shard["cases"]:
             for case in cases:
                 flow = flow_identity(case, xml, root, catalogue)
                 if flow is None:
                     findings.append(
-                        {
-                            "kind": "unknown flow",
-                            "detail": f"{xml}: {case.file or case.name} is not a flow of this checkout",
-                        }
+                        {"kind": "unknown flow", "detail": f"{xml}: {case.file or case.name} is not a flow of this checkout"}
                     )
                     continue
                 status = status_of(case, flow, findings)
@@ -576,16 +558,8 @@ def convert(
                     tags = []
                     findings.append({"kind": "flow file missing", "detail": flow})
                 result = result_for(
-                    case,
-                    flow,
-                    tags,
-                    meta["scope"],
-                    shard_no,
-                    flow in retried,
-                    case_stop(case, xml, now_ms),
-                    meta["run_id"],
-                    meta["run_attempt"],
-                    status,
+                    case, flow, tags, meta["scope"], shard_no, flow in retried,
+                    case_stop(case, xml, now_ms), meta["run_id"], meta["run_attempt"], status,
                 )
                 existing = results.get(result["testCaseId"])
                 if existing is None:
@@ -666,10 +640,8 @@ def shard_identity(shards: list[dict], meta: dict) -> tuple[bool, list[dict]]:
                 "detail": f"shards carry different commits: {sorted(str(c) for c in raw_commits)}",
             }
         )
-    if (
-        meta["commit"]
-        and raw_commits
-        and any(not same_commit(meta["commit"], value) for value in raw_commits)
+    if meta["commit"] and raw_commits and any(
+        not same_commit(meta["commit"], value) for value in raw_commits
     ):
         findings.append(
             {
@@ -708,16 +680,11 @@ def shard_set(shards: list[dict]) -> tuple[list[int], int | None, bool, list[dic
     }
     if len(counts) > 1:
         findings.append(
-            {
-                "kind": "shard count disagreement",
-                "detail": f"shards report different totals: {sorted(counts)}",
-            }
+            {"kind": "shard count disagreement", "detail": f"shards report different totals: {sorted(counts)}"}
         )
     expected = next(iter(counts)) if len(counts) == 1 else None
     if expected is None and not counts:
-        findings.append(
-            {"kind": "shard count unknown", "detail": "no shard count in environment.json"}
-        )
+        findings.append({"kind": "shard count unknown", "detail": "no shard count in environment.json"})
     if expected is not None and expected < 1:
         findings.append(
             {"kind": "shard count invalid", "detail": f"environment.json says shards={expected}"}
@@ -726,10 +693,7 @@ def shard_set(shards: list[dict]) -> tuple[list[int], int | None, bool, list[dic
     complete = expected is not None and observed == list(range(1, expected + 1))
     if expected is not None and not complete:
         findings.append(
-            {
-                "kind": "incomplete shard set",
-                "detail": f"observed shards {observed}, expected 1..{expected}",
-            }
+            {"kind": "incomplete shard set", "detail": f"observed shards {observed}, expected 1..{expected}"}
         )
     return observed, expected, complete, findings
 
@@ -770,12 +734,7 @@ def manifest_for(
     identity_known = all(
         meta[key]
         for key in (
-            "run_id",
-            "run_number",
-            "run_attempt",
-            "commit",
-            "maestro_version",
-            "apk_sha256",
+            "run_id", "run_number", "run_attempt", "commit", "maestro_version", "apk_sha256"
         )
     )
     publishable = bool(
@@ -822,10 +781,7 @@ def manifest_for(
 
 
 def executor_for(meta: dict) -> dict:
-    executor = {
-        "name": f"Maestro ({meta['scope']})",
-        "type": "github" if meta["run_id"] else "local",
-    }
+    executor = {"name": f"Maestro ({meta['scope']})", "type": "github" if meta["run_id"] else "local"}
     if meta["run_id"]:
         executor["buildName"] = f"{meta['run_id']}.{meta['run_attempt'] or 1}"
         server = os.environ.get("GITHUB_SERVER_URL")
@@ -893,12 +849,7 @@ def timestamp_ms(value: str | None) -> int | None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument(
-        "--results",
-        action="append",
-        required=True,
-        help="A shard's results directory (repeatable).",
-    )
+    parser.add_argument("--results", action="append", required=True, help="A shard's results directory (repeatable).")
     parser.add_argument("--scope", choices=(SMOKE, FULL), required=True)
     parser.add_argument("--out", required=True, help="Where the Allure results are written.")
     parser.add_argument("--root", default=str(ROOT), help="The checkout the run measured.")
@@ -915,9 +866,7 @@ def main(argv: list[str] | None = None) -> int:
         choices=(AUTO, "passed", "failed", "skipped", "cancelled", "timed_out", "unknown"),
         help="The run's verdict. `auto` reads it from the results.",
     )
-    parser.add_argument(
-        "--now", help="Pin start/stop to this ISO8601 instant (deterministic output)."
-    )
+    parser.add_argument("--now", help="Pin start/stop to this ISO8601 instant (deterministic output).")
     args = parser.parse_args(argv)
 
     root = pathlib.Path(args.root).resolve()
@@ -929,10 +878,7 @@ def main(argv: list[str] | None = None) -> int:
 
     missing_dirs = [d for d in args.results if not pathlib.Path(d).is_dir()]
     if missing_dirs:
-        print(
-            f"maestro-allure: results directories do not exist: {', '.join(missing_dirs)}",
-            file=sys.stderr,
-        )
+        print(f"maestro-allure: results directories do not exist: {', '.join(missing_dirs)}", file=sys.stderr)
         return 1
 
     findings: list[dict] = []

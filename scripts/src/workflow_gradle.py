@@ -91,9 +91,7 @@ POPULATION = re.compile(r"-Ptest\.population[= ]([^\s;&|)]+)")
 #: the definition. The file is found relative to this module, which lives in
 #: the checkout — the same reason the whole `sgate` package is installed
 #: per checkout rather than once per machine.
-POPULATIONS_FILE = (
-    pathlib.Path(__file__).resolve().parents[2] / "config" / "test-populations.properties"
-)
+POPULATIONS_FILE = pathlib.Path(__file__).resolve().parents[2] / "config" / "test-populations.properties"
 
 #: A population or property name in the properties file.
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
@@ -449,7 +447,6 @@ def profile_tier(profile: str, path: pathlib.Path | None = None) -> str:
     """
     return _profile_property(profile, "tier", path)
 
-
 #: Shell separators. Fragments are split on these so a pipeline cannot hide an
 #: invocation on its right-hand side.
 _SPLIT = re.compile(r"[|\n;&]+")
@@ -640,7 +637,8 @@ def iter_steps(path: pathlib.Path, root: pathlib.Path | None = None) -> Iterator
             if not isinstance(step, dict) or not isinstance(step.get("run"), str):
                 continue
             name = str(step.get("name", "run"))
-            yield Step(job=str(job_name), position=position, name=name, text=step["run"])
+            yield Step(job=str(job_name), position=position, name=name,
+                       text=step["run"])
             position += 1
 
 

@@ -27,15 +27,7 @@ from traceability.keys import TestKey
 from traceability.links import Link
 from traceability.spec import ScenarioSpec, Target
 
-__all__ = [
-    "Coverage",
-    "CoverageCell",
-    "ResultCell",
-    "ResultMatrix",
-    "build_coverage",
-    "build_results",
-    "Outcome",
-]
+__all__ = ["Coverage", "CoverageCell", "ResultCell", "ResultMatrix", "build_coverage", "build_results", "Outcome"]
 
 #: Every target the matrices iterate over, in a fixed order so a regenerated
 #: file is byte-identical when nothing changed.
@@ -240,7 +232,10 @@ class Coverage:
         would end up counting different corpora while both stayed green.
         """
         return [
-            cell for row in self.cells.values() for cell in row.values() if cell.state.is_obligation
+            cell
+            for row in self.cells.values()
+            for cell in row.values()
+            if cell.state.is_obligation
         ]
 
 
@@ -273,9 +268,7 @@ def build_coverage(specs: dict[str, ScenarioSpec], links: list[Link]) -> Coverag
             for target in ALL_TARGETS
         }
         areas.setdefault(spec.area, []).append(scenario_id)
-    return Coverage(
-        cells=cells, specs=specs, areas={k: sorted(v) for k, v in sorted(areas.items())}
-    )
+    return Coverage(cells=cells, specs=specs, areas={k: sorted(v) for k, v in sorted(areas.items())})
 
 
 @dataclass(frozen=True, slots=True)

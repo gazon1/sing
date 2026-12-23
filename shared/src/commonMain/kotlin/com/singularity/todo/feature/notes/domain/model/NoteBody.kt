@@ -404,3 +404,22 @@ private fun decodeNumericEntity(entity: String): String? {
         charArrayOf(high.toChar(), low.toChar()).concatToString()
     }
 }
+
+/**
+ * Readable snippet for cards and list rows, truncated to [maxChars].
+ *
+ * Delegates to [plainText] on purpose: this used to be a `String` extension that ran
+ * its own `stripTags` and left entities encoded, so a body containing `Tom &amp; Jerry`
+ * rendered as "Tom &amp; Jerry" in a card while `plainText` reported "Tom & Jerry".
+ * Two definitions of "readable text" is exactly the kind of drift that survives review,
+ * so there is now one — and it is a [NoteBody] method so it cannot be pointed at a raw
+ * HTML string by mistake.
+ */
+fun NoteBody.stripPreview(maxChars: Int = 120): String {
+    val text = plainText
+    return if (text.length <= maxChars) {
+        text
+    } else {
+        text.take(maxChars).removeSuffix(" ") + "…"
+    }
+}

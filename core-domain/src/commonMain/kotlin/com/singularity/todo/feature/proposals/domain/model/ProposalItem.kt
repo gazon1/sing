@@ -183,11 +183,7 @@ data class ProposalItem(
                         "which this version of the app does not know."
                 }
 
-                ProposalItemStatus.Pending,
-                ProposalItemStatus.Confirmed,
-                ProposalItemStatus.Rejected,
-                ProposalItemStatus.Retracted,
-                -> {
+                else -> {
                     null
                 }
             }

@@ -49,6 +49,9 @@ interface AttachmentRepository {
     /** Hard-deletes soft-deleted attachments (and their files) to reclaim space. */
     suspend fun cleanupDeleted(olderThanMillis: Long = 0L): Result<Int>
 
+    /** Alias for [cleanupDeleted]. */
+    suspend fun purgeDeletedAttachments(olderThanMillis: Long = 0L): Result<Int> = cleanupDeleted(olderThanMillis)
+
     // ─── Domain methods ─────────────────────────────────────────────────────
 
     /** Emits all (non-deleted) attachments for the given task, scoped to the current user. */

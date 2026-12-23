@@ -40,7 +40,6 @@ a 24-bit PNG of the promised size, a set that is too short or too long for
 Play: each of those is an error and a non-zero exit code, because a store
 listing that fails at upload time is a store listing nobody looked at.
 """
-
 from __future__ import annotations
 
 import argparse
@@ -105,7 +104,6 @@ def _repo_relative(path: Path) -> str:
         return path.resolve().relative_to(ROOT).as_posix()
     except ValueError:
         return path.as_posix()
-
 
 #: Exit codes.
 EXIT_OK = 0
@@ -275,7 +273,9 @@ def load_templates(path: Path = TEMPLATES_PATH) -> Template:
             width=_positive_int(canvas_raw.get("width"), "the canvas width"),
             height=_positive_int(canvas_raw.get("height"), "the canvas height"),
             background=_color(canvas_raw.get("background"), "the canvas background"),
-            background_end=_color(canvas_raw.get("background_end"), "the canvas background_end"),
+            background_end=_color(
+                canvas_raw.get("background_end"), "the canvas background_end"
+            ),
             margin=margin,
         ),
         headline=Headline(
@@ -410,7 +410,9 @@ def missing_glyphs(text: str, font: ImageFont.FreeTypeFont) -> list[str]:
     return missing
 
 
-def wrap_text(text: str, font: ImageFont.FreeTypeFont, max_width: int) -> list[str]:
+def wrap_text(
+    text: str, font: ImageFont.FreeTypeFont, max_width: int
+) -> list[str]:
     """The text split into the lines that fit the width.
 
     Split on spaces: a word that does not fit on a line of its own is a
@@ -435,7 +437,9 @@ def _lerp(
     start: tuple[int, int, int], end: tuple[int, int, int], ratio: float
 ) -> tuple[int, int, int]:
     """The colour between two colours."""
-    return tuple(round(a + (b - a) * ratio) for a, b in zip(start, end))  # type: ignore[return-value]
+    return tuple(
+        round(a + (b - a) * ratio) for a, b in zip(start, end)
+    )  # type: ignore[return-value]
 
 
 def draw_background(canvas: Canvas) -> Image.Image:
@@ -444,9 +448,7 @@ def draw_background(canvas: Canvas) -> Image.Image:
     draw = ImageDraw.Draw(image)
     for y in range(canvas.height):
         ratio = y / max(1, canvas.height - 1)
-        draw.line(
-            [(0, y), (canvas.width, y)], fill=_lerp(canvas.background, canvas.background_end, ratio)
-        )
+        draw.line([(0, y), (canvas.width, y)], fill=_lerp(canvas.background, canvas.background_end, ratio))
     return image
 
 
@@ -552,7 +554,9 @@ def render_one(
         )
     font = ImageFont.truetype(str(template.headline.font_path), template.headline.size)
     image = draw_background(template.canvas)
-    bottom = draw_headline(image, template.canvas, template.headline, screenshot.headline, font)
+    bottom = draw_headline(
+        image, template.canvas, template.headline, screenshot.headline, font
+    )
     with Image.open(raw) as source:
         capture_image = source.convert("RGB")
     draw_device(
@@ -583,7 +587,9 @@ def validate_play(path: Path) -> list[str]:
     if color_type != 2 or bit_depth != 8:
         # Play asks for 24-bit PNG: three channels, eight bits each, and no
         # alpha channel. An RGBA file is not that.
-        problems.append(f"is a {bit_depth}-bit colour type {color_type} PNG, not a 24-bit one")
+        problems.append(
+            f"is a {bit_depth}-bit colour type {color_type} PNG, not a 24-bit one"
+        )
     for side, name in ((width, "width"), (height, "height")):
         if side < PLAY_MIN_SIDE or side > PLAY_MAX_SIDE:
             problems.append(
@@ -618,7 +624,9 @@ def contact_sheet(
     label_height = 56
     font = ImageFont.truetype(str(template.headline.font_path), 26)
     rows = (len(entries) + columns - 1) // columns
-    thumb_height = round(thumb_width * template.canvas.height / template.canvas.width)
+    thumb_height = round(
+        thumb_width * template.canvas.height / template.canvas.width
+    )
     width = columns * thumb_width + (columns + 1) * gap
     height = rows * (thumb_height + label_height) + (rows + 1) * gap
     sheet = Image.new("RGB", (width, height), (11, 18, 32))
@@ -849,13 +857,18 @@ def main(argv: list[str] | None = None) -> int:
         captures = manifest.captures
         by_file = {capture.file: capture for capture in captures}
         compositions = {shot.file: shot for shot in template.screenshots}
-        missing = [capture.file for capture in captures if capture.file not in compositions]
+        missing = [
+            capture.file for capture in captures
+            if capture.file not in compositions
+        ]
         if missing:
             raise RenderError(
                 f"the templates hold no composition for {', '.join(missing)} — "
                 "every raw capture needs one"
             )
-        unknown = [shot.file for shot in template.screenshots if shot.file not in by_file]
+        unknown = [
+            shot.file for shot in template.screenshots if shot.file not in by_file
+        ]
         if unknown:
             raise RenderError(
                 f"the templates compose {', '.join(unknown)}, which the capture "
@@ -867,16 +880,12 @@ def main(argv: list[str] | None = None) -> int:
                 raise RenderError(
                     f"the raw capture {raw} is not there — run the capture command first"
                 )
-        known_outputs = (
-            {
-                OUT_MARKER,
-                "manifest.json",
-                "README.md",
-                "contact-sheet.png",
-            }
-            | {shot.file for shot in template.screenshots}
-            | previous_outputs(out_dir)
-        )
+        known_outputs = {
+            OUT_MARKER,
+            "manifest.json",
+            "README.md",
+            "contact-sheet.png",
+        } | {shot.file for shot in template.screenshots} | previous_outputs(out_dir)
         wipe_out_dir(out_dir, known_outputs)
         out_dir.mkdir(parents=True)
         (out_dir / OUT_MARKER).write_text(OUT_MARKER_TEXT, encoding="utf-8")
@@ -953,9 +962,7 @@ def main(argv: list[str] | None = None) -> int:
     print("\n=== store assets ===")
     for entry in entries:
         print(f"  {entry['order']}. {entry['file']:<22} {entry['headline']}")
-    print(
-        f"{len(entries)} screenshots in {out_dir.relative_to(ROOT) if out_dir.is_relative_to(ROOT) else out_dir}"
-    )
+    print(f"{len(entries)} screenshots in {out_dir.relative_to(ROOT) if out_dir.is_relative_to(ROOT) else out_dir}")
     print("preview: contact-sheet.png")
     return EXIT_OK
 

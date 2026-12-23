@@ -298,7 +298,9 @@ def check_breaking(
     if allow_empty and "had no .proto files" in output:
         print(f"the base branch ({label}) carries no schema yet — nothing to compare against")
         return
-    raise GateFailure(f"the contract is not compatible with the base branch ({label}):\n{output}")
+    raise GateFailure(
+        f"the contract is not compatible with the base branch ({label}):\n{output}"
+    )
 
 
 def check_supported_releases(root: Path, buf: list[str], floor: str) -> list[str]:
@@ -395,9 +397,7 @@ def check_fixtures(root: Path, buf: list[str]) -> list[str]:
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description="the Protobuf contract's structural gate")
-    parser.add_argument(
-        "--root", default=None, help="the checkout to check (default: the current one)"
-    )
+    parser.add_argument("--root", default=None, help="the checkout to check (default: the current one)")
     parser.add_argument("--base", default=None, help="the base ref to compare against")
     args = parser.parse_args(argv)
 

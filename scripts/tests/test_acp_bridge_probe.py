@@ -28,9 +28,9 @@ import tempfile
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-SCRIPT = REPO_ROOT / "scripts" / "acp-bridge-probe.py"
+SCRIPT = REPO_ROOT / 'scripts' / 'acp-bridge-probe.py'
 
-_spec = importlib.util.spec_from_file_location("acp_bridge_probe", SCRIPT)
+_spec = importlib.util.spec_from_file_location('acp_bridge_probe', SCRIPT)
 assert _spec is not None and _spec.loader is not None
 acp_bridge_probe = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(acp_bridge_probe)
@@ -51,7 +51,7 @@ failure: the bridge closed the stream
 class FakeRunner:
     """A command runner that answers from a script and watches the command file."""
 
-    def __init__(self, returncode=0, output="", capture_command_file=False):
+    def __init__(self, returncode=0, output='', capture_command_file=False):
         """Remember the answer.
 
         @param returncode what the command exits with.
@@ -75,10 +75,14 @@ class FakeRunner:
         self.calls.append(list(args))
         if self.capture_command_file:
             for arg in args:
-                if arg.startswith("-PacpBridgeFile="):
-                    path = pathlib.Path(arg.split("=", 1)[1])
-                    self.command_file_lines = path.read_text(encoding="utf-8").splitlines()
-        return subprocess.CompletedProcess(list(args), self.returncode, self.output, "")
+                if arg.startswith('-PacpBridgeFile='):
+                    path = pathlib.Path(arg.split('=', 1)[1])
+                    self.command_file_lines = path.read_text(
+                        encoding='utf-8'
+                    ).splitlines()
+        return subprocess.CompletedProcess(
+            list(args), self.returncode, self.output, ''
+        )
 
 
 class BridgeCommandTest(unittest.TestCase):
@@ -86,19 +90,19 @@ class BridgeCommandTest(unittest.TestCase):
 
     def test_the_default_bridge_is_the_claude_one(self):
         self.assertEqual(
-            ["npx", "-y", "@agentclientprotocol/claude-agent-acp"],
+            ['npx', '-y', '@agentclientprotocol/claude-agent-acp'],
             acp_bridge_probe.bridge_command([]),
         )
 
     def test_the_caller_s_bridge_wins(self):
         self.assertEqual(
-            ["npx", "-y", "@agentclientprotocol/codex-acp"],
-            acp_bridge_probe.bridge_command(["npx", "-y", "@agentclientprotocol/codex-acp"]),
+            ['npx', '-y', '@agentclientprotocol/codex-acp'],
+            acp_bridge_probe.bridge_command(['npx', '-y', '@agentclientprotocol/codex-acp']),
         )
 
     def test_only_an_npx_bridge_needs_node(self):
-        self.assertTrue(acp_bridge_probe.needs_npx(["npx", "-y", "x"]))
-        self.assertFalse(acp_bridge_probe.needs_npx(["node", "bridge.js"]))
+        self.assertTrue(acp_bridge_probe.needs_npx(['npx', '-y', 'x']))
+        self.assertFalse(acp_bridge_probe.needs_npx(['node', 'bridge.js']))
 
 
 class ProbeTest(unittest.TestCase):
@@ -131,83 +135,85 @@ class ProbeTest(unittest.TestCase):
         self.assertEqual(1, code)
         self.assertIn(
             "acp-bridge-probe: node is not installed — the bridge is an 'npx' "
-            "invocation, so there is nothing to drive.",
+            'invocation, so there is nothing to drive.',
             err,
         )
         self.assertEqual([], runner.calls)
 
     def test_a_bridge_that_is_not_npx_does_not_need_node(self):
         runner = FakeRunner(output=CONNECTED_LOG)
-        code, _, _ = self.run_main(["node", "bridge.js"], runner, which=lambda name: None)
+        code, _, _ = self.run_main(
+            ['node', 'bridge.js'], runner, which=lambda name: None
+        )
         self.assertEqual(0, code)
         self.assertEqual(1, len(runner.calls))
 
     def test_the_probe_task_is_the_one_that_runs(self):
         runner = FakeRunner(output=CONNECTED_LOG)
-        self.run_main([], runner, which=lambda name: "/usr/bin/npx")
+        self.run_main([], runner, which=lambda name: '/usr/bin/npx')
         call = runner.calls[0]
-        self.assertEqual("./gw", call[0])
-        self.assertIn(":shared:acpBridgeProbe", call)
-        self.assertIn("--console=plain", call)
-        self.assertIn("--quiet", call)
+        self.assertEqual('./gw', call[0])
+        self.assertIn(':shared:acpBridgeProbe', call)
+        self.assertIn('--console=plain', call)
+        self.assertIn('--quiet', call)
 
     def test_the_caller_s_arguments_stay_arguments(self):
         runner = FakeRunner(output=CONNECTED_LOG, capture_command_file=True)
         self.run_main(
-            ["node", "/opt/bridge.js", "--flag", "two words"],
+            ['node', '/opt/bridge.js', '--flag', 'two words'],
             runner,
             which=lambda name: None,
         )
         self.assertEqual(
-            ["node", "/opt/bridge.js", "--flag", "two words"],
+            ['node', '/opt/bridge.js', '--flag', 'two words'],
             runner.command_file_lines,
         )
 
     def test_the_default_bridge_travels_into_the_command_file(self):
         runner = FakeRunner(output=CONNECTED_LOG, capture_command_file=True)
-        self.run_main([], runner, which=lambda name: "/usr/bin/npx")
+        self.run_main([], runner, which=lambda name: '/usr/bin/npx')
         self.assertEqual(
-            ["npx", "-y", "@agentclientprotocol/claude-agent-acp"],
+            ['npx', '-y', '@agentclientprotocol/claude-agent-acp'],
             runner.command_file_lines,
         )
 
     def test_a_failed_build_exits_with_the_build_s_own_code(self):
-        runner = FakeRunner(returncode=7, output="FAILURE: Build failed")
-        code, _, err = self.run_main([], runner, which=lambda name: "/usr/bin/npx")
+        runner = FakeRunner(returncode=7, output='FAILURE: Build failed')
+        code, _, err = self.run_main([], runner, which=lambda name: '/usr/bin/npx')
         self.assertEqual(7, code)
         self.assertIn(
-            "acp-bridge-probe: the probe did not run — the build failed, or the "
-            "task was stopped. The log says:",
+            'acp-bridge-probe: the probe did not run — the build failed, or the '
+            'task was stopped. The log says:',
             err,
         )
-        self.assertIn("FAILURE: Build failed", err)
+        self.assertIn('FAILURE: Build failed', err)
 
     def test_a_probe_with_no_verdict_is_not_a_success(self):
-        runner = FakeRunner(output="> Task :shared:acpBridgeProbe\nBUILD SUCCESSFUL\n")
-        code, _, err = self.run_main([], runner, which=lambda name: "/usr/bin/npx")
+        runner = FakeRunner(output='> Task :shared:acpBridgeProbe\nBUILD SUCCESSFUL\n')
+        code, _, err = self.run_main([], runner, which=lambda name: '/usr/bin/npx')
         self.assertEqual(1, code)
         self.assertIn(
-            "acp-bridge-probe: the probe did not print a verdict — it did not "
-            "finish. The log says:",
+            'acp-bridge-probe: the probe did not print a verdict — it did not '
+            'finish. The log says:',
             err,
         )
 
     def test_a_connected_probe_is_the_verdict(self):
         runner = FakeRunner(output=CONNECTED_LOG)
-        code, out, _ = self.run_main([], runner, which=lambda name: "/usr/bin/npx")
+        code, out, _ = self.run_main([], runner, which=lambda name: '/usr/bin/npx')
         self.assertEqual(0, code)
-        self.assertIn("=== the client completed the handshake against the real bridge ===", out)
-        self.assertIn("connected: true", out)
+        self.assertIn('=== the client completed the handshake against the real bridge ===', out)
+        self.assertIn('connected: true', out)
 
     def test_a_probe_that_says_it_did_not_connect_is_not_a_success(self):
         runner = FakeRunner(output=NOT_CONNECTED_LOG)
-        code, out, err = self.run_main([], runner, which=lambda name: "/usr/bin/npx")
+        code, out, err = self.run_main([], runner, which=lambda name: '/usr/bin/npx')
         self.assertEqual(1, code)
         self.assertIn(
-            "=== the client did not complete the handshake against the real bridge ===",
+            '=== the client did not complete the handshake against the real bridge ===',
             err,
         )
-        self.assertNotIn("completed the handshake", out)
+        self.assertNotIn('completed the handshake', out)
 
     def test_the_log_path_is_printed_and_the_log_stays(self):
         runner = FakeRunner(output=CONNECTED_LOG)
@@ -217,33 +223,30 @@ class ProbeTest(unittest.TestCase):
                 acp_bridge_probe.main(
                     [],
                     runner=runner,
-                    which=lambda name: "/usr/bin/npx",
+                    which=lambda name: '/usr/bin/npx',
                     tmp_dir=pathlib.Path(tmp),
                     root=REPO_ROOT,
                 )
             printed = out.getvalue()
-            log_line = [line for line in printed.splitlines() if line.startswith("log: ")][0]
-            log_path = pathlib.Path(log_line[len("log: ") :])
+            log_line = [line for line in printed.splitlines() if line.startswith('log: ')][0]
+            log_path = pathlib.Path(log_line[len('log: '):])
             self.assertTrue(log_path.exists())
-            self.assertIn("connected: true", log_path.read_text(encoding="utf-8"))
+            self.assertIn('connected: true', log_path.read_text(encoding='utf-8'))
 
     def test_the_command_file_goes_when_the_script_does(self):
         runner = FakeRunner(output=CONNECTED_LOG, capture_command_file=True)
         with tempfile.TemporaryDirectory() as tmp:
-            with (
-                contextlib.redirect_stdout(io.StringIO()),
-                contextlib.redirect_stderr(io.StringIO()),
-            ):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 acp_bridge_probe.main(
                     [],
                     runner=runner,
-                    which=lambda name: "/usr/bin/npx",
+                    which=lambda name: '/usr/bin/npx',
                     tmp_dir=pathlib.Path(tmp),
                     root=REPO_ROOT,
                 )
-            command_files = list(pathlib.Path(tmp).glob("acp-bridge-command.*"))
+            command_files = list(pathlib.Path(tmp).glob('acp-bridge-command.*'))
             self.assertEqual([], command_files)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

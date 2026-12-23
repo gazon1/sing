@@ -63,9 +63,7 @@ class EntityDeclarationTest(unittest.TestCase):
             self.assertEqual(entities(pathlib.Path(tmp), "commonMain"), {})
 
     def test_another_source_set_is_not_read(self):
-        with _tree(
-            {"jvmTest/kotlin/Thing.kt": '@Entity(tableName = "test_only")\nclass TestEntity\n'}
-        ) as tmp:
+        with _tree({"jvmTest/kotlin/Thing.kt": '@Entity(tableName = "test_only")\nclass TestEntity\n'}) as tmp:
             self.assertEqual(entities(pathlib.Path(tmp), "commonMain"), {})
 
 
@@ -79,9 +77,7 @@ class ColumnDeclarationTest(unittest.TestCase):
             self.assertEqual(found["t"].columns, ("id", "title"))
 
     def test_a_positional_column_info_renames_the_column(self):
-        source = (
-            '@Entity(tableName = "t")\nclass T(@ColumnInfo("project_id") val projectId: String)\n'
-        )
+        source = '@Entity(tableName = "t")\nclass T(@ColumnInfo("project_id") val projectId: String)\n'
         with _tree({ENTITY: source}) as tmp:
             found = entities(pathlib.Path(tmp), "commonMain")
             self.assertEqual(found["t"].columns, ("project_id",))
@@ -117,7 +113,8 @@ class ColumnDeclarationTest(unittest.TestCase):
     def test_a_parenthesis_inside_a_default_string_does_not_end_the_constructor(self):
         """A string literal is data; it cannot close the constructor it sits in."""
         source = (
-            '@Entity(tableName = "t")\nclass T(val label: String = ")", val title: String = "")\n'
+            '@Entity(tableName = "t")\n'
+            'class T(val label: String = ")", val title: String = "")\n'
         )
         with _tree({ENTITY: source}) as tmp:
             found = entities(pathlib.Path(tmp), "commonMain")
@@ -127,11 +124,11 @@ class ColumnDeclarationTest(unittest.TestCase):
         """A comma in `Map<String, List<Int>>` belongs to the type."""
         source = (
             '@Entity(tableName = "t")\n'
-            "class T(\n"
-            "    val id: String,\n"
-            "    val index: Map<String, List<Pair<Int, String>>>,\n"
-            "    val title: String,\n"
-            ")\n"
+            'class T(\n'
+            '    val id: String,\n'
+            '    val index: Map<String, List<Pair<Int, String>>>,\n'
+            '    val title: String,\n'
+            ')\n'
         )
         with _tree({ENTITY: source}) as tmp:
             found = entities(pathlib.Path(tmp), "commonMain")
@@ -140,14 +137,14 @@ class ColumnDeclarationTest(unittest.TestCase):
     def test_complex_defaults_and_nested_generics_stay_one_property_each(self):
         source = (
             '@Entity(tableName = "t")\n'
-            "class T(\n"
+            'class T(\n'
             '    @ColumnInfo(name = "payload")\n'
-            "    val payload: Map<String, List<Pair<Int, String>>> = mapOf(\n"
+            '    val payload: Map<String, List<Pair<Int, String>>> = mapOf(\n'
             '        ")" to listOf(1 to "a,b"),\n'
-            "    ),\n"
+            '    ),\n'
             '    @ColumnInfo(defaultValue = "none")\n'
             '    val note: String = "x,y",\n'
-            ")\n"
+            ')\n'
         )
         with _tree({ENTITY: source}) as tmp:
             found = entities(pathlib.Path(tmp), "commonMain")
@@ -163,11 +160,11 @@ class ColumnDeclarationTest(unittest.TestCase):
         """
         source = (
             '@Entity(tableName = "t")\n'
-            "class T(\n"
-            "    val id: Long,\n"
-            "    val handler: (String) -> Unit,\n"
-            "    val title: String,\n"
-            ")\n"
+            'class T(\n'
+            '    val id: Long,\n'
+            '    val handler: (String) -> Unit,\n'
+            '    val title: String,\n'
+            ')\n'
         )
         with _tree({ENTITY: source}) as tmp:
             found = entities(pathlib.Path(tmp), "commonMain")
@@ -181,13 +178,13 @@ class EmbeddedTest(unittest.TestCase):
         files = {
             ENTITY: (
                 '@Entity(tableName = "t")\n'
-                "class T(val id: String, @Embedded val sync: SyncColumns)\n"
+                'class T(val id: String, @Embedded val sync: SyncColumns)\n'
             ),
             "commonMain/kotlin/com/singularity/todo/Sync.kt": (
-                "class SyncColumns(\n"
+                'class SyncColumns(\n'
                 '    @ColumnInfo("server_version") val serverVersion: Long = 0L,\n'
                 '    @ColumnInfo("device_id") val deviceId: String? = null,\n'
-                ")\n"
+                ')\n'
             ),
         }
         with _tree(files) as tmp:
@@ -199,9 +196,11 @@ class EmbeddedTest(unittest.TestCase):
         files = {
             ENTITY: '@Entity(tableName = "t")\nclass T(@Embedded val inner: Inner)\n',
             "commonMain/kotlin/com/singularity/todo/Inner.kt": (
-                "class Inner(@Embedded val deep: Deep)\n"
+                'class Inner(@Embedded val deep: Deep)\n'
             ),
-            "commonMain/kotlin/com/singularity/todo/Deep.kt": ("class Deep(val leaf: String)\n"),
+            "commonMain/kotlin/com/singularity/todo/Deep.kt": (
+                'class Deep(val leaf: String)\n'
+            ),
         }
         with _tree(files) as tmp:
             found = entities(pathlib.Path(tmp), "commonMain")

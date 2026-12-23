@@ -22,8 +22,8 @@ import pathlib
 import tempfile
 import unittest
 
-MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "maestro-flows.py"
-spec = importlib.util.spec_from_file_location("maestro_flows", MODULE_PATH)
+MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / 'maestro-flows.py'
+spec = importlib.util.spec_from_file_location('maestro_flows', MODULE_PATH)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
@@ -40,8 +40,8 @@ class MaestroTestCase(unittest.TestCase):
         self._temporary = tempfile.TemporaryDirectory()
         self._original_serial_file = mod.SERIAL_FILE
         self._original_adb = mod.adb_devices
-        mod.SERIAL_FILE = pathlib.Path(self._temporary.name) / "device-serial.txt"
-        mod.adb_devices = lambda: "List of devices attached\nemulator-5554\tdevice\n"
+        mod.SERIAL_FILE = pathlib.Path(self._temporary.name) / 'device-serial.txt'
+        mod.adb_devices = lambda: 'List of devices attached\nemulator-5554\tdevice\n'
 
     def tearDown(self):
         mod.SERIAL_FILE = self._original_serial_file
@@ -98,7 +98,7 @@ class NotAskedForTest(MaestroTestCase):
         self.assertFalse(self._called)
 
     def test_the_flag_has_to_be_exactly_one(self):
-        with _Environment(RUN_MAESTRO="0"):
+        with _Environment(RUN_MAESTRO='0'):
             self.assertEqual(0, mod.main([]))
         self.assertFalse(self._called)
 
@@ -125,7 +125,7 @@ class MissingCliTest(MaestroTestCase):
         super().tearDown()
 
     def test_a_missing_cli_is_skipped_not_a_traceback(self):
-        with _Environment(RUN_MAESTRO="1"):
+        with _Environment(RUN_MAESTRO='1'):
             self.assertEqual(0, mod.main([]))
         self.assertFalse(self._called)
 
@@ -137,7 +137,7 @@ class FailingFlowsTest(MaestroTestCase):
         super().setUp()
         self._original_which = mod.shutil.which
         self._original_maestro = mod.run_maestro
-        mod.shutil.which = lambda name: "/usr/bin/maestro"
+        mod.shutil.which = lambda name: '/usr/bin/maestro'
         mod.run_maestro = lambda serial, tags, skip_install: 1
 
     def tearDown(self):
@@ -146,23 +146,23 @@ class FailingFlowsTest(MaestroTestCase):
         super().tearDown()
 
     def test_a_failing_run_fails_the_step(self):
-        with _Environment(RUN_MAESTRO="1"):
+        with _Environment(RUN_MAESTRO='1'):
             self.assertEqual(1, mod.main([]))
 
     def test_the_environment_reaches_the_runner(self):
         seen = {}
 
         def _record(serial, tags, skip_install):
-            seen["serial"] = serial
-            seen["tags"] = tags
-            seen["skip_install"] = skip_install
+            seen['serial'] = serial
+            seen['tags'] = tags
+            seen['skip_install'] = skip_install
             return 0
 
         mod.run_maestro = _record
-        with _Environment(RUN_MAESTRO="1", MAESTRO_TAGS="agenda", SKIP_INSTALL="1"):
+        with _Environment(RUN_MAESTRO='1', MAESTRO_TAGS='agenda', SKIP_INSTALL='1'):
             self.assertEqual(0, mod.main([]))
-        self.assertEqual("agenda", seen["tags"])
-        self.assertEqual("1", seen["skip_install"])
+        self.assertEqual('agenda', seen['tags'])
+        self.assertEqual('1', seen['skip_install'])
 
 
 class SerialPinTest(MaestroTestCase):
@@ -175,49 +175,49 @@ class SerialPinTest(MaestroTestCase):
 
     def test_no_file_means_no_pin(self):
         with _Environment(SERIAL=None):
-            self.assertEqual("", mod.read_serial())
+            self.assertEqual('', mod.read_serial())
 
     def test_an_attached_device_is_pinned(self):
-        mod.SERIAL_FILE.write_text("emulator-5554\n", encoding="utf-8")
+        mod.SERIAL_FILE.write_text('emulator-5554\n', encoding='utf-8')
         with _Environment(SERIAL=None):
-            self.assertEqual("emulator-5554", mod.read_serial())
+            self.assertEqual('emulator-5554', mod.read_serial())
 
     def test_a_device_that_is_gone_is_not_pinned(self):
-        mod.SERIAL_FILE.write_text("emulator-9999\n", encoding="utf-8")
+        mod.SERIAL_FILE.write_text('emulator-9999\n', encoding='utf-8')
         with _Environment(SERIAL=None):
-            self.assertEqual("", mod.read_serial())
+            self.assertEqual('', mod.read_serial())
 
     def test_a_device_that_is_not_ready_is_not_pinned(self):
-        mod.SERIAL_FILE.write_text("emulator-5554\n", encoding="utf-8")
-        mod.adb_devices = lambda: "List of devices attached\nemulator-5554\toffline\n"
+        mod.SERIAL_FILE.write_text('emulator-5554\n', encoding='utf-8')
+        mod.adb_devices = lambda: 'List of devices attached\nemulator-5554\toffline\n'
         with _Environment(SERIAL=None):
-            self.assertEqual("", mod.read_serial())
+            self.assertEqual('', mod.read_serial())
 
     def test_the_callers_own_pin_is_used_as_it_is(self):
-        mod.SERIAL_FILE.write_text("emulator-5554\n", encoding="utf-8")
-        with _Environment(SERIAL="emulator-9999"):
-            self.assertEqual("emulator-9999", mod.read_serial())
+        mod.SERIAL_FILE.write_text('emulator-5554\n', encoding='utf-8')
+        with _Environment(SERIAL='emulator-9999'):
+            self.assertEqual('emulator-9999', mod.read_serial())
 
     def test_a_dropped_pin_leaves_the_runner_its_choice(self):
-        mod.SERIAL_FILE.write_text("emulator-9999\n", encoding="utf-8")
+        mod.SERIAL_FILE.write_text('emulator-9999\n', encoding='utf-8')
         seen = {}
 
         def _record(serial, tags, skip_install):
-            seen["serial"] = serial
+            seen['serial'] = serial
             return 0
 
         original_which = mod.shutil.which
         original_maestro = mod.run_maestro
-        mod.shutil.which = lambda name: "/usr/bin/maestro"
+        mod.shutil.which = lambda name: '/usr/bin/maestro'
         mod.run_maestro = _record
         try:
-            with _Environment(RUN_MAESTRO="1", SERIAL=None):
+            with _Environment(RUN_MAESTRO='1', SERIAL=None):
                 self.assertEqual(0, mod.main([]))
         finally:
             mod.shutil.which = original_which
             mod.run_maestro = original_maestro
-        self.assertEqual("", seen["serial"])
+        self.assertEqual('', seen['serial'])
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

@@ -74,15 +74,7 @@ def build_tree(
     # them out: the gate resolves a registered site by its package.
     sources = root / "shared" / "src" / "commonMain" / "kotlin"
     write(
-        sources
-        / "com"
-        / "singularity"
-        / "todo"
-        / "feature"
-        / "tasks"
-        / "domain"
-        / "model"
-        / "Task.kt",
+        sources / "com" / "singularity" / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
         f"package {PACKAGE}\n\ndata class Task(val id: String)\n",
     )
     write(
@@ -105,6 +97,7 @@ def build_tree(
 
 
 class ComposeStabilityConfigTest(unittest.TestCase):
+
     def run_gate(
         self,
         root: pathlib.Path,
@@ -123,7 +116,10 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             # The recorded size follows the fixture, so that the ratchet is
             # only a finding when the test says it is one.
             debt = gate.read_register(register_path)
-            baseline = f"sites = {len(debt)}\nparameters = {sum(len(p) for p in debt.values())}\n"
+            baseline = (
+                f"sites = {len(debt)}\n"
+                f"parameters = {sum(len(p) for p in debt.values())}\n"
+            )
         write(baseline_path, baseline)
         argv = [
             "--conf",
@@ -229,10 +225,10 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             register = root / "register.kt"
             write(
                 register,
-                "val KNOWN = mapOf(\n"
+                'val KNOWN = mapOf(\n'
                 '    "com.singularity.todo.feature.tasks.presentation.GoneDialog" to\n'
                 '        mapOf("titles" to "List<String>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(self.run_gate(root, conf, register), 1)
 
@@ -243,10 +239,10 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             register = root / "register.kt"
             write(
                 register,
-                "val KNOWN = mapOf(\n"
+                'val KNOWN = mapOf(\n'
                 f'    "{PACKAGE}.Task" to\n'
                 '        mapOf("titles" to "List<String>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(self.run_gate(root, conf, register), 0)
 
@@ -256,16 +252,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             sources = (
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "nav"
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "nav"
             )
             write(
                 sources / "Nav3State.kt",
@@ -277,10 +265,10 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             register = root / "register.kt"
             write(
                 register,
-                "val KNOWN = mapOf(\n"
+                'val KNOWN = mapOf(\n'
                 '    "com.singularity.todo.feature.nav.Nav3State.toDecoratedEntries" to\n'
                 '        mapOf("decorators" to "List<String>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(self.run_gate(root, conf, register), 0)
 
@@ -295,18 +283,16 @@ class ComposeStabilityConfigTest(unittest.TestCase):
         """
         sites = gate.read_register_sites(gate.DEBT_REGISTER)
         findings = gate.check_register_sites(sites, gate.source_roots(gate.ROOT))
-        self.assertEqual(
-            findings, [], f"the committed register names sites that are gone: {findings}"
-        )
+        self.assertEqual(findings, [], f"the committed register names sites that are gone: {findings}")
 
         with tempfile.TemporaryDirectory() as tmp:
             register = pathlib.Path(tmp) / "register.kt"
             write(
                 register,
-                "val KNOWN = mapOf(\n"
+                'val KNOWN = mapOf(\n'
                 f'    "{PACKAGE}.Task" to\n'
                 '        mapOf("titles" to "List<String>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(
                 gate.read_register_sites(register),
@@ -325,18 +311,7 @@ class ComposeStabilityConfigTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
-            other = (
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "core"
-                / "ui"
-            )
+            other = root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity" / "todo" / "core" / "ui"
             write(
                 other / "PickerDsl.kt",
                 "package com.singularity.todo.core.ui\n\n"
@@ -345,10 +320,10 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             register = root / "register.kt"
             write(
                 register,
-                "val KNOWN = mapOf(\n"
+                'val KNOWN = mapOf(\n'
                 '    "com.singularity.todo.core.ui.sheet.ListPickerSheet" to\n'
                 '        mapOf("items" to "List<T>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(self.run_gate(root, conf, register), 1)
 
@@ -363,17 +338,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             sources = (
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "presentation"
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "presentation"
             )
             write(
                 sources / "Dialog.kt",
@@ -383,10 +349,10 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             register = root / "register.kt"
             write(
                 register,
-                "val KNOWN = mapOf(\n"
+                'val KNOWN = mapOf(\n'
                 '    "com.singularity.todo.feature.tasks.presentation.Dialog" to\n'
                 '        mapOf("titles" to "List<String>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(self.run_gate(root, conf, register), 1)
 
@@ -395,17 +361,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             sources = (
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "presentation"
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "presentation"
             )
             write(
                 sources / "Dialog.kt",
@@ -415,10 +372,10 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             register = root / "register.kt"
             write(
                 register,
-                "val KNOWN = mapOf(\n"
+                'val KNOWN = mapOf(\n'
                 '    "com.singularity.todo.feature.tasks.presentation.Dialog" to\n'
                 '        mapOf("blockerTitles" to "List<String>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(self.run_gate(root, conf, register), 0)
 
@@ -431,13 +388,14 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             write(
                 register,
                 '// The compiler prints "com.singularity.todo.feature.tasks.presentation.Dialog"\n'
-                "// in its report, and the register is keyed by that name.\n"
-                "val KNOWN = mapOf(\n"
+                '// in its report, and the register is keyed by that name.\n'
+                'val KNOWN = mapOf(\n'
                 f'    "{PACKAGE}.Task" to\n'
                 '        mapOf("titles" to "List<String>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(self.run_gate(root, conf, register), 0)
+
 
     def test_a_registered_parameter_removed_from_a_parameter_less_composable_fails(self):
         """The debt paid by deleting the last parameter of a composable is still debt.
@@ -452,29 +410,21 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             sources = (
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "presentation"
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "presentation"
             )
             write(
                 sources / "Dialog.kt",
-                "package com.singularity.todo.feature.tasks.presentation\n\nfun Dialog() {}\n",
+                "package com.singularity.todo.feature.tasks.presentation\n\n"
+                "fun Dialog() {}\n",
             )
             register = root / "register.kt"
             write(
                 register,
-                "val KNOWN = mapOf(\n"
+                'val KNOWN = mapOf(\n'
                 '    "com.singularity.todo.feature.tasks.presentation.Dialog" to\n'
                 '        mapOf("titles" to "List<String>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(self.run_gate(root, conf, register), 1)
 
@@ -489,17 +439,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             sources = (
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "presentation"
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "presentation"
             )
             write(
                 sources / "sub" / "Other.kt",
@@ -509,10 +450,10 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             register = root / "register.kt"
             write(
                 register,
-                "val KNOWN = mapOf(\n"
+                'val KNOWN = mapOf(\n'
                 '    "com.singularity.todo.feature.tasks.presentation.Dialog" to\n'
                 '        mapOf("titles" to "List<String>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(self.run_gate(root, conf, register), 1)
 
@@ -522,17 +463,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             sources = (
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "presentation"
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "presentation"
             )
             write(
                 sources / "Dialog.kt",
@@ -542,10 +474,10 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             register = root / "register.kt"
             write(
                 register,
-                "val KNOWN = mapOf(\n"
+                'val KNOWN = mapOf(\n'
                 '    "com.singularity.todo.feature.tasks.presentation.Dialog" to\n'
                 '        mapOf("blockerTitles" to "List<String>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(self.run_gate(root, conf, register), 0)
 
@@ -560,19 +492,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\ndata class Task(var id: String)\n",
             )
             self.assertEqual(self.run_gate(root, conf), 1)
@@ -583,19 +504,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\n"
                 'data class Task(val label: String = ")", var items: MutableList<String> = mutableListOf())\n',
             )
@@ -613,22 +523,11 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\n"
                 "class Task private constructor(val id: String) {\n"
-                '    var name: String = ""\n'
+                "    var name: String = \"\"\n"
                 "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 1)
@@ -644,19 +543,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\n"
                 "class Task(val id: String) {\n"
                 "    val tags = mutableListOf<String>()\n"
@@ -676,23 +564,12 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\n"
                 "data class Task(val id: String)\n\n"
                 "data class Other(val name: String) {\n"
-                '    var mutable: String = ""\n'
+                "    var mutable: String = \"\"\n"
                 "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 0)
@@ -708,23 +585,12 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task.Nested\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\n"
                 "class Task {\n"
                 "    class Nested {\n"
-                '        var mutable: String = ""\n'
+                "        var mutable: String = \"\"\n"
                 "    }\n"
                 "}\n",
             )
@@ -741,22 +607,11 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\n"
                 "class Task {\n"
-                '    @get:JvmName("name")\n'
+                "    @get:JvmName(\"name\")\n"
                 "    override lateinit var name: String\n"
                 "}\n",
             )
@@ -773,20 +628,12 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.*\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
-                f'package {PACKAGE}\n\nclass Task {{\n    var mutable: String = ""\n}}\n',
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
+                f"package {PACKAGE}\n\n"
+                "class Task {\n"
+                "    var mutable: String = \"\"\n"
+                "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 1)
 
@@ -801,23 +648,11 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.*\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "sub"
-                / "Deep.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "sub" / "Deep.kt",
                 "package com.singularity.todo.feature.tasks.domain.model.sub\n\n"
                 "class Deep {\n"
-                '    var mutable: String = ""\n'
+                "    var mutable: String = \"\"\n"
                 "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 0)
@@ -835,23 +670,12 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Repo\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\n"
                 "interface Repo\n\n"
                 "class TaskRepo {\n"
-                '    var mutable: String = ""\n'
+                "    var mutable: String = \"\"\n"
                 "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 0)
@@ -867,37 +691,17 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Repo\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\ninterface Repo\n",
             )
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "core"
-                / "other"
-                / "Other.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "core" / "other" / "Other.kt",
                 "package com.singularity.todo.core.other\n\n"
                 "interface Repo\n\n"
                 "class OtherRepo : com.singularity.todo.core.other.Repo {\n"
-                '    var mutable: String = ""\n'
+                "    var mutable: String = \"\"\n"
                 "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 0)
@@ -914,37 +718,17 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Repo\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\ninterface Repo\n",
             )
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "core"
-                / "other"
-                / "Other.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "core" / "other" / "Other.kt",
                 f"import {PACKAGE}.Repo\n\n"
                 "package com.singularity.todo.core.other\n\n"
                 "class OtherRepo : Repo {\n"
-                '    var mutable: String = ""\n'
+                "    var mutable: String = \"\"\n"
                 "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 1)
@@ -959,37 +743,19 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Outer.Leaf\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
-                f"package {PACKAGE}\n\ninterface Outer {{\n    interface Leaf\n}}\n",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
+                f"package {PACKAGE}\n\ninterface Outer {{\n"
+                "    interface Leaf\n"
+                "}\n",
             )
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "core"
-                / "other"
-                / "Other.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "core" / "other" / "Other.kt",
                 f"import {PACKAGE}.Outer\n\n"
                 "package com.singularity.todo.core.other\n\n"
                 "class OtherLeaf : Outer.Leaf {\n"
-                '    var mutable: String = ""\n'
+                "    var mutable: String = \"\"\n"
                 "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 1)
@@ -1006,37 +772,17 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Repo\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\ninterface Repo\n",
             )
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "core"
-                / "other"
-                / "Other.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "core" / "other" / "Other.kt",
                 "package com.singularity.todo.core.other\n\n"
                 "interface Repo\n\n"
                 "class OtherRepo : Repo {\n"
-                '    var mutable: String = ""\n'
+                "    var mutable: String = \"\"\n"
                 "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 0)
@@ -1047,37 +793,17 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Repo\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\ninterface Repo\n",
             )
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "core"
-                / "other"
-                / "Other.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "core" / "other" / "Other.kt",
                 f"import {PACKAGE}.Repo\n\n"
                 "package com.singularity.todo.core.other\n\n"
                 "class OtherRepo : Repo {\n"
-                '    var mutable: String = ""\n'
+                "    var mutable: String = \"\"\n"
                 "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 1)
@@ -1093,22 +819,11 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\n"
                 "class Task {\n"
-                '    @get:JvmName("name") var name: String = ""\n'
+                "    @get:JvmName(\"name\") var name: String = \"\"\n"
                 "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 1)
@@ -1119,20 +834,12 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Repo\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
-                f"package {PACKAGE}\n\nfun interface Repo {{\n    fun call()\n}}\n",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
+                f"package {PACKAGE}\n\n"
+                "fun interface Repo {\n"
+                "    fun call()\n"
+                "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 0)
 
@@ -1142,23 +849,12 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task.Nested\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\n"
                 "class Task {\n"
                 "    inner class Nested {\n"
-                '        var mutable: String = ""\n'
+                "        var mutable: String = \"\"\n"
                 "    }\n"
                 "}\n",
             )
@@ -1191,26 +887,15 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Node\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\n"
                 "sealed class Node {\n"
                 "    abstract val id: String\n"
                 "}\n\n"
                 "class Leaf : Node() {\n"
-                '    override val id: String = ""\n'
-                '    var mutable: String = ""\n'
+                "    override val id: String = \"\"\n"
+                "    var mutable: String = \"\"\n"
                 "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 1)
@@ -1228,19 +913,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Repo\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\ninterface Repo\n",
             )
             self.assertEqual(self.run_gate(root, conf), 0)
@@ -1257,19 +931,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Holder\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\nobject Holder\n",
             )
             self.assertEqual(self.run_gate(root, conf), 1)
@@ -1284,19 +947,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.TaskAlias\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\ntypealias TaskAlias = Task\n",
             )
             self.assertEqual(self.run_gate(root, conf), 1)
@@ -1313,26 +965,15 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Repo\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\n"
                 "interface Repo {\n"
                 "    val id: String\n"
                 "}\n\n"
                 "class TaskRepo : Repo {\n"
-                '    override val id: String = ""\n'
-                '    var mutable: String = ""\n'
+                "    override val id: String = \"\"\n"
+                "    var mutable: String = \"\"\n"
                 "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 1)
@@ -1343,25 +984,14 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Repo\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\n"
                 "interface Repo {\n"
                 "    val id: String\n"
                 "}\n\n"
                 "class TaskRepo : Repo {\n"
-                '    override val id: String = ""\n'
+                "    override val id: String = \"\"\n"
                 "}\n",
             )
             self.assertEqual(self.run_gate(root, conf), 0)
@@ -1372,19 +1002,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\ndata class Task(val id: String)\n",
             )
             self.assertEqual(self.run_gate(root, conf), 0)
@@ -1400,19 +1019,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\ndata class Task(val tags: MutableList<String>)\n",
             )
             self.assertEqual(self.run_gate(root, conf), 1)
@@ -1429,19 +1037,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             write(
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "domain"
-                / "model"
-                / "Task.kt",
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "domain" / "model" / "Task.kt",
                 f"package {PACKAGE}\n\ndata class Task(val tags: List<String>)\n",
             )
             self.assertEqual(self.run_gate(root, conf), 0)
@@ -1452,17 +1049,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             sources = (
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "presentation"
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "presentation"
             )
             write(
                 sources / "Dialog.kt",
@@ -1472,10 +1060,10 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             register = root / "register.kt"
             write(
                 register,
-                "val KNOWN = mapOf(\n"
+                'val KNOWN = mapOf(\n'
                 '    "com.singularity.todo.feature.tasks.presentation.Dialog" to\n'
                 '        mapOf("blockerTitles" to "List<String>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(
                 self.run_gate(root, conf, register, baseline="sites = 0\nparameters = 0\n"),
@@ -1493,17 +1081,8 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             sources = (
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "presentation"
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "presentation"
             )
             write(
                 sources / "Dialog.kt",
@@ -1513,10 +1092,10 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             register = root / "register.kt"
             write(
                 register,
-                "val KNOWN = mapOf(\n"
+                'val KNOWN = mapOf(\n'
                 '    "com.singularity.todo.feature.tasks.presentation.Dialog" to\n'
                 '        mapOf("blockerTitles" to "List<String>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(
                 self.run_gate(root, conf, register, baseline="sites = 5\nparameters = 9\n"),
@@ -1544,32 +1123,23 @@ class ComposeStabilityConfigTest(unittest.TestCase):
             root = pathlib.Path(tmp)
             conf = build_tree(root, f"{PACKAGE}.Task\n")
             sources = (
-                root
-                / "shared"
-                / "src"
-                / "commonMain"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "feature"
-                / "tasks"
-                / "presentation"
+                root / "shared" / "src" / "commonMain" / "kotlin" / "com" / "singularity"
+                / "todo" / "feature" / "tasks" / "presentation"
             )
             write(
                 sources / "Dialog.kt",
                 "// Copyright (c) the repository.\n"
-                '@file:Suppress("unused")\n\n'
+                "@file:Suppress(\"unused\")\n\n"
                 "package com.singularity.todo.feature.tasks.presentation\n\n"
                 "fun Dialog(blockerTitles: List<String>) {}\n",
             )
             register = root / "register.kt"
             write(
                 register,
-                "val KNOWN = mapOf(\n"
+                'val KNOWN = mapOf(\n'
                 '    "com.singularity.todo.feature.tasks.presentation.Dialog" to\n'
                 '        mapOf("blockerTitles" to "List<String>"),\n'
-                ")\n",
+                ')\n',
             )
             self.assertEqual(self.run_gate(root, conf, register), 0)
 

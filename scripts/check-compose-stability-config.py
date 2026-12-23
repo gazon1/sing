@@ -71,7 +71,6 @@ Usage:
 
 Exit code is 1 when anything is wrong, so it can gate a check.
 """
-
 from __future__ import annotations
 
 import pathlib
@@ -142,7 +141,6 @@ _DECLARATION_WITH_KIND = re.compile(
     r"(class|interface|object)\s+([A-Za-z_]\w*)",
     re.M,
 )
-
 
 #: What the sources declare about one name.
 #:
@@ -221,16 +219,8 @@ _ENTRY = re.compile(r"^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*(\.\*{1,2})?$")
 
 #: The register of debt: the composables that still take a raw collection.
 DEBT_REGISTER = (
-    ROOT
-    / "detekt-rules"
-    / "src"
-    / "main"
-    / "kotlin"
-    / "com"
-    / "singularity"
-    / "todo"
-    / "detekt"
-    / "ComposeCollectionExemptions.kt"
+    ROOT / "detekt-rules" / "src" / "main" / "kotlin" / "com" / "singularity" / "todo"
+    / "detekt" / "ComposeCollectionExemptions.kt"
 )
 
 #: The recorded size of the register of debt — the ratchet. It may go down,
@@ -316,7 +306,9 @@ def declared_declarations(sources: list[pathlib.Path]) -> dict[str, Declaration]
                 )
             )
         names = _qualified_names(package, sites)
-        imports = frozenset(match.group(1) for match in _IMPORT.finditer(text))
+        imports = frozenset(
+            match.group(1) for match in _IMPORT.finditer(text)
+        )
         for index, site in enumerate(sites):
             declarations[names[index]] = Declaration(
                 kind=site.kind,
@@ -487,7 +479,7 @@ def _class_parts(
     matched = visibility.match(text, position)
     if matched is not None:
         position = matched.end()
-    if text[position : position + 11] == "constructor":
+    if text[position:position + 11] == "constructor":
         position += 11
         while position < len(text) and text[position].isspace():
             position += 1
@@ -495,7 +487,7 @@ def _class_parts(
         close = _matching_paren(text, position)
         if close is None:
             return "", "", None, []
-        constructor = text[position + 1 : close]
+        constructor = text[position + 1:close]
         position = close + 1
     indent = _indentation_of(text, after_name)
     position, crossed = _skip_space(text, position)
@@ -510,8 +502,8 @@ def _class_parts(
             # No body: the supertype list ends with the line it is on.
             end = text.find("\n", position)
             end = len(text) if end == -1 else end
-            return constructor, "", None, _supertype_names(text[position + 1 : end])
-        supertypes = _supertype_names(text[position + 1 : start])
+            return constructor, "", None, _supertype_names(text[position + 1:end])
+        supertypes = _supertype_names(text[position + 1:start])
         position = start
     body_start = _body_start(text, position, indent)
     if body_start is None:
@@ -519,7 +511,7 @@ def _class_parts(
     body_end = _matching_paren(text, body_start)
     if body_end is None:
         return constructor, "", None, supertypes
-    return constructor, text[body_start + 1 : body_end], (body_start, body_end), supertypes
+    return constructor, text[body_start + 1:body_end], (body_start, body_end), supertypes
 
 
 def _supertype_names(text: str) -> list[str]:
@@ -617,7 +609,7 @@ def _initializer_of(text: str) -> str | None:
         elif char in ">)]":
             depth -= 1
         elif char == "=" and depth == 0:
-            initializer = text[index + 1 :].strip()
+            initializer = text[index + 1:].strip()
             return initializer or None
     return None
 
@@ -628,7 +620,7 @@ def _parse_property(text: str) -> tuple[str, str, str | None, str | None] | None
     if match is None:
         return None
     kind, name = match.group(1), match.group(2)
-    declared, initializer = _split_type_and_initializer(text[match.end() :])
+    declared, initializer = _split_type_and_initializer(text[match.end():])
     return kind, name, declared, initializer
 
 
@@ -748,14 +740,10 @@ def check_contract_honesty(
                 ancestors,
             )
             for target in targets:
-                reached = (
-                    ""
-                    if target == qualified
-                    else (
-                        f" — {qualified} is the type the contract vouches for, and this "
-                        f"declaration is one of the types below it, so an instance of it may "
-                        f"be compared by equals"
-                    )
+                reached = "" if target == qualified else (
+                    f" — {qualified} is the type the contract vouches for, and this "
+                    f"declaration is one of the types below it, so an instance of it may "
+                    f"be compared by equals"
                 )
                 for kind, name, type_text, initializer in declarations[target].properties:
                     if kind == "var":
@@ -810,7 +798,6 @@ def _ancestors(declarations: dict[str, Declaration]) -> dict[str, set[str]]:
     namesake in another package that nobody imported is not our type, and
     treating it as one would turn an unrelated class into an implementation.
     """
-
     def resolve(owner: str, path: str) -> str | None:
         if path in declarations:
             # The name is written in full.
@@ -895,7 +882,9 @@ def _covered_types(entry: str, declarations: dict[str, Declaration]) -> list[str
     # matcher reads it.
     prefix = entry[:-1]
     return [
-        name for name in declarations if name.startswith(prefix) and "." not in name[len(prefix) :]
+        name
+        for name in declarations
+        if name.startswith(prefix) and "." not in name[len(prefix):]
     ]
 
 
@@ -1065,9 +1054,7 @@ def read_register(register: pathlib.Path) -> dict[str, dict[str, str]]:
         if close is None:
             continue
         parameters: dict[str, str] = {}
-        for pair in re.finditer(
-            r'"(?P<name>[^"]+)"\s*to\s*"(?P<type>[^"]*)"', body[open_paren + 1 : close]
-        ):
+        for pair in re.finditer(r'"(?P<name>[^"]+)"\s*to\s*"(?P<type>[^"]*)"', body[open_paren + 1:close]):
             parameters[pair.group("name")] = pair.group("type")
         result[fqn] = parameters
     return result
@@ -1132,7 +1119,9 @@ def source_roots(root: pathlib.Path) -> list[pathlib.Path]:
 def _declares(text: str, name: str) -> bool:
     """True when the source text declares a name of that spelling."""
     escaped = re.escape(name)
-    return any(re.search(shape.format(name=escaped), text) for shape in _DECLARATION_SHAPES)
+    return any(
+        re.search(shape.format(name=escaped), text) for shape in _DECLARATION_SHAPES
+    )
 
 
 def _package_of(text: str) -> str:
@@ -1176,13 +1165,16 @@ def declaring_files(site: str, roots: list[pathlib.Path]) -> list[pathlib.Path]:
             # The file must belong to the package being searched — a file in a
             # sub-package directory that declares another package is not a
             # namesake of this one.
-            texts = {path: text for path, text in texts.items() if _package_of(text) == package}
+            texts = {
+                path: text for path, text in texts.items() if _package_of(text) == package
+            }
             # The file must declare the function and the classes it is nested
             # in — the names of one site belong to one declaration.
             matched = [
                 path
                 for path, text in texts.items()
-                if _declares(text, names[-1]) and all(_declares(text, name) for name in names[:-1])
+                if _declares(text, names[-1])
+                and all(_declares(text, name) for name in names[:-1])
             ]
             if matched:
                 return matched
@@ -1224,7 +1216,7 @@ def _parameter_names(text: str, open_paren: int) -> set[str]:
     end = _matching_paren(text, open_paren)
     if end is None:
         return set()
-    body = text[open_paren + 1 : end]
+    body = text[open_paren + 1:end]
     names: set[str] = set()
     for part in _split_parameters(body):
         head = part.split("=", 1)[0].strip()

@@ -53,10 +53,10 @@ import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
-SURFACE_KT = ROOT / ("adr-cli/src/main/kotlin/com/singularity/todo/adr/cli/AdrSurface.kt")
-CATALOG_KT = ROOT / (
-    "shared/src/commonMain/kotlin/com/singularity/todo/feature/ai/McpToolCatalog.kt"
-)
+SURFACE_KT = ROOT / ("adr-cli/src/main/kotlin/com/singularity/todo/adr/cli"
+                     "/AdrSurface.kt")
+CATALOG_KT = ROOT / ("shared/src/commonMain/kotlin/com/singularity/todo/feature/ai"
+                     "/McpToolCatalog.kt")
 # The tool classes own their descriptions. The catalogue used to carry a second copy of
 # every description and the two drifted apart in 32 of 39 tools -- including five where
 # the catalogue described a different capability than the tool implements. The server
@@ -100,7 +100,9 @@ SKILLS = DOCUMENTS
 
 #: The documents the flag key space is written into. Only the architecture document:
 #: the skill is a procedure for an agent, and the key space is an operator's fact.
-FLAG_DOCUMENTS = (ROOT / "docs/architecture/mcp-server.md",)
+FLAG_DOCUMENTS = (
+    ROOT / "docs/architecture/mcp-server.md",
+)
 
 # Parsing rules for `AdrSurface.kt` declarations:
 #
@@ -119,7 +121,7 @@ FLAG_DOCUMENTS = (ROOT / "docs/architecture/mcp-server.md",)
 # Rule 4: a trailing comma before `)` is accepted and stripped by `\s*,?\s*`.
 #   Rationale: Kotlin trailing commas are legal and common in the codebase.
 CALL_RE = re.compile(
-    r"^\s*(?P<ctor>AdrCommandSpec|AdrFlagSpec|AdrMcpToolSpec)\(\s*"
+    r'^\s*(?P<ctor>AdrCommandSpec|AdrFlagSpec|AdrMcpToolSpec)\(\s*'
     r'"(?P<a>[^"]*)"\s*,\s*'
     r'"(?P<b>[^"]*)"\s*'
     r'(?:,\s*"(?P<c>[^"]*)"\s*)?\)\s*,?\s*$'
@@ -132,10 +134,10 @@ class ParseError(RuntimeError):
 
 def commands() -> list[tuple[str, str, str]]:
     """(name, usage, summary) for every CLI subcommand."""
-    text = SURFACE_KT.read_text(encoding="utf-8")
-    start = text.index("val commands: List<AdrCommandSpec>")
-    end = text.index("val globalFlags:", start)
-    return _parse_block(text[start:end].splitlines(), "AdrCommandSpec", SURFACE_KT)
+    text = SURFACE_KT.read_text(encoding='utf-8')
+    start = text.index('val commands: List<AdrCommandSpec>')
+    end = text.index('val globalFlags:', start)
+    return _parse_block(text[start:end].splitlines(), 'AdrCommandSpec', SURFACE_KT)
 
 
 def global_flags() -> list[tuple[str, str]]:
@@ -146,13 +148,11 @@ def global_flags() -> list[tuple[str, str]]:
     this wrong renders "--json — None" into a skill, which is precisely the kind of
     confident nonsense a generated section can produce if nobody runs it.
     """
-    text = SURFACE_KT.read_text(encoding="utf-8")
-    start = text.index("val globalFlags: List<AdrFlagSpec>")
-    end = text.index("val jsonCommands:", start)
-    return [
-        (a, c if c is not None else b)
-        for a, b, c in _parse_block(text[start:end].splitlines(), "AdrFlagSpec", SURFACE_KT)
-    ]
+    text = SURFACE_KT.read_text(encoding='utf-8')
+    start = text.index('val globalFlags: List<AdrFlagSpec>')
+    end = text.index('val jsonCommands:', start)
+    return [(a, c if c is not None else b)
+            for a, b, c in _parse_block(text[start:end].splitlines(), 'AdrFlagSpec', SURFACE_KT)]
 
 
 def _parse_block(lines: list[str], ctor: str, path: pathlib.Path) -> list[tuple[str, ...]]:
@@ -164,37 +164,35 @@ def _parse_block(lines: list[str], ctor: str, path: pathlib.Path) -> list[tuple[
         # declarations, not declarations. Skipping them is reading, not guessing:
         # anything else that is not a `ctor(...)` call is an error below.
         if in_doc:
-            if stripped.endswith("*/"):
+            if stripped.endswith('*/'):
                 in_doc = False
             continue
-        if stripped.startswith("/**"):
-            in_doc = not stripped.endswith("*/")
+        if stripped.startswith('/**'):
+            in_doc = not stripped.endswith('*/')
             continue
-        if stripped.startswith("//") or stripped.startswith("*"):
+        if stripped.startswith('//') or stripped.startswith('*'):
             continue
-        if not stripped or stripped in ("listOf(", ")"):
+        if not stripped or stripped in ('listOf(', ')'):
             continue
-        if not stripped.startswith(ctor + "("):
-            if stripped.startswith("val "):
+        if not stripped.startswith(ctor + '('):
+            if stripped.startswith('val '):
                 continue
-            raise ParseError(
-                f"{path.name}:{lineno}: unparseable line in {ctor} block: {stripped!r}"
-            )
+            raise ParseError(f'{path.name}:{lineno}: unparseable line in {ctor} block: {stripped!r}')
         m = CALL_RE.match(line)
         if not m:
             raise ParseError(
-                f"{path.name}:{lineno}: {ctor} declaration spans several lines or has a shape "
-                f"this renderer does not know: {stripped!r}"
+                f'{path.name}:{lineno}: {ctor} declaration spans several lines or has a shape '
+                f'this renderer does not know: {stripped!r}'
             )
-        out.append((m.group("a"), m.group("b"), m.group("c")))
+        out.append((m.group('a'), m.group('b'), m.group('c')))
     if not out:
-        raise ParseError(f"{path.name}: {ctor} block is empty — nothing to generate")
+        raise ParseError(f'{path.name}: {ctor} block is empty — nothing to generate')
     return out
 
 
 STRING_LITERAL_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 NAME_CONST_RE = re.compile(r'const val NAME\s*=\s*"([^"]+)"')
-DESCRIPTION_CONST_RE = re.compile(r"const val DESCRIPTION\s*=")
+DESCRIPTION_CONST_RE = re.compile(r'const val DESCRIPTION\s*=')
 
 
 def _description_after(text: str, pos: int, path: pathlib.Path) -> str:
@@ -214,36 +212,34 @@ def _description_after(text: str, pos: int, path: pathlib.Path) -> str:
     """
     m = DESCRIPTION_CONST_RE.search(text, pos)
     if not m:
-        raise ParseError(f"{path.name}: a tool NAME constant has no DESCRIPTION constant after it")
-    lines = text[m.end() :].split("\n")
+        raise ParseError(f'{path.name}: a tool NAME constant has no DESCRIPTION constant after it')
+    lines = text[m.end():].split('\n')
     idx = 0
     while idx < len(lines) and not lines[idx].strip():
         idx += 1
     if idx < len(lines) and '"""' in lines[idx]:
         raise ParseError(
             f'{path.name}: the DESCRIPTION constant is a raw string ("""), which the catalogue '
-            f"reader does not parse — a description is a plain string literal, one line or "
-            f"several lines joined with `+`, so that the catalogue and the server send the "
-            f"same text"
+            f'reader does not parse — a description is a plain string literal, one line or '
+            f'several lines joined with `+`, so that the catalogue and the server send the '
+            f'same text'
         )
     literals: list[str] = []
     while idx < len(lines):
         line = lines[idx]
         stripped = line.strip()
-        if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("/*"):
+        if stripped.startswith('//') or stripped.startswith('*') or stripped.startswith('/*'):
             break
         found = STRING_LITERAL_RE.findall(line)
         if not found:
             break
         literals.extend(found)
-        if not line.rstrip().endswith("+"):
+        if not line.rstrip().endswith('+'):
             break
         idx += 1
     if not literals:
-        raise ParseError(
-            f"{path.name}: DESCRIPTION constant at offset {m.end()} has no string literal"
-        )
-    return "".join(literals).replace('\\"', '"')
+        raise ParseError(f'{path.name}: DESCRIPTION constant at offset {m.end()} has no string literal')
+    return ''.join(literals).replace('\\"', '"')
 
 
 def tool_descriptions() -> dict[str, str]:
@@ -256,7 +252,7 @@ def tool_descriptions() -> dict[str, str]:
     return {name: desc for name, desc in tool_classes().values()}
 
 
-CLASS_RE = re.compile(r"^\s*class\s+(\w+)\s*[:(]", re.MULTILINE)
+CLASS_RE = re.compile(r'^\s*class\s+(\w+)\s*[:(]', re.MULTILINE)
 
 
 def tool_classes() -> dict[str, tuple[str, str]]:
@@ -266,8 +262,8 @@ def tool_classes() -> dict[str, tuple[str, str]]:
     of a NAME constant is the last class declaration before it, not the file name.
     """
     out: dict[str, tuple[str, str]] = {}
-    for kt in sorted(TOOLS_DIR.glob("*.kt")):
-        text = kt.read_text(encoding="utf-8")
+    for kt in sorted(TOOLS_DIR.glob('*.kt')):
+        text = kt.read_text(encoding='utf-8')
         classes = [(m.start(), m.group(1)) for m in CLASS_RE.finditer(text)]
         for m in NAME_CONST_RE.finditer(text):
             owner = None
@@ -276,52 +272,50 @@ def tool_classes() -> dict[str, tuple[str, str]]:
                     break
                 owner = class_name
             if owner is None:
-                raise ParseError(f"{kt.name}: a NAME constant is declared outside any class")
+                raise ParseError(f'{kt.name}: a NAME constant is declared outside any class')
             entry = (m.group(1), _description_after(text, m.end(), kt))
             if owner in out and out[owner] != entry:
                 raise ParseError(
-                    f"{kt.name}: class {owner} declares two different tools -- the toolbox has a "
-                    "name collision"
+                    f'{kt.name}: class {owner} declares two different tools -- the toolbox has a '
+                    'name collision'
                 )
             out[owner] = entry
     if not out:
-        raise ParseError(f"{TOOLS_DIR}: no tool classes found -- the source shape changed")
+        raise ParseError(f'{TOOLS_DIR}: no tool classes found -- the source shape changed')
     return out
 
 
 def catalog_entries() -> list[tuple[str, str, str]]:
     """(name, toolClass, domain) for every entry in the MCP catalogue."""
-    text = CATALOG_KT.read_text(encoding="utf-8")
-    start = text.index("val catalog: List<ToolEntry>")
+    text = CATALOG_KT.read_text(encoding='utf-8')
+    start = text.index('val catalog: List<ToolEntry>')
     block = text[start:]
     entries: list[tuple[str, str, str]] = []
-    for chunk in block.split("ToolEntry(")[1:]:
+    for chunk in block.split('ToolEntry(')[1:]:
         found = []
-        for field in ("name", "domain"):
+        for field in ('name', 'domain'):
             m = re.search(rf'^\s*{field}\s*=\s*"([^"]+)"', chunk, re.MULTILINE)
             if not m:
-                raise ParseError(f"{CATALOG_KT.name}: a ToolEntry has no {field}")
+                raise ParseError(f'{CATALOG_KT.name}: a ToolEntry has no {field}')
             found.append(m.group(1))
         # The class is a class reference, not a name in a string: the catalogue holds the
         # class itself, so there is no second copy of the name to drift.
-        m = re.search(r"^\s*toolClass\s*=\s*(\w+)::class", chunk, re.MULTILINE)
+        m = re.search(r'^\s*toolClass\s*=\s*(\w+)::class', chunk, re.MULTILINE)
         if not m:
-            raise ParseError(f"{CATALOG_KT.name}: a ToolEntry has no toolClass")
+            raise ParseError(f'{CATALOG_KT.name}: a ToolEntry has no toolClass')
         entries.append((found[0], m.group(1), found[1]))
     if not entries:
-        raise ParseError(
-            f"{CATALOG_KT.name}: no ToolEntry declarations found -- the catalog shape "
-            "changed and this renderer has to follow it"
-        )
+        raise ParseError(f'{CATALOG_KT.name}: no ToolEntry declarations found -- the catalog shape '
+                         'changed and this renderer has to follow it')
     return entries
 
 
 def mcp_tool_mapping() -> list[tuple[str, str]]:
     """(CLI command, MCP tool) for every ADR command that has an MCP face."""
-    text = SURFACE_KT.read_text(encoding="utf-8")
-    start = text.index("val mcpTools: List<AdrMcpToolSpec>")
-    end = text.index("fun usageLines()", start)
-    rows = _parse_block(text[start:end].splitlines(), "AdrMcpToolSpec", SURFACE_KT)
+    text = SURFACE_KT.read_text(encoding='utf-8')
+    start = text.index('val mcpTools: List<AdrMcpToolSpec>')
+    end = text.index('fun usageLines()', start)
+    rows = _parse_block(text[start:end].splitlines(), 'AdrMcpToolSpec', SURFACE_KT)
     return [(command, tool) for command, tool, _ in rows]
 
 
@@ -336,11 +330,11 @@ def mcp_adr_tools() -> list[tuple[str, str]]:
     section happened to be declared next, and the "ADR tools" block then listed a tool
     that was not in the ADR domain at all.
     """
-    names = [name for name, _, domain in catalog_entries() if domain == "adr"]
+    names = [name for name, _, domain in catalog_entries() if domain == 'adr']
     if not names:
         raise ParseError(
-            f"{CATALOG_KT.name}: no `adr`-domain ToolEntry declarations found -- the catalog "
-            "shape changed and this renderer has to follow it"
+            f'{CATALOG_KT.name}: no `adr`-domain ToolEntry declarations found -- the catalog '
+            'shape changed and this renderer has to follow it'
         )
 
     descriptions = tool_descriptions()
@@ -348,8 +342,8 @@ def mcp_adr_tools() -> list[tuple[str, str]]:
     for name in names:
         if name not in descriptions:
             raise ParseError(
-                f"{CATALOG_KT.name}: tool {name!r} is declared in the catalogue but no tool "
-                "class declares that NAME -- the catalogue and the toolbox have drifted"
+                f'{CATALOG_KT.name}: tool {name!r} is declared in the catalogue but no tool '
+                'class declares that NAME -- the catalogue and the toolbox have drifted'
             )
         tools.append((name, descriptions[name]))
     return tools
@@ -357,44 +351,42 @@ def mcp_adr_tools() -> list[tuple[str, str]]:
 
 def render() -> str:
     """The block that goes between the markers. Deterministic, or it cannot be gated."""
-    lines: list[str] = [BEGIN, ""]
-    lines += ["### `singularity-adr` — the ADR command line", ""]
-    lines.append("Run it from the repository root. Every command takes `--json` for")
-    lines.append("machine-readable output; exit code `2` means the command line was wrong,")
-    lines.append("`1` means the operation failed.")
-    lines.append("")
-    lines.append("| Command | What it does |")
-    lines.append("|---|---|")
+    lines: list[str] = [BEGIN, '']
+    lines += ['### `singularity-adr` — the ADR command line', '']
+    lines.append('Run it from the repository root. Every command takes `--json` for')
+    lines.append('machine-readable output; exit code `2` means the command line was wrong,')
+    lines.append('`1` means the operation failed.')
+    lines.append('')
+    lines.append('| Command | What it does |')
+    lines.append('|---|---|')
     for name, usage, summary in commands():
         del name
-        lines.append(f"| `singularity-adr {usage}` | {summary} |")
-    lines.append("")
-    lines.append("Global flags:")
-    lines.append("")
+        lines.append(f'| `singularity-adr {usage}` | {summary} |')
+    lines.append('')
+    lines.append('Global flags:')
+    lines.append('')
     for flag, summary in global_flags():
-        lines.append(f"- `{flag}` — {summary}")
-    lines.append("")
-    lines += ["#### MCP tools — `adr` domain", ""]
-    lines.append("These are the tools an agent calls over the MCP server. The descriptions")
-    lines.append("below are the same strings the server sends, so they cannot drift.")
-    lines.append("")
-    lines.append("| Tool | What it does |")
-    lines.append("|---|---|")
+        lines.append(f'- `{flag}` — {summary}')
+    lines.append('')
+    lines += ['#### MCP tools — `adr` domain', '']
+    lines.append('These are the tools an agent calls over the MCP server. The descriptions')
+    lines.append('below are the same strings the server sends, so they cannot drift.')
+    lines.append('')
+    lines.append('| Tool | What it does |')
+    lines.append('|---|---|')
     for name, desc in mcp_adr_tools():
-        lines.append(f"| `{name}` | {desc} |")
-    lines.append("")
+        lines.append(f'| `{name}` | {desc} |')
+    lines.append('')
     lines += [
-        "#### Before you push",
-        "",
-        "```bash",
-        "just adr stale      # decisions past the review threshold",
-        "```",
-        "",
-        "`prune` wraps the repository's own Python gate rather than reimplementing it, so a",
-        "preview and the gate cannot disagree.",
+        '#### Before you push', '',
+        '```bash',
+        'just adr stale      # decisions past the review threshold',
+        '```', '',
+        '`prune` wraps the repository\'s own Python gate rather than reimplementing it, so a',
+        'preview and the gate cannot disagree.',
     ]
-    lines += ["", END]
-    return "\n".join(lines)
+    lines += ['', END]
+    return '\n'.join(lines)
 
 
 def flag_keys() -> list[tuple[str, str]]:
@@ -412,27 +404,27 @@ def flag_keys() -> list[tuple[str, str]]:
 
 def render_flag_block() -> str:
     """The flag key space, as a table."""
-    lines = [FLAG_BEGIN, ""]
-    lines.append("A remote configuration switches a tool off by naming it, so these are the")
-    lines.append("names it may use. A flag that names nothing matches nothing, and the server")
-    lines.append("reports it under `unmatchedFlags`.")
-    lines.append("")
-    lines.append("| Domain | Flag key |")
-    lines.append("|---|---|")
+    lines = [FLAG_BEGIN, '']
+    lines.append('A remote configuration switches a tool off by naming it, so these are the')
+    lines.append('names it may use. A flag that names nothing matches nothing, and the server')
+    lines.append('reports it under `unmatchedFlags`.')
+    lines.append('')
+    lines.append('| Domain | Flag key |')
+    lines.append('|---|---|')
     for domain, name in flag_keys():
-        lines.append(f"| {domain} | `{name}` |")
-    lines.append("")
+        lines.append(f'| {domain} | `{name}` |')
+    lines.append('')
     lines.append(FLAG_END)
-    return "\n".join(lines)
+    return '\n'.join(lines)
 
 
 def current_flag_block(path: pathlib.Path) -> str | None:
     """The flag block currently committed in [path], or None if there are no markers."""
-    text = path.read_text(encoding="utf-8")
+    text = path.read_text(encoding='utf-8')
     if FLAG_BEGIN not in text or FLAG_END not in text:
         return None
     start = text.index(FLAG_BEGIN)
-    return text[start : text.index(FLAG_END, start) + len(FLAG_END)]
+    return text[start:text.index(FLAG_END, start) + len(FLAG_END)]
 
 
 def splice_flag(text: str, block: str) -> str:
@@ -441,16 +433,16 @@ def splice_flag(text: str, block: str) -> str:
         start = text.index(FLAG_BEGIN)
         end = text.index(FLAG_END, start) + len(FLAG_END)
         return text[:start] + block + text[end:]
-    return text.rstrip("\n") + "\n\n" + block + "\n"
+    return text.rstrip('\n') + '\n\n' + block + '\n'
 
 
 def current_block(path: pathlib.Path) -> str | None:
     """The block currently committed in [path], or None if there are no markers."""
-    text = path.read_text(encoding="utf-8")
+    text = path.read_text(encoding='utf-8')
     if BEGIN not in text or END not in text:
         return None
     start = text.index(BEGIN)
-    return text[start : text.index(END, start) + len(END)]
+    return text[start:text.index(END, start) + len(END)]
 
 
 def splice(text: str, block: str) -> str:
@@ -459,24 +451,25 @@ def splice(text: str, block: str) -> str:
         start = text.index(BEGIN)
         end = text.index(END, start) + len(END)
         return text[:start] + block + text[end:]
-    return text.rstrip("\n") + "\n\n" + block + "\n"
+    return text.rstrip('\n') + '\n\n' + block + '\n'
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--check", action="store_true", help="report drift without writing")
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser.add_argument('--check', action='store_true',
+                        help='report drift without writing')
     args = parser.parse_args()
 
     try:
         block = render()
     except (ParseError, ValueError) as exc:
-        print(f"render-adr-tools-section: {exc}", file=sys.stderr)
+        print(f'render-adr-tools-section: {exc}', file=sys.stderr)
         return 1
 
     try:
         flag_block = render_flag_block()
     except (ParseError, ValueError) as exc:
-        print(f"render-adr-tools-section: {exc}", file=sys.stderr)
+        print(f'render-adr-tools-section: {exc}', file=sys.stderr)
         return 1
 
     drifted: list[pathlib.Path] = []
@@ -490,7 +483,8 @@ def main() -> int:
             continue
         drifted.append(skill)
         if not args.check:
-            skill.write_text(splice(skill.read_text(encoding="utf-8"), block), encoding="utf-8")
+            skill.write_text(splice(skill.read_text(encoding='utf-8'), block),
+                             encoding='utf-8')
 
     flag_drifted: list[pathlib.Path] = []
     flag_missing: list[pathlib.Path] = []
@@ -502,37 +496,32 @@ def main() -> int:
             continue
         flag_drifted.append(path)
         if not args.check:
-            path.write_text(
-                splice_flag(path.read_text(encoding="utf-8"), flag_block), encoding="utf-8"
-            )
+            path.write_text(splice_flag(path.read_text(encoding='utf-8'), flag_block),
+                            encoding='utf-8')
 
     for path in missing:
-        print(f"render-adr-tools-section: {path} does not exist")
+        print(f'render-adr-tools-section: {path} does not exist')
 
     if args.check:
         for path in drifted:
-            print(
-                f'DRIFT: {path.relative_to(ROOT)} — the "ADR tools" section no longer '
-                f"matches the code"
-            )
+            print(f'DRIFT: {path.relative_to(ROOT)} — the "ADR tools" section no longer '
+                  f'matches the code')
         for path in flag_drifted:
-            print(
-                f"DRIFT: {path.relative_to(ROOT)} — the flag key space no longer matches "
-                f"the catalogue"
-            )
+            print(f'DRIFT: {path.relative_to(ROOT)} — the flag key space no longer matches '
+                  f'the catalogue')
         if drifted or flag_drifted or missing:
-            print("")
-            print("regenerate with: python3 scripts/render-adr-tools-section.py")
+            print('')
+            print('regenerate with: python3 scripts/render-adr-tools-section.py')
             return 1
-        print(f"render-adr-tools-section: OK — {len(SKILLS)} skill(s) match the tool surface")
+        print(f'render-adr-tools-section: OK — {len(SKILLS)} skill(s) match the tool surface')
         return 0
 
     for path in drifted + flag_drifted:
-        print(f"updated: {path.relative_to(ROOT)}")
+        print(f'updated: {path.relative_to(ROOT)}')
     if not drifted and not flag_drifted and not missing:
-        print("already up to date")
+        print('already up to date')
     return 1 if missing else 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     sys.exit(main())

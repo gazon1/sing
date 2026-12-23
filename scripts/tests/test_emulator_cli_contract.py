@@ -17,7 +17,6 @@ These tests put scripted ``adb`` / ``emulator`` stubs on PATH and run the real
 entry point as a child process, so what is asserted is stdout, the exit status,
 and the argv the stubs received. No emulator, no SDK, no network.
 """
-
 from __future__ import annotations
 
 import os
@@ -122,10 +121,7 @@ class _StubBinaries:
         env.pop("CI", None)
         return subprocess.run(
             [sys.executable, "-m", "emulator", *args],
-            capture_output=True,
-            text=True,
-            env=env,
-            timeout=60,
+            capture_output=True, text=True, env=env, timeout=60,
             cwd=str(REPO_ROOT),
         )
 
@@ -161,8 +157,7 @@ class NoDeviceContractTest(unittest.TestCase):
         stubs = _StubBinaries(_ADB_NONE)
         cp = stubs.run()
         self.assertNotEqual(
-            cp.returncode,
-            0,
+            cp.returncode, 0,
             "ensure-emulator exited 0 with no device — Click discarded the "
             f"callback's return value (stderr: {cp.stderr[-500:]})",
         )
@@ -172,8 +167,10 @@ class NoDeviceContractTest(unittest.TestCase):
         """Diagnostics must not land on stdout; `SERIAL=$(...)` depends on it."""
         stubs = _StubBinaries(_ADB_NONE)
         cp = stubs.run()
-        self.assertEqual(cp.stdout.strip(), "", "a failed run wrote diagnostics to stdout")
-        self.assertIn("emulator", cp.stderr.lower(), "diagnostics should still reach stderr")
+        self.assertEqual(cp.stdout.strip(), "",
+                         "a failed run wrote diagnostics to stdout")
+        self.assertIn("emulator", cp.stderr.lower(),
+                      "diagnostics should still reach stderr")
 
 
 if __name__ == "__main__":

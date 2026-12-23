@@ -109,7 +109,8 @@ def parse_args(argv: list[str]) -> tuple[bool, bool]:
         elif arg in ("-h", "--help"):
             raise HelpRequested()
         else:
-            raise UsageError(f"gradle-stop-all: unknown argument '{arg}' (try --dry-run, --force)")
+            raise UsageError(
+                f"gradle-stop-all: unknown argument '{arg}' (try --dry-run, --force)")
     return dry_run, force
 
 
@@ -145,7 +146,7 @@ def worktree_paths(output: str) -> list[str]:
     paths = []
     for line in output.splitlines():
         if line.startswith("worktree "):
-            paths.append(line[len("worktree ") :].strip())
+            paths.append(line[len("worktree "):].strip())
     return paths
 
 
@@ -202,10 +203,8 @@ def build_plan(
             version = version_dir.name
             binary = find_client_binary(home, version)
             if not binary:
-                warn(
-                    f"gradle-stop-all: Gradle {version} is not downloaded in {home} "
-                    f"— skipping it (no download is attempted)"
-                )
+                warn(f"gradle-stop-all: Gradle {version} is not downloaded in {home} "
+                     f"— skipping it (no download is attempted)")
                 continue
             plan.append(Registry(home, version, binary))
     return plan

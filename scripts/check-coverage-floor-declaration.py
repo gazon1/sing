@@ -172,7 +172,9 @@ REQUIRED_BINDINGS: dict[str, tuple[str, str]] = {
 }
 
 #: The floor constants: one per population, one per counter.
-REQUIRED_CONSTANTS = tuple(constant for pair in REQUIRED_BINDINGS.values() for constant in pair)
+REQUIRED_CONSTANTS = tuple(
+    constant for pair in REQUIRED_BINDINGS.values() for constant in pair
+)
 
 #: A build script that may hold a Kover block.
 _BUILD_SCRIPTS = ("build.gradle.kts", "settings.gradle.kts")
@@ -289,7 +291,7 @@ def _blocks(text: str, opener: re.Pattern[str]) -> list[str]:
             elif char == "}":
                 depth -= 1
                 if depth == 0:
-                    bodies.append(text[match.end() : index])
+                    bodies.append(text[match.end():index])
                     break
             index += 1
     return bodies
@@ -317,7 +319,7 @@ def _rule_bodies(text: str) -> dict[str, tuple[str, int]]:
                 if depth == 0:
                     break
             index += 1
-        bodies[match.group("name")] = (text[opening + 1 : index], _line_of(text, match.start()))
+        bodies[match.group("name")] = (text[opening + 1:index], _line_of(text, match.start()))
     return bodies
 
 
@@ -334,7 +336,7 @@ def _val_declarations(text: str) -> dict[str, tuple[str, int]]:
         if match is None:
             continue
         parts = [match.group(2)]
-        for continuation in lines[index + 1 :]:
+        for continuation in lines[index + 1:]:
             if not continuation.strip() or not continuation[:1].isspace():
                 break
             parts.append(continuation)
@@ -390,7 +392,9 @@ def build_scripts() -> list[pathlib.Path]:
 def floor_declarations(text: str) -> dict[str, tuple[str, int]]:
     """The `val …_FLOOR = …` declarations: the name → (initializer, line)."""
     return {
-        name: entry for name, entry in _val_declarations(text).items() if _FLOOR_NAME.match(name)
+        name: entry
+        for name, entry in _val_declarations(text).items()
+        if _FLOOR_NAME.match(name)
     }
 
 

@@ -10,7 +10,6 @@ the scanner finds the steps.
 The rest pin the three shapes that must not fire, each of which was a false positive in
 the first working version, and the two that must.
 """
-
 import importlib.util
 import pathlib
 import sys
@@ -115,7 +114,8 @@ class DoesNotFireTest(unittest.TestCase):
         # `bash -e` fails the step when the substitution fails, and the step checks the
         # captured value itself. This is the shape ci.yml's android step uses.
         body = (
-            'xml=$(find "$dir" -name "*.xml" -type f | head -1)\nif [ -z "$xml" ]; then exit 1; fi'
+            'xml=$(find "$dir" -name "*.xml" -type f | head -1)\n'
+            'if [ -z "$xml" ]; then exit 1; fi'
         )
         self.assertEqual([], self._findings(body))
 
@@ -132,7 +132,11 @@ class DoesNotFireTest(unittest.TestCase):
     def test_a_pipe_split_across_lines_is_not_a_pipeline(self):
         # The masked `$( … )` on one line, then a continuation line starting with `|`,
         # read as one pipeline when the pattern's `\s` was allowed to cross newlines.
-        body = "embedded=$(dpkg-deb -f app.deb Version\n  | sed -n '1p')\necho \"$embedded\""
+        body = (
+            "embedded=$(dpkg-deb -f app.deb Version\n"
+            "  | sed -n '1p')\n"
+            "echo \"$embedded\""
+        )
         self.assertEqual([], self._findings(body))
 
     def test_a_step_without_a_pipe_is_not_reported(self):

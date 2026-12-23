@@ -38,7 +38,7 @@ A test that wanted to substitute a fake `adb` had to either (a) patch
 ```python
 # Fragile: patching sys.modules or __dict__ before the import runs
 with patch.dict(sys.modules, {"emulator._device": fake_device}):
-    from emulator._device import adb  # may already be cached
+    from emulator._device import adb   # may already be cached
 ```
 
 Python's module-level names are resolved once at import time. A stale closure —

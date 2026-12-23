@@ -41,7 +41,6 @@ Usage:
 
 Exit code is 1 when the fingerprint does not hold, so it can fail a build.
 """
-
 from __future__ import annotations
 
 import argparse
@@ -57,13 +56,13 @@ import uuid
 #: The values are long and distinctive on purpose: a short value is a
 #: string that a build log carries by accident, and a check that looks for
 #: it would fail for the wrong reason.
-VARIABLE = "APP_CONFIG_FINGERPRINT_ID"
-FIRST_VALUE = "fingerprint-value-alpha-4f2c9d17"
-SECOND_VALUE = "fingerprint-value-beta-9a71c0e3"
+VARIABLE = 'APP_CONFIG_FINGERPRINT_ID'
+FIRST_VALUE = 'fingerprint-value-alpha-4f2c9d17'
+SECOND_VALUE = 'fingerprint-value-beta-9a71c0e3'
 
 #: The variable that is NOT approved: changing it must change nothing.
-UNAPPROVED_VARIABLE = "APP_CONFIG_UNAPPROVED_FINGERPRINT_ID"
-UNAPPROVED_VALUE = "unapproved-fingerprint-value-33b8"
+UNAPPROVED_VARIABLE = 'APP_CONFIG_UNAPPROVED_FINGERPRINT_ID'
+UNAPPROVED_VALUE = 'unapproved-fingerprint-value-33b8'
 
 #: The module the fixture evaluates.
 #:
@@ -87,7 +86,7 @@ marker: String = "{marker}"
 """
 
 #: The allowlist of the fixture: one name, one classification.
-ALLOWLIST = f"{VARIABLE}\tpublic-identifier\tthe identifier of the fingerprint fixture\n"
+ALLOWLIST = f'{VARIABLE}\tpublic-identifier\tthe identifier of the fingerprint fixture\n'
 
 
 class FingerprintError(Exception):
@@ -110,11 +109,11 @@ def run_build(
     """Run the evaluation task, and return the log of the build."""
     command = [
         gradle,
-        ":shared:evaluateAppConfig",
-        f"-PappConfig.configDir={config}",
-        f"-PappConfig.allowlist={allowlist}",
-        f"-PappConfig.outputDir={output}",
-        "--console=plain",
+        ':shared:evaluateAppConfig',
+        f'-PappConfig.configDir={config}',
+        f'-PappConfig.allowlist={allowlist}',
+        f'-PappConfig.outputDir={output}',
+        '--console=plain',
     ]
     result = subprocess.run(  # noqa: S603 — the command is built here, from arguments
         command,
@@ -126,7 +125,7 @@ def run_build(
     )
     log = result.stdout + result.stderr
     if result.returncode != 0:
-        raise FingerprintError(f"the build failed\n{log.strip()}")
+        raise FingerprintError(f'the build failed\n{log.strip()}')
     return log
 
 
@@ -139,25 +138,25 @@ def task_ran(log: str) -> bool:
     """
     for line in log.splitlines():
         stripped = line.strip()
-        if not stripped.startswith("> Task :shared:evaluateAppConfig"):
+        if not stripped.startswith('> Task :shared:evaluateAppConfig'):
             continue
-        return not ("UP-TO-DATE" in stripped or "FROM-CACHE" in stripped)
-    raise FingerprintError(f"the build does not mention the evaluation task\n{log.strip()}")
+        return not ('UP-TO-DATE' in stripped or 'FROM-CACHE' in stripped)
+    raise FingerprintError(f'the build does not mention the evaluation task\n{log.strip()}')
 
 
 def check_fingerprint(gradle: str, root: pathlib.Path) -> None:
     """Run the builds of the fingerprint, and raise when the contract breaks."""
-    with tempfile.TemporaryDirectory(prefix="app-config-fingerprint-") as temporary:
+    with tempfile.TemporaryDirectory(prefix='app-config-fingerprint-') as temporary:
         workspace = pathlib.Path(temporary)
-        config = workspace / "config"
+        config = workspace / 'config'
         config.mkdir()
         marker = uuid.uuid4().hex
-        (config / "AppConfig.pkl").write_text(
-            FIXTURE_TEMPLATE.format(marker=marker), encoding="utf-8"
+        (config / 'AppConfig.pkl').write_text(
+            FIXTURE_TEMPLATE.format(marker=marker), encoding='utf-8'
         )
-        allowlist = workspace / "approved-environment.tsv"
-        allowlist.write_text(ALLOWLIST, encoding="utf-8")
-        output = workspace / "out"
+        allowlist = workspace / 'approved-environment.tsv'
+        allowlist.write_text(ALLOWLIST, encoding='utf-8')
+        output = workspace / 'out'
 
         logs: list[str] = []
 
@@ -180,21 +179,21 @@ def check_fingerprint(gradle: str, root: pathlib.Path) -> None:
         log = build(with_values(FIRST_VALUE))
         if not task_ran(log):
             raise FingerprintError(
-                "the first build did not run the evaluation — a build that ran with a value "
-                "must produce the configuration of that value"
+                'the first build did not run the evaluation — a build that ran with a value '
+                'must produce the configuration of that value'
             )
-        evaluated = output / "AppConfig.json"
-        if not evaluated.is_file() or FIRST_VALUE not in evaluated.read_text(encoding="utf-8"):
+        evaluated = output / 'AppConfig.json'
+        if not evaluated.is_file() or FIRST_VALUE not in evaluated.read_text(encoding='utf-8'):
             raise FingerprintError(
-                "the first build did not evaluate the configuration with the approved value"
+                'the first build did not evaluate the configuration with the approved value'
             )
 
         # 2. The second build with the same value does not run it again.
         log = build(with_values(FIRST_VALUE))
         if task_ran(log):
             raise FingerprintError(
-                "the second build ran the evaluation again — a build with the same inputs "
-                "must not repeat the work"
+                'the second build ran the evaluation again — a build with the same inputs '
+                'must not repeat the work'
             )
 
         # 3. The third build with another value runs it again, and the
@@ -202,29 +201,29 @@ def check_fingerprint(gradle: str, root: pathlib.Path) -> None:
         log = build(with_values(SECOND_VALUE))
         if not task_ran(log):
             raise FingerprintError(
-                "the build with another approved value did not run the evaluation — the value "
-                "of an approved variable is not an input of the evaluation"
+                'the build with another approved value did not run the evaluation — the value '
+                'of an approved variable is not an input of the evaluation'
             )
-        evaluated_text = evaluated.read_text(encoding="utf-8")
+        evaluated_text = evaluated.read_text(encoding='utf-8')
         if SECOND_VALUE not in evaluated_text or FIRST_VALUE in evaluated_text:
             raise FingerprintError(
-                "the evaluated module does not carry the value of the build that evaluated it"
+                'the evaluated module does not carry the value of the build that evaluated it'
             )
 
         # 4. The fourth build with that value does not run it again.
         log = build(with_values(SECOND_VALUE))
         if task_ran(log):
             raise FingerprintError(
-                "the build with the same value ran the evaluation again — a build with the "
-                "same inputs must not repeat the work"
+                'the build with the same value ran the evaluation again — a build with the '
+                'same inputs must not repeat the work'
             )
 
         # 5. A variable that is not approved is not an input of anything.
         log = build(with_values(SECOND_VALUE, **{UNAPPROVED_VARIABLE: UNAPPROVED_VALUE}))
         if task_ran(log):
             raise FingerprintError(
-                "a variable that is not approved ran the evaluation — a variable nobody "
-                "reviewed is not an input of the configuration"
+                'a variable that is not approved ran the evaluation — a variable nobody '
+                'reviewed is not an input of the configuration'
             )
 
         # 6. No build says the value of an approved variable.
@@ -232,32 +231,32 @@ def check_fingerprint(gradle: str, root: pathlib.Path) -> None:
             for value in (FIRST_VALUE, SECOND_VALUE):
                 if value in log:
                     raise FingerprintError(
-                        "a build said the value of an approved variable in its diagnostics"
+                        'a build said the value of an approved variable in its diagnostics'
                     )
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument(
-        "--gradle",
-        default="./gradlew",
-        help="The Gradle command that runs the build: ./gw locally, ./gradlew in CI.",
+        '--gradle',
+        default='./gradlew',
+        help='The Gradle command that runs the build: ./gw locally, ./gradlew in CI.',
     )
     args = parser.parse_args(argv)
 
     root = pathlib.Path(__file__).resolve().parent.parent
     gradle = args.gradle
-    if not gradle.startswith("/") and not gradle.startswith("."):
-        raise SystemExit(f"app-config-env-fingerprint: the Gradle command {gradle!r} is not a path")
+    if not gradle.startswith('/') and not gradle.startswith('.'):
+        raise SystemExit(f'app-config-env-fingerprint: the Gradle command {gradle!r} is not a path')
 
     try:
         check_fingerprint(gradle, root)
     except FingerprintError as error:
-        print(f"app-config-env-fingerprint: {error}", file=sys.stderr)
+        print(f'app-config-env-fingerprint: {error}', file=sys.stderr)
         return 1
-    print("the fingerprint of the approved environment holds")
+    print('the fingerprint of the approved environment holds')
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))

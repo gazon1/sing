@@ -350,10 +350,8 @@ def report_status(
         try:
             directory.mkdir(parents=True, exist_ok=True)
         except OSError as error:
-            print(
-                f"gradle-slot: cannot create the slot directory {slots_dir}: {error}",
-                file=sys.stderr,
-            )
+            print(f"gradle-slot: cannot create the slot directory {slots_dir}: {error}",
+                  file=sys.stderr)
             return 1
         held = 0
         for index in range(1, slot_count + 1):
@@ -369,10 +367,8 @@ def report_status(
         print(f"gradle-slot: {held} of {slot_count} slots held")
         available = read_meminfo_gib(meminfo_path, "MemAvailable")
         needed = min_free_gib(env, root, meminfo_path)
-        print(
-            f"  free memory:    {'' if available is None else available} GiB "
-            f"(a build needs {needed} GiB)"
-        )
+        print(f"  free memory:    {'' if available is None else available} GiB "
+              f"(a build needs {needed} GiB)")
 
     gradle, kotlin, rss = daemon_report(proc_root)
     print(f"  Gradle daemons:  {gradle}")
@@ -413,7 +409,8 @@ def _waiting_message(
             f"and a build needs {needed} GiB — waiting (up to {wait_secs}s)"
         )
     return (
-        f"gradle-slot: all {slot_count} slots are busy, waiting for a free one (up to {wait_secs}s)"
+        f"gradle-slot: all {slot_count} slots are busy, waiting for a free one "
+        f"(up to {wait_secs}s)"
     )
 
 
@@ -448,7 +445,8 @@ def _gave_up_message(
             f"available and a build needs {needed} GiB — the build did not start"
         )
     return (
-        f"gradle-slot: all {slot_count} slots were busy for {wait_secs}s — the build did not start"
+        f"gradle-slot: all {slot_count} slots were busy for {wait_secs}s — the build did "
+        f"not start"
     )
 
 
@@ -480,9 +478,8 @@ def run_in_pool(
     try:
         directory.mkdir(parents=True, exist_ok=True)
     except OSError as error:
-        print(
-            f"gradle-slot: cannot create the slot directory {slots_dir}: {error}", file=sys.stderr
-        )
+        print(f"gradle-slot: cannot create the slot directory {slots_dir}: {error}",
+              file=sys.stderr)
         return 1
 
     needed = min_free_gib(env, root, meminfo_path)
@@ -504,10 +501,8 @@ def run_in_pool(
         for index in range(1, slot_count + 1):
             handle = open_slot(slot_lock_path(directory, index))
             if handle is None:
-                print(
-                    f"gradle-slot: cannot open the slot lock {slot_lock_path(directory, index)}",
-                    file=sys.stderr,
-                )
+                print(f"gradle-slot: cannot open the slot lock "
+                      f"{slot_lock_path(directory, index)}", file=sys.stderr)
                 return 1
             if not lock_slot(handle):
                 os.close(handle)
@@ -575,7 +570,8 @@ def main(argv: list[str] | None = None) -> int:
     meminfo_path = pathlib.Path(env.get("SINGULARITY_MEMINFO_FILE", "") or "/proc/meminfo")
 
     if args[:1] == ["--status"]:
-        return report_status(env, slots_dir, slot_count, meminfo_path, root, DEFAULT_PROC_ROOT)
+        return report_status(env, slots_dir, slot_count, meminfo_path, root,
+                             DEFAULT_PROC_ROOT)
 
     # 1. A nested call: an outer process already holds a slot. Take a second one?
     #    No — three parents would each hold a slot and wait for their children to

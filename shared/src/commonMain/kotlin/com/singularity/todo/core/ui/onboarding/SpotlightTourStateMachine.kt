@@ -82,4 +82,9 @@ class SpotlightTourStateMachine(private val steps: List<SpotlightStep>) {
         }
         return null
     }
+
+    companion object {
+        /** Convenience for the map the machine reads: present anchors only. */
+        fun anchorsOf(vararg pairs: Pair<SpotlightAnchorId, Rect?>): Map<SpotlightAnchorId, Rect?> = pairs.toMap()
+    }
 }

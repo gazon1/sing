@@ -106,7 +106,6 @@ Exit codes:
   1 = a touch target is below the minimum
   2 = the tree could not be read
 """
-
 from __future__ import annotations
 
 import json
@@ -147,7 +146,9 @@ SIZE_RE = re.compile(
 #: has to hit. The lambda form (`.clickable { … }`) and the parenthesised form
 #: (`.clickable(onClick = …)`) are both here — the first version of this gate
 #: matched only the second, which is why the lambda form was invisible.
-INTERACTIVE_RE = re.compile(r"\.(?:clickable|toggleable|combinedClickable|selectable)\s*[({]")
+INTERACTIVE_RE = re.compile(
+    r"\.(?:clickable|toggleable|combinedClickable|selectable)\s*[({]"
+)
 
 #: The expansion. It has to come *before* the size in the chain: applied
 #: after it, the size already caps the node and the expansion grows a target
@@ -156,7 +157,6 @@ EXPANSION_RE = re.compile(r"\.(?:touchTarget|minimumInteractiveComponentSize)\s*
 
 #: Build outputs: nothing in them ships to a device.
 SKIPPED_DIRS = frozenset({"build"})
-
 
 #: Test source sets: a target in a test never reaches a finger. The set is
 #: named by its position in the path (`src/<source set>/`), NOT by any path
@@ -290,7 +290,9 @@ def cli(ctx: click.Context, emit_json: bool, quiet: bool, root: pathlib.Path | N
     elif findings:
         click.echo(f"check-touch-targets.py: {len(findings)} touch target(s) below the minimum")
         for finding in findings:
-            click.echo(f"  {finding['file']}:{finding['line']}: {finding['detail']}")
+            click.echo(
+                f"  {finding['file']}:{finding['line']}: {finding['detail']}"
+            )
     elif not quiet:
         click.echo(f"check-touch-targets.py: every touch target is at least {MIN_DP:g}dp")
 

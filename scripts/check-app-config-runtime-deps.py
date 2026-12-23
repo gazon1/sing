@@ -22,7 +22,6 @@ Usage:
 Exit code is 1 when a report names a Pkl artifact or a report cannot be
 produced.
 """
-
 from __future__ import annotations
 
 import argparse
@@ -32,10 +31,10 @@ import sys
 
 #: The runtime graphs that have to stay free of Pkl.
 REPORTS: tuple[tuple[str, str], ...] = (
-    ("shared", "jvmRuntimeClasspath"),
-    ("shared", "androidRuntimeClasspath"),
-    ("androidApp", "releaseRuntimeClasspath"),
-    ("desktopApp", "runtimeClasspath"),
+    ('shared', 'jvmRuntimeClasspath'),
+    ('shared', 'androidRuntimeClasspath'),
+    ('androidApp', 'releaseRuntimeClasspath'),
+    ('desktopApp', 'runtimeClasspath'),
 )
 
 #: The strings that mean a Pkl artifact is in the graph.
@@ -44,24 +43,22 @@ REPORTS: tuple[tuple[str, str], ...] = (
 #: and pkl-codegen-kotlin. The matcher is deliberately broad: a check that
 #: misses a name is worse than a check that reads a word.
 PACKAGE_MARKERS: tuple[str, ...] = (
-    "org.pkl-lang",
-    "pkl-tools",
-    "pkl-core",
-    "pkl-cli",
-    "pkl-codegen-kotlin",
+    'org.pkl-lang',
+    'pkl-tools',
+    'pkl-core',
+    'pkl-cli',
+    'pkl-codegen-kotlin',
 )
 
 
 def report_path(root: pathlib.Path, module: str, configuration: str) -> pathlib.Path:
     """Where the report of one runtime graph is written."""
-    return root / "build/app-config-runtime-deps" / f"{module}-{configuration}.txt"
+    return root / 'build/app-config-runtime-deps' / f'{module}-{configuration}.txt'
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument(
-        "--gradle", default="./gw", help="The Gradle wrapper to run the reports with."
-    )
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser.add_argument('--gradle', default='./gw', help='The Gradle wrapper to run the reports with.')
     args = parser.parse_args(argv)
 
     root = pathlib.Path(__file__).resolve().parent.parent
@@ -72,10 +69,10 @@ def main(argv: list[str]) -> int:
         destination.parent.mkdir(parents=True, exist_ok=True)
         command = [
             args.gradle,
-            f":{module}:dependencies",
-            "--configuration",
+            f':{module}:dependencies',
+            '--configuration',
             configuration,
-            "--console=plain",
+            '--console=plain',
         ]
         result = subprocess.run(  # noqa: S603 — the command is built here, from arguments
             command,
@@ -84,25 +81,25 @@ def main(argv: list[str]) -> int:
             text=True,
             check=False,
         )
-        destination.write_text(result.stdout + result.stderr, encoding="utf-8")
+        destination.write_text(result.stdout + result.stderr, encoding='utf-8')
         if result.returncode != 0:
-            failures.append(f":{module}:{configuration} — the report could not be produced")
+            failures.append(f':{module}:{configuration} — the report could not be produced')
             continue
         found = [marker for marker in PACKAGE_MARKERS if marker in result.stdout]
         if found:
             failures.append(
-                f":{module}:{configuration} — the runtime graph names {', '.join(found)}"
+                f':{module}:{configuration} — the runtime graph names {", ".join(found)}'
             )
         else:
-            print(f"ok   :{module}:{configuration} — no Pkl artifact (report: {destination})")
+            print(f'ok   :{module}:{configuration} — no Pkl artifact (report: {destination})')
 
     if failures:
         for failure in failures:
-            print(f"FAIL {failure}", file=sys.stderr)
+            print(f'FAIL {failure}', file=sys.stderr)
         return 1
-    print(f"all {len(REPORTS)} runtime graphs are free of Pkl artifacts")
+    print(f'all {len(REPORTS)} runtime graphs are free of Pkl artifacts')
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     sys.exit(main(sys.argv[1:]))

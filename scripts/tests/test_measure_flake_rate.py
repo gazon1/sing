@@ -76,7 +76,9 @@ class TestMeasure(unittest.TestCase):
     def test_stable_pass_is_not_flaky(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            runs = [write_run(root / f"run{i}", [("A", "one", "")]) for i in range(3)]
+            runs = [
+                write_run(root / f"run{i}", [("A", "one", "")]) for i in range(3)
+            ]
             result = mfr.measure(runs, attempts=3)
             self.assertEqual(result["tests"]["A::one"]["attempts"], 3)
             self.assertEqual(result["tests"]["A::one"]["passed"], 3)
@@ -178,9 +180,7 @@ class TestVerdict(unittest.TestCase):
         argv = ["measure-flake-rate.py", *args, "--verdict-file", str(verdict_path)]
         with unittest.mock.patch.object(sys, "argv", argv):
             code = mfr.main()
-        verdict = (
-            json.loads(verdict_path.read_text(encoding="utf-8")) if verdict_path.exists() else None
-        )
+        verdict = json.loads(verdict_path.read_text(encoding="utf-8")) if verdict_path.exists() else None
         return code, verdict
 
     def test_a_stable_suite_is_clean(self):
@@ -230,13 +230,9 @@ class TestVerdict(unittest.TestCase):
             )
             code, verdict = self._run(
                 [
-                    "--current",
-                    str(root / "run1"),
-                    str(root / "run2"),
-                    "--runs",
-                    "2",
-                    "--baseline",
-                    str(baseline),
+                    "--current", str(root / "run1"), str(root / "run2"),
+                    "--runs", "2",
+                    "--baseline", str(baseline),
                 ],
                 tmp,
             )
@@ -249,7 +245,9 @@ class TestVerdict(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             (root / "run1").mkdir()
-            code, verdict = self._run(["--current", str(root / "run1"), "--runs", "1"], tmp)
+            code, verdict = self._run(
+                ["--current", str(root / "run1"), "--runs", "1"], tmp
+            )
         self.assertEqual(code, 1)
         self.assertEqual(verdict["state"], "broken")
         self.assertIn("no JUnit XML", verdict["reason"])
@@ -260,10 +258,7 @@ class TestVerdict(unittest.TestCase):
             root = pathlib.Path(tmp)
             write_run(
                 root / "run1",
-                [
-                    ("com.example.Sound", "case", BODIES["pass"]),
-                    ("com.example.Gone", "case", BODIES["pass"]),
-                ],
+                [("com.example.Sound", "case", BODIES["pass"]), ("com.example.Gone", "case", BODIES["pass"])],
             )
             write_run(root / "run2", [("com.example.Sound", "case", BODIES["pass"])])
             code, verdict = self._run(

@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 """Unit tests for sgate.output — structured output helpers."""
-
 from __future__ import annotations
 
 import io
@@ -26,7 +25,6 @@ class TestIsCI(unittest.TestCase):
         import importlib
 
         import sgate.output
-
         importlib.reload(sgate.output)
         env = {k: v for k, v in os.environ.items() if k != "CI"}
         with unittest.mock.patch.dict(os.environ, env, clear=True):
@@ -35,14 +33,12 @@ class TestIsCI(unittest.TestCase):
     def test_is_ci_true_when_set(self):
         """CI=github_actions → is_ci() returns True."""
         import sgate.output
-
         with unittest.mock.patch.dict(os.environ, {"CI": "github_actions"}):
             self.assertTrue(sgate.output.is_ci())
 
     def test_is_ci_false_when_empty_string(self):
         """CI='' (empty string) → is_ci() returns False (empty is falsy)."""
         import sgate.output
-
         with unittest.mock.patch.dict(os.environ, {"CI": ""}):
             self.assertFalse(sgate.output.is_ci())
 

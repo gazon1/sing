@@ -16,7 +16,6 @@ The severity is a property of the *finding*, not of the gate: one gate reports
 both kinds, and the gate's mode in the registry says whether the gate as a
 whole blocks.
 """
-
 from __future__ import annotations
 
 from dataclasses import dataclass

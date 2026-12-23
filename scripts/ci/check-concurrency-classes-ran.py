@@ -60,7 +60,7 @@ import click
 # `root.iter("testcase")`, which accepts a `testcase` nested under any wrapper,
 # while the canonical reader accepts only direct children of a suite. The gate
 # could therefore be green on a report the traceability pipeline reads as empty.
-_SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent.parent / "src")
+_SCRIPTS_SRC = str(pathlib.Path(__file__).resolve().parent.parent / 'src')
 if _SCRIPTS_SRC not in sys.path:
     sys.path.insert(0, _SCRIPTS_SRC)
 
@@ -178,9 +178,7 @@ def check(results_dir: pathlib.Path, expected: list[str]) -> tuple[bool, list[st
 
 
 @click.command()
-@click.option(
-    "--quiet", is_flag=True, help="suppress the success summary; diagnostics are still printed"
-)
+@click.option("--quiet", is_flag=True, help="suppress the success summary; diagnostics are still printed")
 @click.option(
     "--results-dir",
     default="shared/build/test-results/jvmTest",

@@ -38,7 +38,6 @@ def _load(script_name: str, module_name: str):
     spec.loader.exec_module(module)
     return module
 
-
 from sgate.gatekit.gradle import (  # noqa: E402
     build_files_of,
     included_modules,
@@ -97,7 +96,6 @@ class OneOwnerTest(unittest.TestCase):
                 for symbol in forbidden:
                     self.assertNotIn(symbol, assigned)
 
-
 class ConsumerBehaviourTest(unittest.TestCase):
     """Each consumer still answers its question, through the shared reader."""
 
@@ -112,7 +110,9 @@ class ConsumerBehaviourTest(unittest.TestCase):
                 (root / name / "build.gradle.kts").write_text("plugins { }\n", encoding="utf-8")
             found = module_build_relpaths(root)
             # The order is the order `settings.gradle.kts` declares the modules in.
-            self.assertEqual(found, ["shared/build.gradle.kts", "adr-core/build.gradle.kts"])
+            self.assertEqual(
+                found, ["shared/build.gradle.kts", "adr-core/build.gradle.kts"]
+            )
 
     def test_the_pro_licence_gate_excludes_the_pro_catalogue(self):
         """`:pro` is the one module whose dependencies may be non-OSI."""
@@ -128,7 +128,9 @@ class ConsumerBehaviourTest(unittest.TestCase):
             for name in ("shared", "pro"):
                 (root / name).mkdir()
                 (root / name / "build.gradle.kts").write_text("plugins { }\n", encoding="utf-8")
-            self.assertEqual(apache_build_files(root), ["shared/build.gradle.kts"])
+            self.assertEqual(
+                apache_build_files(root), ["shared/build.gradle.kts"]
+            )
 
     def test_the_shared_reader_reads_a_nested_detekt_block_to_its_end(self):
         """The regex it replaced stopped at the first line that starts with `}`."""
@@ -156,7 +158,9 @@ detekt {
 
     def test_the_module_list_answers_from_the_settings_file(self):
         """The list the gates use is the list the build declares."""
-        self.assertEqual(included_modules('include(":a")\ninclude(":b")'), ["a", "b"])
+        self.assertEqual(
+            included_modules('include(":a")\ninclude(":b")'), ["a", "b"]
+        )
         self.assertEqual(modules(REPO)[0], "androidApp")
         self.assertIn("shared", modules(REPO))
         # Every module that has a build file is reached by the list, and the

@@ -44,25 +44,25 @@ from collections.abc import Callable, Sequence
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 #: The bridge used when the caller names none: the Claude agent bridge.
-DEFAULT_BRIDGE = ("npx", "-y", "@agentclientprotocol/claude-agent-acp")
+DEFAULT_BRIDGE = ('npx', '-y', '@agentclientprotocol/claude-agent-acp')
 
 #: Where the scratch files go when the caller names no TMPDIR. A shared /tmp
 #: fills up, and `mktemp` in a full /tmp starts failing.
-DEFAULT_TMPDIR = pathlib.Path.home() / ".cache" / "pompano-tmp"
+DEFAULT_TMPDIR = pathlib.Path.home() / '.cache' / 'pompano-tmp'
 
 #: How a command is run: the command and its arguments in, the finished process
 #: out. The seam the tests inject.
-Runner = Callable[..., "subprocess.CompletedProcess[str]"]
+Runner = Callable[..., 'subprocess.CompletedProcess[str]']
 
 #: The lines of the probe's output that carry the handshake. The trailing
 #: alternative (a space) keeps the indented lines of a nested section.
 PROBE_LINE_PATTERN = re.compile(
-    r"^(bridge|working directory|connected|agent|failure|methods|frames| )"
+    r'^(bridge|working directory|connected|agent|failure|methods|frames| )'
 )
 
 #: The verdict line, and the verdict that counts as a handshake.
-VERDICT_PATTERN = re.compile(r"^connected:")
-CONNECTED_PATTERN = re.compile(r"^connected: true")
+VERDICT_PATTERN = re.compile(r'^connected:')
+CONNECTED_PATTERN = re.compile(r'^connected: true')
 
 #: How many lines of the log the failure messages quote.
 LOG_TAIL_LINES = 40
@@ -116,7 +116,7 @@ def needs_npx(bridge: Sequence[str]) -> bool:
     @param bridge the bridge command.
     @return True when the bridge starts with npx.
     """
-    return bool(bridge) and bridge[0] == "npx"
+    return bool(bridge) and bridge[0] == 'npx'
 
 
 def write_command_file(path: pathlib.Path, bridge: Sequence[str]) -> None:
@@ -128,7 +128,7 @@ def write_command_file(path: pathlib.Path, bridge: Sequence[str]) -> None:
     @param path the file to write.
     @param bridge the bridge command.
     """
-    path.write_text("".join(f"{arg}\n" for arg in bridge), encoding="utf-8")
+    path.write_text(''.join(f'{arg}\n' for arg in bridge), encoding='utf-8')
 
 
 def tail_lines(text: str, count: int = LOG_TAIL_LINES) -> list[str]:
@@ -197,16 +197,16 @@ def main(
     """
     bridge = bridge_command(argv)
 
-    if needs_npx(bridge) and which("npx") is None:
+    if needs_npx(bridge) and which('npx') is None:
         print(
             "acp-bridge-probe: node is not installed — the bridge is an 'npx' "
-            "invocation, so there is nothing to drive.",
+            'invocation, so there is nothing to drive.',
             file=sys.stderr,
         )
         return 1
 
-    base_dir = (
-        tmp_dir if tmp_dir is not None else pathlib.Path(os.environ.get("TMPDIR") or DEFAULT_TMPDIR)
+    base_dir = tmp_dir if tmp_dir is not None else pathlib.Path(
+        os.environ.get('TMPDIR') or DEFAULT_TMPDIR
     )
     base_dir.mkdir(parents=True, exist_ok=True)
 
@@ -214,38 +214,38 @@ def main(
     # — its path is printed, and a reader who wants the frames goes and reads
     # it.
     log_handle, log_name = tempfile.mkstemp(
-        prefix="acp-bridge-probe.", suffix=".log", dir=str(base_dir)
+        prefix='acp-bridge-probe.', suffix='.log', dir=str(base_dir)
     )
     log_path = pathlib.Path(log_name)
-    with os.fdopen(log_handle, "w", encoding="utf-8") as log_file:
+    with os.fdopen(log_handle, 'w', encoding='utf-8') as log_file:
         command_handle, command_name = tempfile.mkstemp(
-            prefix="acp-bridge-command.", dir=str(base_dir)
+            prefix='acp-bridge-command.', dir=str(base_dir)
         )
     command_path = pathlib.Path(command_name)
-    with os.fdopen(command_handle, "w", encoding="utf-8"):
+    with os.fdopen(command_handle, 'w', encoding='utf-8'):
         pass
 
     try:
         write_command_file(command_path, bridge)
 
-        print("=== the client meets a real bridge ===")
-        print("bridge: " + " ".join(bridge))
-        print(f"log: {log_path}")
+        print('=== the client meets a real bridge ===')
+        print('bridge: ' + ' '.join(bridge))
+        print(f'log: {log_path}')
 
         # The probe is a program, not a test: it needs the compiled classes and
         # the JVM runtime classpath, and the build is the thing that has both.
         result = runner(
             [
-                "./gw",
-                ":shared:acpBridgeProbe",
-                f"-PacpBridgeFile={command_path}",
-                "--console=plain",
-                "--quiet",
+                './gw',
+                ':shared:acpBridgeProbe',
+                f'-PacpBridgeFile={command_path}',
+                '--console=plain',
+                '--quiet',
             ],
             cwd=root,
         )
-        log_text = result.stdout or ""
-        with log_path.open("w", encoding="utf-8") as log_file:
+        log_text = result.stdout or ''
+        with log_path.open('w', encoding='utf-8') as log_file:
             log_file.write(log_text)
 
         if result.returncode != 0:
@@ -254,8 +254,8 @@ def main(
             # flush keeps that order when stdout is a pipe.
             sys.stdout.flush()
             print(
-                "acp-bridge-probe: the probe did not run — the build failed, or "
-                "the task was stopped. The log says:",
+                'acp-bridge-probe: the probe did not run — the build failed, or '
+                'the task was stopped. The log says:',
                 file=sys.stderr,
             )
             for line in tail_lines(log_text):
@@ -265,8 +265,8 @@ def main(
         if not has_verdict(log_text):
             sys.stdout.flush()
             print(
-                "acp-bridge-probe: the probe did not print a verdict — it did "
-                "not finish. The log says:",
+                'acp-bridge-probe: the probe did not print a verdict — it did '
+                'not finish. The log says:',
                 file=sys.stderr,
             )
             for line in tail_lines(log_text):
@@ -277,12 +277,13 @@ def main(
             print(line)
 
         if connected(log_text):
-            print("=== the client completed the handshake against the real bridge ===")
+            print('=== the client completed the handshake against the real bridge ===')
             return 0
 
         sys.stdout.flush()
         print(
-            "=== the client did not complete the handshake against the real bridge ===",
+            '=== the client did not complete the handshake against the real '
+            'bridge ===',
             file=sys.stderr,
         )
         return 1
@@ -290,5 +291,5 @@ def main(
         command_path.unlink(missing_ok=True)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     raise SystemExit(main(sys.argv[1:]))

@@ -102,7 +102,6 @@ def changed_paths(base: str, pathspec=(), staged_only: bool = False) -> list[str
         base, pathspec=pathspec, staged_only=staged_only, root=ROOT, cwd=ROOT, require_base=False
     )
 
-
 # The modules that run detekt. Each one gets a `detektChanged` task; a module
 # with no changed file has nothing to analyse, and its task is skipped.
 TASKS: list[str] = [

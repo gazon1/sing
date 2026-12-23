@@ -133,7 +133,9 @@ _TEST_SOURCE_SETS = (
 )
 
 #: The Android application plugin — the module that IS the app.
-_APPLICATION_PLUGIN = re.compile(r"libs\.plugins\.androidApplication\b|com\.android\.application\b")
+_APPLICATION_PLUGIN = re.compile(
+    r"libs\.plugins\.androidApplication\b|com\.android\.application\b"
+)
 
 #: A project dependency: `project(":shared")`.
 _PROJECT_DEPENDENCY = re.compile(r'project\(\s*"(:[^"]+)"\s*\)')
@@ -289,9 +291,9 @@ def check() -> list[str]:
             f"denominator — the coverage job builds it — and it has tests, but no task "
             f"of it is in the `{REPORT_TASK}` list. Its tests do not run in the coverage "
             f"job, so the report says nothing about it while the reader assumes it does. "
-            f'Add `"{project}:<testTask>"` to the `{REPORT_TASK}` list in '
+            f"Add `\"{project}:<testTask>\"` to the `{REPORT_TASK}` list in "
             f"build.gradle.kts, or exclude the project from the coverage scope with "
-            f'`skipProjects("{project}")` in settings.gradle.kts — and mean it: the '
+            f"`skipProjects(\"{project}\")` in settings.gradle.kts — and mean it: the "
             f"second says the project's classes are not part of the app's coverage at all."
         )
 

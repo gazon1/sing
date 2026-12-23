@@ -57,7 +57,6 @@ class NoResultsError(ValidationError):
     generic validation error and lose the "quietly green" signal in CI.
     """
 
-
 #: Distinct from 1 (a validation error) so CI can tell "the specs are wrong"
 #: from "the run produced nothing to say about a target that was claimed".
 EXIT_NO_RESULTS = 2
@@ -167,8 +166,6 @@ def _match_flow(index: dict[TestKey | Path, Link], case: TestCaseResult) -> Link
         if link is not None:
             return link
     return None
-
-
 def normalise(
     specs: dict[str, ScenarioSpec],
     links: list[Link],
@@ -201,9 +198,7 @@ def normalise(
             f"отчёт устарел по идентичности коммита, а не по времени файла"
         )
     if not commit:
-        raise ValidationError(
-            "не указан коммит: результат без коммита нельзя ни отличить, ни отозвать свежим"
-        )
+        raise ValidationError("не указан коммит: результат без коммита нельзя ни отличить, ни отозвать свежим")
 
     index = link_index(links)
     report = NormaliseReport()
@@ -371,9 +366,7 @@ def write_results(report: NormaliseReport, out_dir: Path) -> Path:
         "commit": report.results[0].commit if report.results else "",
         "kept": report.kept,
         "dropped": report.dropped,
-        "results": [
-            r.to_json() for r in sorted(report.results, key=lambda r: (r.scenario, r.target))
-        ],
+        "results": [r.to_json() for r in sorted(report.results, key=lambda r: (r.scenario, r.target))],
     }
     json_path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     return json_path

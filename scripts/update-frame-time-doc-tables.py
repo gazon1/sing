@@ -95,7 +95,10 @@ def desktop_spread_paragraph(evidence: dict) -> str:
             for measurement in published["method"]["measurements"]
         }
         for measurement, result in published["results"].items():
-            medians = [run["measurements"][measurement]["medianMs"] for run in published["runs"]]
+            medians = [
+                run["measurements"][measurement]["medianMs"]
+                for run in published["runs"]
+            ]
             spreads.append((max(medians) - min(medians)) / min(medians) * 100)
             lines.append(
                 f"`{scenario}` ({measurement_label(measurement, kinds.get(measurement, ''))}) — "
@@ -266,18 +269,12 @@ def main(argv: list[str]) -> int:
     args = parser.parse_args(argv[1:])
 
     text = args.doc.read_text(encoding="utf-8")
-    text = replace_table(
-        text, "| сценарий | кадров на прогон |", android_table(args.android_report)
-    )
+    text = replace_table(text, "| сценарий | кадров на прогон |", android_table(args.android_report))
     text = replace_table(text, "| сценарий | что меряется |", desktop_table(args.desktop_evidence))
     published = json.loads(args.desktop_evidence.read_text(encoding="utf-8"))
-    text = replace_paragraph(
-        text, "Прогоны подряд дали по сценариям", desktop_spread_paragraph(published)
-    )
+    text = replace_paragraph(text, "Прогоны подряд дали по сценариям", desktop_spread_paragraph(published))
     text = replace_paragraph(text, "Датасет у сценариев один", desktop_dataset_paragraph(published))
-    text = replace_paragraph(
-        text, "Сценарий деталей задачи открывает", desktop_subject_paragraph(published)
-    )
+    text = replace_paragraph(text, "Сценарий деталей задачи открывает", desktop_subject_paragraph(published))
     args.doc.write_text(text, encoding="utf-8")
     print(f"tables of {args.doc} rewritten")
     return 0

@@ -72,7 +72,6 @@ Exit codes:
       happened)
   2 — the class did not run and the device did not finish the run: inconclusive
 """
-
 from __future__ import annotations
 
 import json
@@ -179,21 +178,14 @@ def cli() -> None:
 
 
 @cli.command()
-@click.option(
-    "--class", "class_name", required=True, help="The fully-qualified class to hold to a verdict."
-)
+@click.option("--class", "class_name", required=True, help="The fully-qualified class to hold to a verdict.")
 @click.option(
     "--run-outcome",
     type=click.Choice(RUN_OUTCOMES),
     default="unknown",
     help="What the caller knows about the run that produced the report.",
 )
-@click.option(
-    "--report-dir",
-    type=click.Path(path_type=pathlib.Path),
-    default=REPORT_DIR,
-    help="Where the run's JUnit XML files are.",
-)
+@click.option("--report-dir", type=click.Path(path_type=pathlib.Path), default=REPORT_DIR, help="Where the run's JUnit XML files are.")
 @click.option("--json", "as_json", is_flag=True, help="Print the outcome as JSON.")
 @click.option("--quiet", is_flag=True, help="Print only the findings.")
 @click.pass_context

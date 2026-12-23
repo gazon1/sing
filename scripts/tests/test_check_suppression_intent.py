@@ -29,7 +29,9 @@ import pathlib
 import sys
 import unittest
 
-SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "check-suppression-intent.py"
+SCRIPT = (
+    pathlib.Path(__file__).resolve().parent.parent / "check-suppression-intent.py"
+)
 
 _spec = importlib.util.spec_from_file_location("check_suppression_intent", SCRIPT)
 csi = importlib.util.module_from_spec(_spec)
@@ -165,24 +167,16 @@ class TestRegistryDiscipline(unittest.TestCase):
         JvmPomodoroTimer.kt with NoRealDelayInTest — which has a comment, so
         the comment is stripped temporarily to exercise the unjustified path.
         """
-        target = (
-            "shared/src/jvmMain/kotlin/com/singularity/todo/feature/pomodoro/JvmPomodoroTimer.kt"
-        )
-        self.assertIn(
-            target, {str(p.relative_to(csi.ROOT)) for p, _, _, _ in csi.scan_file_suppressions()}
-        )
+        target = "shared/src/jvmMain/kotlin/com/singularity/todo/feature/pomodoro/JvmPomodoroTimer.kt"
+        self.assertIn(target, {str(p.relative_to(csi.ROOT)) for p, _, _, _ in csi.scan_file_suppressions()})
 
         # Temporarily strip the comment justification so the gate sees an unjustified
         # bare suppression. The file is restored in `finally`.
         target_path = csi.ROOT / target
         original = target_path.read_text(encoding="utf-8")
         try:
-            stripped = (
-                '@file:Suppress("NoRealDelayInTest")\n'
-                + "\n".join(l for l in original.splitlines() if not l.strip().startswith("//"))[
-                    len('@file:Suppress("NoRealDelayInTest")\n') :
-                ]
-            )
+            stripped = "@file:Suppress(\"NoRealDelayInTest\")\n" + \
+                       "\n".join(l for l in original.splitlines() if not l.strip().startswith("//"))[len("@file:Suppress(\"NoRealDelayInTest\")\n"):]
             target_path.write_text(stripped, encoding="utf-8")
 
             out = self._run({})
@@ -225,10 +219,10 @@ class TestKDocIsNotASuppression(unittest.TestCase):
     def test_block_comment_state_tracks_a_multi_line_comment(self):
         lines = [
             "/**",
-            ' * Removed: `@file:Suppress("X")`',
+            " * Removed: `@file:Suppress(\"X\")`",
             " * more prose",
             " */",
-            '@file:Suppress("Y")',
+            "@file:Suppress(\"Y\")",
         ]
         self.assertTrue(csi._inside_block_comment(lines, 1))
         self.assertTrue(csi._inside_block_comment(lines, 2))
@@ -287,11 +281,8 @@ class TestCurrentRepositoryState(unittest.TestCase):
         """
         for path, reason in csi.JUSTIFIED_FILE_SUPPRESSIONS.items():
             self.assertTrue(
-                ("LIVE DEFECT" in reason)
-                or ("#192" in reason)
-                or ("false positive" in reason)
-                or ("preview" in reason.lower())
-                or ("log line" in reason),
+                ("LIVE DEFECT" in reason) or ("#192" in reason) or ("false positive" in reason)
+                or ("preview" in reason.lower()) or ("log line" in reason),
                 f"{path}: the reason does not say what kind of exemption this is",
             )
 

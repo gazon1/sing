@@ -232,15 +232,11 @@ Every row was read in this checkout on 2026-11-26. "Kind" is one of:
 
 ```python
 emulator_args = [
-    "emulator",
-    "-avd",
-    _emu.cfg.AVD,
+    "emulator", "-avd", _emu.cfg.AVD,
     "-no-snapshot",
     "-no-boot-anim",
-    "-camera-back",
-    "none",
-    "-camera-front",
-    "none",
+    "-camera-back", "none",
+    "-camera-front", "none",
     "-no-audio",
     *_emu.cfg.EXTRA_FLAGS,
 ]

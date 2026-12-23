@@ -37,11 +37,11 @@ import tempfile
 import unittest
 
 MODULE_PATH = (
-    pathlib.Path(__file__).resolve().parent.parent / "ci" / "check-profile-reset-inventory.py"
+    pathlib.Path(__file__).resolve().parent.parent / 'ci' / 'check-profile-reset-inventory.py'
 )
-spec = importlib.util.spec_from_file_location("check_profile_reset_inventory", MODULE_PATH)
+spec = importlib.util.spec_from_file_location('check_profile_reset_inventory', MODULE_PATH)
 mod = importlib.util.module_from_spec(spec)
-sys.modules["check_profile_reset_inventory"] = mod  # must precede exec_module
+sys.modules['check_profile_reset_inventory'] = mod  # must precede exec_module
 spec.loader.exec_module(mod)
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -82,7 +82,8 @@ def build_tree(
         left_alone = [table for table in tables if table not in wiped]
     if deletes is None:
         deletes = {
-            table: f'@Query("DELETE FROM {table} WHERE user_id = :userId")' for table in wiped
+            table: f'@Query("DELETE FROM {table} WHERE user_id = :userId")'
+            for table in wiped
         }
     if index_entities is None:
         index_entities = {}
@@ -101,7 +102,8 @@ def build_tree(
     )
     if index_entities:
         entities += "\n" + "\n".join(
-            f'@Entity(tableName = "{index}")\n@Fts4(contentEntity = {content}::class)'
+            f'@Entity(tableName = "{index}")\n'
+            f"@Fts4(contentEntity = {content}::class)"
             for index, content in index_entities.items()
         )
     (database / "Entities.kt").write_text(entities, encoding="utf-8")
@@ -115,9 +117,7 @@ def build_tree(
     if consequence:
         consequence_block = (
             "\n    val EMPTIED_BY_CONSEQUENCE: Map<String, String> = mapOf(\n"
-            + ",\n".join(
-                f'        "{index}" to "{content}"' for index, content in consequence.items()
-            )
+            + ",\n".join(f'        "{index}" to "{content}"' for index, content in consequence.items())
             + ",\n    )\n"
         )
     (kotlin / "application/profile/ProfileWipePlan.kt").write_text(
@@ -137,7 +137,7 @@ def build_tree(
         "package com.singularity.todo.application.profile\n\n"
         "class ProfileContentResetCoordinator(private val deps: ProfileResetDeps) : ContentResetter {\n"
         "    override suspend fun resetContent(): ContentResetResult {\n"
-        '        val uid = "user-1"\n'
+        "        val uid = \"user-1\"\n"
         f"{impl}\n"
         "        return ContentResetResult(wipedTables = emptyList())\n"
         "    }\n"
@@ -147,7 +147,9 @@ def build_tree(
 
     if doc is None:
         rows = [
-            f"| `{table}` | wiped | profile content |" for table in wiped if table not in left_alone
+            f"| `{table}` | wiped | profile content |"
+            for table in wiped
+            if table not in left_alone
         ]
         rows += [
             f"| `{table}` | not profile content | not the profile's content |"
@@ -192,10 +194,7 @@ class ProfileResetInventoryGateTest(unittest.TestCase):
 
     def test_a_new_table_nobody_decided_about_fails(self):
         build_tree(self.root)
-        entities = (
-            self.root
-            / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/Entities.kt"
-        )
+        entities = self.root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/Entities.kt"
         entities.write_text(
             entities.read_text(encoding="utf-8")
             + '\n@Entity(tableName = "brand_new_table")\ndata class BrandNewTableEntity(val id: String)\n',
@@ -254,7 +253,8 @@ class ProfileResetInventoryGateTest(unittest.TestCase):
         build_tree(
             self.root,
             deletes={
-                table: f'@Query("DELETE FROM {table}")' for table in TABLES[: len(TABLES) // 2]
+                table: f'@Query("DELETE FROM {table}")'
+                for table in TABLES[: len(TABLES) // 2]
             },
         )
         code, findings = run_gate(self.root)
@@ -278,10 +278,7 @@ class ProfileResetInventoryGateTest(unittest.TestCase):
 
     def test_a_scan_that_read_nothing_is_a_finding(self):
         build_tree(self.root)
-        entities = (
-            self.root
-            / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/Entities.kt"
-        )
+        entities = self.root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/Entities.kt"
         entities.write_text("// no entities here\n", encoding="utf-8")
         code, findings = run_gate(self.root)
         self.assertEqual(1, code)
@@ -342,10 +339,7 @@ class ProfileResetInventoryIndexTest(unittest.TestCase):
             ),
             encoding="utf-8",
         )
-        plan = (
-            self.root
-            / "shared/src/commonMain/kotlin/com/singularity/todo/application/profile/ProfileWipePlan.kt"
-        )
+        plan = self.root / "shared/src/commonMain/kotlin/com/singularity/todo/application/profile/ProfileWipePlan.kt"
         plan.write_text(
             plan.read_text(encoding="utf-8").replace(
                 '        "table_0_fts" to "table_0",\n',
@@ -364,10 +358,7 @@ class ProfileResetInventoryIndexTest(unittest.TestCase):
             index_entities=self.index_entities,
             consequence=self.consequence,
         )
-        plan = (
-            self.root
-            / "shared/src/commonMain/kotlin/com/singularity/todo/application/profile/ProfileWipePlan.kt"
-        )
+        plan = self.root / "shared/src/commonMain/kotlin/com/singularity/todo/application/profile/ProfileWipePlan.kt"
         plan.write_text(
             plan.read_text(encoding="utf-8").replace(
                 '        "table_0_fts" to "table_0",\n',
@@ -428,5 +419,5 @@ class ProfileResetInventoryAgainstTheRepositoryTest(unittest.TestCase):
         self.assertGreaterEqual(len(inv.schema_tables), 20)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

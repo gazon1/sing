@@ -22,7 +22,7 @@ import re
 import unittest
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
-HK_PKL = REPO_ROOT / "hk.pkl"
+HK_PKL = REPO_ROOT / 'hk.pkl'
 
 
 def _pre_commit_block(text: str) -> str:
@@ -40,26 +40,26 @@ class PreCommitStepsTest(unittest.TestCase):
     """What the pre-commit hook is allowed to run."""
 
     def setUp(self) -> None:
-        self.text = HK_PKL.read_text(encoding="utf-8")
+        self.text = HK_PKL.read_text(encoding='utf-8')
         self.block = _pre_commit_block(self.text)
 
     def test_the_pre_commit_hook_never_compiles(self):
-        for forbidden in ("compile-changed", "gradlew", "./gw", "compileKotlin"):
+        for forbidden in ('compile-changed', 'gradlew', './gw', 'compileKotlin'):
             self.assertNotIn(
                 forbidden,
                 self.block,
-                f"the commit hook mentions {forbidden} — Gradle owns the module set",
+                f'the commit hook mentions {forbidden} — Gradle owns the module set',
             )
 
     def test_the_compile_helper_is_gone(self):
         self.assertFalse(
-            (REPO_ROOT / "scripts" / "compile-changed.py").exists(),
-            "the Git-diff compile helper is back",
+            (REPO_ROOT / 'scripts' / 'compile-changed.py').exists(),
+            'the Git-diff compile helper is back',
         )
 
     def test_the_ktlint_step_lints_the_staged_kotlin_files(self):
         self.assertIn('glob = List("**/*.kt", "**/*.kts")', self.block)
-        self.assertIn("{{files}}", self.block)
+        self.assertIn('{{files}}', self.block)
 
     def test_the_markdown_step_is_advisory(self):
         """Findings are reported; the commit goes on.
@@ -68,19 +68,19 @@ class PreCommitStepsTest(unittest.TestCase):
         so a step that returns rumdl's exit code would block on a policy the
         documentation calls advisory.
         """
-        step = self.block[self.block.index('["rumdl') :]
-        self.assertIn("rumdl check {{files}}", step)
-        self.assertIn("|| echo", step, "the markdown findings would block the commit")
+        step = self.block[self.block.index('["rumdl'):]
+        self.assertIn('rumdl check {{files}}', step)
+        self.assertIn('|| echo', step, 'the markdown findings would block the commit')
 
     def test_a_missing_optional_tool_is_reported_as_a_skip(self):
-        step = self.block[self.block.index('["rumdl') :]
-        self.assertIn("not installed", step)
-        self.assertIn("skipped", step)
+        step = self.block[self.block.index('["rumdl'):]
+        self.assertIn('not installed', step)
+        self.assertIn('skipped', step)
 
     def test_no_other_hook_step_survives(self):
-        steps = re.findall(r"^\s{6}\[\"([^\"]+)\"\]", self.block, flags=re.MULTILINE)
-        self.assertEqual(["ktlint", "rumdl (markdown, staged)"], steps)
+        steps = re.findall(r'^\s{6}\[\"([^\"]+)\"\]', self.block, flags=re.MULTILINE)
+        self.assertEqual(['ktlint', 'rumdl (markdown, staged)'], steps)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

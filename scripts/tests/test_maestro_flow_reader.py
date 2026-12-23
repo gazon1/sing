@@ -95,10 +95,12 @@ class TestTheThreeConsumersAgree(unittest.TestCase):
             for _, tag in tag_entries(path.read_text()):
                 if not tag.startswith("scenario:"):
                     continue
-                scenario = tag[len("scenario:") :].strip()
+                scenario = tag[len("scenario:"):].strip()
                 if scenario not in specs:
                     continue
-                self.assertIn(tag, linked, f"{path}: {tag} was declared but not linked")
+                self.assertIn(
+                    tag, linked, f"{path}: {tag} was declared but not linked"
+                )
 
     def test_the_suggester_and_the_reader_agree(self):
         from traceability.maestro_suggest import _header_tags
@@ -134,7 +136,9 @@ class RealFlowsAreReachableTest(unittest.TestCase):
 
     def test_every_flow_declares_at_least_one_tag(self):
         untagged = [
-            str(f.relative_to(_ROOT)) for f in self._flows() if not flow_tags_text(f.read_text())
+            str(f.relative_to(_ROOT))
+            for f in self._flows()
+            if not flow_tags_text(f.read_text())
         ]
         self.assertEqual(
             untagged,

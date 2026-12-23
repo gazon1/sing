@@ -284,7 +284,11 @@ def cli(
         click.echo(f"ERROR: unknown module: {module}", err=True)
         raise SystemExit(1)
 
-    directory = pathlib.Path(source_dir) if source_dir else default_source_dir(module)
+    directory = (
+        pathlib.Path(source_dir)
+        if source_dir
+        else default_source_dir(module)
+    )
     baseline_file = pathlib.Path(target) if target else baseline_path(module)
     ids = union_of(module, tasks, directory)
     # The hand-written suppressions of the file, read BEFORE it is written:
@@ -370,6 +374,7 @@ def cli(
     baseline_file.parent.mkdir(parents=True, exist_ok=True)
     baseline_file.write_text(content, encoding="utf-8")
     click.echo(f"{baseline_file}: {len(ids)} entries")
+
 
 
 if __name__ == "__main__":

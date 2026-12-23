@@ -47,7 +47,9 @@ sys.path.insert(0, str(SCRIPTS))
 
 import source_roots  # noqa: E402 — the path entry above is the reason for the late import
 
-_spec = importlib.util.spec_from_file_location("test_impact_map", SCRIPTS / "test-impact-map.py")
+_spec = importlib.util.spec_from_file_location(
+    "test_impact_map", SCRIPTS / "test-impact-map.py"
+)
 impact = importlib.util.module_from_spec(_spec)
 sys.modules["test_impact_map"] = impact
 _spec.loader.exec_module(impact)
@@ -56,10 +58,10 @@ _spec.loader.exec_module(impact)
 def test_class(
     qualified_name: str,
     scope: str,
-    body: str = "",
-    module: str = "shared",
-    source: str = "",
-    task: str = ":shared:jvmTest",
+    body: str = '',
+    module: str = 'shared',
+    source: str = '',
+    task: str = ':shared:jvmTest',
 ) -> impact.TestClass:
     """A test class that lives in the tree — the map reads its scope and its body.
 
@@ -73,9 +75,7 @@ def test_class(
     """
     return impact.TestClass(
         qualified_name=qualified_name,
-        path=impact.ROOT
-        / "shared/src/commonTest/kotlin"
-        / f"{qualified_name.replace('.', '/')}.kt",
+        path=impact.ROOT / 'shared/src/commonTest/kotlin' / f'{qualified_name.replace(".", "/")}.kt',
         module=module,
         task=task,
         scope=scope,
@@ -89,18 +89,18 @@ class ScopeTest(unittest.TestCase):
 
     def test_a_feature_path_names_the_feature(self):
         self.assertEqual(
-            "feature.tasks",
-            impact._scope_from_tail("kotlin/com/singularity/todo/feature/tasks/data/X.kt"),
+            'feature.tasks',
+            impact._scope_from_tail('kotlin/com/singularity/todo/feature/tasks/data/X.kt'),
         )
 
     def test_a_core_path_names_the_core_part(self):
         self.assertEqual(
-            "core.database",
-            impact._scope_from_tail("kotlin/com/singularity/todo/core/database/Entities.kt"),
+            'core.database',
+            impact._scope_from_tail('kotlin/com/singularity/todo/core/database/Entities.kt'),
         )
 
     def test_a_path_without_a_marker_has_no_scope(self):
-        self.assertEqual("", impact._scope_from_tail("kotlin/com/singularity/todo/App.kt"))
+        self.assertEqual('', impact._scope_from_tail('kotlin/com/singularity/todo/App.kt'))
 
 
 class ClassDiscoveryTest(unittest.TestCase):
@@ -108,37 +108,34 @@ class ClassDiscoveryTest(unittest.TestCase):
 
     def test_a_nested_class_is_not_a_test_class(self):
         text = (
-            "package com.example\n"
-            "\n"
-            "class OuterTest {\n"
-            "    @Test\n"
-            "    fun aTest() = Unit\n"
-            "\n"
-            "    class Inner {\n"
-            "    }\n"
-            "}\n"
+            'package com.example\n'
+            '\n'
+            'class OuterTest {\n'
+            '    @Test\n'
+            '    fun aTest() = Unit\n'
+            '\n'
+            '    class Inner {\n'
+            '    }\n'
+            '}\n'
         )
         blocks = impact._class_blocks(text)
-        self.assertEqual(["OuterTest"], [name for name, _ in blocks])
+        self.assertEqual(['OuterTest'], [name for name, _ in blocks])
 
     def test_a_helper_class_is_not_a_test_class(self):
         text = (
-            "package com.example\n"
-            "\n"
-            "class FakeHost {\n"
-            "}\n"
-            "\n"
-            "class RealTest {\n"
-            "    @Test\n"
-            "    fun aTest() = Unit\n"
-            "}\n"
+            'package com.example\n'
+            '\n'
+            'class FakeHost {\n'
+            '}\n'
+            '\n'
+            'class RealTest {\n'
+            '    @Test\n'
+            '    fun aTest() = Unit\n'
+            '}\n'
         )
-        names = [
-            name
-            for name, body in impact._class_blocks(text)
-            if "Test" in name or impact.TEST_MEMBER.search(body)
-        ]
-        self.assertEqual(["RealTest"], names)
+        names = [name for name, body in impact._class_blocks(text)
+                 if 'Test' in name or impact.TEST_MEMBER.search(body)]
+        self.assertEqual(['RealTest'], names)
 
 
 class MapTest(unittest.TestCase):
@@ -147,35 +144,35 @@ class MapTest(unittest.TestCase):
     def setUp(self):
         self.tests = [
             test_class(
-                "com.singularity.todo.feature.tasks.TaskTest",
-                "feature.tasks",
-                body="class TaskTest { val x = TaskRepositoryImpl() }",
+                'com.singularity.todo.feature.tasks.TaskTest',
+                'feature.tasks',
+                body='class TaskTest { val x = TaskRepositoryImpl() }',
             ),
-            test_class("com.singularity.todo.feature.agenda.AgendaTest", "feature.agenda"),
+            test_class('com.singularity.todo.feature.agenda.AgendaTest', 'feature.agenda'),
             test_class(
-                "com.singularity.todo.arch.GraphTest",
-                "arch",
-                body="class GraphTest { val y = TaskRepositoryImpl() }",
+                'com.singularity.todo.arch.GraphTest',
+                'arch',
+                body='class GraphTest { val y = TaskRepositoryImpl() }',
             ),
             test_class(
-                "com.singularity.todo.arch.TreeWideGateTest",
-                "",
+                'com.singularity.todo.arch.TreeWideGateTest',
+                '',
                 body=(
-                    "class TreeWideGateTest {"
-                    " private fun kotlinFiles(): List<File> = commonMain.walkTopDown()"
-                    " }"
+                    'class TreeWideGateTest {'
+                    ' private fun kotlinFiles(): List<File> = commonMain.walkTopDown()'
+                    ' }'
                 ),
             ),
             test_class(
-                "com.singularity.todo.feature.agenda.MentionTest",
-                "feature.agenda",
-                body="class MentionTest { val y = TaskRepositoryImpl() }",
+                'com.singularity.todo.feature.agenda.MentionTest',
+                'feature.agenda',
+                body='class MentionTest { val y = TaskRepositoryImpl() }',
             ),
             test_class(
-                "com.singularity.todo.feature.genui.CorpusTest",
-                "feature.genui",
-                body="class CorpusTest { val z = UNIT }",
-                source="class CorpusTest { val z = Files.walk(corpus).count() }",
+                'com.singularity.todo.feature.genui.CorpusTest',
+                'feature.genui',
+                body='class CorpusTest { val z = UNIT }',
+                source='class CorpusTest { val z = Files.walk(corpus).count() }',
             ),
         ]
 
@@ -184,73 +181,71 @@ class MapTest(unittest.TestCase):
 
     def test_a_change_in_a_feature_maps_the_tests_of_that_feature(self):
         selected, _ = self.map(
-            ["shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/data/X.kt"],
+            ['shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/data/X.kt'],
         )
-        self.assertIn("com.singularity.todo.feature.tasks.TaskTest", selected)
-        self.assertNotIn("com.singularity.todo.feature.agenda.AgendaTest", selected)
+        self.assertIn('com.singularity.todo.feature.tasks.TaskTest', selected)
+        self.assertNotIn('com.singularity.todo.feature.agenda.AgendaTest', selected)
 
     def test_a_change_in_a_class_maps_the_tests_that_mention_it(self):
         selected, reasons = self.map(
-            [
-                "shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/data/TaskRepositoryImpl.kt"
-            ],
+            ['shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/data/TaskRepositoryImpl.kt'],
         )
-        self.assertIn("com.singularity.todo.feature.agenda.MentionTest", selected)
-        self.assertTrue(any("mentions it" in reason for reason in reasons))
+        self.assertIn('com.singularity.todo.feature.agenda.MentionTest', selected)
+        self.assertTrue(any('mentions it' in reason for reason in reasons))
 
     def test_a_tree_walk_outside_the_arch_suite_is_mapped_by_any_change(self):
         # A fixture-corpus test reads a directory without living in `arch/`.
         # The call in its FILE is what says so — not a mention of a class.
         selected, reasons = self.map(
-            ["shared/src/commonMain/kotlin/com/singularity/todo/core/llm/X.kt"],
+            ['shared/src/commonMain/kotlin/com/singularity/todo/core/llm/X.kt'],
         )
-        self.assertIn("com.singularity.todo.feature.genui.CorpusTest", selected)
-        self.assertTrue(any("reads the whole tree" in reason for reason in reasons))
+        self.assertIn('com.singularity.todo.feature.genui.CorpusTest', selected)
+        self.assertTrue(any('reads the whole tree' in reason for reason in reasons))
 
     def test_a_changed_test_maps_itself(self):
         selected, reasons = self.map(
-            ["shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/TaskTest.kt"],
+            ['shared/src/commonTest/kotlin/com/singularity/todo/feature/tasks/TaskTest.kt'],
         )
-        self.assertIn("com.singularity.todo.feature.tasks.TaskTest", selected)
-        self.assertTrue(any("the test itself changed" in reason for reason in reasons))
+        self.assertIn('com.singularity.todo.feature.tasks.TaskTest', selected)
+        self.assertTrue(any('the test itself changed' in reason for reason in reasons))
 
     def test_a_change_in_the_gates_maps_no_app_test(self):
-        selected, reasons = self.map(["scripts/check-something.py"])
+        selected, reasons = self.map(['scripts/check-something.py'])
         self.assertEqual([], selected)
-        self.assertTrue(any("gates" in reason for reason in reasons))
+        self.assertTrue(any('gates' in reason for reason in reasons))
 
     def test_a_gate_that_reads_the_whole_tree_is_mapped_by_any_change(self):
         # The gate reads every file of the root, so it can break because of any
         # change in it — a change whose scope it belongs to neither, and whose
         # classes it does not mention.
         selected, reasons = self.map(
-            ["shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/data/X.kt"],
+            ['shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/data/X.kt'],
         )
-        self.assertIn("com.singularity.todo.arch.TreeWideGateTest", selected)
-        self.assertTrue(any("reads the whole tree" in reason for reason in reasons))
+        self.assertIn('com.singularity.todo.arch.TreeWideGateTest', selected)
+        self.assertTrue(any('reads the whole tree' in reason for reason in reasons))
 
     def test_a_gate_that_reads_the_whole_tree_is_mapped_by_a_change_outside_its_scope(self):
         selected, _ = self.map(
-            ["shared/src/commonMain/kotlin/com/singularity/todo/core/llm/X.kt"],
+            ['shared/src/commonMain/kotlin/com/singularity/todo/core/llm/X.kt'],
         )
-        self.assertIn("com.singularity.todo.arch.TreeWideGateTest", selected)
+        self.assertIn('com.singularity.todo.arch.TreeWideGateTest', selected)
 
     def test_a_gate_that_only_names_a_class_is_not_treated_as_tree_wide(self):
         # Naming a class is coupling, and the mention rule already covers it.
         # Treating every mention as a tree-wide read would put every test in
         # the map of every change.
         selected, _ = self.map(
-            ["shared/src/commonMain/kotlin/com/singularity/todo/core/llm/X.kt"],
+            ['shared/src/commonMain/kotlin/com/singularity/todo/core/llm/X.kt'],
         )
-        self.assertNotIn("com.singularity.todo.feature.agenda.MentionTest", selected)
+        self.assertNotIn('com.singularity.todo.feature.agenda.MentionTest', selected)
 
     def test_a_non_kotlin_file_in_a_tree_a_gate_reads_maps_that_gate(self):
         # `MaestroFlowTagsTest` walks every flow and fails on one without
         # `tags:`. The Kotlin rules never see a `.yaml` change, so the gate has
         # to be selected by the tree itself.
-        selected, reasons = self.map(["Maestro/flows/new-thing.yaml"])
-        self.assertIn("com.singularity.todo.arch.TreeWideGateTest", selected)
-        self.assertTrue(any("a tree a gate reads" in reason for reason in reasons))
+        selected, reasons = self.map(['Maestro/flows/new-thing.yaml'])
+        self.assertIn('com.singularity.todo.arch.TreeWideGateTest', selected)
+        self.assertTrue(any('a tree a gate reads' in reason for reason in reasons))
 
     def test_a_schema_export_maps_nothing_here(self):
         # The migration tests read the exports through `applyExportedSchema(N, …)`
@@ -259,28 +254,28 @@ class MapTest(unittest.TestCase):
         # than letting `shared/schemas/` creep back into READ_TREES and select
         # gates that never open the file.
         selected, reasons = self.map(
-            ["core-database/schemas/com.singularity.todo.core.database.AppDatabase/47.json"],
+            ['core-database/schemas/com.singularity.todo.core.database.AppDatabase/47.json'],
         )
         self.assertEqual([], selected)
-        self.assertTrue(any("no test class claims it" in reason for reason in reasons))
+        self.assertTrue(any('no test class claims it' in reason for reason in reasons))
 
     def test_a_changed_test_maps_the_gates_that_read_the_whole_test_tree(self):
         # A gate that asserts every test class carries a @Tag is broken by a
         # test class that does not — and the class that broke it is the one
         # that changed, so the gate has to run too.
         selected, reasons = self.map(
-            ["shared/src/jvmTest/kotlin/com/singularity/todo/arch/SomeTest.kt"],
+            ['shared/src/jvmTest/kotlin/com/singularity/todo/arch/SomeTest.kt'],
         )
-        self.assertIn("com.singularity.todo.arch.TreeWideGateTest", selected)
-        self.assertTrue(any("reads the whole tree" in reason for reason in reasons))
+        self.assertIn('com.singularity.todo.arch.TreeWideGateTest', selected)
+        self.assertTrue(any('reads the whole tree' in reason for reason in reasons))
 
     def test_a_doc_change_maps_no_app_test(self):
-        selected, _ = self.map(["docs/decisions/2026-10-22-something.md"])
+        selected, _ = self.map(['docs/decisions/2026-10-22-something.md'])
         self.assertEqual([], selected)
 
     def test_every_selected_class_carries_its_reason(self):
         selected, reasons = self.map(
-            ["shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/data/X.kt"],
+            ['shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/data/X.kt'],
         )
         for name in selected:
             self.assertTrue(any(reason.startswith(name) for reason in reasons))
@@ -307,8 +302,8 @@ class SourceSetTaskTest(unittest.TestCase):
         Gradle fails a test task that ran no test, and the class never ran.
         """
         self.assertEqual(
-            ":shared:testAndroidHostTest",
-            impact.SOURCE_SET_TASKS["shared/src/androidHostTest"],
+            ':shared:testAndroidHostTest',
+            impact.SOURCE_SET_TASKS['shared/src/androidHostTest'],
         )
 
     def test_the_task_the_map_names_is_the_task_the_build_declares(self):
@@ -317,21 +312,21 @@ class SourceSetTaskTest(unittest.TestCase):
         A map that names a task the build does not have runs nothing: Gradle
         fails an unknown task, and the failure says nothing about the change.
         """
-        build = (impact.ROOT / "shared/build.gradle.kts").read_text(encoding="utf-8")
-        task = impact.SOURCE_SET_TASKS["shared/src/androidHostTest"]
-        self.assertIn(task.rsplit(":", 1)[-1], build)
+        build = (impact.ROOT / 'shared/build.gradle.kts').read_text(encoding='utf-8')
+        task = impact.SOURCE_SET_TASKS['shared/src/androidHostTest']
+        self.assertIn(task.rsplit(':', 1)[-1], build)
 
     def test_an_android_host_class_is_run_by_the_android_host_task(self):
         """The command of an android host class names the task that runs it."""
         host = test_class(
-            "com.singularity.todo.core.notifications.AndroidNotifierTest",
-            "core.notifications",
-            task=":shared:testAndroidHostTest",
+            'com.singularity.todo.core.notifications.AndroidNotifierTest',
+            'core.notifications',
+            task=':shared:testAndroidHostTest',
         )
-        commands = impact.gradle_commands([host], "fast")
+        commands = impact.gradle_commands([host], 'fast')
         self.assertEqual(1, len(commands))
-        self.assertIn(":shared:testAndroidHostTest", commands[0])
-        self.assertNotIn(":shared:jvmTest", commands[0])
+        self.assertIn(':shared:testAndroidHostTest', commands[0])
+        self.assertNotIn(':shared:jvmTest', commands[0])
 
     def test_two_source_sets_of_one_module_get_two_commands(self):
         """One command per task — a filter is a filter of the whole invocation.
@@ -340,17 +335,17 @@ class SourceSetTaskTest(unittest.TestCase):
         task's run with nothing to run, and Gradle fails such a task.
         """
         tests = [
-            test_class("com.singularity.todo.feature.tasks.TaskTest", "feature.tasks"),
+            test_class('com.singularity.todo.feature.tasks.TaskTest', 'feature.tasks'),
             test_class(
-                "com.singularity.todo.core.notifications.AndroidNotifierTest",
-                "core.notifications",
-                task=":shared:testAndroidHostTest",
+                'com.singularity.todo.core.notifications.AndroidNotifierTest',
+                'core.notifications',
+                task=':shared:testAndroidHostTest',
             ),
         ]
-        commands = impact.gradle_commands(tests, "fast")
+        commands = impact.gradle_commands(tests, 'fast')
         self.assertEqual(2, len(commands))
         self.assertEqual(
-            [":shared:jvmTest", ":shared:testAndroidHostTest"],
+            [':shared:jvmTest', ':shared:testAndroidHostTest'],
             sorted(command[1] for command in commands),
         )
 
@@ -360,11 +355,15 @@ class SourceSetTaskTest(unittest.TestCase):
         A promise about a tree nobody looked at is a promise about a tree that
         does not exist.
         """
-        host_root = impact.ROOT / "shared/src/androidHostTest"
-        classes = [test for test in impact.test_classes() if test.path.is_relative_to(host_root)]
-        self.assertTrue(classes, "the repository has no android host test class")
+        host_root = impact.ROOT / 'shared/src/androidHostTest'
+        classes = [
+            test
+            for test in impact.test_classes()
+            if test.path.is_relative_to(host_root)
+        ]
+        self.assertTrue(classes, 'the repository has no android host test class')
         for test in classes:
-            self.assertEqual(":shared:testAndroidHostTest", test.task)
+            self.assertEqual(':shared:testAndroidHostTest', test.task)
 
 
 class CommandTest(unittest.TestCase):
@@ -378,31 +377,31 @@ class CommandTest(unittest.TestCase):
         half together, so a job meant to answer in minutes measured the
         population the schedule measures.
         """
-        tests = [test_class("com.singularity.todo.feature.tasks.TaskTest", "feature.tasks")]
-        commands = impact.gradle_commands(tests, "fast")
+        tests = [test_class('com.singularity.todo.feature.tasks.TaskTest', 'feature.tasks')]
+        commands = impact.gradle_commands(tests, 'fast')
         self.assertEqual(1, len(commands))
-        self.assertIn("-Ptest.population=fast", commands[0])
-        self.assertNotIn("-Ptest.tags=fast,slow", commands[0])
-        self.assertFalse(any(token.startswith("-Ptest.tags=") for token in commands[0]))
-        self.assertIn(":shared:jvmTest", commands[0])
-        self.assertIn("--tests", commands[0])
-        self.assertIn("com.singularity.todo.feature.tasks.TaskTest", commands[0])
+        self.assertIn('-Ptest.population=fast', commands[0])
+        self.assertNotIn('-Ptest.tags=fast,slow', commands[0])
+        self.assertFalse(any(token.startswith('-Ptest.tags=') for token in commands[0]))
+        self.assertIn(':shared:jvmTest', commands[0])
+        self.assertIn('--tests', commands[0])
+        self.assertIn('com.singularity.todo.feature.tasks.TaskTest', commands[0])
 
     def test_the_population_the_command_names_is_a_declared_one(self):
         declared = impact.populations()
-        self.assertIn("fast", declared)
-        self.assertEqual(["fast"], declared["fast"])
-        self.assertEqual("fast", impact.default_population())
+        self.assertIn('fast', declared)
+        self.assertEqual(['fast'], declared['fast'])
+        self.assertEqual('fast', impact.default_population())
 
     def test_an_undeclared_population_is_refused(self):
         with self.assertRaises(impact.UnknownPopulation):
-            impact.population_tags("no-such-population")
+            impact.population_tags('no-such-population')
 
     def test_the_gradle_entry_point_is_overridable(self):
         """The local recipe reaches the private wrapper, not the shared cache."""
-        tests = [test_class("com.singularity.todo.feature.tasks.TaskTest", "feature.tasks")]
-        commands = impact.gradle_commands(tests, "fast", gradle="./gw")
-        self.assertEqual("./gw", commands[0][0])
+        tests = [test_class('com.singularity.todo.feature.tasks.TaskTest', 'feature.tasks')]
+        commands = impact.gradle_commands(tests, 'fast', gradle='./gw')
+        self.assertEqual('./gw', commands[0][0])
 
     def test_a_missing_base_ref_is_refused(self):
         """A comparison that could not be made is not one that found nothing.
@@ -412,23 +411,23 @@ class CommandTest(unittest.TestCase):
         that genuinely touches no test.
         """
         with self.assertRaises(impact.UnresolvableBaseRef):
-            impact.changed_paths("origin/no-such-base-ref")
+            impact.changed_paths('origin/no-such-base-ref')
 
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            code = impact.main(["--command", "--base", "origin/no-such-base-ref"])
+            code = impact.main(['--command', '--base', 'origin/no-such-base-ref'])
         self.assertNotEqual(0, code)
-        self.assertIn("origin/no-such-base-ref", stderr.getvalue())
+        self.assertIn('origin/no-such-base-ref', stderr.getvalue())
 
     def test_an_empty_base_ref_is_refused(self):
         with self.assertRaises(impact.UnresolvableBaseRef):
-            impact.changed_paths("")
+            impact.changed_paths('')
 
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            code = impact.main(["--command", "--base", ""])
+            code = impact.main(['--command', '--base', ''])
         self.assertNotEqual(0, code)
-        self.assertIn("does not resolve", stderr.getvalue())
+        self.assertIn('does not resolve', stderr.getvalue())
 
     def test_the_zero_revision_falls_back_to_the_default_base_and_says_so(self):
         """The first push of a branch has no previous revision.
@@ -440,24 +439,24 @@ class CommandTest(unittest.TestCase):
         """
         stderr = io.StringIO()
         with contextlib.redirect_stderr(stderr):
-            impact.main(["--command", "--base", "0" * 40])
-        self.assertIn("zero revision", stderr.getvalue())
-        self.assertNotIn("0" * 40, stderr.getvalue())
+            impact.main(['--command', '--base', '0' * 40])
+        self.assertIn('zero revision', stderr.getvalue())
+        self.assertNotIn('0' * 40, stderr.getvalue())
 
     def test_a_broken_populations_file_is_refused(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            (root / "config").mkdir()
-            (root / "config" / "test-populations.properties").write_text(
-                "fast=fast\nfast=fast,slow\n",
-                encoding="utf-8",
+            (root / 'config').mkdir()
+            (root / 'config' / 'test-populations.properties').write_text(
+                'fast=fast\nfast=fast,slow\n',
+                encoding='utf-8',
             )
             original_root = impact.ROOT
             impact.ROOT = root
             try:
                 with self.assertRaises(impact.UnknownPopulation):
                     impact.populations()
-                code = impact.main(["--command"])
+                code = impact.main(['--command'])
             finally:
                 impact.ROOT = original_root
         self.assertEqual(2, code)
@@ -469,25 +468,25 @@ class CommandTest(unittest.TestCase):
         of reporting a green run that ran nothing.
         """
         slow = test_class(
-            "com.singularity.todo.feature.tasks.SlowTask",
-            "feature.tasks",
+            'com.singularity.todo.feature.tasks.SlowTask',
+            'feature.tasks',
             source=(
-                "package com.singularity.todo.feature.tasks\n"
-                "\n"
+                'package com.singularity.todo.feature.tasks\n'
+                '\n'
                 '@Tag("slow")\n'
-                "class SlowTask {\n"
-                "    @Test\n"
-                "    fun aTest() = Unit\n"
-                "}\n"
+                'class SlowTask {\n'
+                '    @Test\n'
+                '    fun aTest() = Unit\n'
+                '}\n'
             ),
         )
-        kept, dropped = impact.select_for_population([slow], ["fast"])
+        kept, dropped = impact.select_for_population([slow], ['fast'])
         self.assertEqual([], kept)
         self.assertEqual(1, len(dropped))
-        self.assertIn("com.singularity.todo.feature.tasks.SlowTask", dropped[0])
+        self.assertIn('com.singularity.todo.feature.tasks.SlowTask', dropped[0])
         self.assertIn(impact.DROPPED, dropped[0])
 
-        kept_in_full, dropped_in_full = impact.select_for_population([slow], ["fast", "slow"])
+        kept_in_full, dropped_in_full = impact.select_for_population([slow], ['fast', 'slow'])
         self.assertEqual([slow], kept_in_full)
         self.assertEqual([], dropped_in_full)
 
@@ -500,12 +499,12 @@ class CommandTest(unittest.TestCase):
         """
         stdout = io.StringIO()
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
-            code = impact.main(["--command"], paths=[])
+            code = impact.main(['--command'], paths=[])
         self.assertEqual(0, code)
         self.assertIn(impact.EMPTY_SELECTION, stdout.getvalue())
 
     def test_no_tests_means_no_command(self):
-        self.assertEqual([], impact.gradle_commands([], "fast"))
+        self.assertEqual([], impact.gradle_commands([], 'fast'))
 
     def test_the_run_path_switches_the_coverage_agent_off(self):
         """A run of a SUBSET of the suite must not measure coverage.
@@ -523,25 +522,20 @@ class CommandTest(unittest.TestCase):
 
         def fake_run(command, cwd, check):
             ran.append(command)
-            return type("Result", (), {"returncode": 0})()
+            return type('Result', (), {'returncode': 0})()
 
         original = impact.subprocess.run
         impact.subprocess.run = fake_run
         try:
-            with (
-                contextlib.redirect_stdout(io.StringIO()),
-                contextlib.redirect_stderr(io.StringIO()),
-            ):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                 # A path in THIS repository's tree, so the selection is a real
                 # one: the map reads the tree, and a synthetic path names no
                 # class and the run would be empty.
-                impact.main(
-                    ["--run"], paths=["shared/src/commonMain/kotlin/com/singularity/todo/App.kt"]
-                )
+                impact.main(['--run'], paths=['shared/src/commonMain/kotlin/com/singularity/todo/App.kt'])
         finally:
             impact.subprocess.run = original
 
-        self.assertTrue(ran, "nothing was run")
+        self.assertTrue(ran, 'nothing was run')
         for command in ran:
             self.assertIn(impact.COVERAGE_OFF, command)
 
@@ -553,23 +547,23 @@ class CommandTest(unittest.TestCase):
         flag therefore belongs on the run path, not on the printed command.
         """
         commands = impact.gradle_commands(
-            [test_class("com.singularity.todo.feature.tasks.TaskTest", "feature.tasks")],
-            "fast",
+            [test_class('com.singularity.todo.feature.tasks.TaskTest', 'feature.tasks')],
+            'fast',
         )
         for command in commands:
             self.assertNotIn(impact.COVERAGE_OFF, command)
 
     def test_each_task_gets_its_own_command(self):
         tests = [
-            test_class("com.singularity.todo.feature.tasks.TaskTest", "feature.tasks"),
+            test_class('com.singularity.todo.feature.tasks.TaskTest', 'feature.tasks'),
             test_class(
-                "com.singularity.todo.flows.DesktopTest",
-                "flows",
-                module="desktopApp",
-                task=":desktopApp:test",
+                'com.singularity.todo.flows.DesktopTest',
+                'flows',
+                module='desktopApp',
+                task=':desktopApp:test',
             ),
         ]
-        commands = impact.gradle_commands(tests, "fast")
+        commands = impact.gradle_commands(tests, 'fast')
         self.assertEqual(2, len(commands))
         # A `--tests` filter that names a class of another task leaves that
         # task's run with nothing to run, and Gradle fails such a task.
@@ -594,42 +588,46 @@ class TreeReadingTest(unittest.TestCase):
 
     def _gate(self, name: str, source: str) -> impact.TestClass:
         return test_class(
-            f"com.singularity.todo.arch.{name}",
-            "arch",
+            f'com.singularity.todo.arch.{name}',
+            'arch',
             source=source,
-            task=":shared:archTest",
+            task=':shared:archTest',
         )
 
     def test_a_gate_that_names_no_tree_reads_everything(self):
         """The safe default: an unnamed tree is every tree."""
-        gate = self._gate("UnnamedGate", "class UnnamedGate { }")
+        gate = self._gate('UnnamedGate', 'class UnnamedGate { }')
         self.assertIsNone(impact.roots_read_by(gate))
 
     def test_a_gate_that_names_a_tree_reads_that_tree(self):
-        gate = self._gate("FlowGate", 'val root = System.getProperty("maestro.root")')
-        self.assertEqual({"maestro"}, impact.roots_read_by(gate))
+        gate = self._gate('FlowGate', 'val root = System.getProperty("maestro.root")')
+        self.assertEqual({'maestro'}, impact.roots_read_by(gate))
 
     def test_a_change_to_a_flow_selects_the_gate_that_reads_the_flows(self):
-        gate = self._gate("FlowGate", 'val root = System.getProperty("maestro.root")')
-        selected, _ = impact.map_tests(["Maestro/flows/tasks/create-task.yaml"], [gate])
+        gate = self._gate('FlowGate', 'val root = System.getProperty("maestro.root")')
+        selected, _ = impact.map_tests(
+            ['Maestro/flows/tasks/create-task.yaml'], [gate]
+        )
         self.assertIn(gate.qualified_name, selected)
 
     def test_a_change_to_a_flow_does_not_select_a_gate_that_reads_common_main(self):
         """A YAML file cannot break a gate that never opens it."""
         gate = self._gate(
-            "MainGate",
+            'MainGate',
             'val root = System.getProperty("commonMain.root")',
         )
-        selected, _ = impact.map_tests(["Maestro/flows/tasks/create-task.yaml"], [gate])
+        selected, _ = impact.map_tests(
+            ['Maestro/flows/tasks/create-task.yaml'], [gate]
+        )
         self.assertNotIn(gate.qualified_name, selected)
 
     def test_a_change_to_a_test_file_selects_the_gate_that_reads_the_tests(self):
         gate = self._gate(
-            "TestTreeGate",
+            'TestTreeGate',
             'val root = System.getProperty("jvmTestSources.root")',
         )
         selected, _ = impact.map_tests(
-            ["shared/src/jvmTest/kotlin/com/singularity/todo/arch/DiFacadeTest.kt"],
+            ['shared/src/jvmTest/kotlin/com/singularity/todo/arch/DiFacadeTest.kt'],
             [gate],
         )
         self.assertIn(gate.qualified_name, selected)
@@ -641,17 +639,19 @@ class TreeReadingTest(unittest.TestCase):
         reading its source — so a change in `commonMain` selects every
         tree-wide gate, exactly as before.
         """
-        gate = self._gate("MainGate", 'val root = System.getProperty("commonMain.root")')
+        gate = self._gate('MainGate', 'val root = System.getProperty("commonMain.root")')
         selected, _ = impact.map_tests(
-            ["shared/src/commonMain/kotlin/com/singularity/todo/core/di/DiFacade.kt"],
+            ['shared/src/commonMain/kotlin/com/singularity/todo/core/di/DiFacade.kt'],
             [gate],
         )
         self.assertIn(gate.qualified_name, selected)
 
     def test_a_gate_that_names_no_tree_is_selected_for_a_flow_change(self):
         """The narrow direction must not lose a gate that reads everything."""
-        gate = self._gate("UnnamedGate", "class UnnamedGate { }")
-        selected, _ = impact.map_tests(["Maestro/flows/tasks/create-task.yaml"], [gate])
+        gate = self._gate('UnnamedGate', 'class UnnamedGate { }')
+        selected, _ = impact.map_tests(
+            ['Maestro/flows/tasks/create-task.yaml'], [gate]
+        )
         self.assertIn(gate.qualified_name, selected)
 
 
@@ -666,34 +666,34 @@ class AppConfigRoutingTest(unittest.TestCase):
 
     def _tests(self) -> list[impact.TestClass]:
         return [
-            test_class("com.singularity.todo.core.config.AppConfigValuesTest", "core.config"),
-            test_class("com.singularity.todo.core.config.AppConfigSourceTest", "core.config"),
-            test_class("com.singularity.todo.feature.tasks.TaskTest", "feature.tasks"),
+            test_class('com.singularity.todo.core.config.AppConfigValuesTest', 'core.config'),
+            test_class('com.singularity.todo.core.config.AppConfigSourceTest', 'core.config'),
+            test_class('com.singularity.todo.feature.tasks.TaskTest', 'feature.tasks'),
         ]
 
     def test_a_change_in_the_root_module_selects_the_tests_of_the_consumers(self):
-        selected, _ = impact.map_tests(["config/app-config/AppConfig.pkl"], self._tests())
+        selected, _ = impact.map_tests(['config/app-config/AppConfig.pkl'], self._tests())
 
-        self.assertIn("com.singularity.todo.core.config.AppConfigValuesTest", selected)
-        self.assertIn("com.singularity.todo.feature.tasks.TaskTest", selected)
+        self.assertIn('com.singularity.todo.core.config.AppConfigValuesTest', selected)
+        self.assertIn('com.singularity.todo.feature.tasks.TaskTest', selected)
 
     def test_a_change_in_a_nested_module_selects_the_same_coverage(self):
-        selected, _ = impact.map_tests(["config/app-config/parts/Deep.pkl"], self._tests())
+        selected, _ = impact.map_tests(['config/app-config/parts/Deep.pkl'], self._tests())
 
-        self.assertIn("com.singularity.todo.core.config.AppConfigValuesTest", selected)
+        self.assertIn('com.singularity.todo.core.config.AppConfigValuesTest', selected)
 
     def test_the_allowlist_of_the_evaluation_selects_the_same_coverage(self):
         selected, _ = impact.map_tests(
-            ["config/app-config/approved-environment.tsv"], self._tests()
+            ['config/app-config/approved-environment.tsv'], self._tests()
         )
 
-        self.assertIn("com.singularity.todo.core.config.AppConfigValuesTest", selected)
+        self.assertIn('com.singularity.todo.core.config.AppConfigValuesTest', selected)
 
     def test_the_selection_is_never_empty_for_a_configuration_change(self):
         for path in (
-            "config/app-config/AppConfig.pkl",
-            "config/app-config/parts/Deep.pkl",
-            "config/app-config/approved-environment.tsv",
+            'config/app-config/AppConfig.pkl',
+            'config/app-config/parts/Deep.pkl',
+            'config/app-config/approved-environment.tsv',
         ):
             with self.subTest(path=path):
                 selected, _ = impact.map_tests([path], self._tests())
@@ -702,18 +702,18 @@ class AppConfigRoutingTest(unittest.TestCase):
 
     def test_an_unrelated_config_file_selects_no_app_test(self):
         """The other files under `config/` are the tools' own — gate-only still holds."""
-        selected, _ = impact.map_tests(["config/detekt/detekt.yml"], self._tests())
+        selected, _ = impact.map_tests(['config/detekt/detekt.yml'], self._tests())
 
         self.assertEqual([], selected)
 
     def test_a_tree_wide_gate_is_selected_for_a_configuration_change(self):
         gate = test_class(
-            "com.singularity.todo.arch.UnnamedGate",
-            "arch",
-            source="class UnnamedGate { }",
-            task=":shared:archTest",
+            'com.singularity.todo.arch.UnnamedGate',
+            'arch',
+            source='class UnnamedGate { }',
+            task=':shared:archTest',
         )
-        selected, _ = impact.map_tests(["config/app-config/AppConfig.pkl"], [gate])
+        selected, _ = impact.map_tests(['config/app-config/AppConfig.pkl'], [gate])
 
         self.assertIn(gate.qualified_name, selected)
 
@@ -728,20 +728,20 @@ class ArchTaskTest(unittest.TestCase):
         the class is excluded from that task, and the command reports green.
         """
         self.assertEqual(
-            ":shared:archTest",
-            impact._task_for("shared/src/jvmTest", "com.singularity.todo.arch.DiFacadeTest"),
+            ':shared:archTest',
+            impact._task_for('shared/src/jvmTest', 'com.singularity.todo.arch.DiFacadeTest'),
         )
 
     def test_a_class_outside_the_arch_package_keeps_its_source_set_task(self):
         self.assertEqual(
-            ":shared:jvmTest",
-            impact._task_for("shared/src/jvmTest", "com.singularity.todo.feature.tasks.TaskTest"),
+            ':shared:jvmTest',
+            impact._task_for('shared/src/jvmTest', 'com.singularity.todo.feature.tasks.TaskTest'),
         )
 
     def test_the_build_declares_the_arch_task(self):
         """The map and the build cannot disagree about the task's name."""
-        build = (impact.ROOT / "shared/build.gradle.kts").read_text(encoding="utf-8")
-        self.assertIn("archTest", build)
+        build = (impact.ROOT / 'shared/build.gradle.kts').read_text(encoding='utf-8')
+        self.assertIn('archTest', build)
 
 
 class BaseContainsHeadTest(unittest.TestCase):
@@ -757,27 +757,18 @@ class BaseContainsHeadTest(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = pathlib.Path(tmp.name)
-        subprocess.run(["git", "init", "-q"], cwd=root, check=True)
-        (root / "config").mkdir()
+        subprocess.run(['git', 'init', '-q'], cwd=root, check=True)
+        (root / 'config').mkdir()
         shutil.copy(
-            impact.ROOT / "config" / "test-populations.properties",
-            root / "config" / "test-populations.properties",
+            impact.ROOT / 'config' / 'test-populations.properties',
+            root / 'config' / 'test-populations.properties',
         )
-        (root / "a.txt").write_text("one\n", encoding="utf-8")
-        subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+        (root / 'a.txt').write_text('one\n', encoding='utf-8')
+        subprocess.run(['git', 'add', '-A'], cwd=root, check=True)
         subprocess.run(
-            [
-                "git",
-                "-c",
-                "user.email=t@example.com",
-                "-c",
-                "user.name=test",
-                "commit",
-                "-qm",
-                "first",
-            ],
-            cwd=root,
-            check=True,
+            ['git', '-c', 'user.email=t@example.com', '-c', 'user.name=test',
+             'commit', '-qm', 'first'],
+            cwd=root, check=True,
         )
         return root
 
@@ -787,26 +778,27 @@ class BaseContainsHeadTest(unittest.TestCase):
         out = io.StringIO()
         try:
             with contextlib.redirect_stdout(out):
-                code = impact.main(["--command", "--population", "fast", *args])
+                code = impact.main(['--command', '--population', 'fast', *args])
         finally:
             impact.ROOT = old_root
         return code, out.getvalue()
 
     def test_a_change_already_in_the_base_is_reported_as_such(self):
         root = self._sandbox()
-        code, output = self._map(root, "--base", "HEAD")
+        code, output = self._map(root, '--base', 'HEAD')
         self.assertEqual(code, 0)
         self.assertIn(
             impact.BASE_CONTAINS_HEAD,
             output,
-            "a change that is already inside the base is not a change that claims no test class",
+            "a change that is already inside the base is not a change that "
+            "claims no test class",
         )
 
     def test_a_dirty_tree_is_not_that_answer(self):
         """An uncommitted change IS a difference, and the map answers about it."""
         root = self._sandbox()
-        (root / "b.txt").write_text("two\n", encoding="utf-8")
-        code, output = self._map(root, "--base", "HEAD")
+        (root / 'b.txt').write_text('two\n', encoding='utf-8')
+        code, output = self._map(root, '--base', 'HEAD')
         self.assertEqual(code, 0)
         self.assertNotIn(impact.BASE_CONTAINS_HEAD, output)
         self.assertIn(impact.EMPTY_SELECTION, output)
@@ -814,8 +806,8 @@ class BaseContainsHeadTest(unittest.TestCase):
     def test_the_two_answers_are_different_lines(self):
         """A caller reads stdout by its line, so the two must not collide."""
         self.assertNotEqual(impact.BASE_CONTAINS_HEAD, impact.EMPTY_SELECTION)
-        self.assertTrue(impact.BASE_CONTAINS_HEAD.startswith("test-impact-map:"))
-        self.assertTrue(impact.EMPTY_SELECTION.startswith("test-impact-map:"))
+        self.assertTrue(impact.BASE_CONTAINS_HEAD.startswith('test-impact-map:'))
+        self.assertTrue(impact.EMPTY_SELECTION.startswith('test-impact-map:'))
 
 
 class PlatformSourceRootsTest(unittest.TestCase):
@@ -838,7 +830,7 @@ class PlatformSourceRootsTest(unittest.TestCase):
         return [
             (root.module, root.source_set)
             for root in impact.INVENTORY.roots
-            if root.source_set not in ("commonMain", "main")
+            if root.source_set not in ('commonMain', 'main')
         ]
 
     def _surface_gate(self) -> impact.TestClass:
@@ -850,9 +842,9 @@ class PlatformSourceRootsTest(unittest.TestCase):
         gates = [
             test
             for test in impact.test_classes()
-            if test.qualified_name.endswith("ConsumerApiVisibilityTest")
+            if test.qualified_name.endswith('ConsumerApiVisibilityTest')
         ]
-        self.assertTrue(gates, "the repository has no gate that pins the published surface")
+        self.assertTrue(gates, 'the repository has no gate that pins the published surface')
         return gates[0]
 
     def test_the_platform_roots_are_written_down(self):
@@ -864,16 +856,16 @@ class PlatformSourceRootsTest(unittest.TestCase):
         """
         self.assertTrue(
             self._platform_roots(),
-            "the inventory names no platform source set at all",
+            'the inventory names no platform source set at all',
         )
 
     def test_a_platform_source_root_is_production(self):
         """A source set that holds production code is a production root."""
         for module, source_set in self._platform_roots():
-            path = f"{module.lstrip(':')}/src/{source_set}/kotlin/com/singularity/todo/X.kt"
+            path = f'{module.lstrip(":")}/src/{source_set}/kotlin/com/singularity/todo/X.kt'
             self.assertTrue(
                 impact._is_production(path),
-                f"{path} is production code",
+                f'{path} is production code',
             )
             # The trees of a root are the INVENTORY's fact, not a rule of this
             # test: a platform source set of a KMP module belongs to the tree
@@ -892,12 +884,12 @@ class PlatformSourceRootsTest(unittest.TestCase):
                 self.assertEqual(
                     set(root.trees),
                     trees,
-                    f"{path} belongs to the trees the inventory names for it",
+                    f'{path} belongs to the trees the inventory names for it',
                 )
             else:
                 self.assertIsNone(
                     trees,
-                    f"{path} belongs to no tree of the inventory",
+                    f'{path} belongs to no tree of the inventory',
                 )
 
     def test_a_change_in_a_platform_source_root_selects_the_surface_gate(self):
@@ -907,32 +899,30 @@ class PlatformSourceRootsTest(unittest.TestCase):
         every consumer, and the gate that says so is the one that has to run.
         """
         gate = self._surface_gate()
-        self.assertEqual(":mvi-consumer:jvmTest", gate.task)
+        self.assertEqual(':mvi-consumer:jvmTest', gate.task)
 
-        path = (
-            "shared/src/androidMain/kotlin/com/singularity/todo/core/backup/AndroidBackupCodec.kt"
-        )
+        path = 'shared/src/androidMain/kotlin/com/singularity/todo/core/backup/AndroidBackupCodec.kt'
         self.assertTrue(
             (impact.ROOT / path).is_file(),
-            f"{path} is a file of the repository — the promise is about a real root",
+            f'{path} is a file of the repository — the promise is about a real root',
         )
         selected, reasons = impact.map_tests([path], [gate])
         self.assertIn(
             gate.qualified_name,
             selected,
-            f"a change in {path} must select the gate that pins the published surface",
+            f'a change in {path} must select the gate that pins the published surface',
         )
         self.assertTrue(
-            any("reads the whole tree" in reason for reason in reasons),
-            f"the reason says why the gate was selected: {reasons}",
+            any('reads the whole tree' in reason for reason in reasons),
+            f'the reason says why the gate was selected: {reasons}',
         )
 
     def test_a_test_source_set_of_the_library_is_not_production(self):
         """A source set that holds tests is not a production root."""
-        path = "mvi/src/commonTest/kotlin/com/singularity/todo/core/ui/MviViewModelTest.kt"
+        path = 'mvi/src/commonTest/kotlin/com/singularity/todo/core/ui/MviViewModelTest.kt'
         self.assertFalse(
             impact._is_production(path),
-            f"{path} holds tests, not production code",
+            f'{path} holds tests, not production code',
         )
 
 
@@ -955,29 +945,29 @@ class AffectedTestCategoriesTest(unittest.TestCase):
     #: same scope — the platform set is the same production code.
     PLATFORM_CASES = (
         (
-            "shared/src/androidMain/kotlin/com/singularity/todo/core/backup/AndroidBackupCodec.kt",
-            "shared/src/commonMain/kotlin/com/singularity/todo/core/backup/BackupCodec.kt",
+            'shared/src/androidMain/kotlin/com/singularity/todo/core/backup/AndroidBackupCodec.kt',
+            'shared/src/commonMain/kotlin/com/singularity/todo/core/backup/BackupCodec.kt',
         ),
         (
-            "shared/src/jvmMain/kotlin/com/singularity/todo/core/auth/oauth/JvmOAuthBrowser.kt",
-            "shared/src/commonMain/kotlin/com/singularity/todo/core/auth/oauth/OAuthBrowser.kt",
+            'shared/src/jvmMain/kotlin/com/singularity/todo/core/auth/oauth/JvmOAuthBrowser.kt',
+            'shared/src/commonMain/kotlin/com/singularity/todo/core/auth/oauth/OAuthBrowser.kt',
         ),
         (
-            "shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/ui/components/SheetRestore.kt",
-            "shared/src/commonMain/kotlin/com/singularity/todo/core/ui/components/SheetRestore.kt",
+            'shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/ui/components/SheetRestore.kt',
+            'shared/src/commonMain/kotlin/com/singularity/todo/core/ui/components/SheetRestore.kt',
         ),
     )
 
     #: An ordinary `src/main` — the Android application and the MCP server.
     PLAIN_MAIN_CASES = (
-        "androidApp/src/main/kotlin/com/singularity/todo/MainActivity.kt",
-        "mcp-server/src/main/kotlin/com/singularity/todo/mcp/Main.kt",
+        'androidApp/src/main/kotlin/com/singularity/todo/MainActivity.kt',
+        'mcp-server/src/main/kotlin/com/singularity/todo/mcp/Main.kt',
     )
 
     #: The test source sets of the repository.
     TEST_CASES = (
-        "shared/src/commonTest/kotlin/com/singularity/todo/core/ai/AiToolFiltersTest.kt",
-        "mvi/src/commonTest/kotlin/com/singularity/todo/core/ui/mvi/EventBusContractTest.kt",
+        'shared/src/commonTest/kotlin/com/singularity/todo/core/ai/AiToolFiltersTest.kt',
+        'mvi/src/commonTest/kotlin/com/singularity/todo/core/ui/mvi/EventBusContractTest.kt',
     )
 
     def setUp(self) -> None:
@@ -989,14 +979,14 @@ class AffectedTestCategoriesTest(unittest.TestCase):
         """The tests a change in that path selects."""
         self.assertTrue(
             (impact.ROOT / path).is_file(),
-            f"{path} is a file of the repository — the promise is about a real root",
+            f'{path} is a file of the repository — the promise is about a real root',
         )
         selected, _ = impact.map_tests([path], self.tests)
         return set(selected)
 
     def _scope_of(self, path: str) -> str:
         """The scope the map reads from the path of that root."""
-        return impact._scope_from_tail(path.split("/src/", 1)[-1])
+        return impact._scope_from_tail(path.split('/src/', 1)[-1])
 
     def _scope_tests(self, scope: str) -> set[str]:
         """The tests of that scope."""
@@ -1006,22 +996,22 @@ class AffectedTestCategoriesTest(unittest.TestCase):
         """The gates that read the whole tree are selected."""
         self.assertTrue(
             self.gates <= selected,
-            f"a change in {path} leaves a gate that reads the whole tree out",
+            f'a change in {path} leaves a gate that reads the whole tree out',
         )
 
     def test_a_change_in_a_common_main_root_selects_the_gates_and_its_scope(self):
         """A production source set selects the gates of the tree and the tests of its scope."""
-        path = "shared/src/commonMain/kotlin/com/singularity/todo/core/backup/BackupCodec.kt"
+        path = 'shared/src/commonMain/kotlin/com/singularity/todo/core/backup/BackupCodec.kt'
         selected = self._select(path)
-        self.assertTrue(impact._is_production(path), f"{path} is production code")
-        self.assertEqual({"commonMain"}, impact._roots_for_path(path), path)
+        self.assertTrue(impact._is_production(path), f'{path} is production code')
+        self.assertEqual({'commonMain'}, impact._roots_for_path(path), path)
         self._assert_selects_the_gates(path, selected)
         scope = self._scope_of(path)
         scope_tests = self._scope_tests(scope)
-        self.assertTrue(scope_tests, f"the repository has no test of the {scope} scope")
+        self.assertTrue(scope_tests, f'the repository has no test of the {scope} scope')
         self.assertTrue(
             scope_tests <= selected,
-            f"a change in {path} leaves a test of the {scope} scope out",
+            f'a change in {path} leaves a test of the {scope} scope out',
         )
 
     def test_a_change_in_a_platform_root_selects_what_the_common_code_selects(self):
@@ -1035,16 +1025,16 @@ class AffectedTestCategoriesTest(unittest.TestCase):
         for platform, common in self.PLATFORM_CASES:
             with self.subTest(root=platform):
                 selected = self._select(platform)
-                self.assertTrue(impact._is_production(platform), f"{platform} is production code")
-                self.assertEqual({"commonMain"}, impact._roots_for_path(platform), platform)
+                self.assertTrue(impact._is_production(platform), f'{platform} is production code')
+                self.assertEqual({'commonMain'}, impact._roots_for_path(platform), platform)
                 self._assert_selects_the_gates(platform, selected)
                 scope = self._scope_of(platform)
-                self.assertEqual(scope, self._scope_of(common), "the same scope as the common code")
+                self.assertEqual(scope, self._scope_of(common), 'the same scope as the common code')
                 scope_tests = self._scope_tests(scope)
-                self.assertTrue(scope_tests, f"the repository has no test of the {scope} scope")
+                self.assertTrue(scope_tests, f'the repository has no test of the {scope} scope')
                 self.assertTrue(
                     scope_tests <= selected,
-                    f"a change in {platform} selects less than a change in the common code",
+                    f'a change in {platform} selects less than a change in the common code',
                 )
 
     def test_a_change_in_an_ordinary_main_root_selects_the_gates_of_the_build(self):
@@ -1058,12 +1048,12 @@ class AffectedTestCategoriesTest(unittest.TestCase):
         for path in self.PLAIN_MAIN_CASES:
             with self.subTest(root=path):
                 selected = self._select(path)
-                self.assertTrue(impact._is_production(path), f"{path} is production code")
-                self.assertIsNone(impact._roots_for_path(path), f"{path} belongs to no tree")
+                self.assertTrue(impact._is_production(path), f'{path} is production code')
+                self.assertIsNone(impact._roots_for_path(path), f'{path} belongs to no tree')
                 self._assert_selects_the_gates(path, selected)
                 self.assertTrue(
                     selected <= self.gates,
-                    f"{path} selects a test of its own: {sorted(selected - self.gates)}",
+                    f'{path} selects a test of its own: {sorted(selected - self.gates)}',
                 )
 
     def test_a_change_in_a_test_source_set_selects_the_test_and_the_test_tree(self):
@@ -1076,27 +1066,23 @@ class AffectedTestCategoriesTest(unittest.TestCase):
         for path in self.TEST_CASES:
             with self.subTest(root=path):
                 selected = self._select(path)
-                self.assertFalse(
-                    impact._is_production(path), f"{path} holds tests, not production code"
-                )
+                self.assertFalse(impact._is_production(path), f'{path} holds tests, not production code')
                 itself = [test for test in self.tests if impact._relative(test.path) == path]
-                self.assertEqual(1, len(itself), f"{path} is a test class of the repository")
+                self.assertEqual(1, len(itself), f'{path} is a test class of the repository')
                 self.assertIn(
                     itself[0].qualified_name,
                     selected,
-                    "a changed test is a test that has to run",
+                    'a changed test is a test that has to run',
                 )
                 test_tree_gates = {
                     test.qualified_name
                     for test in self.tree_wide
-                    if "testSources" in (impact.roots_read_by(test) or set())
+                    if 'testSources' in (impact.roots_read_by(test) or set())
                 }
-                self.assertTrue(
-                    test_tree_gates, "the repository has no gate that reads the test tree"
-                )
+                self.assertTrue(test_tree_gates, 'the repository has no gate that reads the test tree')
                 self.assertTrue(
                     test_tree_gates <= selected,
-                    f"a change in {path} leaves a gate that reads the test tree out",
+                    f'a change in {path} leaves a gate that reads the test tree out',
                 )
 
 
@@ -1114,56 +1100,58 @@ class ProductionFallbackTest(unittest.TestCase):
     """
 
     #: A Java file in a production root of the KMP library.
-    JAVA_FILE = "shared/src/jvmMain/java/com/singularity/todo/core/auth/oauth/SomeService.java"
+    JAVA_FILE = (
+        'shared/src/jvmMain/java/com/singularity/todo/core/auth/oauth/SomeService.java'
+    )
 
     #: A resource in a production root — the strings of the shared module.
-    RESOURCE_FILE = "shared/src/commonMain/composeResources/values/strings.xml"
+    RESOURCE_FILE = 'shared/src/commonMain/composeResources/values/strings.xml'
 
     #: A Kotlin file in the same root: the precise strategy still applies.
     KOTLIN_FILE = (
-        "shared/src/jvmMain/kotlin/com/singularity/todo/core/auth/oauth/JvmOAuthBrowser.kt"
+        'shared/src/jvmMain/kotlin/com/singularity/todo/core/auth/oauth/JvmOAuthBrowser.kt'
     )
 
     #: A file that is not production code at all.
-    DOCUMENT = "docs/decisions/2026-12-07-something.md"
+    DOCUMENT = 'docs/decisions/2026-12-07-something.md'
 
     #: A file that is not production code and that a tree of the map reads —
     #: a flow of the maestro suite.
-    FLOW = "Maestro/flows/tasks/create-task.yaml"
+    FLOW = 'Maestro/flows/tasks/create-task.yaml'
 
     def setUp(self):
         self.tests = [
             test_class(
-                "com.singularity.todo.feature.tasks.TaskTest",
-                "feature.tasks",
-                module="shared",
+                'com.singularity.todo.feature.tasks.TaskTest',
+                'feature.tasks',
+                module='shared',
             ),
             test_class(
-                "com.singularity.todo.feature.agenda.AgendaTest",
-                "feature.agenda",
-                module="shared",
+                'com.singularity.todo.feature.agenda.AgendaTest',
+                'feature.agenda',
+                module='shared',
             ),
             test_class(
-                "com.singularity.todo.arch.TreeWideGateTest",
-                "",
+                'com.singularity.todo.arch.TreeWideGateTest',
+                '',
                 body=(
-                    "class TreeWideGateTest {"
-                    " private fun files(): List<File> = commonMain.walkTopDown()"
-                    " }"
+                    'class TreeWideGateTest {'
+                    ' private fun files(): List<File> = commonMain.walkTopDown()'
+                    ' }'
                 ),
-                module="shared",
+                module='shared',
             ),
             test_class(
-                "com.singularity.todo.desktop.DesktopTest",
-                "desktop",
-                module="desktopApp",
-                task=":desktopApp:test",
+                'com.singularity.todo.desktop.DesktopTest',
+                'desktop',
+                module='desktopApp',
+                task=':desktopApp:test',
             ),
             test_class(
-                "com.singularity.todo.core.ui.EventBusTest",
-                "core.ui",
-                module="mvi",
-                task=":mvi:jvmTest",
+                'com.singularity.todo.core.ui.EventBusTest',
+                'core.ui',
+                module='mvi',
+                task=':mvi:jvmTest',
             ),
         ]
 
@@ -1183,30 +1171,34 @@ class ProductionFallbackTest(unittest.TestCase):
 
     def _gates(self) -> list[str]:
         """The gates that read a whole tree — the narrowest selection there is."""
-        return sorted(test.qualified_name for test in self.tests if impact._is_tree_wide(test))
+        return sorted(
+            test.qualified_name
+            for test in self.tests
+            if impact._is_tree_wide(test)
+        )
 
     def test_a_java_file_selects_the_tests_of_the_module_and_not_only_the_gates(self):
         """A Java file is production code, and the map reads it as such."""
         selected, reasons = impact.map_tests([self.JAVA_FILE], self.tests)
         self.assertEqual(selected, self._fallback_expected(self.JAVA_FILE))
         self.assertIn(
-            "com.singularity.todo.feature.tasks.TaskTest",
+            'com.singularity.todo.feature.tasks.TaskTest',
             selected,
-            "the test of the module that owns the Java file has to run",
+            'the test of the module that owns the Java file has to run',
         )
-        self.assertNotEqual(selected, self._gates(), "the selection is the gates and nothing else")
+        self.assertNotEqual(selected, self._gates(), 'the selection is the gates and nothing else')
         self.assertTrue(
-            any("the conservative fallback" in reason for reason in reasons),
-            f"the fallback is not reported: {reasons}",
+            any('the conservative fallback' in reason for reason in reasons),
+            f'the fallback is not reported: {reasons}',
         )
 
     def test_a_module_the_change_does_not_reach_is_left_out(self):
         """The fallback is the reach of the module, and not the whole suite."""
         selected, _ = impact.map_tests([self.JAVA_FILE], self.tests)
         self.assertNotIn(
-            "com.singularity.todo.core.ui.EventBusTest",
+            'com.singularity.todo.core.ui.EventBusTest',
             selected,
-            "a module that does not compile against the changed one is left out",
+            'a module that does not compile against the changed one is left out',
         )
 
     def test_a_resource_in_a_production_root_selects_the_tests_of_the_module(self):
@@ -1214,13 +1206,13 @@ class ProductionFallbackTest(unittest.TestCase):
         selected, reasons = impact.map_tests([self.RESOURCE_FILE], self.tests)
         self.assertEqual(selected, self._fallback_expected(self.RESOURCE_FILE))
         self.assertIn(
-            "com.singularity.todo.feature.tasks.TaskTest",
+            'com.singularity.todo.feature.tasks.TaskTest',
             selected,
-            "the test of the module that owns the resource has to run",
+            'the test of the module that owns the resource has to run',
         )
         self.assertTrue(
-            any("the conservative fallback" in reason for reason in reasons),
-            f"the fallback is not reported: {reasons}",
+            any('the conservative fallback' in reason for reason in reasons),
+            f'the fallback is not reported: {reasons}',
         )
 
     def test_a_kotlin_file_keeps_the_precise_strategy(self):
@@ -1228,27 +1220,27 @@ class ProductionFallbackTest(unittest.TestCase):
         selected, _ = impact.map_tests([self.KOTLIN_FILE], self.tests)
         self.assertEqual(selected, self._gates())
         self.assertNotIn(
-            "com.singularity.todo.feature.tasks.TaskTest",
+            'com.singularity.todo.feature.tasks.TaskTest',
             selected,
-            "a Kotlin file is not widened to the whole module",
+            'a Kotlin file is not widened to the whole module',
         )
 
     def test_a_file_outside_the_production_roots_selects_no_extra_test(self):
         """The fallback is for production code and for nothing else."""
         selected, reasons = impact.map_tests([self.DOCUMENT], self.tests)
         self.assertEqual(selected, [])
-        self.assertTrue(any("gates" in reason for reason in reasons))
+        self.assertTrue(any('gates' in reason for reason in reasons))
 
         selected, reasons = impact.map_tests([self.FLOW], self.tests)
         self.assertEqual(
             selected,
             self._gates(),
-            "a flow selects the gates that read a tree and nothing else",
+            'a flow selects the gates that read a tree and nothing else',
         )
         self.assertNotIn(
-            "com.singularity.todo.feature.tasks.TaskTest",
+            'com.singularity.todo.feature.tasks.TaskTest',
             selected,
-            "a file outside the production roots does not select the tests of a module",
+            'a file outside the production roots does not select the tests of a module',
         )
 
     def test_a_module_the_graph_does_not_name_selects_every_test(self):
@@ -1262,9 +1254,9 @@ class ProductionFallbackTest(unittest.TestCase):
         self.assertEqual(
             selected,
             sorted(test.qualified_name for test in self.tests),
-            "a module nobody can name a reach for selects the whole population",
+            'a module nobody can name a reach for selects the whole population',
         )
-        self.assertTrue(any("every test" in reason for reason in reasons))
+        self.assertTrue(any('every test' in reason for reason in reasons))
 
 
 class BuildFileTest(unittest.TestCase):
@@ -1285,15 +1277,15 @@ class BuildFileTest(unittest.TestCase):
         tree nobody looked at is a promise about a tree that does not exist.
         """
         tests = impact.test_classes()
-        root, _ = impact.map_tests(["build.gradle.kts"], tests)
-        module, _ = impact.map_tests(["shared/build.gradle.kts"], tests)
-        self.assertTrue(module, "a module build file selects no test class")
+        root, _ = impact.map_tests(['build.gradle.kts'], tests)
+        module, _ = impact.map_tests(['shared/build.gradle.kts'], tests)
+        self.assertTrue(module, 'a module build file selects no test class')
         self.assertEqual(root, module)
 
     def test_the_settings_script_is_a_build_file(self):
         """The root's own build scripts are the tree they always were."""
-        self.assertEqual({"buildFiles"}, impact._roots_for_path("settings.gradle.kts"))
-        self.assertEqual({"buildFiles"}, impact._roots_for_path("build.gradle.kts"))
+        self.assertEqual({'buildFiles'}, impact._roots_for_path('settings.gradle.kts'))
+        self.assertEqual({'buildFiles'}, impact._roots_for_path('build.gradle.kts'))
 
     def test_a_build_area_is_a_build_file(self):
         """The wrapper, the properties, the catalogue and the build logic.
@@ -1304,13 +1296,13 @@ class BuildFileTest(unittest.TestCase):
         script produced.
         """
         for path in (
-            "gradle.properties",
-            "gradle/libs.versions.toml",
-            "gradle/wrapper/gradle-wrapper.properties",
-            "build-logic/build.gradle.kts",
-            "gradlew",
+            'gradle.properties',
+            'gradle/libs.versions.toml',
+            'gradle/wrapper/gradle-wrapper.properties',
+            'build-logic/build.gradle.kts',
+            'gradlew',
         ):
-            self.assertEqual({"buildFiles"}, impact._roots_for_path(path), path)
+            self.assertEqual({'buildFiles'}, impact._roots_for_path(path), path)
 
     def test_the_rule_is_the_name_of_the_file(self):
         """The build script of every module is a build file.
@@ -1319,11 +1311,11 @@ class BuildFileTest(unittest.TestCase):
         rule is the name the build gives the file, not the shape of it.
         """
         self.assertEqual(
-            {"buildFiles"},
-            impact._roots_for_path("core-base/build.gradle.kts"),
+            {'buildFiles'},
+            impact._roots_for_path('core-base/build.gradle.kts'),
         )
         self.assertIsNone(
-            impact._roots_for_path("docs/BuildFileNames.kt"),
+            impact._roots_for_path('docs/BuildFileNames.kt'),
         )
 
     def test_a_look_alike_of_a_build_file_is_not_a_build_file(self):
@@ -1336,15 +1328,15 @@ class BuildFileTest(unittest.TestCase):
         selection for a file that changes nothing.
         """
         for path in (
-            "gradlew-wrapper",
-            "gradlew2",
-            "gradle.properties.backup",
-            "gradlew.bat.bak",
-            "gradle-wrapper/libs.versions.toml",
-            "gradle-wrapper-backup/gradle-wrapper.properties",
-            "build-logic-extra/src/main/kotlin/X.kt",
-            "build-logic-old/src/main/kotlin/X.kt",
-            "docs/gradle.properties",
+            'gradlew-wrapper',
+            'gradlew2',
+            'gradle.properties.backup',
+            'gradlew.bat.bak',
+            'gradle-wrapper/libs.versions.toml',
+            'gradle-wrapper-backup/gradle-wrapper.properties',
+            'build-logic-extra/src/main/kotlin/X.kt',
+            'build-logic-old/src/main/kotlin/X.kt',
+            'docs/gradle.properties',
         ):
             self.assertFalse(impact._is_build_file(path), path)
             self.assertIsNone(impact._roots_for_path(path), path)
@@ -1356,11 +1348,11 @@ class BuildFileTest(unittest.TestCase):
         changes a build — the same tree as the root script's.
         """
         for path in (
-            "settings.gradle.kts",
-            "core-base/settings.gradle.kts",
-            "tools/unwritten-properties/settings.gradle.kts",
+            'settings.gradle.kts',
+            'core-base/settings.gradle.kts',
+            'tools/unwritten-properties/settings.gradle.kts',
         ):
-            self.assertEqual({"buildFiles"}, impact._roots_for_path(path), path)
+            self.assertEqual({'buildFiles'}, impact._roots_for_path(path), path)
 
 
 class SourceRootsInventoryTest(unittest.TestCase):
@@ -1391,24 +1383,24 @@ class SourceRootsInventoryTest(unittest.TestCase):
         for source_root in impact.INVENTORY.roots:
             self.assertTrue(
                 (impact.ROOT / source_root.path).is_dir(),
-                f"{source_root.label} names the root {source_root.path}, which does not exist",
+                f'{source_root.label} names the root {source_root.path}, which does not exist',
             )
 
     def test_a_root_in_the_inventory_is_production(self):
         """The map recognises the roots the inventory names."""
         for source_root in impact.INVENTORY.roots:
-            path = f"{source_root.path}/kotlin/com/singularity/todo/X.kt"
-            self.assertTrue(impact._is_production(path), f"{path} is production code")
+            path = f'{source_root.path}/kotlin/com/singularity/todo/X.kt'
+            self.assertTrue(impact._is_production(path), f'{path} is production code')
 
     def test_the_inventory_feeds_the_common_main_tree(self):
         """The tree of `commonMain` is the inventory, not a second list."""
         for source_root in impact.INVENTORY.roots:
-            if "commonMain" not in source_root.trees:
+            if 'commonMain' not in source_root.trees:
                 continue
-            self.assertIn(f"{source_root.path}/", impact.TREE_PATHS["commonMain"])
+            self.assertIn(f'{source_root.path}/', impact.TREE_PATHS['commonMain'])
 
     def test_the_modules_the_selector_does_not_map_are_written_down(self):
-        """ "Not covered" is a fact, and it is written down.
+        """"Not covered" is a fact, and it is written down.
 
         A module that is in neither file is a module the build has and the
         inventory does not know — and the Gradle task says so. The modules
@@ -1416,9 +1408,9 @@ class SourceRootsInventoryTest(unittest.TestCase):
         reason a reader needs to judge it.
         """
         excluded = {exclusion.module for exclusion in impact.INVENTORY.excluded}
-        self.assertTrue(excluded, "the inventory excludes no module at all")
+        self.assertTrue(excluded, 'the inventory excludes no module at all')
         for exclusion in impact.INVENTORY.excluded:
-            self.assertTrue(exclusion.reason, f"{exclusion.module} is excluded without a reason")
+            self.assertTrue(exclusion.reason, f'{exclusion.module} is excluded without a reason')
 
 
 class InventoryValidationTest(unittest.TestCase):
@@ -1435,22 +1427,22 @@ class InventoryValidationTest(unittest.TestCase):
         self,
         roots: tuple[tuple[str, str, str, str], ...] = (),
         excluded: tuple[tuple[str, str, str], ...] = (),
-        directories: tuple[str, ...] = ("app/src/commonMain",),
+        directories: tuple[str, ...] = ('app/src/commonMain',),
         write_roots: bool = True,
     ) -> pathlib.Path:
         """A checkout with an inventory in it."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = pathlib.Path(tmp.name)
-        (root / "config").mkdir()
+        (root / 'config').mkdir()
         if write_roots:
-            (root / "config" / "source-roots.tsv").write_text(
-                "".join("\t".join(entry) + "\n" for entry in roots),
-                encoding="utf-8",
+            (root / 'config' / 'source-roots.tsv').write_text(
+                ''.join('\t'.join(entry) + '\n' for entry in roots),
+                encoding='utf-8',
             )
-        (root / "config" / "source-roots-excluded.tsv").write_text(
-            "".join("\t".join(entry) + "\n" for entry in excluded),
-            encoding="utf-8",
+        (root / 'config' / 'source-roots-excluded.tsv').write_text(
+            ''.join('\t'.join(entry) + '\n' for entry in excluded),
+            encoding='utf-8',
         )
         for directory in directories:
             (root / directory).mkdir(parents=True, exist_ok=True)
@@ -1466,14 +1458,14 @@ class InventoryValidationTest(unittest.TestCase):
         problems = self._problems(root)
         self.assertTrue(
             any(expected in problem for problem in problems),
-            f"no problem says {expected!r}: {problems}",
+            f'no problem says {expected!r}: {problems}',
         )
 
     def test_a_valid_inventory_loads(self):
         """The fixture of the other tests is a readable inventory."""
         root = self._tree(
-            roots=((":app", "commonMain", "app/src/commonMain", "commonMain"),),
-            excluded=((":other", "not mapped by decision", "a command line tool"),),
+            roots=((':app', 'commonMain', 'app/src/commonMain', 'commonMain'),),
+            excluded=((':other', 'not mapped by decision', 'a command line tool'),),
         )
         inventory = source_roots.load(root)
         self.assertEqual(1, len(inventory.roots))
@@ -1481,39 +1473,37 @@ class InventoryValidationTest(unittest.TestCase):
 
     def test_a_module_declared_twice_is_refused(self):
         """Two entries for one source set are two answers to one question."""
-        root = self._tree(
-            roots=(
-                (":app", "commonMain", "app/src/commonMain", "commonMain"),
-                (":app", "commonMain", "app/src/commonMain", "-"),
-            )
-        )
-        self._assert_says(root, "is declared twice")
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+            (':app', 'commonMain', 'app/src/commonMain', '-'),
+        ))
+        self._assert_says(root, 'is declared twice')
 
     def test_a_root_declared_twice_is_refused(self):
         """The same directory under two modules is one root, not two."""
         root = self._tree(
             roots=(
-                (":app", "commonMain", "app/src/commonMain", "commonMain"),
-                (":other", "commonMain", "app/src/commonMain", "commonMain"),
+                (':app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+                (':other', 'commonMain', 'app/src/commonMain', 'commonMain'),
             ),
             excluded=(),
         )
-        self._assert_says(root, "is declared twice")
+        self._assert_says(root, 'is declared twice')
 
     def test_a_malformed_entry_is_refused(self):
         """A line that is not four fields is not a root."""
-        root = self._tree(
-            roots=(
-                (":app", "commonMain", "app/src/commonMain", "commonMain"),
-                (":app", "jvmMain", "app/src/jvmMain"),
-            )
-        )
-        self._assert_says(root, "expected 4 tab-separated fields")
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+            (':app', 'jvmMain', 'app/src/jvmMain'),
+        ))
+        self._assert_says(root, 'expected 4 tab-separated fields')
 
     def test_an_unknown_module_is_refused(self):
         """A module that is not a Gradle path names no module of the build."""
-        root = self._tree(roots=(("app", "commonMain", "app/src/commonMain", "commonMain"),))
-        self._assert_says(root, "must be a Gradle path")
+        root = self._tree(roots=(
+            ('app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+        ))
+        self._assert_says(root, 'must be a Gradle path')
 
     def test_the_loader_leaves_the_ownership_of_a_root_to_the_build(self):
         """Who owns a root is a fact of the build, and not of the loader.
@@ -1524,10 +1514,9 @@ class InventoryValidationTest(unittest.TestCase):
         decide a build's fact by a convention — and a module whose project
         directory is not the one its name spells out would be refused.
         """
-        root = self._tree(
-            roots=((":app", "commonMain", "other/src/commonMain", "commonMain"),),
-            directories=("other/src/commonMain",),
-        )
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'other/src/commonMain', 'commonMain'),
+        ), directories=('other/src/commonMain',))
         inventory = source_roots.load(root)
         self.assertEqual(1, len(inventory.roots))
 
@@ -1540,22 +1529,25 @@ class InventoryValidationTest(unittest.TestCase):
         another build, and a rule in Python that guessed it would forbid a
         real root.
         """
-        root = self._tree(
-            roots=((":app", "commonTest", "app/src/commonTest", "commonMain"),),
-            directories=("app/src/commonTest",),
-        )
+        root = self._tree(roots=(
+            (':app', 'commonTest', 'app/src/commonTest', 'commonMain'),
+        ), directories=('app/src/commonTest',))
         inventory = source_roots.load(root)
         self.assertEqual(1, len(inventory.roots))
 
     def test_a_root_that_does_not_exist_is_refused(self):
         """A root that is not on disk is a typo, and a typo is a silent hole."""
-        root = self._tree(roots=((":app", "jvmMain", "app/src/jvmMain", "commonMain"),))
-        self._assert_says(root, "which does not exist")
+        root = self._tree(roots=(
+            (':app', 'jvmMain', 'app/src/jvmMain', 'commonMain'),
+        ))
+        self._assert_says(root, 'which does not exist')
 
     def test_an_absolute_root_is_refused(self):
         """A root outside the repository is a root of another checkout."""
-        root = self._tree(roots=((":app", "commonMain", "/etc/app", "commonMain"),))
-        self._assert_says(root, "must be relative to the repository root")
+        root = self._tree(roots=(
+            (':app', 'commonMain', '/etc/app', 'commonMain'),
+        ))
+        self._assert_says(root, 'must be relative to the repository root')
 
     def test_a_root_with_a_comma_is_refused(self):
         """The model of the build lists the directories comma-separated.
@@ -1563,63 +1555,61 @@ class InventoryValidationTest(unittest.TestCase):
         A root with a comma in it cannot be named in the model, so it cannot
         be compared with the directories the build compiles from.
         """
-        root = self._tree(
-            roots=((":app", "commonMain", "app/src/common,Main", "commonMain"),),
-            directories=("app/src/common,Main",),
-        )
-        self._assert_says(root, "must not contain a comma")
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/src/common,Main', 'commonMain'),
+        ), directories=('app/src/common,Main',))
+        self._assert_says(root, 'must not contain a comma')
 
     def test_a_root_that_leaves_the_repository_is_refused(self):
         """A `..` in the root points the map at a directory that is not here."""
-        root = self._tree(roots=((":app", "commonMain", "app/../other", "commonMain"),))
-        self._assert_says(root, "must not leave the repository")
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/../other', 'commonMain'),
+        ))
+        self._assert_says(root, 'must not leave the repository')
 
     def test_a_deleted_inventory_is_refused(self):
         """An inventory nobody wrote is not an empty inventory."""
         root = self._tree(write_roots=False)
-        self._assert_says(root, "config/source-roots.tsv is missing")
+        self._assert_says(root, 'config/source-roots.tsv is missing')
 
     def test_a_deleted_exclusion_file_is_refused(self):
-        """ "Not covered" is a fact, and it is written down in a file too."""
+        """"Not covered" is a fact, and it is written down in a file too."""
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = pathlib.Path(tmp.name)
-        (root / "config").mkdir()
-        self._assert_says(root, "config/source-roots-excluded.tsv is missing")
+        (root / 'config').mkdir()
+        self._assert_says(root, 'config/source-roots-excluded.tsv is missing')
 
     def test_an_exclusion_with_an_unknown_category_is_refused(self):
         """A category nobody knows is a category nobody checks."""
-        root = self._tree(excluded=((":app", "left out", "because"),))
-        self._assert_says(root, "is excluded with the category `left out`")
+        root = self._tree(excluded=((':app', 'left out', 'because'),))
+        self._assert_says(root, 'is excluded with the category `left out`')
 
     def test_an_exclusion_without_a_category_is_refused(self):
         """The category is what makes the exclusion checkable."""
-        root = self._tree(excluded=((":app", "", "because"),))
-        self._assert_says(root, ":app is excluded without a category")
+        root = self._tree(excluded=((':app', '', 'because'),))
+        self._assert_says(root, ':app is excluded without a category')
 
     def test_an_exclusion_without_a_reason_is_refused(self):
         """A reader has to be able to judge the decision."""
-        root = self._tree(excluded=((":app", "not mapped by decision", ""),))
-        self._assert_says(root, ":app is excluded without a reason")
-
+        root = self._tree(excluded=((':app', 'not mapped by decision', ''),))
+        self._assert_says(root, ':app is excluded without a reason')
     def test_a_module_that_is_mapped_and_excluded_is_refused(self):
         """A module cannot be covered and uncovered at the same time."""
         root = self._tree(
-            roots=((":app", "commonMain", "app/src/commonMain", "commonMain"),),
-            excluded=((":app", "not mapped by decision", "not mapped"),),
+            roots=((':app', 'commonMain', 'app/src/commonMain', 'commonMain'),),
+            excluded=((':app', 'not mapped by decision', 'not mapped'),),
         )
-        self._assert_says(root, "is in the inventory and :app is excluded")
+        self._assert_says(root, 'is in the inventory and :app is excluded')
 
     def test_every_problem_is_reported_at_once(self):
         """A reader that stops at the first problem makes the author come
         back for the next one."""
-        root = self._tree(
-            roots=(
-                (":app", "commonMain", "app/src/commonMain", "commonMain"),
-                (":app", "commonMain", "app/src/commonMain", "-"),
-                (":app", "jvmMain", "app/src/jvmMain"),
-            )
-        )
+        root = self._tree(roots=(
+            (':app', 'commonMain', 'app/src/commonMain', 'commonMain'),
+            (':app', 'commonMain', 'app/src/commonMain', '-'),
+            (':app', 'jvmMain', 'app/src/jvmMain'),
+        ))
         problems = self._problems(root)
         self.assertGreaterEqual(len(problems), 2, problems)
 
@@ -1635,7 +1625,7 @@ class SelectorRefusesBrokenInventoryTest(unittest.TestCase):
 
     def test_the_map_refuses_to_answer_over_a_broken_inventory(self):
         old = impact.INVENTORY_PROBLEMS
-        impact.INVENTORY_PROBLEMS = ("config/source-roots.tsv is missing",)
+        impact.INVENTORY_PROBLEMS = ('config/source-roots.tsv is missing',)
         errors = io.StringIO()
         try:
             with contextlib.redirect_stderr(errors):
@@ -1643,8 +1633,8 @@ class SelectorRefusesBrokenInventoryTest(unittest.TestCase):
         finally:
             impact.INVENTORY_PROBLEMS = old
         self.assertEqual(2, code)
-        self.assertIn("config/source-roots.tsv is missing", errors.getvalue())
+        self.assertIn('config/source-roots.tsv is missing', errors.getvalue())
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

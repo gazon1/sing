@@ -101,6 +101,21 @@ class SettingsDataStoreMigration(
         scope.launch(ioDispatcher) { run() }
     }
 
+    /**
+     * Suspend entry-point that accepts DataStores as parameters.
+     * Use this from platform modules where the DataStores are captured from the
+     * surrounding Koin DSL scope and passed in — avoiding `get()` calls inside
+     * `koinBridge { }` (which has no receiver and cannot resolve Koin extensions).
+     */
+    suspend fun runWith(
+        legacyDataStore: DataStore<Preferences>,
+        userSettingsDataStore: DataStore<Preferences>,
+        stateDataStore: DataStore<Preferences>,
+    ): Boolean {
+        val migrator = SettingsDataStoreMigration(legacyDataStore, userSettingsDataStore, stateDataStore)
+        return migrator.run()
+    }
+
     suspend fun run(): Boolean {
         // Already migrated?
         val state = stateDataStore.data.first()

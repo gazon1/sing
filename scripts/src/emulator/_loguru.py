@@ -1,5 +1,4 @@
 """emulator._loguru — shared loguru setup with idempotent handler management."""
-
 from __future__ import annotations
 
 import os

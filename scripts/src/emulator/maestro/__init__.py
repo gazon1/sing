@@ -8,7 +8,6 @@ Public API:
     collect_flows / filter_flows_by_tag
     EXIT_PASS / EXIT_FAIL
 """
-
 from emulator.maestro._cli import main
 from emulator.maestro._cli import main as cli
 from emulator.maestro._flow import (

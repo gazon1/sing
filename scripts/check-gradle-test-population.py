@@ -168,7 +168,9 @@ SELECTED = re.compile(
 )
 
 #: `${TEST_POPULATION}.includes-slow` — the property a step asks the file about.
-ASKED = re.compile(r"\$\{?TEST_POPULATION\}?[\"']?(?:\.|\\\.|\[\.\])\s*([A-Za-z0-9][A-Za-z0-9_-]*)")
+ASKED = re.compile(
+    r"\$\{?TEST_POPULATION\}?[\"']?(?:\.|\\\.|\[\.\])\s*([A-Za-z0-9][A-Za-z0-9_-]*)"
+)
 
 #: `[ "$TEST_POPULATION" != "full" ]` — a question asked by NAME.
 COMPARED = re.compile(
@@ -201,7 +203,9 @@ def _without_comments(text: str) -> str:
     in a comment selects nothing. A trailing comment stays — a comparison on a
     live line is a comparison, whatever follows it on that line.
     """
-    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    return "\n".join(
+        line for line in text.splitlines() if not line.lstrip().startswith("#")
+    )
 
 
 def _questions() -> tuple[set[str], set[str], list[tuple[str, str]]]:
@@ -305,9 +309,9 @@ def _surfaces() -> list[tuple[str, list[wg.Invocation]]]:
             if invocations:
                 found.append((f"{relative}::{job_name}", invocations))
     if LOCAL_SURFACE.exists():
-        invocations = list(
-            wg.iter_invocations(LOCAL_SURFACE.read_text(encoding="utf-8"), LOCAL_SURFACE.name)
-        )
+        invocations = list(wg.iter_invocations(
+            LOCAL_SURFACE.read_text(encoding="utf-8"), LOCAL_SURFACE.name
+        ))
         if invocations:
             found.append((LOCAL_SURFACE.name, invocations))
     return found
@@ -340,9 +344,7 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
             for invocation in invocations:
                 kind = "test-capable" if invocation.test_capable else "compile-only"
                 named = " ".join(invocation.tasks) if invocation.tasks else "(no task named)"
-                listing.append(
-                    f"  {invocation.location}: {kind}, {_rendered(invocation)}, tasks: {named}"
-                )
+                listing.append(f"  {invocation.location}: {kind}, {_rendered(invocation)}, tasks: {named}")
 
         tests = [inv for inv in invocations if inv.test_capable]
         if len(tests) < 2:
@@ -358,7 +360,7 @@ def evaluate(verbose: bool = False) -> tuple[list[str], list[str], list[str]]:
         elif selectors == {None}:
             notes.append(
                 f"{surface}: {len(tests)} test invocations, none declaring a selector — "
-                'they agree on Gradle\'s default, which excludes @Tag("slow")'
+                "they agree on Gradle's default, which excludes @Tag(\"slow\")"
             )
 
     property_violations, property_notes, property_listing = _property_violations(verbose=verbose)
@@ -380,27 +382,21 @@ def cli(ctx: click.Context, verbose: bool, check: bool, emit_json: bool) -> None
         violations, notes, listing = evaluate(verbose=verbose)
     except (OSError, RuntimeError) as exc:
         if emit_json:
-            click.echo(
-                json.dumps(
-                    {"passed": False, "blocking_errors": [str(exc)], "warnings": []},
-                    ensure_ascii=False,
-                )
-            )
+            click.echo(json.dumps({"passed": False, "blocking_errors": [str(exc)],
+                                   "warnings": []}, ensure_ascii=False))
         else:
             click.echo(f"check_gradle_test_population: ERROR — {exc}", err=True)
         raise ctx.exit(2)
 
     if emit_json:
-        click.echo(
-            json.dumps(
-                {
-                    "passed": not violations,
-                    "blocking_errors": violations,
-                    "warnings": notes,
-                },
-                ensure_ascii=False,
-            )
-        )
+        click.echo(json.dumps(
+            {
+                "passed": not violations,
+                "blocking_errors": violations,
+                "warnings": notes,
+            },
+            ensure_ascii=False,
+        ))
         raise ctx.exit(0 if (not violations or check) else 1)
 
     for line in listing:

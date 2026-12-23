@@ -43,8 +43,8 @@ ARCH_DIR = DOCS_DIR / "architecture"
 # The orientation layer is instead bounded by *kind*, not by corpus size: a fixed number
 # of recent decisions, one generated tree of `docs/`, and one wrapped line of tags. Adding
 # an ADR cannot grow it past MAX_ORIENTATION_LINES, because nothing in it is one-per-ADR.
-DIGEST = DECISIONS_DIR / "DIGEST.md"
-DIGEST_FULL = DECISIONS_DIR / "DIGEST-full.md"
+DIGEST = DECISIONS_DIR / 'DIGEST.md'
+DIGEST_FULL = DECISIONS_DIR / 'DIGEST-full.md'
 MAX_ORIENTATION_LINES = 120
 
 # How many recent decisions the always-loaded layer names. 20 was picked from the
@@ -198,14 +198,11 @@ def parse_argv(argv: list[str]) -> None:
     write around it. Failing loudly is cheaper than being wrong quietly.
     """
     for arg in argv:
-        if arg in ("-h", "--help"):
+        if arg in ('-h', '--help'):
             print(__doc__)
             sys.exit(0)
-        print(
-            f"refresh-decisions-digest: unknown argument {arg!r}\n"
-            "usage: refresh-decisions-digest.py  (takes no arguments)",
-            file=sys.stderr,
-        )
+        print(f"refresh-decisions-digest: unknown argument {arg!r}\n"
+              "usage: refresh-decisions-digest.py  (takes no arguments)", file=sys.stderr)
         sys.exit(2)
 
 
@@ -237,9 +234,7 @@ def render_doc_tree(decision_count: int, deferred_count: int, archived_count: in
     `adr_corpus` decides what a decision is.
     """
     return docs_tree.render(
-        DOCS_DIR,
-        DECISIONS_DIR,
-        ARCH_DIR,
+        DOCS_DIR, DECISIONS_DIR, ARCH_DIR,
         decision_count=decision_count,
         deferred_count=deferred_count,
         archived_count=archived_count,
@@ -276,8 +271,8 @@ def wrap_tags(tags: list[str], width: int = 96) -> list[str]:
 
 # The markers of an absolute rule, and the tail of the form "_(from `slug`)_" that a
 # rule already carries.
-CRITICAL_RE = re.compile(r"\*\*Always\*\*|\*\*Never\*\*|\*\*MUST\*\*")
-CRIT_SUFFIX_RE = re.compile(r"\s*_\(from\s+`([^`]+)`\)_\s*$")
+CRITICAL_RE = re.compile(r'\*\*Always\*\*|\*\*Never\*\*|\*\*MUST\*\*')
+CRIT_SUFFIX_RE = re.compile(r'\s*_\(from\s+`([^`]+)`\)_\s*$')
 
 
 def fmt_bullet(bullet: str, slug: str) -> str:
@@ -310,12 +305,12 @@ def digest_full_budget(decisions: int) -> int:
     is the covering of the whole measured history plus the line that keeps the
     file off the budget, so the margin is never zero.
     """
-    return DIGEST_FULL_FIXED_LINES + math.ceil(DIGEST_FULL_LINES_PER_DECISION * decisions)
+    return DIGEST_FULL_FIXED_LINES + math.ceil(
+        DIGEST_FULL_LINES_PER_DECISION * decisions)
 
 
-def pack_items(
-    items: list[str], width: int = INDEX_WIDTH, sep: str = " · ", cont_indent: str = ""
-) -> list[str]:
+def pack_items(items: list[str], width: int = INDEX_WIDTH, sep: str = " · ",
+               cont_indent: str = "") -> list[str]:
     """Pack the entries into paragraphs of a fixed width.
 
     One entry per line means "the file grows with the corpus": the list of
@@ -390,14 +385,14 @@ def parse_frontmatter(text: str) -> dict[str, str]:
     amendment, and every later `---` is body text rather than a delimiter.
     """
     lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
+    if not lines or lines[0].strip() != '---':
         return {}
     fields: dict[str, str] = {}
     for line in lines[1:]:
-        if line.strip() == "---":
+        if line.strip() == '---':
             break
-        if ":" in line:
-            key, _, val = line.partition(":")
+        if ':' in line:
+            key, _, val = line.partition(':')
             fields[key.strip()] = val.strip().strip('"').strip("'")
     return fields
 
@@ -405,11 +400,11 @@ def parse_frontmatter(text: str) -> dict[str, str]:
 def body_of(text: str) -> str:
     """The body of a decision — everything after the frontmatter block."""
     lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
+    if not lines or lines[0].strip() != '---':
         return text
     for index, line in enumerate(lines[1:], start=1):
-        if line.strip() == "---":
-            return "\n".join(lines[index + 1 :])
+        if line.strip() == '---':
+            return '\n'.join(lines[index + 1:])
     return text
 
 
@@ -428,14 +423,14 @@ def first_heading(text: str) -> str:
     in_code = False
     for line in body_of(text).splitlines():
         stripped = line.strip()
-        if stripped.startswith("```"):
+        if stripped.startswith('```'):
             in_code = not in_code
             continue
         if in_code:
             continue
-        if line.startswith("# "):
+        if line.startswith('# '):
             return line[2:].strip()
-    return ""
+    return ''
 
 
 def read_corpus(entries: list[Path]) -> Corpus:
@@ -472,14 +467,14 @@ def _consequence_bullets(text: str) -> tuple[str, ...]:
     bullets: list[str] = []
     in_consequences = False
     for line in text.splitlines():
-        if line.strip() == "## Consequences":
+        if line.strip() == '## Consequences':
             in_consequences = True
             continue
-        if in_consequences and line.startswith("## "):
+        if in_consequences and line.startswith('## '):
             in_consequences = False
             continue
         if in_consequences:
-            match = re.match(r"^[-*]\s+(.+)", line.strip())
+            match = re.match(r'^[-*]\s+(.+)', line.strip())
             if match:
                 bullet = match.group(1).strip()
                 if bullet:
@@ -500,34 +495,34 @@ def _read_decision(slug: str, text: str) -> _Decision:
     # from the first heading of its body: 28 decisions of the corpus carry no
     # `title:` in their frontmatter, and without the fallback they were not
     # findable by title anywhere.
-    title = fm.get("title", "") or first_heading(text)
+    title = fm.get('title', '') or first_heading(text)
     # The tags of a decision come from its frontmatter. That is the vocabulary
     # of the corpus, and a decision is searched by it: a tag that never showed
     # up in a consequence used to be findable nowhere in the file.
     tags: list[str] = []
-    for raw_tag in fm.get("tags", "").strip("[]").split(","):
-        tag = raw_tag.strip().strip("\"'").lower()
+    for raw_tag in fm.get('tags', '').strip('[]').split(','):
+        tag = raw_tag.strip().strip('"\'').lower()
         if tag and tag not in tags:
             tags.append(tag)
     # A decision may replace more than one: the value is then a list. Every
     # target is named here, or the Consequences of a decision that no longer
     # stands stay in the digest.
-    supersedes = tuple(adr_corpus.supersedes_slugs(fm.get("supersedes", "")))
+    supersedes = tuple(adr_corpus.supersedes_slugs(fm.get('supersedes', '')))
     # The other side of the same edge: the replaced decision names what replaced
     # it. The corpus writes it in two spellings — `superseded-by:` and
     # `superseded_by:` — and the supersede process (`2026-09-26-adr-supersede-process`)
     # asks for the first. Both are read, because a decision that says what
     # replaced it has said it, and the digest has to believe it.
-    superseded_by = ""
-    for key in ("superseded-by", "superseded_by"):
+    superseded_by = ''
+    for key in ('superseded-by', 'superseded_by'):
         if fm.get(key):
-            superseded_by = fm[key].strip("[]").strip().removesuffix(".md")
+            superseded_by = fm[key].strip('[]').strip().removesuffix('.md')
             break
     return _Decision(
         slug=slug,
         title=title,
         tags=tuple(tags),
-        status=CORPUS.normalize_status(fm.get("status", "")),
+        status=CORPUS.normalize_status(fm.get('status', '')),
         supersedes=supersedes,
         superseded_by=superseded_by,
         bullets=_consequence_bullets(text),
@@ -560,7 +555,7 @@ def read_corpus_texts(texts: dict[Path, str]) -> Corpus:
         # A decision that says of itself that it was replaced has said it, in one
         # of the three ways a decision can say that: its own status, the name of
         # the decision that replaced it, or the `supersedes:` of that decision.
-        if decision.status == "superseded" or decision.superseded_by:
+        if decision.status == 'superseded' or decision.superseded_by:
             self_superseded.add(decision.slug)
 
     # Build corpus: dedupe on (bullet_lower, slug)
@@ -634,7 +629,9 @@ def render_full_digest(corpus: Corpus) -> list[str]:
     replaced = corpus.replaced_slugs()
 
     open_deferred = {
-        s: (statuses[s], titles[s]) for s in statuses if statuses[s] in ("open", "deferred")
+        s: (statuses[s], titles[s])
+        for s in statuses
+        if statuses[s] in ('open', 'deferred')
     }
 
     # ── The index itself ─────────────────────────────────────────────────────
@@ -644,14 +641,13 @@ def render_full_digest(corpus: Corpus) -> list[str]:
     active = [slug for slug in corpus.order if slug not in replaced]
     index_entries: list[str] = []
     for slug in reversed(active):
-        index_entries.append(index_entry(slug, titles.get(slug, ""), tags_of.get(slug, [])))
+        index_entries.append(index_entry(slug, titles.get(slug, ''),
+                                         tags_of.get(slug, [])))
 
     out: list[str] = []
     out.append("# Decision Log — full index")
     out.append("")
-    out.append(
-        "Auto-generated from `docs/decisions/`. Run `python3 ./scripts/refresh-decisions-digest.py` to rebuild."
-    )
+    out.append("Auto-generated from `docs/decisions/`. Run `python3 ./scripts/refresh-decisions-digest.py` to rebuild.")
     out.append("")
     out.append(
         "The complete index: every decision in the corpus, once, with its title and its "
@@ -664,9 +660,7 @@ def render_full_digest(corpus: Corpus) -> list[str]:
     out.append("- by slug — `grep -n 'slug-fragment' docs/decisions/DIGEST-full.md`")
     out.append("- by title — `grep -in 'phrase' docs/decisions/DIGEST-full.md`")
     out.append("- by tag — `grep -n '#tag' docs/decisions/DIGEST-full.md`")
-    out.append(
-        "- the corpus itself — `grep -rl 'phrase' docs/decisions/`: the index maps, the ADRs hold the text"
-    )
+    out.append("- the corpus itself — `grep -rl 'phrase' docs/decisions/`: the index maps, the ADRs hold the text")
     out.append("")
 
     out.append("## Critical")
@@ -713,15 +707,11 @@ def render_full_digest(corpus: Corpus) -> list[str]:
     # decision that is not in the corpus has no title here and no place in the
     # index: naming it would put a line in the file that nothing can be found
     # from.
-    pending = {
-        slug: (status, title)
-        for slug, (status, title) in open_deferred.items()
-        if slug not in replaced
-    }
-    for label in ("open", "deferred"):
-        slugs = sorted(
-            (slug for slug, (status, _) in pending.items() if status == label), reverse=True
-        )
+    pending = {slug: (status, title) for slug, (status, title) in open_deferred.items()
+               if slug not in replaced}
+    for label in ('open', 'deferred'):
+        slugs = sorted((slug for slug, (status, _) in pending.items() if status == label),
+                       reverse=True)
         if not slugs:
             continue
         packed = pack_items([f"`{slug}`" for slug in slugs], cont_indent="  ")
@@ -729,12 +719,9 @@ def render_full_digest(corpus: Corpus) -> list[str]:
         out.extend(packed[1:])
     if replaced:
         packed = pack_items(
-            [
-                index_entry(slug, titles.get(slug, ""), tags_of.get(slug, []))
-                for slug in sorted(replaced, reverse=True)
-            ],
-            cont_indent="  ",
-        )
+            [index_entry(slug, titles.get(slug, ''), tags_of.get(slug, []))
+             for slug in sorted(replaced, reverse=True)],
+            cont_indent="  ")
         out.append(f"- **superseded** ({len(replaced)}) — {packed[0]}")
         out.extend(packed[1:])
     if not pending and not replaced:
@@ -778,27 +765,24 @@ def render_orientation(corpus: Corpus, live_decisions: list[Path]) -> list[str]:
     light.append("")
     light.append(
         "Auto-generated. Rebuild: `python3 ./scripts/refresh-decisions-digest.py`. "
-        "Complete decision index: `docs/decisions/DIGEST-full.md`."
-    )
+        "Complete decision index: `docs/decisions/DIGEST-full.md`.")
     light.append("")
     light.append("## Where to look")
     light.append("")
     for question, target in ROOT_POINTERS:
         light.append(f"- {question} — {target}")
-    light.append(
-        f"- A decision — `docs/decisions/`; this file's *Recent decisions*, "
-        "or `DIGEST-full.md` for the full index"
-    )
+    light.append(f"- A decision — `docs/decisions/`; this file's *Recent decisions*, "
+                 "or `DIGEST-full.md` for the full index")
     light.append("")
     light.append("## docs/")
     light.append("")
-    light.extend(
-        render_doc_tree(len(live_decisions), len(CORPUS.deferred()), len(CORPUS.archived()))
-    )
+    light.extend(render_doc_tree(
+        len(live_decisions), len(CORPUS.deferred()), len(CORPUS.archived())))
     light.append("")
     light.append("## Recent decisions")
     light.append("")
-    recent = [p for p in reversed(live_decisions) if p.stem not in replaced][:ORIENTATION_RECENT]
+    recent = [p for p in reversed(live_decisions)
+              if p.stem not in replaced][:ORIENTATION_RECENT]
     if recent:
         for path in recent:
             slug = path.stem
@@ -807,11 +791,9 @@ def render_orientation(corpus: Corpus, live_decisions: list[Path]) -> list[str]:
         light.append("_No dated decisions._")
     live_total = len([p for p in live_decisions if p.stem not in replaced])
     if live_total > ORIENTATION_RECENT:
-        light.append(
-            f"- _... and {live_total - ORIENTATION_RECENT} older in "
-            "`docs/decisions/` (filenames are date-prefixed and "
-            "self-describing; `grep` them)_"
-        )
+        light.append(f"- _... and {live_total - ORIENTATION_RECENT} older in "
+                     "`docs/decisions/` (filenames are date-prefixed and "
+                     "self-describing; `grep` them)_")
     light.append("")
     # The tags of the orientation layer are the tags of the full index, bounded in
     # number: the layer is read in every session, and the whole vocabulary of the
@@ -839,10 +821,8 @@ def render_orientation(corpus: Corpus, live_decisions: list[Path]) -> list[str]:
         light.append("")
         light.extend(wrap_tags(light_tags))
         light.append("")
-        light.append(
-            f"_{len(light_tags)} most-used tags; the full vocabulary and every "
-            "decision with its title: `DIGEST-full.md`._"
-        )
+        light.append(f"_{len(light_tags)} most-used tags; the full vocabulary and every "
+                     "decision with its title: `DIGEST-full.md`._")
     return light
 
 
@@ -870,11 +850,9 @@ def digest_status_line(light_lines: int, full_lines: int, decisions: int) -> str
     generator enforces are one number and cannot drift apart.
     """
     budget = digest_full_budget(decisions)
-    return (
-        f"refresh-decisions-digest: DIGEST.md is {light_lines} lines "
-        f"(budget: {MAX_ORIENTATION_LINES}), DIGEST-full.md is {full_lines} lines "
-        f"(budget: {budget}), {decisions} entries"
-    )
+    return (f"refresh-decisions-digest: DIGEST.md is {light_lines} lines "
+            f"(budget: {MAX_ORIENTATION_LINES}), DIGEST-full.md is {full_lines} lines "
+            f"(budget: {budget}), {decisions} entries")
 
 
 def main() -> None:
@@ -897,12 +875,12 @@ def main() -> None:
 
     out = render_full_digest(corpus)
     # ── DIGEST-full.md — the complete index ────────────────────────────────
-    DIGEST_FULL.write_text("\n".join(out) + "\n")
+    DIGEST_FULL.write_text('\n'.join(out) + '\n')
     full_lines = len(out)
 
     # ── DIGEST.md — the always-loaded orientation layer ─────────────────────
     light = render_orientation(corpus, CORPUS.decisions(include_archived=False))
-    DIGEST.write_text("\n".join(light) + "\n")
+    DIGEST.write_text('\n'.join(light) + '\n')
     light_lines = len(light)
 
     over = budget_failures(light_lines, full_lines, len(entries))
@@ -922,5 +900,5 @@ def main() -> None:
         sys.exit(1)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     main()

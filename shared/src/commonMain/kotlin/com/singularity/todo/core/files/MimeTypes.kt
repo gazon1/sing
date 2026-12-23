@@ -196,6 +196,10 @@ object MimeTypes {
             mime.startsWith("application/msword") ||
             mime.startsWith("application/vnd.openxmlformats")
 
+    fun isAudio(mime: String): Boolean = mime.startsWith("audio/")
+
+    fun isVideo(mime: String): Boolean = mime.startsWith("video/")
+
     fun isArchive(mime: String): Boolean =
         mime == "application/zip" ||
             mime == "application/x-rar-compressed" ||

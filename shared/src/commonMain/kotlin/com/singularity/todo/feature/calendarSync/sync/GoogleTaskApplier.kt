@@ -27,6 +27,7 @@ import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import kotlinx.coroutines.flow.first
+import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
@@ -566,6 +567,8 @@ class GoogleTaskApplier(
     }
 
     private companion object {
+        val MIDNIGHT = LocalTime(0, 0)
+
         /**
          * Stands in for "no Google event yet" in a desired-event built from a task.
          *

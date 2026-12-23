@@ -101,7 +101,7 @@ class TheStripperHandlesTheAwkwardForms(unittest.TestCase):
         # A plain string literal written as a raw string whose content starts
         # and ends with a quote: the content is a quote, then the text, then a
         # quote, then the closing three.
-        source = "val literal = Regex(" + ('"' * 4) + "text" + ('"' * 4) + ")"
+        source = 'val literal = Regex(' + ('"' * 4) + 'text' + ('"' * 4) + ')'
         out = strip_code(source)
         self.assertIn("val literal", out)
         # The trailing code after the literal is still code, not swallowed.
@@ -192,11 +192,11 @@ class TheBlockEndIsFound(unittest.TestCase):
         self.assertIsNone(block_body("no braces here"))
 
     def test_matching_brace_reports_the_index(self):
-        source = '{\n    val s = "}"\n}'
+        source = "{\n    val s = \"}\"\n}"
         self.assertEqual(source.rindex("}"), matching_brace(source, 0))
 
     def test_blanking_comments_keeps_the_original_offsets(self):
-        source = "val before = 1\n/* { */\nval after = 2"
+        source = 'val before = 1\n/* { */\nval after = 2'
         self.assertEqual(source.index("after"), strip_code(source).index("after"))
 
 
@@ -214,10 +214,10 @@ class LiteralEndIsTheSharedStringBoundary(unittest.TestCase):
 
     def test_a_raw_string_is_not_closed_by_its_inner_quotes(self):
         source = '"""He said "hello" and } stayed""" val after = 1'
-        self.assertEqual(source.index(" val after"), literal_end(source, 0))
+        self.assertEqual(source.index(' val after'), literal_end(source, 0))
 
     def test_a_non_literal_has_no_end(self):
-        self.assertIsNone(literal_end("val after = 1", 0))
+        self.assertIsNone(literal_end('val after = 1', 0))
 
 
 class TheDepthIsCountedPerLine(unittest.TestCase):

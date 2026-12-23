@@ -35,6 +35,7 @@ from emulator.maestro._types import (
 
 
 class DeviceDepsShapeTest(unittest.TestCase):
+
     def test_it_is_a_dataclass(self):
         self.assertTrue(
             dataclasses.is_dataclass(DeviceDeps),
@@ -87,5 +88,5 @@ class DeviceDepsShapeTest(unittest.TestCase):
         self.assertIn("acquire_device", required)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

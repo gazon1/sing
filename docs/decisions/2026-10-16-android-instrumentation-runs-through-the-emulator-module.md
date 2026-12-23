@@ -30,7 +30,7 @@ The reverse split was worse and was already shipped. `scripts/run-android-ui-tes
 asked the *device* for provenance:
 
 ```python
-installed_sha = apk_sha_from_device(device)  # dumpsys package versionName
+installed_sha = apk_sha_from_device(device)   # dumpsys package versionName
 ```
 
 On a fresh AVD nothing is installed, so the probe reads nothing and the script

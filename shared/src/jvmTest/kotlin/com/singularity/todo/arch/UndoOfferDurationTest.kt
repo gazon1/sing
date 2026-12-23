@@ -20,11 +20,6 @@ import kotlin.test.assertTrue
  * or did not happen, and it says that for a hundred reasons. Pinning the
  * constant says what the decision actually was. See
  * `docs/decisions/2026-11-26-the-undo-offer-outlives-the-tap.md`.
- *
- * The branch that draws the offer is named after the presentation the routing
- * table hands over, not after the notification the user caused: the routing
- * table says *which* notification is on screen, and the host says how long it
- * stays there. The duration is the host's, so the host is what is read.
  */
 @Tag("fast")
 class UndoOfferDurationTest {
@@ -33,19 +28,20 @@ class UndoOfferDurationTest {
             .single { it.path.replace('\\', '/').substringAfterLast('/') == "NotificationHost.kt" }
             .let { KotlinText.stripComments(it.text) }
 
-    /** The body of the branch that starts with [marker], comments already stripped. */
-    private fun branch(marker: String): String {
+    /** The body of the branch that handles [branch], comments already stripped. */
+    private fun branch(branch: String): String {
+        val marker = "is Notification.$branch ->"
         val start = host.indexOf(marker)
-        assertTrue(start >= 0, "NotificationHost has no branch for $marker")
+        assertTrue(start >= 0, "NotificationHost has no $branch branch")
         return assertNotNull(
             KotlinText.blockBody(host.substring(start + marker.length)),
-            "the $marker branch has no body",
+            "the $branch branch has no body",
         )
     }
 
     @Test
     fun the_undo_offer_lives_long_enough_to_be_answered() {
-        val body = branch("is NotificationCenter.Presentation.UndoOffer ->")
+        val body = branch("Undo")
         assertTrue(
             "SnackbarDuration.Long" in body,
             "the undo offer is a snackbar with an action and must use " +
@@ -60,7 +56,7 @@ class UndoOfferDurationTest {
 
     @Test
     fun a_plain_notice_still_disappears_on_its_own() {
-        val body = branch("is NotificationCenter.Presentation.Toast ->")
+        val body = branch("Toast")
         assertTrue(
             "SnackbarDuration.Short" in body,
             "a notice nobody has to answer stays SnackbarDuration.Short: $body",

@@ -15,7 +15,6 @@ cover three things:
   and a policy that cannot be read, cannot be parsed or names another app
   allows *nothing*.
 """
-
 from __future__ import annotations
 
 import json
@@ -115,16 +114,21 @@ class WholeCommandNotPrefixTest(unittest.TestCase):
         self.assertFalse(self.policy.allows(f"run-as {APP_ID} sh -c 'ls' ; id"))
 
     def test_a_setprop_with_another_argument_is_refused(self) -> None:
-        self.assertFalse(self.policy.allows("setprop debug.stub_auth.signin_failure true extra"))
+        self.assertFalse(
+            self.policy.allows("setprop debug.stub_auth.signin_failure true extra")
+        )
 
     def test_a_getprop_with_another_argument_is_refused(self) -> None:
-        self.assertFalse(self.policy.allows("getprop debug.stub_auth.signin_failure extra"))
+        self.assertFalse(
+            self.policy.allows("getprop debug.stub_auth.signin_failure extra")
+        )
 
     def test_a_command_that_is_not_in_the_policy_is_refused(self) -> None:
         """`am start` is not in the policy, so no argument list of it is either."""
         self.assertFalse(
             self.policy.allows(
-                "am start -a android.intent.action.VIEW -d todo-debug://seed?reset=content"
+                "am start -a android.intent.action.VIEW "
+                "-d todo-debug://seed?reset=content"
             )
         )
 
@@ -162,7 +166,9 @@ class TheBridgeRunsThePolicyTest(unittest.TestCase):
         self.assertEqual([("emulator-5554", command)], self.calls)
 
     def test_a_command_outside_the_policy_is_refused_and_named(self) -> None:
-        status, body = _get(f"{self.base}/shell?cmd={_quote(f'run-as {APP_ID} sh -c ls ; id')}")
+        status, body = _get(
+            f"{self.base}/shell?cmd={_quote(f'run-as {APP_ID} sh -c ls ; id')}"
+        )
         self.assertEqual(400, status)
         self.assertIn("refused", body["error"])
         self.assertIn("whole", body["error"])
@@ -206,7 +212,9 @@ commands:
         self.assertTrue(policy.allows("settings put secure show_ime_with_hard_keyboard 0"))
         # The same prefix with different arguments is still a different command.
         self.assertFalse(policy.allows("settings put secure show_ime_with_hard_keyboard"))
-        self.assertFalse(policy.allows("settings put secure show_ime_with_hard_keyboard 0 extra"))
+        self.assertFalse(
+            policy.allows("settings put secure show_ime_with_hard_keyboard 0 extra")
+        )
 
     def test_a_pattern_that_swallows_the_rest_needs_no_permission(self) -> None:
         """The greedy-pattern guard is part of "the whole command"."""

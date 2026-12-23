@@ -134,8 +134,7 @@ _MARKERS = (
 MARKER_RE = re.compile("|".join(f"(?:{m})" for m in _MARKERS), re.IGNORECASE)
 
 ANNOTATION_RE = re.compile(
-    r"//\s*Provenance:\s*(ORIGINAL|SPEC-COMPATIBLE|ADAPTED|PORTED|REWRITTEN)\b"
-)
+    r"//\s*Provenance:\s*(ORIGINAL|SPEC-COMPATIBLE|ADAPTED|PORTED|REWRITTEN)\b")
 
 CLASSES = ("ORIGINAL", "SPEC-COMPATIBLE", "ADAPTED", "PORTED", "REWRITTEN")
 ANNOTATED_CLASSES = ("ADAPTED", "PORTED", "REWRITTEN")
@@ -253,9 +252,7 @@ def check_markers_registered(root: Path, registry: dict[str, dict[str, str]]) ->
     return out
 
 
-def check_registry_targets_exist(
-    root: Path, registry: dict[str, dict[str, str]]
-) -> list[Violation]:
+def check_registry_targets_exist(root: Path, registry: dict[str, dict[str, str]]) -> list[Violation]:
     """Rule 2 — a row about a file that is gone is a claim about nothing."""
     return [
         Violation(f"registry lists {rel}, which does not exist")
@@ -523,6 +520,8 @@ def cli(ctx: click.Context, run_self_test: bool) -> None:
         for v in violations:
             click.echo(f"  - {v}", err=True)
         raise ctx.exit(VALIDATION_FAILURE)
+
+
 
 
 if __name__ == "__main__":

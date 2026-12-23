@@ -55,7 +55,7 @@ import click
 # in — is about this checkout. The bootstrap puts that root on the path before
 # the import, the way every script that imports the package does: an import that
 # happens first is already bound to another tree's package under the same name.
-_scripts_src = str(pathlib.Path(__file__).resolve().parent / "src")
+_scripts_src = str(pathlib.Path(__file__).resolve().parent / 'src')
 if _scripts_src not in sys.path:
     sys.path.insert(0, _scripts_src)
 
@@ -70,7 +70,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 #: What a checkout of this repository must be able to do. The declaration is
 #: a file, so the gate compares the live checkout against a written promise
 #: instead of against constants buried in the code.
-DECLARATION = ROOT / "config" / "checkout-invariants.json"
+DECLARATION = ROOT / 'config' / 'checkout-invariants.json'
 
 #: The environment git exports to a hook. A gate that reads the config must
 #: not read the one the hook points at — that is the whole failure this gate
@@ -86,11 +86,7 @@ def clean_env() -> dict[str, str]:
 def config(key: str) -> str | None:
     """The effective value of a config key, or None when it is not set."""
     proc = subprocess.run(
-        ["git", "config", "--get", key],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        env=clean_env(),
+        ['git', 'config', '--get', key], cwd=ROOT, capture_output=True, text=True, env=clean_env(),
     )
     value = proc.stdout.strip()
     return value or None
@@ -104,10 +100,7 @@ def shared_config(key: str) -> str | None:
     longer exists — and every worktree inherits the reach.
     """
     proc = subprocess.run(
-        ["git", "config", "--local", "--get", key],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
+        ['git', 'config', '--local', '--get', key], cwd=ROOT, capture_output=True, text=True,
         env=clean_env(),
     )
     value = proc.stdout.strip()
@@ -117,24 +110,20 @@ def shared_config(key: str) -> str | None:
 def is_bare() -> bool:
     """Whether this checkout is a bare repository."""
     proc = subprocess.run(
-        ["git", "rev-parse", "--is-bare-repository"],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        env=clean_env(),
+        ['git', 'rev-parse', '--is-bare-repository'], cwd=ROOT, capture_output=True, text=True, env=clean_env(),
     )
-    return proc.stdout.strip() == "true"
+    return proc.stdout.strip() == 'true'
 
 
 def in_ci() -> bool:
     """Whether this run happens in CI, where the local hooks are not installed."""
-    return os.environ.get("CI", "").lower() in {"true", "1"}
+    return os.environ.get('CI', '').lower() in {'true', '1'}
 
 
 def declaration() -> dict:
     """The declared invariants, or an empty mapping when the file is unreadable."""
     try:
-        return json.loads(DECLARATION.read_text(encoding="utf-8"))
+        return json.loads(DECLARATION.read_text(encoding='utf-8'))
     except (OSError, ValueError):
         return {}
 
@@ -143,14 +132,14 @@ def problems() -> list[str]:
     """Every broken invariant, in the order they are decided."""
     found: list[str] = []
     declared = declaration()
-    expected_bare = bool(declared.get("bare", False))
-    expected_hooks = str(declared.get("hooks_path", ".githooks"))
-    keepalive_marker = str(declared.get("ssh_keepalive", "ServerAliveInterval"))
+    expected_bare = bool(declared.get('bare', False))
+    expected_hooks = str(declared.get('hooks_path', '.githooks'))
+    keepalive_marker = str(declared.get('ssh_keepalive', 'ServerAliveInterval'))
 
     if is_bare() != expected_bare:
         found.append(
             f"this checkout is {'bare' if is_bare() else 'not bare'}, and the declaration "
-            f"says it must not be — every command in a bare checkout refuses to run. "
+            f'says it must not be — every command in a bare checkout refuses to run. '
             "Repair it with 'git config core.bare false' in this worktree.",
         )
 
@@ -159,44 +148,44 @@ def problems() -> list[str]:
     # other question — whether the path leads to hooks that actually exist.
     # A path that leads nowhere is a gate that reports success because
     # nothing ever asked it a question.
-    hooks_path = config("core.hooksPath")
+    hooks_path = config('core.hooksPath')
     if hooks_path is None:
         if not in_ci():
             found.append(
-                "core.hooksPath is not set — git runs NO hooks, so nothing checks the "
+                'core.hooksPath is not set — git runs NO hooks, so nothing checks the '
                 "tree before a commit. Install them with 'just setup-hooks'.",
             )
-    elif not (ROOT / hooks_path / "pre-commit").is_file():
+    elif not (ROOT / hooks_path / 'pre-commit').is_file():
         found.append(
-            f"core.hooksPath points at {hooks_path}, which holds no pre-commit — git runs "
-            "no hooks at all, and that silence reads as a green push.",
+            f'core.hooksPath points at {hooks_path}, which holds no pre-commit — git runs '
+            'no hooks at all, and that silence reads as a green push.',
         )
     elif hooks_path != expected_hooks:
         found.append(
-            f"core.hooksPath is {hooks_path}, and the declaration says it must be "
-            f"{expected_hooks}.",
+            f'core.hooksPath is {hooks_path}, and the declaration says it must be '
+            f'{expected_hooks}.',
         )
 
-    ssh_command = config("core.sshCommand")
+    ssh_command = config('core.sshCommand')
     if ssh_command is not None and keepalive_marker not in ssh_command:
         found.append(
-            f"core.sshCommand has no keepalive ({ssh_command}) — a connection that idles "
-            "long enough is closed by the remote, and the push dies with 141.",
+            f'core.sshCommand has no keepalive ({ssh_command}) — a connection that idles '
+            'long enough is closed by the remote, and the push dies with 141.',
         )
 
-    shared_hooks = shared_config("core.hooksPath")
+    shared_hooks = shared_config('core.hooksPath')
     if shared_hooks is not None and os.path.isabs(shared_hooks):
         found.append(
-            f"the shared config holds the absolute hooks path {shared_hooks} — every "
-            "worktree created later inherits it and runs the hooks of another checkout. "
-            "Run 'just setup-hooks' to replace it with the relative path.",
+            f'the shared config holds the absolute hooks path {shared_hooks} — every '
+            'worktree created later inherits it and runs the hooks of another checkout. '
+ "Run 'just setup-hooks' to replace it with the relative path.",
         )
 
     return found
 
 
 @click.command()
-@click.option("--quiet", is_flag=True, help="Print nothing; the exit code carries the verdict.")
+@click.option('--quiet', is_flag=True, help='Print nothing; the exit code carries the verdict.')
 @click.pass_context
 def cli(ctx: click.Context, quiet: bool) -> None:
     """Check the invariants the checkout needs to be able to work."""
@@ -204,12 +193,12 @@ def cli(ctx: click.Context, quiet: bool) -> None:
     if found:
         if not quiet:
             for problem in found:
-                click.echo(f"checkout invariant broken: {problem}", err=True)
+                click.echo(f'checkout invariant broken: {problem}', err=True)
         raise ctx.exit(VALIDATION_FAILURE)
     if not quiet:
-        click.echo("checkout invariants: OK")
+        click.echo('checkout invariants: OK')
     raise ctx.exit(CLEAN)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     raise SystemExit(run(cli))

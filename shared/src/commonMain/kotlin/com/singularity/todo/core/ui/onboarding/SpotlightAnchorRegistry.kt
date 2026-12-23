@@ -36,6 +36,10 @@ class SpotlightAnchorRegistry {
     ) {
         anchors[id] = bounds
     }
+
+    internal fun unregister(id: SpotlightAnchorId) {
+        anchors.remove(id)
+    }
 }
 
 /**

@@ -12,7 +12,6 @@ that was already up — every emulator crash would surface as "no adb device
 found". The message says "connect a device" when the actual remedy is one
 command the runner already knows how to run.
 """
-
 from __future__ import annotations
 
 import argparse
@@ -205,7 +204,6 @@ def git_sha() -> str:
     cp = try_run(["git", "-C", str(ROOT), "rev-parse", "--short=12", "HEAD"])
     return cp.stdout.strip() if cp and cp.returncode == 0 else "unknown"
 
-
 # Exit codes
 EXIT_PASS = 0
 EXIT_FAIL = 1
@@ -214,21 +212,17 @@ EXIT_DEVICE_UNAVAILABLE = 3
 
 # ── colour output ──────────────────────────────────────────────────────────────
 _is_tty = sys.stderr.isatty()
-
-
 def _col(code: str, s: str) -> str:
     return f"\033[{code}m{s}\033[0m" if _is_tty else s
 
-
-RED = lambda s: _col("0;31", s)
-GREEN = lambda s: _col("0;32", s)
+RED    = lambda s: _col("0;31", s)
+GREEN  = lambda s: _col("0;32", s)
 YELLOW = lambda s: _col("0;33", s)
 
 
 # ── subprocess helpers ─────────────────────────────────────────────────────────
 def run(args: list[str], **kwargs) -> subprocess.CompletedProcess:
     return subprocess.run(args, text=True, **kwargs)
-
 
 def try_run(args: list[str], **kwargs) -> subprocess.CompletedProcess | None:
     """Run a command, or return None if it could not be run or did not answer.
@@ -251,7 +245,6 @@ def adb(*args: str, timeout: float = 5) -> str | None:
     cp = try_run(["adb", *args], timeout=timeout)
     return cp.stdout.strip() if cp and cp.returncode == 0 else None
 
-
 def device_alive(serial: str) -> bool:
     """Both checks: adb get-state == device AND shell echo succeeds."""
     from emulator._device import adb_device_responsive
@@ -259,10 +252,8 @@ def device_alive(serial: str) -> bool:
     # 5s per probe: preserves the legacy timeout this runner used via adb().
     return adb_device_responsive(serial, timeout=5)
 
-
 def device_model(serial: str) -> str:
     return (adb("-s", serial, "shell", "getprop", "ro.product.model") or "").strip()
-
 
 def device_api_level(serial: str) -> str:
     """The device's API level, as the device reports it.
@@ -272,7 +263,6 @@ def device_api_level(serial: str) -> str:
     about what was downloaded, not about what answered the adb call.
     """
     return (adb("-s", serial, "shell", "getprop", "ro.build.version.sdk") or "").strip()
-
 
 def ensure_device(serial: str | None) -> str | None:
     """Return serial of a ready device, starting the AVD if needed.
@@ -407,20 +397,12 @@ def capture_diagnostics(serial: str) -> None:
 
 # ── main ──────────────────────────────────────────────────────────────────────
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(
-        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
-    )
-    parser.add_argument(
-        "serial",
-        nargs="?",
-        default=None,
-        help="pin a specific device serial (also set via SERIAL env var)",
-    )
-    parser.add_argument(
-        "--artifact-dir",
-        default=None,
-        help="Directory for failure artifacts (default: build/android-ui-results)",
-    )
+    parser = argparse.ArgumentParser(description=__doc__,
+                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("serial", nargs="?", default=None,
+                        help="pin a specific device serial (also set via SERIAL env var)")
+    parser.add_argument("--artifact-dir", default=None,
+                        help="Directory for failure artifacts (default: build/android-ui-results)")
     args = parser.parse_args(argv)
 
     serial: str | None = args.serial or os.environ.get("SERIAL")
@@ -437,10 +419,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # Verify device is responsive (adb can reach it).
     if not device_alive(device):
-        print(
-            f"{RED}Device {device} is not responsive (adb get-state failed).{_col('0', '')}",
-            flush=True,
-        )
+        print(f"{RED}Device {device} is not responsive (adb get-state failed).{_col('0', '')}", flush=True)
         return EXIT_DEVICE_UNAVAILABLE
 
     model = device_model(device)
@@ -493,9 +472,7 @@ def main(argv: list[str] | None = None) -> int:
     version = apk_version_name(apk)
     if version is None:
         print(f"{RED}Cannot read versionName from {apk}.{_col('0', '')}", flush=True)
-        print(
-            f"{RED}The binary about to be installed is unidentifiable.{_col('0', '')}", flush=True
-        )
+        print(f"{RED}The binary about to be installed is unidentifiable.{_col('0', '')}", flush=True)
         return EXIT_FAIL
     installed_sha = version.split("+", 1)[1].lstrip("g") if "+" in version else ""
     if installed_sha != expected_sha:
@@ -517,10 +494,8 @@ def main(argv: list[str] | None = None) -> int:
     # otherwise surfaces as a Gradle/AGP failure about a device, minutes later.
     if not device_alive(device):
         print(f"{RED}Device {device} is gone after the build.{_col('0', '')}", flush=True)
-        print(
-            f"{RED}Re-acquiring: {adb('devices') or '(adb produced no device list)'}{_col('0', '')}",
-            flush=True,
-        )
+        print(f"{RED}Re-acquiring: {adb('devices') or '(adb produced no device list)'}{_col('0', '')}",
+              flush=True)
         device = ensure_device(serial)
         if not device or not device_alive(device):
             print(f"{RED}No device available for the test run.{_col('0', '')}", flush=True)
@@ -537,9 +512,7 @@ def main(argv: list[str] | None = None) -> int:
     adb("-s", device, "logcat", "-c")
 
     # ── 5. Run instrumentation tests ──────────────────────────────────────
-    artifact_dir = (
-        Path(args.artifact_dir) if args.artifact_dir else ROOT / "build" / "android-ui-results"
-    )
+    artifact_dir = Path(args.artifact_dir) if args.artifact_dir else ROOT / "build" / "android-ui-results"
 
     print(f"\n{YELLOW}=== Running UI tests on {device} ==={_col('0', '')}", flush=True)
     # The bundle directory is emptied first: an emulator that ran a previous
@@ -574,14 +547,10 @@ def main(argv: list[str] | None = None) -> int:
             # connectedDebugAndroidTest exits 0 when the app under test dies before
             # the first assertion: zero tests ran, nothing failed, and the report
             # is a green line. That is the state this exists to catch.
-            print(
-                f"\n{RED}connectedDebugAndroidTest exited 0 having run 0 tests.{_col('0', '')}",
-                flush=True,
-            )
-            print(
-                f"{RED}The app likely crashed on startup — see build/android-ui-results/logcat.txt{_col('0', '')}",
-                flush=True,
-            )
+            print(f"\n{RED}connectedDebugAndroidTest exited 0 having run 0 tests.{_col('0', '')}",
+                  flush=True)
+            print(f"{RED}The app likely crashed on startup — see build/android-ui-results/logcat.txt{_col('0', '')}",
+                  flush=True)
             capture_logcat(device, artifact_dir)
             return EXIT_FAIL
         print(f"\n{GREEN}All tests passed ({executed} executed).{_col('0', '')}", flush=True)
@@ -594,14 +563,9 @@ def main(argv: list[str] | None = None) -> int:
     # Say which one it was before printing a test tail that describes the wrong
     # cause — an emulator lost mid-run is the single most common failure here.
     if not device_alive(device):
-        print(
-            f"\n{RED}The device {device} did not survive the run — this is not an "
-            f"assertion failure.{_col('0', '')}",
-            flush=True,
-        )
-        print(
-            f"{RED}adb devices:{_col('0', '')}\n{adb('devices') or '(no device list)'}", flush=True
-        )
+        print(f"\n{RED}The device {device} did not survive the run — this is not an "
+              f"assertion failure.{_col('0', '')}", flush=True)
+        print(f"{RED}adb devices:{_col('0', '')}\n{adb('devices') or '(no device list)'}", flush=True)
         print(f"\n{YELLOW}--- emulator log tail ---{_col('0', '')}", flush=True)
         print(emulator_log_tail(), flush=True)
         capture_logcat(device, artifact_dir)

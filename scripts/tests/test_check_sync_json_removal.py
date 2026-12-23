@@ -12,16 +12,16 @@ import pathlib
 import tempfile
 import unittest
 
-SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "check-sync-json-removal.py"
+SCRIPT = pathlib.Path(__file__).resolve().parent.parent / 'check-sync-json-removal.py'
 
-_spec = importlib.util.spec_from_file_location("check_sync_json_removal", SCRIPT)
+_spec = importlib.util.spec_from_file_location('check_sync_json_removal', SCRIPT)
 gate = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(gate)
 
 
 def _write_state(directory: pathlib.Path, state: dict) -> pathlib.Path:
-    path = directory / "sync-rollout-state.json"
-    path.write_text(json.dumps(state), encoding="utf-8")
+    path = directory / 'sync-rollout-state.json'
+    path.write_text(json.dumps(state), encoding='utf-8')
     return path
 
 
@@ -33,10 +33,10 @@ class SyncJsonRemovalGateTest(unittest.TestCase):
 
     def _state(self, **overrides) -> dict:
         state = {
-            "jsonSyncClient": "sync/SupabaseSyncApiClient.kt",
-            "protobufTrafficShare": None,
-            "protobufFailureRate": None,
-            "supportWindowEndsAt": None,
+            'jsonSyncClient': 'sync/SupabaseSyncApiClient.kt',
+            'protobufTrafficShare': None,
+            'protobufFailureRate': None,
+            'supportWindowEndsAt': None,
         }
         state.update(overrides)
         return state
@@ -44,16 +44,14 @@ class SyncJsonRemovalGateTest(unittest.TestCase):
     def _run(self, state: dict, client_present: bool) -> int:
         state_path = _write_state(self.root, state)
         if client_present:
-            (self.root / "sync").mkdir(parents=True, exist_ok=True)
-            (self.root / "sync" / "SupabaseSyncApiClient.kt").write_text("", encoding="utf-8")
-        return gate.main(
-            [
-                "--state",
-                str(state_path),
-                "--repo-root",
-                str(self.root),
-            ]
-        )
+            (self.root / 'sync').mkdir(parents=True, exist_ok=True)
+            (self.root / 'sync' / 'SupabaseSyncApiClient.kt').write_text('', encoding='utf-8')
+        return gate.main([
+            '--state',
+            str(state_path),
+            '--repo-root',
+            str(self.root),
+        ])
 
     def test_passes_while_the_json_client_is_in_the_tree(self) -> None:
         self.assertEqual(0, self._run(self._state(), client_present=True))
@@ -65,7 +63,7 @@ class SyncJsonRemovalGateTest(unittest.TestCase):
         state = self._state(
             protobufTrafficShare=0.9,
             protobufFailureRate=0.0,
-            supportWindowEndsAt="2020-01-01T00:00:00Z",
+            supportWindowEndsAt='2020-01-01T00:00:00Z',
         )
         self.assertEqual(1, self._run(state, client_present=False))
 
@@ -73,7 +71,7 @@ class SyncJsonRemovalGateTest(unittest.TestCase):
         state = self._state(
             protobufTrafficShare=0.999,
             protobufFailureRate=0.05,
-            supportWindowEndsAt="2020-01-01T00:00:00Z",
+            supportWindowEndsAt='2020-01-01T00:00:00Z',
         )
         self.assertEqual(1, self._run(state, client_present=False))
 
@@ -81,7 +79,7 @@ class SyncJsonRemovalGateTest(unittest.TestCase):
         state = self._state(
             protobufTrafficShare=0.999,
             protobufFailureRate=0.001,
-            supportWindowEndsAt="2999-01-01T00:00:00Z",
+            supportWindowEndsAt='2999-01-01T00:00:00Z',
         )
         self.assertEqual(1, self._run(state, client_present=False))
 
@@ -89,16 +87,16 @@ class SyncJsonRemovalGateTest(unittest.TestCase):
         state = self._state(
             protobufTrafficShare=0.999,
             protobufFailureRate=0.001,
-            supportWindowEndsAt="2020-01-01T00:00:00Z",
+            supportWindowEndsAt='2020-01-01T00:00:00Z',
         )
         self.assertEqual(0, self._run(state, client_present=False))
 
     def test_fails_on_a_state_without_the_client_path(self) -> None:
         state = self._state()
-        del state["jsonSyncClient"]
+        del state['jsonSyncClient']
         with self.assertRaises(SystemExit):
             self._run(state, client_present=False)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

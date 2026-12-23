@@ -42,10 +42,10 @@ from sgate.commands.base import run
 # - All Koin module definitions (DI graph)
 # - Any file that exports many names used as implicit receivers (CoroutineScope, etc.)
 DI_SENSITIVE_PATTERNS = [
-    "core/di/",  # CoreDiModule + all Core/*DiModule.kt
-    "feature/*/di/",  # All feature DI modules
+    "core/di/",          # CoreDiModule + all Core/*DiModule.kt
+    "feature/*/di/",      # All feature DI modules
     "feature/*/*DiModule.kt",  # Any DiModule.kt anywhere under feature
-    "core/coroutines/",  # testScope, AutoCloseableCoroutineScope (implicit receivers)
+    "core/coroutines/",   # testScope, AutoCloseableCoroutineScope (implicit receivers)
 ]
 
 # Gradle tasks to run for a targeted compile check.
@@ -66,10 +66,8 @@ def run_cmd(cmd: list[str], capture: bool = True) -> tuple[int, str]:
     """Run a command, return (rc, stdout+stderr)."""
     try:
         result = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            cmd, capture_output=True, text=True,
+            cwd=os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         )
         return result.returncode, result.stdout + result.stderr
     except Exception as e:
@@ -167,9 +165,7 @@ def cli(ctx: click.Context, quiet: bool) -> None:
     di_files = di_sensitive(changed)
     if not di_files:
         if not quiet:
-            click.echo(
-                "check-rebase-compiles: no DI-sensitive files changed; skipping compile check"
-            )
+            click.echo("check-rebase-compiles: no DI-sensitive files changed; skipping compile check")
         raise ctx.exit(CLEAN)
 
     click.echo(f"check-rebase-compiles: {len(di_files)} DI-sensitive file(s) changed:")
@@ -182,10 +178,10 @@ def cli(ctx: click.Context, quiet: bool) -> None:
         click.echo("check-rebase-compiles: compile succeeded")
         raise ctx.exit(CLEAN)
     else:
-        click.echo(
-            "check-rebase-compiles: COMPILE FAILED — fix DI/import errors before pushing", err=True
-        )
+        click.echo("check-rebase-compiles: COMPILE FAILED — fix DI/import errors before pushing", err=True)
         raise ctx.exit(VALIDATION_FAILURE)
+
+
 
 
 if __name__ == "__main__":

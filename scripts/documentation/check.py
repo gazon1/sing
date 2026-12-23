@@ -8,7 +8,6 @@ Commands:
   stamp <concept> [--verified --by NAME]   append generated/verified snapshot
   verify                    validate all concepts (frontmatter, sources, registry)
 """
-
 from __future__ import annotations
 
 import argparse
@@ -30,9 +29,7 @@ def git_blob(path: pathlib.Path) -> str:
     rel = path.relative_to(ROOT).as_posix()
     out = subprocess.run(
         ["git", "-C", str(ROOT), "hash-object", "--path=" + rel, str(path)],
-        capture_output=True,
-        text=True,
-        check=True,
+        capture_output=True, text=True, check=True,
     )
     return out.stdout.strip()
 
@@ -41,9 +38,7 @@ def git_blob_head(rel: str) -> str | None:
     try:
         out = subprocess.run(
             ["git", "-C", str(ROOT), "rev-parse", "HEAD:" + rel],
-            capture_output=True,
-            text=True,
-            check=True,
+            capture_output=True, text=True, check=True,
         )
         return out.stdout.strip()
     except subprocess.CalledProcessError:
@@ -54,16 +49,13 @@ def is_dirty(path: pathlib.Path) -> bool:
     rel = path.relative_to(ROOT).as_posix()
     r = subprocess.run(
         ["git", "-C", str(ROOT), "status", "--porcelain", "--", rel],
-        capture_output=True,
-        text=True,
-        check=True,
+        capture_output=True, text=True, check=True,
     )
     return bool(r.stdout.strip())
 
 
 def parse_concept(path: pathlib.Path):
     from ruamel.yaml import YAML
-
     y = YAML()
     y.preserve_quotes = True
     text = path.read_text(encoding="utf-8")
@@ -78,7 +70,6 @@ def parse_concept(path: pathlib.Path):
 def body_state(fm, body: str) -> str:
     # canonical: drop state fields, sort keys, json.dumps, + body
     data = {k: v for k, v in fm.items() if k not in STATE_FIELDS}
-
     # normalize ruamel structures to plain python
     def norm(o):
         if isinstance(o, dict):
@@ -86,7 +77,6 @@ def body_state(fm, body: str) -> str:
         if isinstance(o, list):
             return [norm(x) for x in o]
         return o
-
     nd = norm(data)
     canonical = json.dumps(nd, sort_keys=True, ensure_ascii=False, default=str)
     payload = "FRONTMATTER\n" + canonical + "\nBODY\n" + body
@@ -96,7 +86,7 @@ def body_state(fm, body: str) -> str:
 def resolve_source(res: str) -> pathlib.Path | None:
     if not res.startswith("repo:"):
         return None
-    rel = res[len("repo:") :].lstrip("/")
+    rel = res[len("repo:"):].lstrip("/")
     p = ROOT / rel
     return p if p.exists() else None
 
@@ -112,7 +102,7 @@ def concept_path(name: str) -> pathlib.Path:
 def compute_status(fm, body: str) -> str:
     cur_body = body_state(fm, body)
     cur_sources = {}
-    for s in fm.get("sources") or []:
+    for s in (fm.get("sources") or []):
         p = resolve_source(s["resource"])
         if p is None:
             cur_sources[s["id"]] = None
@@ -132,28 +122,18 @@ def compute_status(fm, body: str) -> str:
         if snap is None:
             return False
         sv = snap.get("source_state") or {}
-        return all(cur_sources.get(k) == v and v is not None for k, v in sv.items()) and set(
-            sv.keys()
-        ) == set(cur_sources.keys())
+        return all(cur_sources.get(k) == v and v is not None for k, v in sv.items()) and set(sv.keys()) == set(cur_sources.keys())
 
-    body_matches_verified = (
-        last_verified is not None and last_verified.get("body_state") == cur_body
-    )
+    body_matches_verified = last_verified is not None and last_verified.get("body_state") == cur_body
     src_matches_verified = last_verified is not None and src_match(last_verified)
-    body_matches_generated = (
-        last_generated is not None and last_generated.get("body_state") == cur_body
-    )
+    body_matches_generated = last_generated is not None and last_generated.get("body_state") == cur_body
     src_matches_generated = last_generated is not None and src_match(last_generated)
 
     if body_matches_verified and src_matches_verified:
         return "verified"
     if body_matches_generated and src_matches_generated and last_verified is None:
         return "generated"
-    if (
-        body_matches_generated
-        and src_matches_generated
-        and not (body_matches_verified and src_matches_verified)
-    ):
+    if body_matches_generated and src_matches_generated and not (body_matches_verified and src_matches_verified):
         # generated newer than verified but matches
         if last_verified is None:
             return "generated"
@@ -196,9 +176,7 @@ def cmd_affected(args):
     if args.git_diff:
         out = subprocess.run(
             ["git", "-C", str(ROOT), "diff", "--name-only", args.git_diff],
-            capture_output=True,
-            text=True,
-            check=True,
+            capture_output=True, text=True, check=True,
         )
         changed = set(out.stdout.split())
     else:
@@ -214,7 +192,7 @@ def cmd_affected(args):
         except Exception:
             continue
         srcs = set()
-        for s in fm.get("sources") or []:
+        for s in (fm.get("sources") or []):
             sp = resolve_source(s["resource"])
             if sp is not None:
                 srcs.add(sp.relative_to(ROOT).as_posix())
@@ -226,7 +204,7 @@ def cmd_stamp(args):
     p = concept_path(args.concept)
     fm, body, text = parse_concept(p)
     # check clean sources
-    for s in fm.get("sources") or []:
+    for s in (fm.get("sources") or []):
         sp = resolve_source(s["resource"])
         if sp is None:
             print(f"missing source: {s['resource']}", file=sys.stderr)
@@ -235,12 +213,9 @@ def cmd_stamp(args):
             print(f"dirty source: {sp}", file=sys.stderr)
             sys.exit(1)
     # compute state
-    cur_sources = {
-        s["id"]: git_blob(resolve_source(s["resource"])) for s in (fm.get("sources") or [])
-    }
+    cur_sources = {s["id"]: git_blob(resolve_source(s["resource"])) for s in (fm.get("sources") or [])}
     bs = body_state(fm, body)
     from ruamel.yaml import YAML
-
     y = YAML()
     y.preserve_quotes = True
     y.default_flow_style = False
@@ -288,19 +263,18 @@ def cmd_verify(args):
             print(f"INVALID {p}: {e}")
             ok = False
             continue
-        for s in fm.get("sources") or []:
+        for s in (fm.get("sources") or []):
             if resolve_source(s["resource"]) is None:
                 print(f"MISSING SOURCE {p}: {s['resource']}")
                 ok = False
     # facts registry
     if FACTS.exists():
         from ruamel.yaml import YAML
-
         y = YAML()
         facts = y.load(FACTS.read_text())
         ids = {f["id"] for f in (facts.get("facts") or [])}
         for p, fm, body in parsed:
-            for fid in fm.get("canonical_for") or []:
+            for fid in (fm.get("canonical_for") or []):
                 if fid not in ids:
                     print(f"UNKNOWN FACT {p}: {fid}")
                     ok = False
@@ -312,25 +286,11 @@ def cmd_verify(args):
 def main():
     ap = argparse.ArgumentParser()
     sub = ap.add_subparsers(dest="cmd", required=True)
-    s = sub.add_parser("status")
-    s.add_argument("concept")
-    s.set_defaults(func=cmd_status)
-    sh = sub.add_parser("show")
-    sh.add_argument("concept")
-    sh.set_defaults(func=cmd_show)
-    af = sub.add_parser("affected")
-    af.add_argument("paths", nargs="*")
-    af.add_argument("--git-diff")
-    af.set_defaults(func=cmd_affected)
-    st = sub.add_parser("stamp")
-    st.add_argument("concept")
-    st.add_argument("--verified", action="store_true")
-    st.add_argument("--by")
-    st.add_argument("--yes", action="store_true")
-    st.set_defaults(func=cmd_stamp)
-    v = sub.add_parser("verify")
-    v.add_argument("--quiet", action="store_true")
-    v.set_defaults(func=cmd_verify)
+    s = sub.add_parser("status"); s.add_argument("concept"); s.set_defaults(func=cmd_status)
+    sh = sub.add_parser("show"); sh.add_argument("concept"); sh.set_defaults(func=cmd_show)
+    af = sub.add_parser("affected"); af.add_argument("paths", nargs="*"); af.add_argument("--git-diff"); af.set_defaults(func=cmd_affected)
+    st = sub.add_parser("stamp"); st.add_argument("concept"); st.add_argument("--verified", action="store_true"); st.add_argument("--by"); st.add_argument("--yes", action="store_true"); st.set_defaults(func=cmd_stamp)
+    v = sub.add_parser("verify"); v.add_argument("--quiet", action="store_true"); v.set_defaults(func=cmd_verify)
     args = ap.parse_args()
     args.func(args)
 

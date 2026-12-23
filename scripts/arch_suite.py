@@ -23,7 +23,6 @@ architecture suite" for the callers that need the answer, and it fails loudly
 when the declaration does not say, because a caller that guesses a package name
 is the defect this module was written to remove.
 """
-
 from __future__ import annotations
 
 import pathlib
@@ -60,20 +59,20 @@ def _require(key: str) -> str:
     if not value:
         raise MissingDeclaration(
             f"{DECLARATION.relative_to(ROOT)} declares no '{key}' — the "
-            "architecture suite is declared there, and a caller that cannot "
-            "read the declaration cannot say what the suite is."
+            'architecture suite is declared there, and a caller that cannot '
+            'read the declaration cannot say what the suite is.'
         )
     return value
 
 
 def package() -> str:
     """The Kotlin package the architecture gates live in."""
-    return _require("arch.package")
+    return _require('arch.package')
 
 
 def path_fragment() -> str:
     """The package's path fragment, relative to a test source root."""
-    return _require("arch.path")
+    return _require('arch.path')
 
 
 def directory_marker() -> str:
@@ -87,4 +86,4 @@ def directory_marker() -> str:
 
 def report_dir() -> str:
     """Where the suite's JUnit reports land, relative to the repository root."""
-    return _require("arch.report.dir")
+    return _require('arch.report.dir')

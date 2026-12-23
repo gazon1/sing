@@ -22,7 +22,6 @@ tests assert the contracts directly, against the real implementations.
 
 See ADR 2026-10-13-ensure-device-acquires.
 """
-
 from __future__ import annotations
 
 import collections.abc
@@ -86,8 +85,7 @@ class FieldSurfaceTest(unittest.TestCase):
 
     def test_every_field_has_a_real_impl(self):
         self.assertEqual(
-            set(DeviceDeps.__dataclass_fields__),
-            set(_REAL_IMPLS),
+            set(DeviceDeps.__dataclass_fields__), set(_REAL_IMPLS),
             "a DeviceDeps field has no entry in _REAL_IMPLS, so its contract is unchecked",
         )
 
@@ -118,9 +116,8 @@ class SignatureConformanceTest(unittest.TestCase):
             impl = _REAL_IMPLS[field]
             params = inspect.signature(impl).parameters.values()
             has_varargs = any(p.kind is p.VAR_POSITIONAL for p in params)
-            positional = [
-                p for p in params if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
-            ]
+            positional = [p for p in params
+                          if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
             if has_varargs or len(positional) >= want:
                 continue
             problems.append(
@@ -135,16 +132,11 @@ class SignatureConformanceTest(unittest.TestCase):
         Forwarding through the bundle is how these call each other; dropping the
         parameter turns the indirection into a circular import at best.
         """
-        for field in (
-            "apk_sha_from_device",
-            "cleanup_run_fixtures",
-            "capture_artifacts",
-            "git_sha",
-        ):
+        for field in ("apk_sha_from_device", "cleanup_run_fixtures",
+                      "capture_artifacts", "git_sha"):
             impl = _REAL_IMPLS[field]
             self.assertIn(
-                "deps",
-                inspect.signature(impl).parameters,
+                "deps", inspect.signature(impl).parameters,
                 f"{field} lost its `deps` parameter",
             )
 
@@ -201,8 +193,7 @@ class AdbArgvShapeTest(unittest.TestCase):
 
     def _assert_scoped_only(self, deps: _RecordingDeps):
         self.assertEqual(
-            deps.unscoped,
-            [],
+            deps.unscoped, [],
             "device-scoped adb call went through adb(), so it had no -s <serial>",
         )
         self.assertTrue(deps.scoped, "no device-scoped call was recorded at all")
@@ -213,12 +204,12 @@ class AdbArgvShapeTest(unittest.TestCase):
     def test_capture_artifacts_is_scoped(self):
         deps = _RecordingDeps()
         with tempfile.TemporaryDirectory() as tmp:
-            _artifacts.capture_artifacts("emulator-5554", "flow-a", pathlib.Path(tmp), deps)
+            _artifacts.capture_artifacts(
+                "emulator-5554", "flow-a", pathlib.Path(tmp), deps
+            )
         self._assert_scoped_only(deps)
-        self.assertIn(
-            ("shell", "screencap", "-p", "/sdcard/flow-a_screen.png"),
-            [args for _, args in deps.scoped],
-        )
+        self.assertIn(("shell", "screencap", "-p", "/sdcard/flow-a_screen.png"),
+                      [args for _, args in deps.scoped])
 
     def test_capture_artifacts_pulls_with_adb_not_shell(self):
         """`pull` is an adb command; `adb shell pull` exits 127.
@@ -228,10 +219,10 @@ class AdbArgvShapeTest(unittest.TestCase):
         """
         deps = _RecordingDeps()
         with tempfile.TemporaryDirectory() as tmp:
-            _artifacts.capture_artifacts("emulator-5554", "flow-a", pathlib.Path(tmp), deps)
-            pulls = [
-                args for _, args in deps.scoped if args[:2] == ("pull", "/sdcard/flow-a_screen.png")
-            ]
+            _artifacts.capture_artifacts(
+                "emulator-5554", "flow-a", pathlib.Path(tmp), deps
+            )
+            pulls = [args for _, args in deps.scoped if args[:2] == ("pull", "/sdcard/flow-a_screen.png")]
             self.assertEqual(len(pulls), 1, "the screenshot was not pulled with `adb pull`")
             # The pulled file is kept, and the device copy is removed only once
             # the host has it.
@@ -239,32 +230,32 @@ class AdbArgvShapeTest(unittest.TestCase):
                 (pathlib.Path(tmp) / "flow-a_screen.png").is_file(),
                 "the screenshot did not land on the host",
             )
-            self.assertIn(
-                ("shell", "rm", "-f", "/sdcard/flow-a_screen.png"),
-                [args for _, args in deps.scoped],
-            )
+            self.assertIn(("shell", "rm", "-f", "/sdcard/flow-a_screen.png"),
+                          [args for _, args in deps.scoped])
 
     def test_capture_artifacts_keeps_the_device_copy_when_the_pull_fails(self):
         """A pull that did not land must not delete the only copy."""
         deps = _RecordingDeps()
         deps.fail_pull = True
         with tempfile.TemporaryDirectory() as tmp:
-            _artifacts.capture_artifacts("emulator-5554", "flow-a", pathlib.Path(tmp), deps)
-        self.assertNotIn(
-            ("shell", "rm", "-f", "/sdcard/flow-a_screen.png"), [args for _, args in deps.scoped]
-        )
+            _artifacts.capture_artifacts(
+                "emulator-5554", "flow-a", pathlib.Path(tmp), deps
+            )
+        self.assertNotIn(("shell", "rm", "-f", "/sdcard/flow-a_screen.png"),
+                         [args for _, args in deps.scoped])
 
     def test_cleanup_run_fixtures_is_scoped(self):
         deps = _RecordingDeps()
         _fixtures.cleanup_run_fixtures("emulator-5554", "all", deps)
         self._assert_scoped_only(deps)
-        self.assertTrue(
-            any("todo-debug://seed?reset=content" in args[-1] for _, args in deps.scoped)
-        )
+        self.assertTrue(any("todo-debug://seed?reset=content" in args[-1]
+                            for _, args in deps.scoped))
+
 
     def test_apk_sha_from_device_is_scoped(self):
         deps = _RecordingDeps()
-        self.assertEqual(_provenance.apk_sha_from_device("emulator-5554", deps), "abc123def456")
+        self.assertEqual(_provenance.apk_sha_from_device("emulator-5554", deps),
+                         "abc123def456")
         self._assert_scoped_only(deps)
 
     def test_maestro_device_helpers_are_scoped(self):
@@ -281,7 +272,9 @@ class AdbArgvShapeTest(unittest.TestCase):
 
         with unittest.mock.patch.object(maestro_device, "adb_on", spy):
             self.assertEqual(maestro_device.device_model("emulator-5554"), "Pixel_8")
-        self.assertEqual(captured, [("emulator-5554", ("shell", "getprop", "ro.product.model"))])
+        self.assertEqual(captured,
+                         [("emulator-5554", ("shell", "getprop",
+                                             "ro.product.model"))])
 
 
 class SeedFailureReportTest(unittest.TestCase):
@@ -303,7 +296,9 @@ class SeedFailureReportTest(unittest.TestCase):
     def _capture(self, deps: _RecordingDeps) -> list[str]:
         with tempfile.TemporaryDirectory() as tmp:
             with unittest.mock.patch.object(_artifacts, "logger") as logger:
-                _artifacts.capture_artifacts("emulator-5554", "flow-a", pathlib.Path(tmp), deps)
+                _artifacts.capture_artifacts(
+                    "emulator-5554", "flow-a", pathlib.Path(tmp), deps
+                )
         return [str(call) for call in logger.error.call_args_list]
 
     def test_the_reason_a_seed_failed_is_logged(self):
@@ -333,7 +328,9 @@ class SeedFailureReportTest(unittest.TestCase):
         deps = _RecordingDeps()
         deps.logcat = self._LOGCAT_WITH_FAILURE
         with tempfile.TemporaryDirectory() as tmp:
-            _artifacts.capture_artifacts("emulator-5554", "flow-a", pathlib.Path(tmp), deps)
+            _artifacts.capture_artifacts(
+                "emulator-5554", "flow-a", pathlib.Path(tmp), deps
+            )
             self.assertTrue(
                 (pathlib.Path(tmp) / "flow-a_logcat.txt").is_file(),
                 "the logcat artifact is gone",
@@ -371,7 +368,6 @@ class SeedFailurePrefixTest(unittest.TestCase):
             "reason a seed failed would reach the logcat and nothing else",
         )
 
-
 class AdbOnTest(unittest.TestCase):
     """`adb_on` itself: it must scope, and it must refuse to guess."""
 
@@ -389,8 +385,10 @@ class AdbOnTest(unittest.TestCase):
         # The boundary is `subprocess.run`: `adb_on` reaches it through
         # `adb_outcome`, which is where the retry on a timeout lives.
         with unittest.mock.patch.object(_device.subprocess, "run", fake_run):
-            self.assertEqual(_device.adb_on("emulator-5554", "shell", "echo", "hi"), "ok")
-        self.assertEqual(captured, [["adb", "-s", "emulator-5554", "shell", "echo", "hi"]])
+            self.assertEqual(_device.adb_on("emulator-5554", "shell", "echo", "hi"),
+                             "ok")
+        self.assertEqual(captured, [["adb", "-s", "emulator-5554",
+                                     "shell", "echo", "hi"]])
 
     def test_empty_serial_raises_instead_of_running_unscoped(self):
         with self.assertRaises(ValueError):

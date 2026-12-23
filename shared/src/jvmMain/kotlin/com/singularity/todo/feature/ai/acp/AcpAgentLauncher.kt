@@ -124,3 +124,19 @@ object SubprocessAcpAgentLauncher : AcpAgentLauncher {
         return "Could not start ${profile.displayName} (${profile.commandLine()}): $detail"
     }
 }
+
+/**
+ * A launcher that starts nothing.
+ *
+ * Used where no process may be started — the ViewModel's own tests, and any caller
+ * that only wants the failure path.
+ */
+object FailingAcpAgentLauncher : AcpAgentLauncher {
+    override fun launch(
+        profile: AcpAgentProfile,
+        scope: CoroutineScope,
+        permissions: AcpSessionPermissions,
+        toolServer: ToolServerCommand.Available?,
+        sessionEvents: AcpLifecycleSink,
+    ): AcpAgentLaunch = AcpAgentLaunch.Failed("No agent could be started.")
+}

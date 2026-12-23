@@ -24,7 +24,6 @@ These tests pin the reading of the line: the shape the device actually
 prints, the older shape, the shape of a *different* activity (the debug seed
 activity must not pass for the main one), and the empty answer.
 """
-
 from __future__ import annotations
 
 import unittest
@@ -115,60 +114,38 @@ class TheWaitersTest(unittest.TestCase):
 
     def _with_dump(self, dump: str):
         return unittest.mock.patch.object(
-            _device,
-            "adb_on",
-            return_value=dump,
+            _device, "adb_on", return_value=dump,
         )
 
     def test_the_app_is_seen_as_resumed_on_an_api_35_phone(self) -> None:
-        with (
-            self._with_dump(API_35_DUMP),
-            unittest.mock.patch.object(
-                _device.time,
-                "sleep",
-            ),
+        with self._with_dump(API_35_DUMP), unittest.mock.patch.object(
+            _device.time, "sleep",
         ):
             self.assertTrue(_device.wait_for_app_resumed("serial", timeout=2))
 
     def test_the_app_is_seen_as_resumed_on_an_older_phone(self) -> None:
-        with (
-            self._with_dump(LEGACY_DUMP),
-            unittest.mock.patch.object(
-                _device.time,
-                "sleep",
-            ),
+        with self._with_dump(LEGACY_DUMP), unittest.mock.patch.object(
+            _device.time, "sleep",
         ):
             self.assertTrue(_device.wait_for_app_resumed("serial", timeout=2))
 
     def test_another_app_in_front_is_not_the_app(self) -> None:
-        with (
-            self._with_dump(OTHER_APP_DUMP),
-            unittest.mock.patch.object(
-                _device.time,
-                "sleep",
-            ),
+        with self._with_dump(OTHER_APP_DUMP), unittest.mock.patch.object(
+            _device.time, "sleep",
         ):
             self.assertFalse(_device.wait_for_app_resumed("serial", timeout=1))
 
     def test_the_main_activity_is_seen_as_resumed_on_an_api_35_phone(self) -> None:
-        with (
-            self._with_dump(API_35_DUMP),
-            unittest.mock.patch.object(
-                _device.time,
-                "sleep",
-            ),
+        with self._with_dump(API_35_DUMP), unittest.mock.patch.object(
+            _device.time, "sleep",
         ):
             self.assertTrue(
                 _device.wait_for_main_activity_resumed("serial", timeout=2),
             )
 
     def test_the_main_activity_is_seen_as_resumed_on_an_older_phone(self) -> None:
-        with (
-            self._with_dump(LEGACY_DUMP),
-            unittest.mock.patch.object(
-                _device.time,
-                "sleep",
-            ),
+        with self._with_dump(LEGACY_DUMP), unittest.mock.patch.object(
+            _device.time, "sleep",
         ):
             self.assertTrue(
                 _device.wait_for_main_activity_resumed("serial", timeout=2),
@@ -181,12 +158,8 @@ class TheWaitersTest(unittest.TestCase):
         looked for the package alone would answer "the main activity is
         resumed" while the reset thread was still running.
         """
-        with (
-            self._with_dump(SEED_ACTIVITY_DUMP),
-            unittest.mock.patch.object(
-                _device.time,
-                "sleep",
-            ),
+        with self._with_dump(SEED_ACTIVITY_DUMP), unittest.mock.patch.object(
+            _device.time, "sleep",
         ):
             self.assertFalse(
                 _device.wait_for_main_activity_resumed("serial", timeout=1),
@@ -194,12 +167,8 @@ class TheWaitersTest(unittest.TestCase):
 
     def test_the_seed_activity_is_still_the_app(self) -> None:
         """The app is in front either way — it is the same package."""
-        with (
-            self._with_dump(SEED_ACTIVITY_DUMP),
-            unittest.mock.patch.object(
-                _device.time,
-                "sleep",
-            ),
+        with self._with_dump(SEED_ACTIVITY_DUMP), unittest.mock.patch.object(
+            _device.time, "sleep",
         ):
             self.assertTrue(_device.wait_for_app_resumed("serial", timeout=1))
 
@@ -208,18 +177,14 @@ class TheWaitIsNotASleepTest(unittest.TestCase):
     """A wait that answers "no" must have actually looked."""
 
     def test_the_app_wait_gives_up_only_after_its_timeout(self) -> None:
-        with (
-            unittest.mock.patch.object(_device, "adb_on", return_value=""),
-            unittest.mock.patch.object(_device.time, "sleep") as slept,
-        ):
+        with unittest.mock.patch.object(_device, "adb_on", return_value=""), \
+                unittest.mock.patch.object(_device.time, "sleep") as slept:
             self.assertFalse(_device.wait_for_app_resumed("serial", timeout=3))
         self.assertEqual(slept.call_count, 3)
 
     def test_the_main_activity_wait_gives_up_only_after_its_timeout(self) -> None:
-        with (
-            unittest.mock.patch.object(_device, "adb_on", return_value=""),
-            unittest.mock.patch.object(_device.time, "sleep") as slept,
-        ):
+        with unittest.mock.patch.object(_device, "adb_on", return_value=""), \
+                unittest.mock.patch.object(_device.time, "sleep") as slept:
             self.assertFalse(
                 _device.wait_for_main_activity_resumed("serial", timeout=2),
             )

@@ -76,7 +76,7 @@ HOSTILE_YAML = (
     "          title: a task\n"
     "    expect:\n"
     "      - sql: \"SELECT 'a $value' AS x\"\n"
-    '        equals: "line1\\nline2\\ttab"\n'
+    "        equals: \"line1\\nline2\\ttab\"\n"
 )
 
 #: The escapes Kotlin's string literal understands, and what they hold.
@@ -212,13 +212,13 @@ class NonFiniteNumberTest(unittest.TestCase):
         return self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed:\n"
             f"      - table: tasks\n        row:\n          id: t1\n          sort_order: {value}\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
 
     def _expect_with(self, value: str) -> list[str]:
         return self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            f'    expect:\n      - sql: "SELECT 1"\n        equals: {value}\n'
+            f"    expect:\n      - sql: \"SELECT 1\"\n        equals: {value}\n"
         )
 
     def test_a_nan_in_a_row_is_refused(self):
@@ -512,7 +512,7 @@ class NulInAStringTest(unittest.TestCase):
                 "scenarios:",
                 "  - name: a claim",
                 "    seed:",
-                '      - sql: "INSERT INTO tasks (id) VALUES (t1)\\0"',
+                '      - sql: "INSERT INTO tasks (id) VALUES (''t1'')\\0"',
                 "    expect:",
                 "      - sql: 'SELECT 1'",
                 "        equals: 1",
@@ -530,7 +530,7 @@ class NulInAStringTest(unittest.TestCase):
                 "  - name: a claim",
                 "    seed: []",
                 "    expect:",
-                '      - sql: "SELECT a\\0"',
+                '      - sql: "SELECT ''a''\\0"',
                 "        equals: 1",
             ]
         )
@@ -602,7 +602,9 @@ class LoadTest(unittest.TestCase):
     def test_the_scenario_is_read(self):
         loaded = load_scenario_file(self.path)
         self.assertEqual(len(loaded.scenarios), 1)
-        self.assertEqual(loaded.scenarios[0].name, "task_id is backfilled into target_id")
+        self.assertEqual(
+            loaded.scenarios[0].name, "task_id is backfilled into target_id"
+        )
 
     def test_the_three_kinds_of_seed_are_read(self):
         loaded = load_scenario_file(self.path)
@@ -612,9 +614,7 @@ class LoadTest(unittest.TestCase):
     def test_the_expectations_are_read(self):
         loaded = load_scenario_file(self.path)
         expect = loaded.scenarios[0].expect
-        self.assertEqual(
-            [e.sql for e in expect][0], "SELECT target_id FROM ai_proposal WHERE id = 'p1'"
-        )
+        self.assertEqual([e.sql for e in expect][0], "SELECT target_id FROM ai_proposal WHERE id = 'p1'")
         self.assertEqual([e.equals for e in expect], ["t-1", "2"])
 
     def test_a_missing_directory_yields_no_scenarios(self):
@@ -653,7 +653,9 @@ class FormatTest(unittest.TestCase):
         self.assertIn("at least one scenario", problems[0])
 
     def test_a_scenario_without_an_expectation_is_refused(self):
-        problems = self._write("from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n")
+        problems = self._write(
+            "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
+        )
         self.assertTrue(problems)
         self.assertIn("a claim", problems[0])
         self.assertIn("at least one expectation", problems[0])
@@ -661,7 +663,7 @@ class FormatTest(unittest.TestCase):
     def test_a_scenario_without_a_name_is_refused(self):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("must have a name", problems[0])
@@ -669,7 +671,7 @@ class FormatTest(unittest.TestCase):
     def test_a_file_named_after_another_step_is_refused(self):
         problems = self._write(
             "from: 30\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("31-to-32.yaml", problems[0])
@@ -677,7 +679,7 @@ class FormatTest(unittest.TestCase):
     def test_a_step_that_goes_nowhere_is_refused(self):
         problems = self._write(
             "from: 32\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("must be greater than", problems[0])
@@ -722,7 +724,8 @@ class EntryFormatTest(unittest.TestCase):
 
     def test_a_seed_that_is_not_a_list_is_refused(self):
         problems = self._scenario(
-            '    seed: a statement\n    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    seed: a statement\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("the seed must be a list", problems[0])
@@ -732,7 +735,7 @@ class EntryFormatTest(unittest.TestCase):
             "    seed:\n"
             "      - sql: \"INSERT INTO tasks (id) VALUES ('t1')\"\n"
             "        table: tasks\n        row:\n          id: t1\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("exactly one of", problems[0])
@@ -740,7 +743,7 @@ class EntryFormatTest(unittest.TestCase):
     def test_a_seed_entry_of_no_kind_is_refused(self):
         problems = self._scenario(
             "    seed:\n      - note: something\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("must be one of", problems[0])
@@ -748,7 +751,7 @@ class EntryFormatTest(unittest.TestCase):
     def test_a_row_without_a_table_is_refused(self):
         problems = self._scenario(
             "    seed:\n      - row:\n          id: t1\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("the table it plants a row into", problems[0])
@@ -756,7 +759,7 @@ class EntryFormatTest(unittest.TestCase):
     def test_a_row_with_no_values_is_refused(self):
         problems = self._scenario(
             "    seed:\n      - table: tasks\n        row: {}\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("non-empty mapping", problems[0])
@@ -765,7 +768,7 @@ class EntryFormatTest(unittest.TestCase):
         problems = self._scenario(
             "    seed:\n      - table: tasks\n        row:\n          id:\n"
             "            nested: 1\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("must be values a column can hold", problems[0])
@@ -773,7 +776,7 @@ class EntryFormatTest(unittest.TestCase):
     def test_a_task_without_an_id_is_refused(self):
         problems = self._scenario(
             "    seed:\n      - task:\n          columns:\n            title: a task\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("needs a string 'id'", problems[0])
@@ -781,26 +784,31 @@ class EntryFormatTest(unittest.TestCase):
     def test_a_task_with_columns_that_are_not_text_is_refused(self):
         problems = self._scenario(
             "    seed:\n      - task: t1\n        columns:\n          title: 7\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("column names to text", problems[0])
 
     def test_a_statement_that_is_not_a_string_is_refused(self):
         problems = self._scenario(
-            '    seed:\n      - sql: 7\n    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    seed:\n      - sql: 7\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("non-empty string", problems[0])
 
     def test_a_query_that_is_not_a_string_is_refused(self):
-        problems = self._scenario("    seed: []\n    expect:\n      - sql: 7\n        equals: 1\n")
+        problems = self._scenario(
+            "    seed: []\n"
+            "    expect:\n      - sql: 7\n        equals: 1\n"
+        )
         self.assertTrue(problems)
         self.assertIn("query of an expectation must be a non-empty string", problems[0])
 
     def test_a_value_that_is_not_a_scalar_is_refused(self):
         problems = self._scenario(
-            '    seed: []\n    expect:\n      - sql: "SELECT 1"\n        equals:\n          a: 1\n'
+            "    seed: []\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals:\n          a: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("must be a value a column can hold", problems[0])
@@ -808,14 +816,15 @@ class EntryFormatTest(unittest.TestCase):
     def test_an_expectation_with_an_unknown_key_is_refused(self):
         problems = self._scenario(
             "    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n        note: hmm\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n        note: hmm\n"
         )
         self.assertTrue(problems)
         self.assertIn("must not carry note", problems[0])
 
     def test_a_scenario_with_an_unknown_key_is_refused(self):
         problems = self._scenario(
-            '    seed: []\n    note: hmm\n    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    seed: []\n    note: hmm\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("must not carry note", problems[0])
@@ -823,7 +832,7 @@ class EntryFormatTest(unittest.TestCase):
     def test_a_file_with_an_unknown_key_is_refused(self):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
             "note: hmm\n"
         )
         self.assertTrue(problems)
@@ -834,14 +843,12 @@ class EntryFormatTest(unittest.TestCase):
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n"
             "    seed:\n      - task:\n          id: t1\n          columns:\n"
             "            title: a task\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
         self.assertEqual(scenario_file_problems(self.path), [])
         loaded = load_scenario_file(self.path)
-        self.assertEqual(
-            loaded.scenarios[0].seed[0], TaskSeed(id="t1", columns={"title": "a task"})
-        )
+        self.assertEqual(loaded.scenarios[0].seed[0], TaskSeed(id="t1", columns={"title": "a task"}))
 
 
 class DuplicateKeyTest(unittest.TestCase):
@@ -868,7 +875,7 @@ class DuplicateKeyTest(unittest.TestCase):
     def test_a_key_written_twice_at_the_top_of_the_file_is_refused(self):
         problems = self._write(
             "from: 31\nfrom: 32\nto: 33\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("31-to-32.yaml", problems[0])
@@ -878,7 +885,7 @@ class DuplicateKeyTest(unittest.TestCase):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    name: another claim\n"
             "    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("'name' is written twice", problems[0])
@@ -888,7 +895,7 @@ class DuplicateKeyTest(unittest.TestCase):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed:\n"
             "      - table: tasks\n        table: notes\n        row:\n          id: t1\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("'table' is written twice", problems[0])
@@ -897,7 +904,7 @@ class DuplicateKeyTest(unittest.TestCase):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed:\n"
             "      - table: tasks\n        row:\n          id: t1\n          id: t2\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("'id' is written twice", problems[0])
@@ -905,7 +912,7 @@ class DuplicateKeyTest(unittest.TestCase):
     def test_a_key_written_twice_in_an_expectation_is_refused(self):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        sql: "SELECT 2"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        sql: \"SELECT 2\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("'sql' is written twice", problems[0])
@@ -913,7 +920,7 @@ class DuplicateKeyTest(unittest.TestCase):
     def test_a_file_that_says_a_key_once_is_accepted(self):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertEqual(problems, [])
         self.assertEqual(load_scenario_file(self.path).from_version, 31)
@@ -945,7 +952,7 @@ class SeedShapeTest(unittest.TestCase):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n"
             "    seed:\n      - table: tasks\n        row:\n          123: a value\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("must be named", problems[0])
@@ -954,7 +961,7 @@ class SeedShapeTest(unittest.TestCase):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n"
             "    seed:\n      - table: tasks\n        row:\n          '': a value\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("must be named", problems[0])
@@ -964,7 +971,7 @@ class SeedShapeTest(unittest.TestCase):
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n"
             "    seed:\n      - task:\n          id: t1\n"
             "          columns:\n            title: a task\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertEqual(problems, [])
         problems = self._write(
@@ -972,7 +979,7 @@ class SeedShapeTest(unittest.TestCase):
             "    seed:\n      - task:\n          id: t1\n"
             "          columns:\n            title: a task\n"
             "        columns:\n          title: another task\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("carries its columns inside the mapping", problems[0])
@@ -980,7 +987,7 @@ class SeedShapeTest(unittest.TestCase):
     def test_a_seed_that_is_null_is_refused(self):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed:\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("the seed must be a list", problems[0])
@@ -988,7 +995,7 @@ class SeedShapeTest(unittest.TestCase):
     def test_a_scenario_that_plants_nothing_may_leave_the_seed_out(self):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertEqual(problems, [])
         loaded = load_scenario_file(self.path)
@@ -997,7 +1004,7 @@ class SeedShapeTest(unittest.TestCase):
     def test_an_empty_seed_is_a_seed_of_nothing(self):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertEqual(problems, [])
         loaded = load_scenario_file(self.path)
@@ -1030,7 +1037,7 @@ class UnhashableKeyTest(unittest.TestCase):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed:\n"
             "      - table: tasks\n        row:\n          ? [a, b]\n          : value\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("31-to-32.yaml", problems[0])
@@ -1040,7 +1047,7 @@ class UnhashableKeyTest(unittest.TestCase):
     def test_a_sequence_written_as_a_key_of_the_file_is_refused(self):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
             "? [a, b]\n: value\n"
         )
         self.assertTrue(problems)
@@ -1051,7 +1058,7 @@ class UnhashableKeyTest(unittest.TestCase):
         self.path.write_text(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed:\n"
             "      - table: tasks\n        row:\n          ? [a, b]\n          : value\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
         with self.assertRaises(ScenarioFormatError):
@@ -1083,7 +1090,7 @@ class UnnamedKeyTest(unittest.TestCase):
     def test_a_number_written_as_a_key_of_the_file_is_refused(self):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n7: unexpected\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n7: unexpected\n"
         )
         self.assertTrue(problems)
         self.assertIn("31-to-32.yaml", problems[0])
@@ -1092,7 +1099,7 @@ class UnnamedKeyTest(unittest.TestCase):
     def test_a_number_written_as_a_key_of_a_scenario_is_refused(self):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n    7: unexpected\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n    7: unexpected\n"
         )
         self.assertTrue(problems)
         self.assertIn("scenario 'a claim'", problems[0])
@@ -1101,7 +1108,7 @@ class UnnamedKeyTest(unittest.TestCase):
     def test_a_number_written_as_a_key_of_an_expectation_is_refused(self):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n        7: unexpected\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n        7: unexpected\n"
         )
         self.assertTrue(problems)
         self.assertIn("in an expectation", problems[0])
@@ -1110,8 +1117,8 @@ class UnnamedKeyTest(unittest.TestCase):
     def test_a_number_written_as_a_key_of_a_seed_entry_is_refused(self):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed:\n"
-            '      - sql: "SELECT 1"\n        7: unexpected\n'
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "      - sql: \"SELECT 1\"\n        7: unexpected\n"
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("in a seed entry", problems[0])
@@ -1121,7 +1128,7 @@ class UnnamedKeyTest(unittest.TestCase):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed:\n"
             "      - task:\n          id: t1\n          7: unexpected\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n"
         )
         self.assertTrue(problems)
         self.assertIn("in a 'task' seed entry", problems[0])
@@ -1130,7 +1137,7 @@ class UnnamedKeyTest(unittest.TestCase):
     def test_a_number_and_a_name_written_as_keys_do_not_crash_the_reader(self):
         problems = self._write(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n7: unexpected\n'
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n7: unexpected\n"
             "surprise: unexpected\n"
         )
         self.assertTrue(problems)
@@ -1140,7 +1147,7 @@ class UnnamedKeyTest(unittest.TestCase):
     def test_loading_such_a_file_raises_a_format_error_and_not_a_type_error(self):
         self.path.write_text(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n7: unexpected\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n7: unexpected\n",
             encoding="utf-8",
         )
         with self.assertRaises(ScenarioFormatError):
@@ -1208,7 +1215,7 @@ class ImpossibleDateTest(unittest.TestCase):
             "        row:\n"
             f"          created_at: {date}\n"
             "    expect:\n"
-            '      - sql: "SELECT 1"\n'
+            "      - sql: \"SELECT 1\"\n"
             "        equals: 1\n",
         )
 
@@ -1322,7 +1329,7 @@ class KotlinLiteralTest(unittest.TestCase):
         self.assertIn('name = "task with \\"quoted\\" name and \\$dollar"', rendered)
         self.assertIn('id = "t\\"1"', rendered)
         self.assertIn('"title" to "va\\"lue"', rendered)
-        self.assertIn("sql = \"SELECT 'a \\$value' AS x\"", rendered)
+        self.assertIn('sql = "SELECT \'a \\$value\' AS x"', rendered)
         self.assertIn('equals = "line1\\nline2\\ttab"', rendered)
 
     def test_a_hostile_column_name_is_escaped_even_though_the_gate_refuses_it(self):
@@ -1412,9 +1419,7 @@ class RenderTest(unittest.TestCase):
     def test_a_long_expectation_is_wrapped(self):
         """A query longer than the limit continues the string, not the name."""
         long_expect = Expect(
-            sql="SELECT COUNT(*) FROM sqlite_master WHERE name = '"
-            + " ".join("i" * 20 for _ in range(6))
-            + "'",
+            sql="SELECT COUNT(*) FROM sqlite_master WHERE name = '" + " ".join("i" * 20 for _ in range(6)) + "'",
             equals="1",
         )
         rendered = render_scenario_test(

@@ -14,7 +14,6 @@ it named a symptom and not the rule.
 These tests pin the rule's two halves, because a rule that only rejects the
 false positives stops catching the real event it exists for.
 """
-
 from __future__ import annotations
 
 import contextlib

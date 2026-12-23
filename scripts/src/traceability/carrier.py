@@ -132,7 +132,7 @@ def _doc(spec: ScenarioSpec, target: Target) -> str:
             "display name into `<testcase name>`, and the scanner joins on exactly",
             "that, so an id anywhere else validates and then joins nothing.",
             "",
-            '`@Tag("slow")` is not optional: without it the class is excluded from',
+            "`@Tag(\"slow\")` is not optional: without it the class is excluded from",
             "the default local cycle and the scenario reads as never run forever.",
         ]
     )

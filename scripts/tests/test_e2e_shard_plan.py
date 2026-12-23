@@ -11,7 +11,6 @@ rather than re-implementing them, so most of these tests are about the
 *plan file* and the *workflow* — the two places where a value can still be
 written down twice.
 """
-
 from __future__ import annotations
 
 import importlib.util
@@ -146,7 +145,6 @@ class TestTheCommandLine(unittest.TestCase):
         code, out, _ = self._run(["--suite", "full", "--shard", "1", "--json"])
         self.assertEqual(code, 0)
         import json
-
         data = json.loads(out)
         self.assertEqual(data["exclude_tags"], ["manual", "auth-live"])
         for path in data["selected"]:

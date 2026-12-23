@@ -91,10 +91,7 @@ class ResponsibilityTest(unittest.TestCase):
     def test_semantic_release_is_the_only_thing_that_chooses_a_version(self):
         chooses = [
             name
-            for name, workflow in (
-                ("release.yml", self.release),
-                ("semantic-release.yml", self.semantic),
-            )
+            for name, workflow in (("release.yml", self.release), ("semantic-release.yml", self.semantic))
             if "npx semantic-release" in workflow_text(workflow)
         ]
         self.assertEqual(["semantic-release.yml"], chooses)
@@ -106,27 +103,23 @@ class ResponsibilityTest(unittest.TestCase):
 
     def test_no_workflow_computes_the_next_version_itself(self):
         # A second mechanism would be a version that another component chooses.
-        for name, workflow in (
-            ("release.yml", self.release),
-            ("semantic-release.yml", self.semantic),
-        ):
+        for name, workflow in (("release.yml", self.release), ("semantic-release.yml", self.semantic)):
             text = workflow_text(workflow)
             self.assertNotIn("git describe --tags --abbrev=0", text)
             self.assertNotIn("npm version", text)
 
     def test_only_the_publish_job_changes_the_published_state(self):
         publishers = {
-            name for name, job in self.release["jobs"].items() if "gh release edit" in job_text(job)
+            name
+            for name, job in self.release["jobs"].items()
+            if "gh release edit" in job_text(job)
         }
         self.assertEqual({"publish"}, publishers)
 
     def test_no_workflow_creates_the_release_of_the_tag(self):
         # The draft belongs to semantic-release. A workflow that created a
         # release for the tag would be a second owner of it.
-        for name, workflow in (
-            ("release.yml", self.release),
-            ("semantic-release.yml", self.semantic),
-        ):
+        for name, workflow in (("release.yml", self.release), ("semantic-release.yml", self.semantic)):
             text = workflow_text(workflow)
             self.assertNotIn('gh release create "$GITHUB_REF_NAME"', text)
             self.assertNotIn("gh release create $GITHUB_REF_NAME", text)
@@ -144,9 +137,7 @@ class ResponsibilityTest(unittest.TestCase):
         # what it may not hold is a signing credential.
         for name, job in self.ci["jobs"].items():
             environment = str(job.get("environment") or "")
-            self.assertNotIn(
-                "production", environment, f"the {name} job names a release environment"
-            )
+            self.assertNotIn("production", environment, f"the {name} job names a release environment")
             self.assertNotIn("signing", environment, f"the {name} job names a signing environment")
             text = job_text(job)
             for secret in SIGNING_SECRETS:
@@ -238,9 +229,7 @@ class SecurityBoundaryTest(unittest.TestCase):
         for name, job in self.jobs.items():
             permissions = job.get("permissions") or {}
             self.assertLessEqual(
-                set(permissions),
-                {"contents", "checks"},
-                f"the {name} job asks for more than it needs",
+                set(permissions), {"contents", "checks"}, f"the {name} job asks for more than it needs"
             )
             if name in {"publish", "cleanup-staging"}:
                 self.assertEqual("write", permissions["contents"])
@@ -260,9 +249,7 @@ class SecurityBoundaryTest(unittest.TestCase):
 
     def test_the_checkout_of_a_publication_carries_the_app_token(self):
         steps = steps_of(self.semantic["jobs"]["release"])
-        checkout = next(
-            step for step in steps if str(step.get("uses") or "").startswith("actions/checkout")
-        )
+        checkout = next(step for step in steps if str(step.get("uses") or "").startswith("actions/checkout"))
         token = str((checkout.get("with") or {}).get("token"))
         self.assertIn("steps.app-token.outputs.token", token)
         self.assertIn("github.token", token)
@@ -495,9 +482,7 @@ class PullRequestTitleTest(unittest.TestCase):
                     cwd=str(ROOT),
                     check=False,
                 )
-                self.assertEqual(
-                    0 if valid else 1, result.returncode, result.stdout + result.stderr
-                )
+                self.assertEqual(0 if valid else 1, result.returncode, result.stdout + result.stderr)
 
 
 if __name__ == "__main__":  # pragma: no cover

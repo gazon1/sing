@@ -13,7 +13,6 @@ This package holds those three answers once:
 
 ADR `docs/decisions/2026-10-22-the-gate-suite-runs-this-checkout.md`.
 """
-
 from __future__ import annotations
 
 from sgate.gatekit.cli import gate_command

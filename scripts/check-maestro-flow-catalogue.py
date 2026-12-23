@@ -25,7 +25,6 @@ same commit that adds the flow, and the gate is satisfied again.
 
 Usage: python3 scripts/check-maestro-flow-catalogue.py [--json] [--check]
 """
-
 from __future__ import annotations
 
 import json
@@ -76,7 +75,11 @@ def tree_flows() -> list[str]:
     if not FLOWS_DIR.is_dir():
         return []
     root = FLOWS_DIR.parent.parent
-    return sorted(str(p.relative_to(root)) for p in FLOWS_DIR.rglob("*.yaml") if p.is_file())
+    return sorted(
+        str(p.relative_to(root))
+        for p in FLOWS_DIR.rglob("*.yaml")
+        if p.is_file()
+    )
 
 
 def scan() -> list[dict]:
@@ -137,7 +140,9 @@ def cli(ctx: click.Context, emit_json: bool, check: bool) -> None:
     if emit_json:
         click.echo(json.dumps({"findings": findings}, indent=2))
     elif not findings:
-        click.echo(f"maestro flow catalogue: {len(tree_flows())} flow(s), all recorded")
+        click.echo(
+            f"maestro flow catalogue: {len(tree_flows())} flow(s), all recorded"
+        )
     else:
         click.echo(f"maestro flow catalogue: {len(findings)} mismatch(es)")
         for finding in findings:

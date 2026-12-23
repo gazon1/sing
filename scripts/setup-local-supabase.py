@@ -98,7 +98,9 @@ def make_jwt(secret: str, role: str) -> str:
     """
     header = b64url(json.dumps({"alg": "HS256", "typ": "JWT"}).encode())
     payload = b64url(
-        json.dumps({"role": role, "iss": "supabase", "iat": 1700000000, "exp": 1900000000}).encode()
+        json.dumps(
+            {"role": role, "iss": "supabase", "iat": 1700000000, "exp": 1900000000}
+        ).encode()
     )
     signature = b64url(
         hmac.new(secret.encode(), f"{header}.{payload}".encode(), hashlib.sha256).digest()
@@ -255,18 +257,7 @@ def main(
     for migration in migrations:
         print(f"  {migration}")
         applied = runner(
-            [
-                "docker",
-                "exec",
-                "-i",
-                DB_CONTAINER,
-                "psql",
-                "-U",
-                "postgres",
-                "-d",
-                "postgres",
-                "-q",
-            ],
+            ["docker", "exec", "-i", DB_CONTAINER, "psql", "-U", "postgres", "-d", "postgres", "-q"],
             stdin=migration.read_text(encoding="utf-8"),
         )
         for line in tail(applied.stdout + applied.stderr, 2):

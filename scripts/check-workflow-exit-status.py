@@ -221,9 +221,7 @@ def check_workflow(path: pathlib.Path) -> list[str]:
         # newline, so a masked-out `$( … )` on one line and a leading `| sed …` on the
         # next read as one pipeline that does not exist. A cross-line match is
         # indistinguishable, in the report, from a real one.
-        if not any(
-            PIPELINE.search(stripped) for stripped in (l.strip() for l in scan.splitlines())
-        ):
+        if not any(PIPELINE.search(stripped) for stripped in (l.strip() for l in scan.splitlines())):
             continue
         if any(pattern.search(scan) for pattern in PIPEFAIL_DECLARATIONS):
             continue
@@ -262,6 +260,8 @@ def cli(ctx: click.Context, quiet: bool) -> None:
     if not quiet:
         click.echo(f"OK — {len(workflows)} workflow(s), every piped `run:` block keeps its status")
     raise ctx.exit(CLEAN)
+
+
 
 
 if __name__ == "__main__":

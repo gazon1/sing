@@ -260,4 +260,13 @@ class SettingsViewModel(
             }
         }
     }
+
+    /**
+     * Updates the AI API key via the contributor (writes to SecureStorage).
+     */
+    fun updateAiApiKey(value: String) {
+        vmScope.launch {
+            aiContributor?.updateApiKey(value)
+        }
+    }
 }

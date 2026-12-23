@@ -93,7 +93,6 @@ Fails (exit 1) when the unacknowledged flake rate exceeds `--max-flaky-rate`,
 or when any test is `missing`. Never suppresses a real failure: the build
 verdict still comes from Gradle, this only annotates it.
 """
-
 from __future__ import annotations
 
 import argparse
@@ -124,7 +123,6 @@ _flaky_spec.loader.exec_module(_check_flaky)  # type: ignore[union-attr]
 # later attempt passed, when `reports.junitXml.mergeReruns=true`. Their count
 # is therefore the number of *failed attempts* for an otherwise-passing test.
 # The reader counts them (`TestCaseResult.flaky_attempts`).
-
 
 def _flaky_failure_count(directory: pathlib.Path) -> dict[str, int]:
     """test id -> number of `<flakyFailure>` children across every run XML.
@@ -314,13 +312,18 @@ def main() -> int:
         return 1
 
     baseline_default = (
-        pathlib.Path(__file__).resolve().parent.parent / "config" / "docs" / "flaky-baseline.txt"
+        pathlib.Path(__file__).resolve().parent.parent
+        / "config"
+        / "docs"
+        / "flaky-baseline.txt"
     )
     baseline_path = pathlib.Path(args.baseline) if args.baseline else baseline_default
     acknowledged = _load_acknowledged(baseline_path) if baseline_path.exists() else {}
 
     flaky_tests = {i: t for i, t in tests.items() if t["flaky"]}
-    unacknowledged = {i: t for i, t in flaky_tests.items() if not _is_acknowledged(i, acknowledged)}
+    unacknowledged = {
+        i: t for i, t in flaky_tests.items() if not _is_acknowledged(i, acknowledged)
+    }
     known = {i: t for i, t in flaky_tests.items() if _is_acknowledged(i, acknowledged)}
     missing = {i: t for i, t in tests.items() if t["attempts"] < attempts}
 
@@ -399,7 +402,8 @@ def main() -> int:
     if rate > args.max_flaky_rate:
         verdict["state"] = "found"
         verdict["reason"] = (
-            f"unacknowledged flake rate {rate:.4f} exceeds ceiling {args.max_flaky_rate}"
+            f"unacknowledged flake rate {rate:.4f} exceeds ceiling "
+            f"{args.max_flaky_rate}"
         )
         _write_verdict(args.verdict_file, verdict)
         print(

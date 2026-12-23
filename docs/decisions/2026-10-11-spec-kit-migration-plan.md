@@ -385,16 +385,17 @@ overrides:
 import subprocess
 import sys
 
-
 def run(args: list[str], cwd: str) -> int:
     result = subprocess.run(
-        ["singularity-adr", "validate"] + args, cwd=cwd, capture_output=True, text=True
+        ["singularity-adr", "validate"] + args,
+        cwd=cwd,
+        capture_output=True,
+        text=True
     )
     print(result.stdout)
     if result.stderr:
         print(result.stderr, file=sys.stderr)
     return result.returncode
-
 
 if __name__ == "__main__":
     sys.exit(run(sys.argv[1:], cwd="."))

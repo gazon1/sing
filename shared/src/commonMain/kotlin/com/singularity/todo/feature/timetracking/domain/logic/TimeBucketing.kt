@@ -179,6 +179,74 @@ fun splitAtMidnight(
 // ─── Aggregation ─────────────────────────────────────────────────────────────
 
 /**
+ * The progress of a task: total work time and fraction of estimate completed.
+ *
+ * @param totalWorkMs Total merged work time in milliseconds.
+ * @param estimateMinutes The task's estimate, or null if not set.
+ */
+data class TaskProgress(val totalWorkMs: Long, val estimateMinutes: Int?) {
+    /** Progress as a fraction in 0.0..1.0, or null if no estimate. */
+    val fraction: Double?
+        get() =
+            estimateMinutes?.let { est ->
+                if (est <= 0) {
+                    null
+                } else {
+                    (totalWorkMs / 60_000.0 / est).coerceIn(0.0, 1.0)
+                }
+            }
+
+    val isOverEstimate: Boolean get() = estimateMinutes != null && fraction != null && fraction!! > 1.0
+}
+
+/**
+ * Aggregates a list of time entries into total work time for a single task.
+ *
+ * - Filters out [TimeEntryKind.Recording] entries (they are not "work").
+ * - Merges overlapping intervals using union semantics.
+ * - Splits at midnight to handle multi-day sessions correctly.
+ * - Returns [TaskProgress] with the total and fraction of estimate.
+ *
+ * @param entries All time entries for the task.
+ * @param estimateMinutes The task's estimate, or null.
+ * @param zone Time zone for midnight splitting.
+ */
+fun taskProgress(
+    entries: List<TimeEntry>,
+    estimateMinutes: Int?,
+    zone: TimeZone,
+): TaskProgress {
+    val workEntries = entries.filter { it.kind == TimeEntryKind.Work }
+    if (workEntries.isEmpty()) return TaskProgress(0, estimateMinutes)
+
+    val merged = mergeIntervals(workEntries)
+    val split = merged.flatMap { splitAtMidnight(it, zone) }
+    val totalMs = split.sumOf { it.durationMs }
+
+    return TaskProgress(totalMs, estimateMinutes)
+}
+
+/**
+ * Groups time entries by calendar day (YYYY-MM-DD).
+ *
+ * @param entries Entries to group.
+ * @param zone Time zone for computing the date of each entry.
+ * @return Map from date string to entries on that day.
+ */
+fun groupByDay(
+    entries: List<TimeEntry>,
+    zone: TimeZone,
+): Map<String, List<TimeEntry>> =
+    entries
+        .filter { it.kind == TimeEntryKind.Work && it.endedAt != null }
+        .groupBy { entry ->
+            entry.startedAt
+                .toLocalDateTime(zone)
+                .date
+                .toString()
+        }
+
+/**
  * A day bucket for the Insights time-series chart.
  *
  * @property date YYYY-MM-DD string.
@@ -200,6 +268,8 @@ fun bucketByDay(
     rangeDays: Int,
     zone: TimeZone,
 ): List<DayInsightsBucket> {
+    val cutoffMs = nowMs - (rangeDays * TimeConstants.MILLIS_PER_DAY)
+
     // Build all days in range
     val dayMap = mutableMapOf<String, Long>()
     for (i in 0 until rangeDays) {

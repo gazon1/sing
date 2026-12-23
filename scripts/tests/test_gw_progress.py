@@ -36,9 +36,9 @@ import unittest
 
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent
 
-_spec = importlib.util.spec_from_file_location("gw_progress", SCRIPTS / "gw-progress.py")
+_spec = importlib.util.spec_from_file_location('gw_progress', SCRIPTS / 'gw-progress.py')
 gw_progress = importlib.util.module_from_spec(_spec)
-sys.modules["gw_progress"] = gw_progress
+sys.modules['gw_progress'] = gw_progress
 _spec.loader.exec_module(gw_progress)
 
 
@@ -48,47 +48,45 @@ def fake_build(body: str) -> list[str]:
     @param body the Python source of the fake build.
     @return the command as an argument list.
     """
-    return [sys.executable, "-c", body]
+    return [sys.executable, '-c', body]
 
 
 class ProgressLine(unittest.TestCase):
     """The line the reader watches."""
 
     def test_the_line_names_the_most_recent_task(self):
-        text = "> Task :app:compileKotlin\n> Task :app:test\n"
+        text = '> Task :app:compileKotlin\n> Task :app:test\n'
 
         self.assertEqual(
             gw_progress.last_task_line(text),
-            "> Task :app:test",
+            '> Task :app:test',
         )
 
     def test_an_output_without_a_task_names_none(self):
-        self.assertEqual(gw_progress.last_task_line("hello\n"), "")
+        self.assertEqual(gw_progress.last_task_line('hello\n'), '')
 
     def test_the_line_is_redrawn_in_place(self):
-        line = gw_progress.format_progress(12, "> Task :app:test")
+        line = gw_progress.format_progress(12, '> Task :app:test')
 
-        self.assertTrue(line.startswith("\r\033[K["))
-        self.assertIn("12s", line)
-        self.assertIn("> Task :app:test", line)
+        self.assertTrue(line.startswith('\r\033[K['))
+        self.assertIn('12s', line)
+        self.assertIn('> Task :app:test', line)
 
 
 class SummaryLine(unittest.TestCase):
     """The line the build ends with."""
 
     def test_the_last_actionable_line_is_the_summary(self):
-        text = (
-            "actionable tasks: 1 actionable task: 1 failed\n"
-            "actionable tasks: 3 actionable tasks: 2 failed\n"
-        )
+        text = ('actionable tasks: 1 actionable task: 1 failed\n'
+                'actionable tasks: 3 actionable tasks: 2 failed\n')
 
         self.assertEqual(
             gw_progress.actionable_summary_line(text),
-            "actionable tasks: 3 actionable tasks: 2 failed",
+            'actionable tasks: 3 actionable tasks: 2 failed',
         )
 
     def test_a_build_without_one_has_no_summary(self):
-        self.assertEqual(gw_progress.actionable_summary_line("BUILD SUCCESSFUL\n"), "")
+        self.assertEqual(gw_progress.actionable_summary_line('BUILD SUCCESSFUL\n'), '')
 
 
 class RunBuild(unittest.TestCase):
@@ -98,7 +96,7 @@ class RunBuild(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.tmp = pathlib.Path(self._tmp.name)
-        self.log = self.tmp / "build.log"
+        self.log = self.tmp / 'build.log'
         self.stdout = io.StringIO()
         self.stderr = io.StringIO()
 
@@ -119,45 +117,47 @@ class RunBuild(unittest.TestCase):
         )
 
     def test_the_exit_code_of_the_build_is_the_exit_code_of_the_wrapper(self):
-        code = self.run_fake("raise SystemExit(3)")
+        code = self.run_fake('raise SystemExit(3)')
 
         self.assertEqual(code, 3)
 
     def test_a_successful_build_reports_zero(self):
-        code = self.run_fake("pass")
+        code = self.run_fake('pass')
 
         self.assertEqual(code, 0)
 
     def test_the_whole_log_is_replayed_on_stdout(self):
         self.run_fake("print('BUILD SUCCESSFUL')")
 
-        self.assertIn("BUILD SUCCESSFUL", self.stdout.getvalue())
+        self.assertIn('BUILD SUCCESSFUL', self.stdout.getvalue())
 
     def test_the_summary_line_is_printed_on_stderr(self):
         self.run_fake("print('actionable tasks: 3 actionable tasks: 1 failed')")
 
-        self.assertIn("actionable tasks: 3 actionable tasks: 1 failed", self.stderr.getvalue())
+        self.assertIn('actionable tasks: 3 actionable tasks: 1 failed', self.stderr.getvalue())
 
     def test_the_finished_line_names_the_exit_code(self):
-        self.run_fake("raise SystemExit(7)")
+        self.run_fake('raise SystemExit(7)')
 
-        self.assertIn("--- gw finished (exit 7) ---", self.stderr.getvalue())
+        self.assertIn('--- gw finished (exit 7) ---', self.stderr.getvalue())
 
     def test_a_build_without_a_summary_prints_no_summary(self):
         self.run_fake("print('BUILD SUCCESSFUL')")
 
-        self.assertNotIn("actionable tasks:", self.stderr.getvalue())
+        self.assertNotIn('actionable tasks:', self.stderr.getvalue())
 
     def test_the_progress_line_appears_on_stderr(self):
-        self.run_fake("import time;print('> Task :app:test', flush=True);time.sleep(0.3)")
+        self.run_fake(
+            "import time;print('> Task :app:test', flush=True);time.sleep(0.3)"
+        )
 
-        self.assertIn("> Task :app:test", self.stderr.getvalue())
+        self.assertIn('> Task :app:test', self.stderr.getvalue())
 
     def test_the_streams_do_not_mix(self):
         self.run_fake("print('BUILD SUCCESSFUL')")
 
-        self.assertNotIn("BUILD SUCCESSFUL", self.stderr.getvalue())
-        self.assertNotIn("gw finished", self.stdout.getvalue())
+        self.assertNotIn('BUILD SUCCESSFUL', self.stderr.getvalue())
+        self.assertNotIn('gw finished', self.stdout.getvalue())
 
 
 class TemporaryLog(unittest.TestCase):
@@ -175,8 +175,8 @@ class TemporaryLog(unittest.TestCase):
         self.assertTrue(path.exists())
 
     def test_tmpdir_is_honoured_when_no_directory_is_given(self):
-        saved = os.environ.get("TMPDIR")
-        os.environ["TMPDIR"] = str(self.tmp)
+        saved = os.environ.get('TMPDIR')
+        os.environ['TMPDIR'] = str(self.tmp)
         self.addCleanup(self._restore_tmpdir, saved)
 
         path = gw_progress.make_log_path()
@@ -190,9 +190,9 @@ class TemporaryLog(unittest.TestCase):
         @param saved the value TMPDIR had, or None when it had none.
         """
         if saved is None:
-            os.environ.pop("TMPDIR", None)
+            os.environ.pop('TMPDIR', None)
         else:
-            os.environ["TMPDIR"] = saved
+            os.environ['TMPDIR'] = saved
 
     def test_the_log_is_removed_when_the_build_is_over(self):
         code = gw_progress.run_and_clean(
@@ -204,19 +204,19 @@ class TemporaryLog(unittest.TestCase):
         )
 
         self.assertEqual(code, 0)
-        self.assertEqual(list(self.tmp.glob("gw-progress-*.log")), [])
+        self.assertEqual(list(self.tmp.glob('gw-progress-*.log')), [])
 
     def test_the_log_is_removed_when_the_build_fails(self):
         gw_progress.run_and_clean(
-            fake_build("raise SystemExit(1)"),
+            fake_build('raise SystemExit(1)'),
             self.tmp,
             log_directory=str(self.tmp),
             stdout=io.StringIO(),
             stderr=io.StringIO(),
         )
 
-        self.assertEqual(list(self.tmp.glob("gw-progress-*.log")), [])
+        self.assertEqual(list(self.tmp.glob('gw-progress-*.log')), [])
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

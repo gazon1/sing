@@ -24,28 +24,28 @@ CFG = adr_corpus.load()
 
 def write(path: pathlib.Path, body: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(body, encoding="utf-8")
+    path.write_text(body, encoding='utf-8')
 
 
-def adr(status: str = "accepted", **extra: str) -> str:
-    lines = ["---", 'title: "T"', "date: 2026-10-10", f"status: {status}"]
-    lines += [f"{k}: {v}" for k, v in extra.items()]
-    return "\n".join(lines) + "\n---\n\nbody\n"
+def adr(status: str = 'accepted', **extra: str) -> str:
+    lines = ['---', 'title: "T"', 'date: 2026-10-10', f'status: {status}']
+    lines += [f'{k}: {v}' for k, v in extra.items()]
+    return '\n'.join(lines) + '\n---\n\nbody\n'
 
 
 class TestNormalizeStatus(unittest.TestCase):
     """Case and brackets only. Value mapping is a migration, not a read-time guess."""
 
     def test_case_is_folded(self):
-        for raw in ("open", "OPEN", "Open", " open "):
-            self.assertEqual(CFG.normalize_status(raw), "open", raw)
+        for raw in ('open', 'OPEN', 'Open', ' open '):
+            self.assertEqual(CFG.normalize_status(raw), 'open', raw)
 
     def test_brackets_are_stripped(self):
         # The corpus really contains `[slug]` — a supersedes value nobody parsed.
-        self.assertEqual(CFG.normalize_status("[open]"), "open")
+        self.assertEqual(CFG.normalize_status('[open]'), 'open')
 
     def test_missing_is_empty_not_none(self):
-        self.assertEqual(CFG.normalize_status(None), "")
+        self.assertEqual(CFG.normalize_status(None), '')
 
 
 class TestClasses(unittest.TestCase):
@@ -57,12 +57,12 @@ class TestClasses(unittest.TestCase):
         # A config rooted at the temp dir, without touching the real repo config.
         self.cfg = adr_corpus.AdrCorpusConfig(
             root=self.root,
-            decision_pattern=__import__("re").compile(r"^[0-9]{4}-[0-9]{2}-[0-9]{2}-"),
-            archive_dir="archive",
-            deferred_dir="deferred",
-            ignored_files=frozenset({"DIGEST.md"}),
-            statuses=frozenset({"accepted", "deferred", "superseded", "open"}),
-            archived_status="archived",
+            decision_pattern=__import__('re').compile(r'^[0-9]{4}-[0-9]{2}-[0-9]{2}-'),
+            archive_dir='archive',
+            deferred_dir='deferred',
+            ignored_files=frozenset({'DIGEST.md'}),
+            statuses=frozenset({'accepted', 'deferred', 'superseded', 'open'}),
+            archived_status='archived',
             stale_days=30,
         )
 
@@ -70,40 +70,40 @@ class TestClasses(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_dated_is_a_decision(self):
-        write(self.root / "2026-10-10-real.md", adr("accepted"))
-        self.assertEqual([p.name for p in self.cfg.decisions()], ["2026-10-10-real.md"])
+        write(self.root / '2026-10-10-real.md', adr('accepted'))
+        self.assertEqual([p.name for p in self.cfg.decisions()], ['2026-10-10-real.md'])
 
     def test_deferred_is_not_a_decision(self):
         # The blind spot: slug-named, no date, and the gate never saw it.
         # Deferred/ was deleted in PR #645; deferred() now returns [].
-        write(self.root / "deferred" / "some-backlog-item.md", adr("OPEN"))
+        write(self.root / 'deferred' / 'some-backlog-item.md', adr('OPEN'))
         self.assertEqual(self.cfg.decisions(), [])
         self.assertEqual([p.name for p in self.cfg.deferred()], [])
 
     def test_archive_is_separate(self):
-        write(self.root / "archive" / "2026-01-01-old.md", adr("archived"))
+        write(self.root / 'archive' / '2026-01-01-old.md', adr('archived'))
         self.assertEqual(self.cfg.decisions(), [])
         self.assertEqual(len(self.cfg.archived()), 1)
         self.assertEqual(
             [p.name for p in self.cfg.decisions(include_archived=True)],
-            ["2026-01-01-old.md"],
+            ['2026-01-01-old.md'],
         )
 
     def test_digest_is_ignored(self):
-        write(self.root / "DIGEST.md", "not an adr")
-        write(self.root / "deferred" / "DIGEST.md", "not an adr")
+        write(self.root / 'DIGEST.md', 'not an adr')
+        write(self.root / 'deferred' / 'DIGEST.md', 'not an adr')
         self.assertEqual(self.cfg.decisions(), [])
         self.assertEqual(self.cfg.deferred(), [])
 
     def test_all_slugs_covers_every_class(self):
         # A superseded target that was archived is still resolvable; moving is not
         # deleting. Deferred slugs are no longer in the filesystem (GH issues #636-643).
-        write(self.root / "2026-10-10-live.md", adr("accepted"))
-        write(self.root / "archive" / "2026-01-01-old.md", adr("archived"))
-        write(self.root / "deferred" / "backlog-thing.md", adr("OPEN"))
+        write(self.root / '2026-10-10-live.md', adr('accepted'))
+        write(self.root / 'archive' / '2026-01-01-old.md', adr('archived'))
+        write(self.root / 'deferred' / 'backlog-thing.md', adr('OPEN'))
         self.assertEqual(
             self.cfg.all_slugs(),
-            {"2026-10-10-live", "2026-01-01-old"},
+            {'2026-10-10-live', '2026-01-01-old'},
         )
 
     def test_missing_subdirs_are_empty_not_an_error(self):
@@ -126,8 +126,8 @@ class TestRealCorpus(unittest.TestCase):
         # No file may be in two classes — that ambiguity is what broke the gate.
         names = [{p.name for p in c} for c in (decisions, archived, deferred)]
         for i, a in enumerate(names):
-            for b in names[i + 1 :]:
-                self.assertFalse(a & b, f"overlap between classes: {a & b}")
+            for b in names[i + 1:]:
+                self.assertFalse(a & b, f'overlap between classes: {a & b}')
 
     def test_no_deferred_file_is_treated_as_a_decision(self):
         for p in CFG.deferred():
@@ -146,20 +146,20 @@ class TestSupersedesSlugs(unittest.TestCase):
 
     def test_quotes_and_the_md_suffix_are_stripped(self):
         self.assertEqual(
-            ["2026-10-18-a", "2026-10-18-b"],
-            adr_corpus.supersedes_slugs("[\"2026-10-18-a.md\", '2026-10-18-b']"),
+            ['2026-10-18-a', '2026-10-18-b'],
+            adr_corpus.supersedes_slugs('["2026-10-18-a.md", \'2026-10-18-b\']'),
         )
 
     def test_an_empty_value_names_nothing(self):
-        self.assertEqual([], adr_corpus.supersedes_slugs(""))
-        self.assertEqual([], adr_corpus.supersedes_slugs("[]"))
+        self.assertEqual([], adr_corpus.supersedes_slugs(''))
+        self.assertEqual([], adr_corpus.supersedes_slugs('[]'))
 
     def test_a_repeated_target_is_named_once(self):
         self.assertEqual(
-            ["2026-10-18-a"],
-            adr_corpus.supersedes_slugs("[2026-10-18-a, 2026-10-18-a]"),
+            ['2026-10-18-a'],
+            adr_corpus.supersedes_slugs('[2026-10-18-a, 2026-10-18-a]'),
         )
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

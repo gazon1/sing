@@ -67,7 +67,8 @@ def build_rpm(root: Path, version: str) -> Path:
     matches = [
         path
         for path in sorted(rpm_dir.rglob("*.rpm"))
-        if run(["rpm", "-qp", "--queryformat", "%{VERSION}", str(path)]).stdout.strip() == version
+        if run(["rpm", "-qp", "--queryformat", "%{VERSION}", str(path)]).stdout.strip()
+        == version
     ]
     if len(matches) != 1:
         raise RuntimeError(f"expected one RPM for {version}, found {len(matches)}")

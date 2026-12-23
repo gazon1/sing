@@ -50,13 +50,13 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 #: How a command is run: the command and its arguments in, the finished
 #: process out.
-Runner = Callable[..., "subprocess.CompletedProcess[str]"]
+Runner = Callable[..., 'subprocess.CompletedProcess[str]']
 
 #: The Gradle flags every invocation carries.
-GRADLE_ARGS = ("--no-daemon", "--console=plain")
+GRADLE_ARGS = ('--no-daemon', '--console=plain')
 
 #: A finding detekt reported, in the shape its console output has.
-FINDING = re.compile(r"^\s+[A-Za-z][A-Za-z0-9]* - ")
+FINDING = re.compile(r'^\s+[A-Za-z][A-Za-z0-9]* - ')
 
 #: The paths whose change reaches every module: the build itself changed.
 #:
@@ -72,14 +72,14 @@ FINDING = re.compile(r"^\s+[A-Za-z][A-Za-z0-9]* - ")
 #: that runs it timed out on a pull request that changed one module and one
 #: configuration file.
 BUILD_CONFIG_PATTERNS = (
-    "settings.gradle.kts",
-    "build.gradle.kts",
-    "config/detekt/*",
-    "gradle/*",
+    'settings.gradle.kts',
+    'build.gradle.kts',
+    'config/detekt/*',
+    'gradle/*',
 )
 
 #: The message an empty module list produces.
-NO_TASKS = "no detekt tasks found — nothing to correct"
+NO_TASKS = 'no detekt tasks found — nothing to correct'
 
 
 def run(
@@ -112,17 +112,17 @@ def detekt_modules(root: pathlib.Path, runner: Runner = run) -> list[str]:
     @return the module names, e.g. `shared`, `tools:unwritten-properties`.
     """
     result = runner(
-        ["python3", str(root / "scripts" / "changed-modules.py"), "--detekt-tasks"],
+        ['python3', str(root / 'scripts' / 'changed-modules.py'), '--detekt-tasks'],
         cwd=root,
     )
     modules: list[str] = []
-    for line in (result.stdout or "").splitlines():
+    for line in (result.stdout or '').splitlines():
         task = line.strip()
         if not task:
             continue
-        if task.endswith(":detekt"):
-            task = task[: -len(":detekt")]
-        modules.append(task.lstrip(":"))
+        if task.endswith(':detekt'):
+            task = task[: -len(':detekt')]
+        modules.append(task.lstrip(':'))
     return modules
 
 
@@ -143,20 +143,20 @@ def resolve_base(
     """
     if base_ref:
         runner(
-            ["git", "fetch", "--no-tags", "--depth=1", "origin", base_ref],
+            ['git', 'fetch', '--no-tags', '--depth=1', 'origin', base_ref],
             cwd=root,
         )
-        candidate = f"origin/{base_ref}"
+        candidate = f'origin/{base_ref}'
         resolved = runner(
-            ["git", "rev-parse", "--verify", "--quiet", candidate],
+            ['git', 'rev-parse', '--verify', '--quiet', candidate],
             cwd=root,
         )
         return candidate if resolved.returncode == 0 else None
     resolved = runner(
-        ["git", "rev-parse", "--verify", "--quiet", "origin/main"],
+        ['git', 'rev-parse', '--verify', '--quiet', 'origin/main'],
         cwd=root,
     )
-    return "origin/main" if resolved.returncode == 0 else None
+    return 'origin/main' if resolved.returncode == 0 else None
 
 
 def changed_files(root: pathlib.Path, runner: Runner, base: str) -> list[str]:
@@ -167,12 +167,12 @@ def changed_files(root: pathlib.Path, runner: Runner, base: str) -> list[str]:
     @param base the ref to diff against.
     @return the changed paths.
     """
-    merge_base = runner(["git", "merge-base", base, "HEAD"], cwd=root)
-    point = (merge_base.stdout or "").strip()
+    merge_base = runner(['git', 'merge-base', base, 'HEAD'], cwd=root)
+    point = (merge_base.stdout or '').strip()
     if not point:
         return []
-    result = runner(["git", "diff", "--name-only", point, "HEAD"], cwd=root)
-    return [line.strip() for line in (result.stdout or "").splitlines() if line.strip()]
+    result = runner(['git', 'diff', '--name-only', point, 'HEAD'], cwd=root)
+    return [line.strip() for line in (result.stdout or '').splitlines() if line.strip()]
 
 
 def build_config_changed(paths: Sequence[str]) -> bool:
@@ -184,7 +184,9 @@ def build_config_changed(paths: Sequence[str]) -> bool:
     @return True when a build or config file changed.
     """
     return any(
-        fnmatch.fnmatchcase(path, pattern) for path in paths for pattern in BUILD_CONFIG_PATTERNS
+        fnmatch.fnmatchcase(path, pattern)
+        for path in paths
+        for pattern in BUILD_CONFIG_PATTERNS
     )
 
 
@@ -199,10 +201,10 @@ def load_module_graph(root: pathlib.Path):
     @param root the checkout to load it from.
     @return the loaded module, or None when it cannot be loaded.
     """
-    path = root / "scripts" / "changed-modules.py"
+    path = root / 'scripts' / 'changed-modules.py'
     if not path.is_file():
         return None
-    spec = importlib.util.spec_from_file_location("changed_modules", path)
+    spec = importlib.util.spec_from_file_location('changed_modules', path)
     if spec is None or spec.loader is None:
         return None
     module = importlib.util.module_from_spec(spec)
@@ -246,7 +248,7 @@ def task_ran(log: str, task: str) -> bool:
     @param task the Gradle task name, e.g. `:shared:detekt`.
     @return True when the task ran.
     """
-    pattern = re.compile(r"^> Task " + re.escape(task) + r"( |$)", re.MULTILINE)
+    pattern = re.compile(r'^> Task ' + re.escape(task) + r'( |$)', re.MULTILINE)
     return pattern.search(log) is not None
 
 
@@ -280,27 +282,30 @@ def correct_module(module: str, root: pathlib.Path, runner: Runner) -> bool:
     @param runner the command runner.
     @return True when the task ran.
     """
-    task = f":{module}:detekt"
+    task = f':{module}:detekt'
     result = runner(
-        ["./gw", *GRADLE_ARGS, task, "-Pdetekt.autoCorrect=true", "--continue"],
+        ['./gw', *GRADLE_ARGS, task, '-Pdetekt.autoCorrect=true', '--continue'],
         cwd=root,
     )
-    log = (result.stdout or "") + (result.stderr or "")
+    log = (result.stdout or '') + (result.stderr or '')
     code = result.returncode
 
     if not task_ran(log, task):
-        print(f"  ✗ {task} did not run (exit {code})", file=sys.stderr)
+        print(f'  ✗ {task} did not run (exit {code})', file=sys.stderr)
         for line in log.splitlines()[:40]:
             print(line, file=sys.stderr)
         return False
 
     if code != 0:
-        print(f"  · {task} reported findings (exit {code}) — what it could correct is in the tree")
+        print(
+            f'  · {task} reported findings (exit {code}) — '
+            'what it could correct is in the tree'
+        )
         findings = [line for line in log.splitlines() if FINDING.match(line)]
         for line in findings[:20]:
-            print(f"      {line}")
+            print(f'      {line}')
     else:
-        print(f"  · {task} — nothing to correct")
+        print(f'  · {task} — nothing to correct')
     return True
 
 
@@ -313,8 +318,8 @@ def file_checksum(path: pathlib.Path) -> str:
     try:
         data = path.read_bytes()
     except OSError:
-        return "unreadable"
-    return f"{zlib.crc32(data):08x}:{len(data)}"
+        return 'unreadable'
+    return f'{zlib.crc32(data):08x}:{len(data)}'
 
 
 def snapshot(root: pathlib.Path, runner: Runner) -> dict[str, str]:
@@ -328,10 +333,10 @@ def snapshot(root: pathlib.Path, runner: Runner) -> dict[str, str]:
     @return the digest of every file that is modified or untracked.
     """
     result = runner(
-        ["git", "ls-files", "-m", "-o", "--exclude-standard", "-z"],
+        ['git', 'ls-files', '-m', '-o', '--exclude-standard', '-z'],
         cwd=root,
     )
-    paths = [path for path in (result.stdout or "").split("\0") if path]
+    paths = [path for path in (result.stdout or '').split('\0') if path]
     return {path: file_checksum(root / path) for path in paths}
 
 
@@ -345,8 +350,12 @@ def corrected_files(
     @param after the tree after they ran.
     @return the paths whose content differs, in name order.
     """
-    seen = {f"{path} {digest}" for path, digest in before.items()}
-    return sorted(path for path, digest in after.items() if f"{path} {digest}" not in seen)
+    seen = {f'{path} {digest}' for path, digest in before.items()}
+    return sorted(
+        path
+        for path, digest in after.items()
+        if f'{path} {digest}' not in seen
+    )
 
 
 def main(
@@ -369,24 +378,28 @@ def main(
         print(NO_TASKS, file=sys.stderr)
         return 1
 
-    base = resolve_base(root, runner, (environment.get("BASE_REF") or "").strip())
+    base = resolve_base(root, runner, (environment.get('BASE_REF') or '').strip())
     selected = list(modules)
 
     if base:
         ancestor = runner(
-            ["git", "merge-base", "--is-ancestor", base, "HEAD"],
+            ['git', 'merge-base', '--is-ancestor', base, 'HEAD'],
             cwd=root,
         )
         if ancestor.returncode == 0:
             files = changed_files(root, runner, base)
             if not build_config_changed(files):
-                touched = [module for module in modules_for_paths(root, files) if module in modules]
+                touched = [
+                    module
+                    for module in modules_for_paths(root, files)
+                    if module in modules
+                ]
                 if not touched:
-                    print("lint auto-fix: no module files changed — nothing to correct")
+                    print('lint auto-fix: no module files changed — nothing to correct')
                     return 0
                 selected = touched
 
-    print(f"lint auto-fix: {len(selected)} module(s) — {' '.join(selected)}")
+    print(f'lint auto-fix: {len(selected)} module(s) — {" ".join(selected)}')
 
     before = snapshot(root, runner)
     for module in selected:
@@ -396,22 +409,22 @@ def main(
 
     corrected = corrected_files(before, after)
     if not corrected:
-        print("lint auto-fix: the linters changed nothing — the tree is as it was")
+        print('lint auto-fix: the linters changed nothing — the tree is as it was')
         return 0
 
     print()
-    print(f"lint auto-fix: the linters corrected {len(corrected)} file(s):")
+    print(f'lint auto-fix: the linters corrected {len(corrected)} file(s):')
     for path in corrected:
-        print(f"  · {path}")
+        print(f'  · {path}')
     print()
     stat = runner(
-        ["git", "--no-pager", "diff", "--stat", "--", *corrected],
+        ['git', '--no-pager', 'diff', '--stat', '--', *corrected],
         cwd=root,
     )
     if stat.stdout:
-        print(stat.stdout, end="" if stat.stdout.endswith("\n") else "\n")
+        print(stat.stdout, end='' if stat.stdout.endswith('\n') else '\n')
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     raise SystemExit(main(sys.argv[1:]))

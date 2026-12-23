@@ -35,10 +35,14 @@ ALLOWLIST = CONFIG / "approved-environment.tsv"
 
 
 #: The publishable key of the NEW format. It ships, and it stays.
-PUBLISHABLE_KEY = "sb_publishable_abcdefghijklmnopqrst_1a2B3c4D5e6F7g8H9i0J1k2L3m4N5o6P7q8R9s0"
+PUBLISHABLE_KEY = (
+    "sb_publishable_abcdefghijklmnopqrst_1a2B3c4D5e6F7g8H9i0J1k2L3m4N5o6P7q8R9s0"
+)
 
 #: The secret key of the NEW format. It never ships.
-SECRET_KEY = "sb_secret_abcdefghijklmnopqrst_1a2B3c4D5e6F7g8H9i0J1k2L3m4N5o6P7q8R9s0"
+SECRET_KEY = (
+    "sb_secret_abcdefghijklmnopqrst_1a2B3c4D5e6F7g8H9i0J1k2L3m4N5o6P7q8R9s0"
+)
 
 
 def declared_pkl_version() -> str:
@@ -236,7 +240,9 @@ class SupabaseUrlTest(unittest.TestCase):
         self.assertEqual(evaluated["supabase"]["development"]["url"], url)
 
     def _refuses(self, url: str) -> None:
-        code, diagnostics, _ = evaluate({"SUPABASE_URL": url, "SUPABASE_ANON_KEY": PUBLISHABLE_KEY})
+        code, diagnostics, _ = evaluate(
+            {"SUPABASE_URL": url, "SUPABASE_ANON_KEY": PUBLISHABLE_KEY}
+        )
 
         self.assertNotEqual(code, 0, f"{url!r} was accepted")
         self.assertIn("url", diagnostics)
@@ -281,7 +287,9 @@ class SupabaseKeyTest(unittest.TestCase):
         )
 
         self.assertEqual(code, 0, diagnostics)
-        self.assertEqual(evaluated["supabase"]["development"]["anonKey"], PUBLISHABLE_KEY)
+        self.assertEqual(
+            evaluated["supabase"]["development"]["anonKey"], PUBLISHABLE_KEY
+        )
 
     def test_the_secret_key_of_the_new_format_never_reaches_the_evaluator(self):
         """The build refuses the key BEFORE the evaluator starts.
@@ -332,8 +340,12 @@ class TheTwoPairsTest(unittest.TestCase):
         )
 
         self.assertEqual(code, 0, diagnostics)
-        self.assertEqual(evaluated["supabase"]["development"]["url"], self.DEVELOPMENT_URL)
-        self.assertEqual(evaluated["supabase"]["production"]["url"], self.PRODUCTION_URL)
+        self.assertEqual(
+            evaluated["supabase"]["development"]["url"], self.DEVELOPMENT_URL
+        )
+        self.assertEqual(
+            evaluated["supabase"]["production"]["url"], self.PRODUCTION_URL
+        )
 
     def test_the_production_pair_alone_is_a_configuration(self):
         code, diagnostics, evaluated = evaluate(
@@ -345,10 +357,14 @@ class TheTwoPairsTest(unittest.TestCase):
 
         self.assertEqual(code, 0, diagnostics)
         self.assertIsNone(evaluated["supabase"].get("development"))
-        self.assertEqual(evaluated["supabase"]["production"]["url"], self.PRODUCTION_URL)
+        self.assertEqual(
+            evaluated["supabase"]["production"]["url"], self.PRODUCTION_URL
+        )
 
     def test_a_half_production_pair_is_no_pair(self):
-        code, diagnostics, evaluated = evaluate({"SUPABASE_PRODUCTION_URL": self.PRODUCTION_URL})
+        code, diagnostics, evaluated = evaluate(
+            {"SUPABASE_PRODUCTION_URL": self.PRODUCTION_URL}
+        )
 
         self.assertEqual(code, 0, diagnostics)
         self.assertIsNone(evaluated["supabase"].get("production"))
@@ -400,8 +416,12 @@ class TheGoogleClientIdsTest(unittest.TestCase):
         )
 
         self.assertEqual(code, 0, diagnostics)
-        self.assertEqual(evaluated["google"]["development"]["value"], self.DEVELOPMENT_CLIENT_ID)
-        self.assertEqual(evaluated["google"]["production"]["value"], self.PRODUCTION_CLIENT_ID)
+        self.assertEqual(
+            evaluated["google"]["development"]["value"], self.DEVELOPMENT_CLIENT_ID
+        )
+        self.assertEqual(
+            evaluated["google"]["production"]["value"], self.PRODUCTION_CLIENT_ID
+        )
 
     def test_the_production_id_alone_is_a_client_id(self):
         code, diagnostics, evaluated = evaluate(
@@ -410,7 +430,9 @@ class TheGoogleClientIdsTest(unittest.TestCase):
 
         self.assertEqual(code, 0, diagnostics)
         self.assertIsNone(evaluated["google"].get("development"))
-        self.assertEqual(evaluated["google"]["production"]["value"], self.PRODUCTION_CLIENT_ID)
+        self.assertEqual(
+            evaluated["google"]["production"]["value"], self.PRODUCTION_CLIENT_ID
+        )
 
     def test_a_build_that_names_no_client_id_has_none(self):
         code, diagnostics, evaluated = evaluate({})
@@ -420,7 +442,9 @@ class TheGoogleClientIdsTest(unittest.TestCase):
         self.assertIsNone(evaluated["google"].get("production"))
 
     def test_a_client_id_that_is_not_one_is_refused(self):
-        code, diagnostics, _ = evaluate({"GOOGLE_PRODUCTION_CLIENT_ID": "not-a-client-id"})
+        code, diagnostics, _ = evaluate(
+            {"GOOGLE_PRODUCTION_CLIENT_ID": "not-a-client-id"}
+        )
 
         self.assertNotEqual(code, 0, "a client id that is not one was accepted")
         self.assertIn("value", diagnostics)

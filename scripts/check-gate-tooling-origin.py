@@ -97,17 +97,14 @@ def cli(quiet: bool) -> None:
         # Not installed at all. This check does not turn a missing tool into a
         # claim about a foreign one.
         if not quiet:
-            click.echo(
-                "check-gate-tooling-origin: sgate is not importable — "
-                "run 'uv sync --project scripts/src --group docs --locked'."
-            )
+            click.echo("check-gate-tooling-origin: sgate is not importable — "
+                       "run 'uv sync --project scripts/src --group docs --locked'.")
         raise SystemExit(CLEAN)
 
     if origin == LOCAL_SGATE:
         if not quiet:
-            click.echo(
-                f"check-gate-tooling-origin: OK — the gate CLI serves this checkout ({origin})."
-            )
+            click.echo(f"check-gate-tooling-origin: OK — the gate CLI serves this checkout "
+                       f"({origin}).")
         raise SystemExit(CLEAN)
 
     click.echo("check-gate-tooling-origin: FOREIGN — the gate CLI serves another checkout:")

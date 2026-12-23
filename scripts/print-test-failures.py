@@ -70,7 +70,8 @@ def _failure_dict(case: TestCaseResult) -> dict[str, str]:
     }
     if case.retried:
         failure["retry_note"] = (
-            f"(also failed {case.flaky_attempts} earlier attempt(s) before the terminal failure)"
+            f"(also failed {case.flaky_attempts} earlier attempt(s) "
+            "before the terminal failure)"
         )
     return failure
 

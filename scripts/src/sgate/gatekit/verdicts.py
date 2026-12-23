@@ -66,25 +66,25 @@ import pathlib
 import re
 
 #: The verdicts a review may carry.
-VERDICTS = frozenset({"pass", "fail"})
+VERDICTS = frozenset({'pass', 'fail'})
 
 #: A line of the frontmatter — `name: value`.
-FRONTMATTER_LINE = re.compile(r"^([A-Za-z_][\w-]*):\s*(.*)$")
+FRONTMATTER_LINE = re.compile(r'^([A-Za-z_][\w-]*):\s*(.*)$')
 
 #: A pull request number, on its own: `1040` or `#1040`.
-BARE_PULL_REQUEST = re.compile(r"^#?(\d+)$")
+BARE_PULL_REQUEST = re.compile(r'^#?(\d+)$')
 
 #: A pull request in a URL: `.../pull/1040`, with an optional trailing slash.
-PULL_REQUEST_URL = re.compile(r"/pull/(\d+)/?$")
+PULL_REQUEST_URL = re.compile(r'/pull/(\d+)/?$')
 
 #: The date a change directory carries as a prefix: `2026-10-23-the-change`.
-DATE_PREFIX = re.compile(r"^\d{4}-\d{2}-\d{2}-")
+DATE_PREFIX = re.compile(r'^\d{4}-\d{2}-\d{2}-')
 
 #: The document that carries a change's requirement, besides its spec deltas.
-PROPOSAL = "proposal.md"
+PROPOSAL = 'proposal.md'
 
 #: The directory that carries a change's spec deltas.
-SPECS = "specs"
+SPECS = 'specs'
 
 
 def parse_frontmatter(text: str) -> dict[str, str]:
@@ -93,16 +93,16 @@ def parse_frontmatter(text: str) -> dict[str, str]:
     A frontmatter is the block between two `---` lines at the top of the file,
     and every line of it is a `name: value` pair.
     """
-    if not text.startswith("---"):
+    if not text.startswith('---'):
         return {}
-    end = text.find("\n---", 3)
+    end = text.find('\n---', 3)
     if end == -1:
         return {}
     fields: dict[str, str] = {}
     for line in text[3:end].splitlines():
         pair = FRONTMATTER_LINE.match(line)
         if pair:
-            fields[pair.group(1)] = pair.group(2).strip().strip("\"'")
+            fields[pair.group(1)] = pair.group(2).strip().strip('"\'')
     return fields
 
 
@@ -112,7 +112,7 @@ def verdict_of(fields: dict[str, str]) -> str | None:
     A file states one verdict. A file that states none, or states a word that
     is not a verdict, states nothing.
     """
-    stated = fields.get("verdict", "").strip().lower()
+    stated = fields.get('verdict', '').strip().lower()
     return stated if stated in VERDICTS else None
 
 
@@ -125,7 +125,7 @@ def pull_request_of(fields: dict[str, str]) -> int | None:
     request is not `gazon1` — so the number is read from the tail of the
     field, and not from anywhere else in it.
     """
-    field = fields.get("pr", "").strip()
+    field = fields.get('pr', '').strip()
     if not field:
         return None
     for pattern in (BARE_PULL_REQUEST, PULL_REQUEST_URL):
@@ -145,11 +145,11 @@ def slug_of(name: str) -> str:
     change` is the change `the-change`, and the verdict file is named after
     the slug and not after the directory.
     """
-    return DATE_PREFIX.sub("", name)
+    return DATE_PREFIX.sub('', name)
 
 
 #: The directory that holds the changes that were filed away.
-ARCHIVE = "archive"
+ARCHIVE = 'archive'
 
 
 def _change_of(path: str) -> tuple[str, tuple[str, ...]] | None:
@@ -162,7 +162,7 @@ def _change_of(path: str) -> tuple[str, tuple[str, ...]] | None:
     @param path the path a pull request touches.
     """
     parts = pathlib.PurePosixPath(path).parts
-    if len(parts) < 3 or parts[0] != "openspec" or parts[1] != "changes":
+    if len(parts) < 3 or parts[0] != 'openspec' or parts[1] != 'changes':
         return None
     if parts[2] == ARCHIVE:
         if len(parts) < 4:
@@ -207,7 +207,7 @@ def moved_contracts(paths: list[str]) -> set[str]:
     filed_away = _filed_away(paths)
     for path in paths:
         parts = pathlib.PurePosixPath(path).parts
-        if len(parts) >= 3 and parts[:3] == ("openspec", "changes", ARCHIVE):
+        if len(parts) >= 3 and parts[:3] == ('openspec', 'changes', ARCHIVE):
             continue
         change = _change_of(path)
         if change is None:
@@ -215,7 +215,7 @@ def moved_contracts(paths: list[str]) -> set[str]:
         slug, rest = change
         if not rest or slug in filed_away:
             continue
-        if rest[0] == PROPOSAL or (rest[0] == SPECS and path.endswith(".md")):
+        if rest[0] == PROPOSAL or (rest[0] == SPECS and path.endswith('.md')):
             moved.add(slug)
     return moved
 
@@ -232,7 +232,7 @@ def _filed_away(paths: list[str]) -> set[str]:
     filed: set[str] = set()
     for path in paths:
         parts = pathlib.PurePosixPath(path).parts
-        if len(parts) >= 4 and parts[:3] == ("openspec", "changes", ARCHIVE):
+        if len(parts) >= 4 and parts[:3] == ('openspec', 'changes', ARCHIVE):
             filed.add(slug_of(parts[3]))
     return filed
 
@@ -259,7 +259,7 @@ def contract_documents(change_dir: pathlib.Path) -> list[pathlib.Path]:
         documents.append(proposal)
     specs = change_dir / SPECS
     if specs.is_dir():
-        documents.extend(path for path in specs.rglob("*.md") if path.is_file())
+        documents.extend(path for path in specs.rglob('*.md') if path.is_file())
     return sorted(documents)
 
 
@@ -271,14 +271,14 @@ def verdict_files(reviews_dir: pathlib.Path) -> list[tuple[pathlib.Path, dict[st
     if not reviews_dir.is_dir():
         return []
     found: list[tuple[pathlib.Path, dict[str, str]]] = []
-    for path in sorted(reviews_dir.glob("*.md")):
+    for path in sorted(reviews_dir.glob('*.md')):
         found.append((path, read_verdict_file(path)))
     return found
 
 
 def read_verdict_file(path: pathlib.Path) -> dict[str, str]:
     """The frontmatter of a verdict file, read from the disk."""
-    return parse_frontmatter(path.read_text(encoding="utf-8", errors="replace"))
+    return parse_frontmatter(path.read_text(encoding='utf-8', errors='replace'))
 
 
 def baseline_slugs(baseline_path: pathlib.Path) -> set[str]:
@@ -292,6 +292,6 @@ def baseline_slugs(baseline_path: pathlib.Path) -> set[str]:
         return set()
     return {
         line.strip()
-        for line in baseline_path.read_text(encoding="utf-8", errors="replace").splitlines()
-        if line.strip() and not line.startswith("#")
+        for line in baseline_path.read_text(encoding='utf-8', errors='replace').splitlines()
+        if line.strip() and not line.startswith('#')
     }

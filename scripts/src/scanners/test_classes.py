@@ -51,6 +51,7 @@ REPO_ROOT = Path(__file__).resolve().parents[3]
 PKG_PREFIX = "com.singularity.todo"
 
 
+
 # Source set label → the source roots it owns. One entry per Gradle source set
 # that contains tests; `commonTest` is listed separately from `jvmTest` because
 # they are different directories, even though the `shared` label groups them (the
@@ -116,7 +117,9 @@ def _feature_of(fqn: str) -> str:
 #: `import org.junit.jupiter.api.Tag as JUnitTag` — файл пишет свои теги как
 #: `@JUnitTag("…")`. Два класса в репозитории импортируют аннотацию так, потому
 #: что короткое имя `Tag` занято доменной сущностью.
-_TAG_ALIAS_IMPORT = re.compile(r"^\s*import\s+org\.junit\.jupiter\.api\.Tag\s+as\s+(\w+)\s*$")
+_TAG_ALIAS_IMPORT = re.compile(
+    r'^\s*import\s+org\.junit\.jupiter\.api\.Tag\s+as\s+(\w+)\s*$'
+)
 
 
 def _tag_pattern(lines: list[str]) -> re.Pattern[str]:
@@ -130,7 +133,7 @@ def _tag_pattern(lines: list[str]) -> re.Pattern[str]:
     for line in lines:
         alias = _TAG_ALIAS_IMPORT.match(line)
         if alias:
-            return re.compile(r"@" + re.escape(alias.group(1)) + r'\(\s*"([^"]+)"\s*\)')
+            return re.compile(r'@' + re.escape(alias.group(1)) + r'\(\s*"([^"]+)"\s*\)')
     return re.compile(r'@(?:org\.junit\.jupiter\.api\.)?Tag\(\s*"([^"]+)"\s*\)')
 
 
@@ -268,10 +271,9 @@ def test_classes_in(source: str) -> list[str]:
 
 
 def _is_abstract_or_open(declaration: str) -> bool:
-    return (
-        re.match(r"^(?:public |internal |private |protected )?(?:abstract|open)\s+", declaration)
-        is not None
-    )
+    return re.match(
+        r"^(?:public |internal |private |protected )?(?:abstract|open)\s+", declaration
+    ) is not None
 
 
 def _has_test_member(code_lines: list[str], depths: list[int], class_index: int) -> bool:
@@ -344,7 +346,9 @@ def scan_repository() -> tuple[list[RepoTest], list[tuple[str, str]]]:
                 source = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 source = ""
-            fqn = path.relative_to(root).with_suffix("").as_posix().replace("/", ".")
+            fqn = (
+                path.relative_to(root).with_suffix("").as_posix().replace("/", ".")
+            )
             if not fqn.startswith(PKG_PREFIX):
                 fqn = f"{PKG_PREFIX}.{fqn}"
             if not has_runnable_test(source):

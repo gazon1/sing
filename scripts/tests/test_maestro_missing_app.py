@@ -19,7 +19,6 @@ Three things follow, and this file holds a test for each:
 * a run that skipped a flow has to say which one it skipped, and it is not a
   green run.
 """
-
 from __future__ import annotations
 
 import dataclasses
@@ -204,12 +203,9 @@ class TheRunRecoversTest(unittest.TestCase):
             return CliRunner().invoke(
                 _cli.main,
                 [
-                    "--flow",
-                    str(flow),
-                    "--skip-install",
-                    "--allow-stale-apk",
-                    "--junit-dir",
-                    str(junit_dir),
+                    "--flow", str(flow),
+                    "--skip-install", "--allow-stale-apk",
+                    "--junit-dir", str(junit_dir),
                     *extra,
                 ],
             )
@@ -241,7 +237,9 @@ class TheRunRecoversTest(unittest.TestCase):
             flow = _flow(tmp, "flow-a")
             junit = pathlib.Path(tmp) / "reports"
             self._invoke(_deps(app_present=lambda serial: False), junit, flow)
-            environment = json.loads((junit / "environment.json").read_text(encoding="utf-8"))
+            environment = json.loads(
+                (junit / "environment.json").read_text(encoding="utf-8")
+            )
             self.assertEqual(environment["kind"], "emulator")
             self.assertEqual(environment["api"], 35)
             self.assertEqual(environment["device"], "RMX3938")
@@ -259,12 +257,9 @@ class TheRunResumesTest(unittest.TestCase):
             return CliRunner().invoke(
                 _cli.main,
                 [
-                    "--flow",
-                    str(flow),
-                    "--skip-install",
-                    "--allow-stale-apk",
-                    "--junit-dir",
-                    str(junit_dir),
+                    "--flow", str(flow),
+                    "--skip-install", "--allow-stale-apk",
+                    "--junit-dir", str(junit_dir),
                     *extra,
                 ],
             )
@@ -278,7 +273,9 @@ class TheRunResumesTest(unittest.TestCase):
             junit.mkdir(parents=True)
             (junit / "flow-a.xml").write_text(_CLEAN_REPORT, encoding="utf-8")
             calls: list = []
-            result = self._invoke(_deps(maestro_calls=calls), junit, flow, "--resume")
+            result = self._invoke(
+                _deps(maestro_calls=calls), junit, flow, "--resume"
+            )
             self.assertEqual(result.exit_code, 0, result.output)
             self.assertEqual(calls, [], "a finished flow was run again")
 
@@ -342,7 +339,9 @@ class AFlakIsNotDebtTest(unittest.TestCase):
                 maestro_saw_device_failure=lambda stderr: "Device server died" in stderr,
                 junit_reports_device_failure=lambda report: False,
             )
-            with unittest.mock.patch("emulator.maestro._runner.time.sleep", lambda _s: None):
+            with unittest.mock.patch(
+                "emulator.maestro._runner.time.sleep", lambda _s: None
+            ):
                 ok, _run_id, attempts = run_one_flow(
                     flow_path=flow,
                     serial="emulator-5554",

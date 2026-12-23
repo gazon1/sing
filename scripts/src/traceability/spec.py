@@ -70,18 +70,7 @@ _ALLOWED_FIELDS = frozenset(
 #: keep in sync here; a spec listing ``tests:`` or ``kiwi_case:`` would recreate
 #: the dual source of truth this design removes.
 _FORBIDDEN_FIELDS = frozenset(
-    {
-        "tests",
-        "test",
-        "automation",
-        "kiwi",
-        "kiwi_id",
-        "kiwi_case",
-        "case_id",
-        "links",
-        "flow",
-        "flows",
-    }
+    {"tests", "test", "automation", "kiwi", "kiwi_id", "kiwi_case", "case_id", "links", "flow", "flows"}
 )
 
 
@@ -193,7 +182,10 @@ def _check_prefix_parts(spec_id: str, parts: tuple[str, ...]) -> list[str]:
     problems: list[str] = []
     for id_part, dir_part in zip(id_parts, parts, strict=True):
         if not dir_part.lower().startswith(id_part.lower()):
-            problems.append(f"сегмент '{id_part}' из id не является началом каталога '{dir_part}'")
+            problems.append(
+                f"сегмент '{id_part}' из id не является началом "
+                f"каталога '{dir_part}'"
+            )
     return problems
 
 
@@ -257,17 +249,13 @@ def parse_spec(data: dict[str, Any], path: Path, scenarios_dir: Path) -> Scenari
 
     priority = _require_str(data, "priority", where)
     if priority not in _VALID_PRIORITIES:
-        problems.append(
-            f"priority '{priority}' недопустим: Kiwi знает только P1..P5 (P0 не существует)"
-        )
+        problems.append(f"priority '{priority}' недопустим: Kiwi знает только P1..P5 (P0 не существует)")
 
     raw_status = _require_str(data, "status", where)
     try:
         status = SpecStatus(raw_status)
     except ValueError:
-        problems.append(
-            f"status '{raw_status}' недопустим: {', '.join(s.value for s in SpecStatus)}"
-        )
+        problems.append(f"status '{raw_status}' недопустим: {', '.join(s.value for s in SpecStatus)}")
         status = SpecStatus.CONFIRMED
 
     raw_targets = data.get("targets")
@@ -280,7 +268,9 @@ def parse_spec(data: dict[str, Any], path: Path, scenarios_dir: Path) -> Scenari
             try:
                 parsed.append(Target(item))
             except ValueError:
-                problems.append(f"target '{item}' недопустим: {', '.join(t.value for t in Target)}")
+                problems.append(
+                    f"target '{item}' недопустим: {', '.join(t.value for t in Target)}"
+                )
         if len(set(parsed)) != len(parsed):
             problems.append("targets содержит повтор")
         targets = tuple(dict.fromkeys(parsed))
@@ -307,7 +297,8 @@ def parse_spec(data: dict[str, Any], path: Path, scenarios_dir: Path) -> Scenari
                 parsed_unreachable.append(Target(item))
             except ValueError:
                 problems.append(
-                    f"unreachable: target '{item}' недопустим: {', '.join(t.value for t in Target)}"
+                    f"unreachable: target '{item}' недопустим: "
+                    f"{', '.join(t.value for t in Target)}"
                 )
         if len(set(parsed_unreachable)) != len(parsed_unreachable):
             problems.append("unreachable содержит повтор")
@@ -417,5 +408,7 @@ def load_specs(scenarios_dir: Path) -> dict[str, ScenarioSpec]:
         specs[spec.id] = spec
 
     if errors:
-        raise ValidationError(f"невалидных спеков: {len(errors)}\n  - " + "\n  - ".join(errors))
+        raise ValidationError(
+            f"невалидных спеков: {len(errors)}\n  - " + "\n  - ".join(errors)
+        )
     return specs

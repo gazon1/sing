@@ -110,6 +110,26 @@ fun <T> T.traverseDepthFirst(
 // ─── Common applications ───────────────────────────────────────────────────────
 
 /**
+ * Returns all nodes in the tree rooted at [root], visited in pre-order depth-first order.
+ *
+ * Use when you need the full list (e.g. for caching or bulk processing).
+ */
+fun <T> preOrderList(
+    root: T,
+    childrenOf: (T) -> List<T>,
+): List<T> {
+    val result = mutableListOf<T>()
+    root.traverseDepthFirst(
+        childrenOf = childrenOf,
+        visit = { node, _ ->
+            result.add(node)
+            TraversalDirective.Continue
+        },
+    )
+    return result
+}
+
+/**
  * Counts the total number of nodes in the tree, optionally stopping at [maxDepth].
  *
  * Use for quota checks (e.g. "don't load subtrees larger than N items").

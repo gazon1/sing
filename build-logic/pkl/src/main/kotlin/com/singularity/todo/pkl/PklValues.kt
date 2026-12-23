@@ -330,7 +330,7 @@ internal object PklValues {
     }
 
     /** The Kotlin literal that carries [value]. */
-    internal fun literal(value: Any?): String =
+    private fun literal(value: Any?): String =
         when (value) {
             null -> {
                 "null"
@@ -349,70 +349,15 @@ internal object PklValues {
             }
 
             is String -> {
-                buildString {
-                    append('"')
-                    for (char in value) {
-                        val code = char.code
-                        when {
-                            char == '\\' -> {
-                                append("\\\\")
-                            }
-
-                            char == '"' -> {
-                                append("\\\"")
-                            }
-
-                            char == '$' -> {
-                                append("\\$")
-                            }
-
-                            char == '\n' -> {
-                                append("\\n")
-                            }
-
-                            char == '\r' -> {
-                                append("\\r")
-                            }
-
-                            char == '\t' -> {
-                                append("\\t")
-                            }
-
-                            char == '\b' -> {
-                                append("\\b")
-                            }
-
-                            code == 0x0C -> {
-                                append("\\u000C")
-                            }
-
-                            code < 0x20 || code == 0x7F || code in 0x80..0x9F -> {
-                                append("\\u")
-                                append(code.toString(16).uppercase().padStart(4, '0'))
-                            }
-
-                            // Kotlin source treats these as line terminators in some contexts;
-                            // emit them as escapes so the generated source stays a single-line literal.
-                            code == 0x2028 || code == 0x2029 -> {
-                                append("\\u")
-                                append(code.toString(16).uppercase().padStart(4, '0'))
-                            }
-
-                            // Preserve unpaired surrogates exactly (they are valid String chars).
-                            // Emit as a Kotlin unicode escape (not raw char) so the source stays
-                            // valid UTF-8 and the generated .kt file is portable.
-                            char.isSurrogate() -> {
-                                append("\\u")
-                                append(code.toString(16).uppercase().padStart(4, '0'))
-                            }
-
-                            else -> {
-                                append(char)
-                            }
-                        }
-                    }
-                    append('"')
-                }
+                "\"" +
+                    value
+                        .replace("\\", "\\\\")
+                        .replace("\"", "\\\"")
+                        .replace("\n", "\\n")
+                        .replace("\r", "\\r")
+                        .replace("\t", "\\t")
+                        .replace("$", "\\$") +
+                    "\""
             }
 
             else -> {

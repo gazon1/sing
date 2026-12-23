@@ -64,7 +64,7 @@ RECORD_SUFFIX = ".jsonl"
 REGISTRY_NAME = "registry.json"
 
 #: Where the record policy lives, relative to the repo root.
-POLICY_PATH = pathlib.Path("config") / "docs" / "tool-call-records.json"
+POLICY_PATH = pathlib.Path('config') / 'docs' / 'tool-call-records.json'
 
 #: The repository root, for finding the policy.
 ROOT: pathlib.Path = pathlib.Path(__file__).resolve().parent.parent
@@ -98,14 +98,14 @@ class RecordPolicy:
         read, and it is exactly the shape of the bug the contract test found.
         """
         if not isinstance(raw, str):
-            return "none"
+            return 'none'
         text = raw.strip()
         if not text:
-            return "none"
+            return 'none'
         for outcome in self.outcomes:
             if text.lower() == outcome.lower():
-                return "ok" if outcome.lower() == "ok" else "error"
-        return "unknown"
+                return 'ok' if outcome.lower() == 'ok' else 'error'
+        return 'unknown'
 
 
 #: The event schema this script understands. It matches
@@ -127,9 +127,9 @@ KNOWN_SCHEMA_VERSION = 1
 DEFAULT_POLICY = RecordPolicy(
     schema_version=KNOWN_SCHEMA_VERSION,
     retention_days=30,
-    outcomes=frozenset({"OK", "BUSINESS_ERROR", "INTERNAL_ERROR"}),
-    sources=frozenset({"MCP", "IN_APP"}),
-    events=frozenset({"tool_call", "session_start"}),
+    outcomes=frozenset({'OK', 'BUSINESS_ERROR', 'INTERNAL_ERROR'}),
+    sources=frozenset({'MCP', 'IN_APP'}),
+    events=frozenset({'tool_call', 'session_start'}),
 )
 
 
@@ -140,17 +140,17 @@ def load_policy(root: pathlib.Path | None = None) -> RecordPolicy:
     if not path.is_file():
         return DEFAULT_POLICY
     try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
+        raw = json.loads(path.read_text(encoding='utf-8'))
     except (OSError, json.JSONDecodeError):
         return DEFAULT_POLICY
     if not isinstance(raw, dict):
         return DEFAULT_POLICY
     return RecordPolicy(
-        schema_version=int(raw.get("schemaVersion", DEFAULT_POLICY.schema_version)),
-        retention_days=int(raw.get("retentionDays", DEFAULT_POLICY.retention_days)),
-        outcomes=frozenset(raw.get("outcomes") or DEFAULT_POLICY.outcomes),
-        sources=frozenset(raw.get("sources") or DEFAULT_POLICY.sources),
-        events=frozenset(raw.get("events") or DEFAULT_POLICY.events),
+        schema_version=int(raw.get('schemaVersion', DEFAULT_POLICY.schema_version)),
+        retention_days=int(raw.get('retentionDays', DEFAULT_POLICY.retention_days)),
+        outcomes=frozenset(raw.get('outcomes') or DEFAULT_POLICY.outcomes),
+        sources=frozenset(raw.get('sources') or DEFAULT_POLICY.sources),
+        events=frozenset(raw.get('events') or DEFAULT_POLICY.events),
     )
 
 
@@ -168,9 +168,7 @@ KNOWN_REGISTRY_VERSION = 1
 LEGACY_REGISTRY_VERSION = 0
 
 
-def read_records(
-    data_dir: pathlib.Path, since_days: int | None, policy: RecordPolicy | None = None
-):
+def read_records(data_dir: pathlib.Path, since_days: int | None, policy: RecordPolicy | None = None):
     """Every readable record in the window, plus the ones it could not use.
 
     Five kinds are kept apart: the records this script understands, the records whose
@@ -347,17 +345,8 @@ def tool_names(registry, key: str):
     return names, malformed, False
 
 
-def render(
-    summary,
-    registry,
-    malformed,
-    files_read,
-    record_count,
-    since_days,
-    unknown_version=0,
-    outside_window=0,
-    policy: RecordPolicy | None = None,
-) -> str:
+def render(summary, registry, malformed, files_read, record_count, since_days,
+           unknown_version=0, outside_window=0, policy: RecordPolicy | None = None) -> str:
     rules = policy or load_policy()
     lines = []
     window_days = rules.retention_days if since_days is None else since_days
@@ -397,9 +386,7 @@ def render(
         for tool in sorted(summary):
             entry = summary[tool]
             last = entry["last"]
-            last_text = (
-                time.strftime("%Y-%m-%d %H:%M", time.localtime(last / 1000)) if last else "-"
-            )
+            last_text = time.strftime("%Y-%m-%d %H:%M", time.localtime(last / 1000)) if last else "-"
             avg = f"{entry['avgMs']}ms" if entry["avgMs"] is not None else "-"
             rate = f"{entry['errorRate']}%" if entry.get("errorRate") is not None else "-"
             unknown = entry.get("unknown", 0)
@@ -407,9 +394,11 @@ def render(
                 f"{tool:<34}{entry['calls']:>7}{entry['ok']:>7}{entry['errors']:>6}{rate:>7}"
                 f"{unknown:>6}{last_text:>22}{avg:>8}",
             )
-        unknown_names = sorted(
-            {name for entry in summary.values() for name in entry.get("unknownOutcomes", {})}
-        )
+        unknown_names = sorted({
+            name
+            for entry in summary.values()
+            for name in entry.get("unknownOutcomes", {})
+        })
         if unknown_names:
             # An outcome this reader does not know is not an error and not a success.
             # It is named, because "the report cannot read these" and "these calls
@@ -418,11 +407,14 @@ def render(
             lines.append("Outcomes this report does not know (not counted as errors):")
             for name in unknown_names:
                 total = sum(
-                    entry.get("unknownOutcomes", {}).get(name, 0) for entry in summary.values()
+                    entry.get("unknownOutcomes", {}).get(name, 0)
+                    for entry in summary.values()
                 )
                 lines.append(f"  {name} ({total})")
 
-    registered_names, registry_malformed, registry_unknown = tool_names(registry, "registeredTools")
+    registered_names, registry_malformed, registry_unknown = tool_names(
+        registry, "registeredTools"
+    )
     if registry_unknown:
         # The snapshot's version is not one this script knows. Its fields may mean
         # something else, so the tool list is not read at all — and the report says so
@@ -479,18 +471,10 @@ def main(argv: list[str]) -> int:
 
 def _click_main(argv: list[str]) -> int:
     @click.command()
-    @click.option(
-        "--data-dir",
-        type=click.Path(path_type=pathlib.Path),
-        default=None,
-        help="Where the records live (default: ~/.singularity-todo/tool-calls).",
-    )
-    @click.option(
-        "--since-days",
-        type=int,
-        default=None,
-        help="Only consider records from the last N days (default: the retention).",
-    )
+    @click.option("--data-dir", type=click.Path(path_type=pathlib.Path), default=None,
+                  help="Where the records live (default: ~/.singularity-todo/tool-calls).")
+    @click.option("--since-days", type=int, default=None,
+                  help="Only consider records from the last N days (default: the retention).")
     @click.option("--json", "emit_json", is_flag=True, help="Machine-readable output.")
     def cli(data_dir, since_days, emit_json):
         directory = data_dir or DEFAULT_DATA_DIR
@@ -502,38 +486,25 @@ def _click_main(argv: list[str]) -> int:
         summary = summarize(records, policy)
         _, registry_malformed, registry_unknown = tool_names(registry, "registeredTools")
         if emit_json:
-            click.echo(
-                json.dumps(
-                    {
-                        "dataDir": str(directory),
-                        "records": len(records),
-                        "files": files_read,
-                        "malformed": malformed,
-                        "unknownVersion": unknown_version,
-                        "outsideWindow": outside_window,
-                        "registryMalformed": registry_malformed,
-                        "registryUnknownVersion": registry_unknown,
-                        "windowDays": policy.retention_days if since_days is None else since_days,
-                        "retentionDays": policy.retention_days,
-                        "tools": summary,
-                        "registry": registry,
-                    },
-                    indent=2,
-                    sort_keys=True,
-                )
-            )
+            click.echo(json.dumps({
+                "dataDir": str(directory),
+                "records": len(records),
+                "files": files_read,
+                "malformed": malformed,
+                "unknownVersion": unknown_version,
+                "outsideWindow": outside_window,
+                "registryMalformed": registry_malformed,
+                "registryUnknownVersion": registry_unknown,
+                "windowDays": policy.retention_days if since_days is None else since_days,
+                "retentionDays": policy.retention_days,
+                "tools": summary,
+                "registry": registry,
+            }, indent=2, sort_keys=True))
             return 0
         click.echo(
             render(
-                summary,
-                registry,
-                malformed,
-                files_read,
-                len(records),
-                since_days,
-                unknown_version,
-                outside_window,
-                policy,
+                summary, registry, malformed, files_read, len(records), since_days,
+                unknown_version, outside_window, policy,
             )
         )
         return 0
@@ -558,40 +529,25 @@ def _argparse_main(argv: list[str]) -> int:
     summary = summarize(records, policy)
     _, registry_malformed, registry_unknown = tool_names(registry, "registeredTools")
     if args.emit_json:
-        print(
-            json.dumps(
-                {
-                    "dataDir": str(directory),
-                    "records": len(records),
-                    "files": files_read,
-                    "malformed": malformed,
-                    "unknownVersion": unknown_version,
-                    "outsideWindow": outside_window,
-                    "registryMalformed": registry_malformed,
-                    "registryUnknownVersion": registry_unknown,
-                    "windowDays": policy.retention_days
-                    if args.since_days is None
-                    else args.since_days,
-                    "retentionDays": policy.retention_days,
-                    "tools": summary,
-                    "registry": registry,
-                },
-                indent=2,
-                sort_keys=True,
-            )
-        )
+        print(json.dumps({
+            "dataDir": str(directory),
+            "records": len(records),
+            "files": files_read,
+            "malformed": malformed,
+            "unknownVersion": unknown_version,
+            "outsideWindow": outside_window,
+            "registryMalformed": registry_malformed,
+            "registryUnknownVersion": registry_unknown,
+            "windowDays": policy.retention_days if args.since_days is None else args.since_days,
+            "retentionDays": policy.retention_days,
+            "tools": summary,
+            "registry": registry,
+        }, indent=2, sort_keys=True))
         return 0
     print(
         render(
-            summary,
-            registry,
-            malformed,
-            files_read,
-            len(records),
-            args.since_days,
-            unknown_version,
-            outside_window,
-            policy,
+            summary, registry, malformed, files_read, len(records), args.since_days,
+            unknown_version, outside_window, policy,
         )
     )
     return 0

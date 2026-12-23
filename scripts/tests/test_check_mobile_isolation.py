@@ -56,8 +56,10 @@ class MobileIsolationTest(unittest.TestCase):
     def test_a_clean_mobile_tree_passes(self):
         root = self._tree(
             {
-                "shared/src/commonMain/kotlin/com/singularity/todo/core/llm/TextGenPort.kt": "package com.singularity.todo.core.llm\n",
-                "shared/src/androidMain/kotlin/com/singularity/todo/core/log/AndroidLog.kt": "package com.singularity.todo.core.log\n",
+                "shared/src/commonMain/kotlin/com/singularity/todo/core/llm/TextGenPort.kt":
+                    "package com.singularity.todo.core.llm\n",
+                "shared/src/androidMain/kotlin/com/singularity/todo/core/log/AndroidLog.kt":
+                    "package com.singularity.todo.core.log\n",
             },
         )
 
@@ -68,8 +70,9 @@ class MobileIsolationTest(unittest.TestCase):
     def test_the_protocol_client_in_common_main_fails(self):
         root = self._tree(
             {
-                "shared/src/commonMain/kotlin/com/singularity/todo/core/llm/TextGenPort.kt": "package com.singularity.todo.core.llm\n\n"
-                "import com.singularity.todo.feature.ai.acp.AcpAgentInfo\n",
+                "shared/src/commonMain/kotlin/com/singularity/todo/core/llm/TextGenPort.kt":
+                    "package com.singularity.todo.core.llm\n\n"
+                    "import com.singularity.todo.feature.ai.acp.AcpAgentInfo\n",
             },
         )
 
@@ -81,8 +84,9 @@ class MobileIsolationTest(unittest.TestCase):
     def test_the_protocol_library_in_android_main_fails(self):
         root = self._tree(
             {
-                "shared/src/androidMain/kotlin/com/singularity/todo/core/log/AndroidLog.kt": "package com.singularity.todo.core.log\n\n"
-                "import com.agentclientprotocol.model.SessionUpdate\n",
+                "shared/src/androidMain/kotlin/com/singularity/todo/core/log/AndroidLog.kt":
+                    "package com.singularity.todo.core.log\n\n"
+                    "import com.agentclientprotocol.model.SessionUpdate\n",
             },
         )
 
@@ -93,7 +97,8 @@ class MobileIsolationTest(unittest.TestCase):
     def test_the_process_package_in_android_main_fails(self):
         root = self._tree(
             {
-                "shared/src/androidMain/kotlin/com/singularity/todo/core/process/AndroidProcess.kt": "package com.singularity.todo.core.process\n",
+                "shared/src/androidMain/kotlin/com/singularity/todo/core/process/AndroidProcess.kt":
+                    "package com.singularity.todo.core.process\n",
             },
         )
 

@@ -42,7 +42,7 @@ def repository_root() -> pathlib.Path:
     @return the root of the checkout, as git reports it.
     """
     result = subprocess.run(
-        ["git", "rev-parse", "--show-toplevel"],
+        ['git', 'rev-parse', '--show-toplevel'],
         capture_output=True,
         text=True,
         check=False,
@@ -59,9 +59,9 @@ def pinned_version(mise_toml: pathlib.Path) -> str:
     @return the pinned version.
     @raise ValueError when the file pins no hk version.
     """
-    match = MISE_VERSION.search(mise_toml.read_text(encoding="utf-8"))
+    match = MISE_VERSION.search(mise_toml.read_text(encoding='utf-8'))
     if match is None:
-        raise ValueError("Could not find pinned hk version in mise.toml")
+        raise ValueError('Could not find pinned hk version in mise.toml')
     return match.group(1)
 
 
@@ -88,11 +88,11 @@ def sync(hk_pkl: pathlib.Path, version: str) -> None:
     @param version the hk version to pin.
     @raise ValueError when the file does not hold exactly one `amends` line.
     """
-    text = hk_pkl.read_text(encoding="utf-8")
+    text = hk_pkl.read_text(encoding='utf-8')
     new, count = AMENDS.subn(amends_line(version), text)
     if count != 1:
-        raise ValueError(f"expected exactly one amends line, found {count}")
-    hk_pkl.write_text(new, encoding="utf-8")
+        raise ValueError(f'expected exactly one amends line, found {count}')
+    hk_pkl.write_text(new, encoding='utf-8')
 
 
 def main() -> int:
@@ -102,23 +102,23 @@ def main() -> int:
     """
     root = repository_root()
     try:
-        version = pinned_version(root / "mise.toml")
-        sync(root / "hk.pkl", version)
+        version = pinned_version(root / 'mise.toml')
+        sync(root / 'hk.pkl', version)
     except (OSError, ValueError) as exc:
         print(exc, file=sys.stderr)
         return 1
 
-    text = (root / "hk.pkl").read_text(encoding="utf-8")
-    if f"hk@{version}#/" not in text:
+    text = (root / 'hk.pkl').read_text(encoding='utf-8')
+    if f'hk@{version}#/' not in text:
         print(
-            f"hk.pkl version is not in lockstep with mise.toml ({version})",
+            f'hk.pkl version is not in lockstep with mise.toml ({version})',
             file=sys.stderr,
         )
         return 1
 
-    print(f"hk.pkl version synced to hk {version}")
+    print(f'hk.pkl version synced to hk {version}')
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     raise SystemExit(main())

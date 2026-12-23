@@ -11,7 +11,6 @@ filesystem is a temporary directory, so the tests are about the decision logic:
 what is missing, what is skipped, what is created - and what the script says
 when it cannot do any of it.
 """
-
 from __future__ import annotations
 
 import contextlib
@@ -214,7 +213,9 @@ class ProvisionAvdTest(unittest.TestCase):
         self.assertEqual(0, code, out + err)
         sdkmanager_calls = runner.called("sdkmanager")
         self.assertEqual(2, len(sdkmanager_calls), "the licenses and the install")
-        self.assertEqual(["emulator", "platform-tools", SYSTEM_IMAGE], sdkmanager_calls[1][1:])
+        self.assertEqual(
+            ["emulator", "platform-tools", SYSTEM_IMAGE], sdkmanager_calls[1][1:]
+        )
 
     def test_a_missing_avd_is_created_with_the_right_arguments(self):
         self._write_sdkmanager()

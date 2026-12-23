@@ -51,7 +51,6 @@ dismissal after it is reported, never silently accepted.
 
 Usage: python3 scripts/check-maestro-keyboard-commands.py [--json] [flows-dir]
 """
-
 from __future__ import annotations
 
 import json

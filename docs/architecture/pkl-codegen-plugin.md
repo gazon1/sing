@@ -202,9 +202,8 @@ the build before it.
   **identity of the JVM** are declared inputs of the tasks that run the tools.
   The **path** of the JVM is not one: a path is a property of the machine, and
   a build cache entry that carries it does not travel. The identity — the
-  vendor, the language version and the full runtime version (the build) — is
-  what says whether the result of a build may be reused. Two JVMs with the same
-  language version but different runtime builds are not the same tool.
+  vendor and the version — is what says whether the result of a build may be
+  reused.
 - **The approved environment is an input, and it is read late.** The names come
   from the allowlist and the values from the environment of the build, read
   through providers — so the value is snapshotted with the inputs of the task,
@@ -303,37 +302,6 @@ proved to be Kotlin that a compilation accepts, not Kotlin that looks right.
 
 The CI runs it in the toolchain lane — the lane that a change of the build
 logic selects.
-
-## Standalone and composite runs
-
-`build-logic/pkl` has its own `settings.gradle.kts` and is therefore runnable on
-its own as well as through the root composite build:
-
-- **Composite run** (the normal case): the root build includes `build-logic/pkl`
-  in `pluginManagement` and the plugin is resolved from the included build.
-- **Standalone run**: `./gradlew -p build-logic/pkl test` runs the plugin's own
-  suite directly, using the nested `settings.gradle.kts`.
-
-Because the standalone build has its own settings boundary, it also has its own
-`gradle/gradle-daemon-jvm.properties`. The two files must agree: the root one
-governs the daemon of the composite build, and the nested one governs the daemon
-of a standalone run. `DaemonJvmParityTest` reads both with `java.util.Properties`
-from the repository root (located by the `build-logic/pkl/settings.gradle.kts`
-marker, not by the working directory) and fails when vendor, version, or any
-`toolchainUrl.*` entry differs, is missing, is empty, or cannot be read. The
-daemon JVM criteria are therefore not a copy to edit independently — they are
-one policy, kept in two places because the two builds have two settings
-boundaries.
-
-`jvmToolchain(21)` in `build-logic/pkl/build.gradle.kts` is a separate
-mechanism: it selects the JVM the plugin itself compiles with, while the daemon
-JVM criteria select the JVM the Gradle daemon runs on. Changing one does not
-change the other.
-
-The Pkl child process environment is replaced (not inherited) with only the
-approved values declared by the allowlist; the selected Java toolchain
-executable is passed explicitly, and the classpath is passed as process
-arguments.
 
 ## Links
 

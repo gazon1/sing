@@ -5,7 +5,6 @@ Warn when an active OpenSpec change is older than 14 days.
 An active change is one that has not been archived (i.e., lives under
 openspec/changes/<name>/, not under openspec/changes/archive/).
 """
-
 from __future__ import annotations
 
 import sys
@@ -23,7 +22,6 @@ if _SCRIPTS_SRC not in sys.path:
 from sgate.commands.base import run
 
 STALE_DAYS = 14
-
 
 @click.command()
 @click.pass_context

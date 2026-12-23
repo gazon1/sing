@@ -46,8 +46,8 @@ import sys
 from dataclasses import dataclass
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SCRIPTS_SRC = ROOT / "scripts" / "src"
-SELECTOR = "scripts/test-impact-map.py"
+SCRIPTS_SRC = ROOT / 'scripts' / 'src'
+SELECTOR = 'scripts/test-impact-map.py'
 
 CLEAN = 0
 FINDINGS = 1
@@ -75,7 +75,7 @@ def _load(path: pathlib.Path, name: str):
 def _base_selector(base: str) -> pathlib.Path:
     """The selector of [base], written where it can be imported."""
     written = subprocess.run(
-        ["git", "show", f"{base}:{SELECTOR}"],
+        ['git', 'show', f'{base}:{SELECTOR}'],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -83,13 +83,14 @@ def _base_selector(base: str) -> pathlib.Path:
     )
     if written.returncode != 0:
         print(
-            f"compare-test-selection: cannot read {SELECTOR} at {base}: {written.stderr.strip()}",
+            f'compare-test-selection: cannot read {SELECTOR} at {base}: '
+            f'{written.stderr.strip()}',
             file=sys.stderr,
         )
         raise SystemExit(UNREADABLE)
-    target = ROOT / "build" / "tmp" / "compare" / "test-impact-map-base.py"
+    target = ROOT / 'build' / 'tmp' / 'compare' / 'test-impact-map-base.py'
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(written.stdout, encoding="utf-8")
+    target.write_text(written.stdout, encoding='utf-8')
     return target
 
 
@@ -98,10 +99,12 @@ def _tracked_paths(paths_file: str | None) -> list[str]:
     if paths_file:
         listed = pathlib.Path(paths_file)
         return [
-            line.strip() for line in listed.read_text(encoding="utf-8").splitlines() if line.strip()
+            line.strip()
+            for line in listed.read_text(encoding='utf-8').splitlines()
+            if line.strip()
         ]
     listed = subprocess.run(
-        ["git", "ls-files"],
+        ['git', 'ls-files'],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -109,7 +112,7 @@ def _tracked_paths(paths_file: str | None) -> list[str]:
     )
     if listed.returncode != 0:
         print(
-            f"compare-test-selection: cannot list the tracked paths: {listed.stderr.strip()}",
+            f'compare-test-selection: cannot list the tracked paths: {listed.stderr.strip()}',
             file=sys.stderr,
         )
         raise SystemExit(UNREADABLE)
@@ -122,7 +125,7 @@ def _is_build_file(path: str, selector) -> bool:
         return True
     if path.startswith(selector.BUILD_AREAS):
         return True
-    return path.rsplit("/", 1)[-1] in selector.BUILD_FILE_NAMES
+    return path.rsplit('/', 1)[-1] in selector.BUILD_FILE_NAMES
 
 
 def _is_newly_covered(difference, selector) -> bool:
@@ -144,11 +147,11 @@ def _is_newly_covered(difference, selector) -> bool:
 
 def _coverage_kind(path: str, selector) -> str:
     """Why the new selector selects this path."""
-    if not path.endswith(".kt"):
+    if not path.endswith('.kt'):
         # A production file that is not Kotlin is the fallback — the map
         # cannot narrow it, whether the file is in a tree or not.
-        return "the conservative fallback"
-    return "a production root the inventory covers"
+        return 'the conservative fallback'
+    return 'a production root the inventory covers'
 
 
 def _is_widened_fallback(difference, selector) -> bool:
@@ -167,7 +170,7 @@ def _is_widened_fallback(difference, selector) -> bool:
     stays a failure.
     """
     path = difference.path
-    if path.endswith(".kt") or not selector._is_production(path):
+    if path.endswith('.kt') or not selector._is_production(path):
         return False
     return set(difference.before) <= set(difference.after)
 
@@ -175,11 +178,11 @@ def _is_widened_fallback(difference, selector) -> bool:
 def category(difference, selector) -> str | None:
     """The planned kind of this difference, or None when it is unplanned."""
     if _is_build_file(difference.path, selector):
-        return "a build file"
+        return 'a build file'
     if _is_newly_covered(difference, selector):
         return _coverage_kind(difference.path, selector)
     if _is_widened_fallback(difference, selector):
-        return "the fallback for a production file the selector cannot read"
+        return 'the fallback for a production file the selector cannot read'
     return None
 
 
@@ -191,16 +194,16 @@ def split(differences, selector):
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument(
-        "--base",
-        default="origin/main",
-        help="The revision the old selector is read from.",
+        '--base',
+        default='origin/main',
+        help='The revision the old selector is read from.',
     )
     parser.add_argument(
-        "--paths",
+        '--paths',
         default=None,
-        help="A file with the paths to compare (default: every tracked path).",
+        help='A file with the paths to compare (default: every tracked path).',
     )
     args = parser.parse_args(argv)
 
@@ -208,8 +211,8 @@ def main(argv: list[str]) -> int:
         sys.path.insert(0, str(SCRIPTS_SRC))
 
     base_path = _base_selector(args.base)
-    old = _load(base_path, "test_impact_map_base")
-    new = _load(ROOT / SELECTOR, "test_impact_map_current")
+    old = _load(base_path, 'test_impact_map_base')
+    new = _load(ROOT / SELECTOR, 'test_impact_map_current')
     # The base selector is read from a temporary file, so its own root points
     # at the temporary directory. The comparison runs against THIS checkout.
     old.ROOT = ROOT
@@ -229,38 +232,38 @@ def main(argv: list[str]) -> int:
 
     expected, unexpected = split(differences, new)
 
-    print(f"{len(paths)} paths compared, {len(differences)} of them select differently.")
+    print(f'{len(paths)} paths compared, {len(differences)} of them select differently.')
     for difference in expected:
         kind = category(difference, new)
         print(
-            f"  {kind}: {difference.path} — "
-            f"{len(difference.before)} classes before, {len(difference.after)} after",
+            f'  {kind}: {difference.path} — '
+            f'{len(difference.before)} classes before, {len(difference.after)} after',
         )
     for difference in unexpected:
         print(
-            f"  UNEXPECTED: {difference.path} — "
-            f"{len(difference.before)} classes before, {len(difference.after)} after",
+            f'  UNEXPECTED: {difference.path} — '
+            f'{len(difference.before)} classes before, {len(difference.after)} after',
         )
     if not differences:
-        print("The selection is the same for every path.")
+        print('The selection is the same for every path.')
     if unexpected:
         print(
-            f"{len(unexpected)} path(s) changed the selection without being planned.",
+            f'{len(unexpected)} path(s) changed the selection without being planned.',
         )
         return 1
     print(
-        f"{len(expected)} path(s) changed the selection — the planned exceptions.",
+        f'{len(expected)} path(s) changed the selection — the planned exceptions.',
     )
     if silent_production:
         for path in silent_production:
-            print(f"  SILENT EMPTY: {path} — production code that selects nothing")
+            print(f'  SILENT EMPTY: {path} — production code that selects nothing')
         print(
-            f"{len(silent_production)} production path(s) select nothing — the false empty.",
+            f'{len(silent_production)} production path(s) select nothing — the false empty.',
         )
         return 1
-    print("Every production path selects at least one test class.")
+    print('Every production path selects at least one test class.')
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     raise SystemExit(main(sys.argv[1:]))

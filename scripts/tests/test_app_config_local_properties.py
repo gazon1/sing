@@ -36,6 +36,7 @@ the channel at a fixture with `-PappConfig.localProperties`, so a check never
 writes to the file of the developer who runs it.
 """
 
+
 import json
 import os
 import pathlib
@@ -133,9 +134,7 @@ class PropertiesFormatTest(unittest.TestCase):
         self.assertEqual(self._read("key=one \\\n    two\n"), {"key": "one two"})
 
     def test_a_comment_is_ignored(self):
-        self.assertEqual(
-            self._read("# a comment\n! another comment\nkey=value\n"), {"key": "value"}
-        )
+        self.assertEqual(self._read("# a comment\n! another comment\nkey=value\n"), {"key": "value"})
 
     def test_a_key_without_a_value_is_an_empty_value(self):
         self.assertEqual(self._read("key=\n"), {"key": ""})
@@ -414,9 +413,7 @@ class LocalPropertiesChannelTest(unittest.TestCase):
         )
         diagnostics = result.stdout + result.stderr
         self.assertTrue(
-            any(
-                marker in diagnostics for marker in ("valueConstrained", "Constrained", "onstraint")
-            ),
+            any(marker in diagnostics for marker in ("valueConstrained", "Constrained", "onstraint")),
             "the build failed for a reason that has nothing to do with the value the "
             f"environment declared:\n{diagnostics}",
         )

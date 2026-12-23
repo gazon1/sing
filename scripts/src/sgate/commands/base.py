@@ -1,5 +1,4 @@
 """sgate.commands.base — base class and registration helpers for all gate Click commands."""
-
 from __future__ import annotations
 
 from typing import Callable, TypeVar

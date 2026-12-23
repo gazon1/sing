@@ -14,6 +14,12 @@ interface HlcStore {
     suspend fun save(hlc: Hlc)
 }
 
+typealias HlcStorage = HlcStore
+typealias HlcPersistence = HlcStore
+typealias HlcPersistenceStore = HlcStore
+typealias HlcRepository = HlcStore
+typealias LastHlcStore = HlcStore
+
 class DataStoreHlcStore(private val dataStore: DataStore<Preferences>) : HlcStore {
     companion object {
         val LAST_HLC = stringPreferencesKey("sync_last_hlc")

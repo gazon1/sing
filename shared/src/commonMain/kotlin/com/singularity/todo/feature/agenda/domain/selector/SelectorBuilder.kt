@@ -24,6 +24,9 @@ import com.singularity.todo.feature.agenda.domain.model.Selector.Not
  * Selector.tags(setOf(tagId))
  * ```
  */
+@DslMarker
+annotation class SelectorDslMarker
+
 class SelectorScope internal constructor() {
     internal val children: MutableList<Selector> = mutableListOf()
 

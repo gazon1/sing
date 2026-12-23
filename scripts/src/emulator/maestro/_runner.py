@@ -1,5 +1,4 @@
 """maestro._runner — single-flow execution with retry and APK provenance."""
-
 from __future__ import annotations
 
 import itertools
@@ -92,7 +91,8 @@ class AppMissingError(RuntimeError):
 
     def __init__(self, serial: str, flow_name: str) -> None:
         super().__init__(
-            f"the app is not installed on {serial}; the flow '{flow_name}' was not measured"
+            f"the app is not installed on {serial}; the flow '{flow_name}' was "
+            f"not measured"
         )
         self.serial = serial
         self.flow_name = flow_name
@@ -181,7 +181,9 @@ def run_one_flow(
         # would read the previous run's selector, the message would be
         # rewritten with an element the run never touched, and the cause
         # registry would classify a failure the run never had.
-        report_dir = junit_dir / ".maestro-runner" / flow_name / f"{run_id}-{next(_RUN_SEQUENCE)}"
+        report_dir = (
+            junit_dir / ".maestro-runner" / flow_name / f"{run_id}-{next(_RUN_SEQUENCE)}"
+        )
         shutil.rmtree(report_dir, ignore_errors=True)
         # The device the APK was installed on is the device the flow has to
         # run on. Without an explicit `--device` the engine picks one of the
@@ -228,9 +230,10 @@ def run_one_flow(
         # not into the process's stderr: the report's <failure> element carries
         # Maestro's gRPC stack. Reading stderr alone counts a dead device as a
         # broken flow, and a broken flow is never retried.
-        device_failed = deps.maestro_saw_device_failure(
-            stderr
-        ) or deps.junit_reports_device_failure(junit_file)
+        device_failed = (
+            deps.maestro_saw_device_failure(stderr)
+            or deps.junit_reports_device_failure(junit_file)
+        )
         if not device_failed and deps.device_alive(serial):
             # The device answers. The flow may still not have been measured: the
             # app can be gone from a device that is perfectly healthy, and then
@@ -311,7 +314,8 @@ def run_one_flow(
             # device never changes, so there is nothing to gain by looking at
             # the list and everything to lose.
             logger.info(
-                f"{serial} answers again after the adb server reset — the flow continues on it."
+                f"{serial} answers again after the adb server reset — the flow "
+                f"continues on it."
             )
 
         # Wake + unlock + IME: the same preparation every acquired device gets

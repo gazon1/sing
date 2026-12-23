@@ -267,9 +267,7 @@ class MultiLevelGroupTest(unittest.TestCase):
         from traceability import speckit
 
         self.assertEqual(
-            speckit.scenario_path(
-                self._decl("POMODORO-01", "feature.pomodoro", ""), pathlib.Path("/s")
-            ),
+            speckit.scenario_path(self._decl("POMODORO-01", "feature.pomodoro", ""), pathlib.Path("/s")),
             pathlib.Path("/s/pomodoro/POMODORO-01.yaml"),
         )
         self.assertEqual(
@@ -361,8 +359,12 @@ class MultiSourceTest(unittest.TestCase):
         declarations = speckit.load_declarations()
         # openspec currently declares only the tasks corpus; the auth/sync/
         # calendar specs predate the bridge and carry no Scenario Matrix.
-        self.assertTrue(declarations["TASK-01"].spec.startswith("openspec/specs/"))
-        self.assertTrue(declarations["POMODORO-01"].spec.startswith("specs/"))
+        self.assertTrue(
+            declarations["TASK-01"].spec.startswith("openspec/specs/")
+        )
+        self.assertTrue(
+            declarations["POMODORO-01"].spec.startswith("specs/")
+        )
 
 
 class BackfillTest(unittest.TestCase):
@@ -598,9 +600,7 @@ class MaestroSuggestTest(unittest.TestCase):
         """
         from traceability.maestro_suggest import load_opt_outs
 
-        flows = {
-            p.relative_to(ROOT).as_posix() for p in (ROOT / "Maestro" / "flows").rglob("*.yaml")
-        }
+        flows = {p.relative_to(ROOT).as_posix() for p in (ROOT / "Maestro" / "flows").rglob("*.yaml")}
         opt_outs = set(load_opt_outs())
         self.assertTrue(opt_outs <= flows, "opt-out names a flow outside the tree")
         tagged = {link.source.relative_to(ROOT).as_posix() for link in self.links}
@@ -621,7 +621,7 @@ class MaestroSuggestTest(unittest.TestCase):
 
 
 class OptOutTest(unittest.TestCase):
-    """ "This flow is not a scenario" has to be recordable.
+    """"This flow is not a scenario" has to be recordable.
 
     The worklist is only useful if it shrinks. Reading a flow and deciding it
     asserts nothing about a feature is a real decision, and without somewhere
@@ -649,7 +649,9 @@ class OptOutTest(unittest.TestCase):
     def test_parses_path_and_reason(self):
         from traceability.maestro_suggest import load_opt_outs
 
-        path = self._write("# a comment\n\nMaestro/flows/nav/x.yaml  —  navigation, not a claim\n")
+        path = self._write(
+            "# a comment\n\nMaestro/flows/nav/x.yaml  —  navigation, not a claim\n"
+        )
         self.assertEqual(
             load_opt_outs(path),
             {"Maestro/flows/nav/x.yaml": "navigation, not a claim"},

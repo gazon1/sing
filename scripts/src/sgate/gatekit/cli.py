@@ -17,7 +17,6 @@ rely on — so they are written once, here.
 The exit rule is the one that matters most: **only a blocking finding fails a
 `--check` run.** An advisory finding is printed and does not fail the build.
 """
-
 from __future__ import annotations
 
 import json
@@ -113,7 +112,9 @@ def gate_command(
                 click.echo(f"  [{tag}] {finding.message}")
             if not quiet:
                 click.echo()
-                click.echo(f"{len(blocking)} blocking finding(s), {len(advisory)} advisory.")
+                click.echo(
+                    f"{len(blocking)} blocking finding(s), {len(advisory)} advisory."
+                )
                 if note:
                     click.echo(note)
 

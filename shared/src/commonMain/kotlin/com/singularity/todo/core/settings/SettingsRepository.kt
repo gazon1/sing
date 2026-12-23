@@ -61,6 +61,7 @@ interface SettingsRepository :
     TasksSettingsRepository {
     companion object {
         const val DEFAULT_SYSTEM_PROMPT = SettingsDefaults.Ai.SYSTEM_PROMPT
+        const val DEFAULT_AI_MODEL = SettingsDefaults.Ai.MODEL
     }
 
     // ── Per-section repositories ─────────────────────────────────────────────

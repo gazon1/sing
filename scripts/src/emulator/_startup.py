@@ -1,5 +1,4 @@
 """emulator._startup — AVD lifecycle: lock, recovery, acquisition and boot orchestration."""
-
 from __future__ import annotations
 
 import fcntl
@@ -65,7 +64,6 @@ SCREEN_OFF_TIMEOUT_MS = "2147483647"
 
 # ── device kind ────────────────────────────────────────────────────────────────
 
-
 def is_emulator_serial(serial: str) -> bool:
     """True when the serial names an AVD console port, e.g. ``emulator-5554``.
 
@@ -93,7 +91,6 @@ def _is_physical_pin(pin: str) -> bool:
 
 
 # ── startup lock ──────────────────────────────────────────────────────────────
-
 
 @contextmanager
 def startup_lock(timeout: float):
@@ -124,7 +121,6 @@ def startup_lock(timeout: float):
 
 
 # ── recovery ──────────────────────────────────────────────────────────────────
-
 
 def _avd_is_running() -> bool:
     """True if a qemu-system-x86_64 process for our AVD is already running.
@@ -203,7 +199,6 @@ def _tail_log(n: int = 20, level: str = "debug") -> None:
 
 # ── AVD start ─────────────────────────────────────────────────────────────────
 
-
 def start_avd(pin: str) -> int:
     """Start the AVD and wait for it to become ready. Returns an exit code.
 
@@ -236,11 +231,15 @@ def start_avd(pin: str) -> int:
     # AVD read as a flaky emulator for a whole release cycle.
     known = _device.list_avds()
     if known is None:
-        logger.error("the 'emulator' binary is not on PATH; the AVD cannot be listed or started")
+        logger.error(
+            "the 'emulator' binary is not on PATH; the AVD cannot be listed or started"
+        )
         return EXIT_NOT_READY
     if _emu.cfg.AVD not in known:
         available = ", ".join(known) if known else "none"
-        logger.error(f"AVD '{_emu.cfg.AVD}' does not exist on this machine. Available: {available}")
+        logger.error(
+            f"AVD '{_emu.cfg.AVD}' does not exist on this machine. Available: {available}"
+        )
         return EXIT_NOT_READY
 
     # Keep log of the previous run (potential crash diagnostic).
@@ -257,15 +256,11 @@ def start_avd(pin: str) -> int:
     #   accepts only --cold/--headless and cannot pass these flags, so the binary
     #   stays the launcher on this host.
     emulator_args = [
-        "emulator",
-        "-avd",
-        _emu.cfg.AVD,
+        "emulator", "-avd", _emu.cfg.AVD,
         "-no-snapshot",
         "-no-boot-anim",
-        "-camera-back",
-        "none",
-        "-camera-front",
-        "none",
+        "-camera-back", "none",
+        "-camera-front", "none",
         "-no-audio",
         *_emu.cfg.EXTRA_FLAGS,
     ]
@@ -293,8 +288,7 @@ def start_avd(pin: str) -> int:
             if rc is not None:
                 log_text = (
                     _emu.cfg.log_file.read_text(errors="replace")
-                    if _emu.cfg.log_file.exists()
-                    else ""
+                    if _emu.cfg.log_file.exists() else ""
                 )
                 if "Failed to get" in log_text and attempt < startup_attempts:
                     logger.warning(
@@ -324,7 +318,6 @@ def start_avd(pin: str) -> int:
 
 # ── preparation ───────────────────────────────────────────────────────────────
 
-
 def keep_the_screen_awake(serial: str) -> None:
     """The part of the preparation that is safe to repeat while the app runs.
 
@@ -341,9 +334,7 @@ def keep_the_screen_awake(serial: str) -> None:
     """
     if not is_emulator_serial(serial):
         return
-    adb_on(
-        serial, "shell", "settings", "put", "system", "screen_off_timeout", SCREEN_OFF_TIMEOUT_MS
-    )
+    adb_on(serial, "shell", "settings", "put", "system", "screen_off_timeout", SCREEN_OFF_TIMEOUT_MS)
     adb_on(serial, "shell", "wm", "dismiss-keyguard")
     adb_on(serial, "shell", "cmd", "statusbar", "collapse")
 
@@ -421,7 +412,6 @@ def _prepared(serial: str) -> Acquisition:
 
 
 # ── acquisition ───────────────────────────────────────────────────────────────
-
 
 def acquire_device(pin: str) -> Acquisition:
     """Return a ready device, starting the AVD when there is none.

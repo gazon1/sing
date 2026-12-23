@@ -22,7 +22,6 @@ Fail-closed: a policy that cannot be read, cannot be parsed or names another
 app allows *nothing*. A bridge whose policy is broken must refuse commands,
 not fall back to a wider set.
 """
-
 from __future__ import annotations
 
 import os
@@ -168,7 +167,8 @@ def parse_policy(document: object, source: Path) -> Policy:
         raise PolicyError(f"the policy at {source} does not name an app")
     if app_id != APP_ID:
         raise PolicyError(
-            f"the policy at {source} names {app_id!r}; this bridge may only reach {APP_ID!r}"
+            f"the policy at {source} names {app_id!r}; this bridge may only "
+            f"reach {APP_ID!r}"
         )
     commands = document.get("commands")
     if not isinstance(commands, list) or not commands:
@@ -178,7 +178,9 @@ def parse_policy(document: object, source: Path) -> Policy:
     for raw in commands:
         entry = _parse_entry(raw, source, app_id)
         if entry.id in seen:
-            raise PolicyError(f"the policy at {source} lists the shape {entry.id!r} twice")
+            raise PolicyError(
+                f"the policy at {source} lists the shape {entry.id!r} twice"
+            )
         seen.add(entry.id)
         entries.append(entry)
     return Policy(app_id=app_id, entries=tuple(entries), source=source)

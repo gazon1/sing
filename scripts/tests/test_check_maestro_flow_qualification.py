@@ -13,8 +13,13 @@ from unittest import mock
 import click
 import yaml
 
-MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "check-maestro-flow-qualification.py"
-spec = importlib.util.spec_from_file_location("check_maestro_flow_qualification", MODULE_PATH)
+MODULE_PATH = (
+    pathlib.Path(__file__).resolve().parent.parent
+    / "check-maestro-flow-qualification.py"
+)
+spec = importlib.util.spec_from_file_location(
+    "check_maestro_flow_qualification", MODULE_PATH
+)
 mod = importlib.util.module_from_spec(spec)
 assert spec and spec.loader
 sys.modules[spec.name] = mod
@@ -215,15 +220,7 @@ class AdmissionTest(unittest.TestCase):
     def _initial(self, root):
         return root / "initial.yaml"
 
-    def _scan(
-        self,
-        root,
-        catalogue,
-        baseline,
-        evidence,
-        expected_digest=None,
-        expected_baseline_digest=None,
-    ):
+    def _scan(self, root, catalogue, baseline, evidence, expected_digest=None, expected_baseline_digest=None):
         initial = self._initial(root)
         if expected_digest is None:
             expected_digest = mod.initial_set_digest(mod.read_initial_set(initial))
@@ -370,9 +367,7 @@ class AdmissionTest(unittest.TestCase):
                 {
                     "schema": 1,
                     "required_attempts": 3,
-                    "qualifications": {
-                        flow: self._qualified_record(new_fp, ["pass", "pass", "pass"])
-                    },
+                    "qualifications": {flow: self._qualified_record(new_fp, ["pass", "pass", "pass"])},
                     "exceptions": {},
                 },
                 sort_keys=False,
@@ -397,11 +392,7 @@ class AdmissionTest(unittest.TestCase):
                     "required_attempts": 3,
                     "qualifications": {},
                     "exceptions": {
-                        flow: {
-                            "fingerprint": new_fp,
-                            "reason": "known env issue",
-                            "evidence": "#3052",
-                        }
+                        flow: {"fingerprint": new_fp, "reason": "known env issue", "evidence": "#3052"}
                     },
                 },
                 sort_keys=False,
@@ -427,7 +418,9 @@ class AdmissionTest(unittest.TestCase):
                 {
                     "schema": 1,
                     "required_attempts": 3,
-                    "qualifications": {flow: {"fingerprint": "sha256:" + "1" * 64, "attempts": []}},
+                    "qualifications": {
+                        flow: {"fingerprint": "sha256:" + "1" * 64, "attempts": []}
+                    },
                     "exceptions": {
                         flow: {"fingerprint": fp, "reason": "known env issue", "evidence": "#3052"}
                     },
@@ -455,7 +448,9 @@ class AdmissionTest(unittest.TestCase):
                 {
                     "schema": 1,
                     "required_attempts": 3,
-                    "qualifications": {flow: {"fingerprint": "sha256:" + "1" * 64, "attempts": []}},
+                    "qualifications": {
+                        flow: {"fingerprint": "sha256:" + "1" * 64, "attempts": []}
+                    },
                     "exceptions": {
                         flow: {"fingerprint": "sha256:" + "2" * 64, "reason": "x", "evidence": "#1"}
                     },
@@ -536,7 +531,9 @@ class AdmissionTest(unittest.TestCase):
                     "schema": 1,
                     "required_attempts": 3,
                     "qualifications": {flow: self._qualified_record(fp, ["pass", "pass", "pass"])},
-                    "exceptions": {flow: {"fingerprint": fp, "reason": "x", "evidence": "#1"}},
+                    "exceptions": {
+                        flow: {"fingerprint": fp, "reason": "x", "evidence": "#1"}
+                    },
                 },
                 sort_keys=False,
             )
@@ -632,12 +629,7 @@ class AdmissionTest(unittest.TestCase):
                 {
                     "attempt": i,
                     "outcome": outcome,
-                    "environment": {
-                        "kind": "device",
-                        "api": 35,
-                        "device": "RMX3938",
-                        "serial": "s",
-                    },
+                    "environment": {"kind": "device", "api": 35, "device": "RMX3938", "serial": "s"},
                     "commit": "abc123",
                     "apk_commit_sha": "abc123",
                     "maestro_version": "2.0.0",
@@ -1009,9 +1001,7 @@ class FrozenSetPolicyTest(unittest.TestCase):
         self.assertNotIn("initial_flows", data)
         self.assertTrue(data.get("flows"))
         self.assertLessEqual(set(data["flows"]), set(frozen))
-        self.assertEqual(
-            initial.read_text(encoding="utf-8"), before, "the frozen set must not be rewritten"
-        )
+        self.assertEqual(initial.read_text(encoding="utf-8"), before, "the frozen set must not be rewritten")
 
     def test_init_baseline_refuses_to_overwrite_an_existing_baseline(self):
         """The baseline is written once: a changed flow is requalified, not re-baselined."""
@@ -1153,8 +1143,8 @@ class QualificationRunnerOutcomeTest(unittest.TestCase):
             d = pathlib.Path(tmp)
             (d / "01-a.xml").write_text(
                 "<?xml version='1.0'?>\n"
-                '<testsuites><testsuite tests="1" failures="0">'
-                '<testcase id="a" name="a" status="SUCCESS"/></testsuite></testsuites>',
+                "<testsuites><testsuite tests=\"1\" failures=\"0\">"
+                "<testcase id=\"a\" name=\"a\" status=\"SUCCESS\"/></testsuite></testsuites>",
                 encoding="utf-8",
             )
             (d / "run-summary.json").write_text(
@@ -1178,8 +1168,8 @@ class QualificationRunnerOutcomeTest(unittest.TestCase):
             d = pathlib.Path(tmp)
             (d / "01-a.xml").write_text(
                 "<?xml version='1.0'?>\n"
-                '<testsuites><testsuite tests="1" failures="0">'
-                '<testcase id="a" name="a" status="SUCCESS"/></testsuite></testsuites>',
+                "<testsuites><testsuite tests=\"1\" failures=\"0\">"
+                "<testcase id=\"a\" name=\"a\" status=\"SUCCESS\"/></testsuite></testsuites>",
                 encoding="utf-8",
             )
             attempt = self.mod.classify_attempt("Maestro/flows/tasks/01-a.yaml", d, 0)
@@ -1191,8 +1181,8 @@ class QualificationRunnerOutcomeTest(unittest.TestCase):
             d = pathlib.Path(tmp)
             (d / "01-a.xml").write_text(
                 "<?xml version='1.0'?>\n"
-                '<testsuites><testsuite tests="1" failures="0">'
-                '<testcase id="a" name="a" status="SUCCESS"/></testsuite></testsuites>',
+                "<testsuites><testsuite tests=\"1\" failures=\"0\">"
+                "<testcase id=\"a\" name=\"a\" status=\"SUCCESS\"/></testsuite></testsuites>",
                 encoding="utf-8",
             )
             (d / "run-summary.json").write_text("{not-json", encoding="utf-8")
@@ -1205,8 +1195,8 @@ class QualificationRunnerOutcomeTest(unittest.TestCase):
             d = pathlib.Path(tmp)
             (d / "01-a.xml").write_text(
                 "<?xml version='1.0'?>\n"
-                '<testsuites><testsuite tests="1" failures="0">'
-                '<testcase id="a" name="a" status="SUCCESS"/></testsuite></testsuites>',
+                "<testsuites><testsuite tests=\"1\" failures=\"0\">"
+                "<testcase id=\"a\" name=\"a\" status=\"SUCCESS\"/></testsuite></testsuites>",
                 encoding="utf-8",
             )
             (d / "run-summary.json").write_text(
@@ -1222,14 +1212,12 @@ class QualificationRunnerOutcomeTest(unittest.TestCase):
             d = pathlib.Path(tmp)
             (d / "01-a.xml").write_text(
                 "<?xml version='1.0'?>\n"
-                '<testsuites><testsuite tests="1" failures="0">'
-                '<testcase id="a" name="a" status="SUCCESS"/></testsuite></testsuites>',
+                "<testsuites><testsuite tests=\"1\" failures=\"0\">"
+                "<testcase id=\"a\" name=\"a\" status=\"SUCCESS\"/></testsuite></testsuites>",
                 encoding="utf-8",
             )
             (d / "run-summary.json").write_text(
-                json.dumps(
-                    {"passed": ["01-a"], "failed": ["01-a"], "retried": [], "not_measured": []}
-                ),
+                json.dumps({"passed": ["01-a"], "failed": ["01-a"], "retried": [], "not_measured": []}),
                 encoding="utf-8",
             )
             attempt = self.mod.classify_attempt("Maestro/flows/tasks/01-a.yaml", d, 0)
@@ -1244,8 +1232,8 @@ class QualificationRunnerOutcomeTest(unittest.TestCase):
             attempt_dir.mkdir(parents=True)
             passing_junit = (
                 "<?xml version='1.0'?>\n"
-                '<testsuites><testsuite tests="1" failures="0">'
-                '<testcase id="a" name="a" status="SUCCESS"/></testsuite></testsuites>'
+                "<testsuites><testsuite tests=\"1\" failures=\"0\">"
+                "<testcase id=\"a\" name=\"a\" status=\"SUCCESS\"/></testsuite></testsuites>"
             )
             (attempt_dir / "01-a.xml").write_text(passing_junit, encoding="utf-8")
             (attempt_dir / "run-summary.json").write_text(
@@ -1254,9 +1242,7 @@ class QualificationRunnerOutcomeTest(unittest.TestCase):
             )
             (attempt_dir / "environment.json").write_text("{}", encoding="utf-8")
             # Failed new invocation produces no fresh reports; stale files must not count.
-            with mock.patch.object(
-                self.mod.subprocess, "run", return_value=mock.Mock(returncode=2)
-            ):
+            with mock.patch.object(self.mod.subprocess, "run", return_value=mock.Mock(returncode=2)):
                 attempt = self.mod.run_one_attempt(flow, 1, out, None, None, False, [])
         self.assertEqual(attempt.outcome, "infra_failure")
         self.assertNotIn("SUCCESS", attempt.reason or "")
@@ -1266,8 +1252,8 @@ class QualificationRunnerOutcomeTest(unittest.TestCase):
             d = pathlib.Path(tmp)
             (d / "01-a.xml").write_text(
                 "<?xml version='1.0'?>\n"
-                '<testsuites><testsuite tests="1" failures="0">'
-                '<testcase id="a" name="a" status="SUCCESS"/></testsuite></testsuites>',
+                "<testsuites><testsuite tests=\"1\" failures=\"0\">"
+                "<testcase id=\"a\" name=\"a\" status=\"SUCCESS\"/></testsuite></testsuites>",
                 encoding="utf-8",
             )
             (d / "run-summary.json").write_text(
@@ -1282,9 +1268,7 @@ class QualificationRunnerOutcomeTest(unittest.TestCase):
         flow_b = "Maestro/flows/area2/01-same.yaml"
         with tempfile.TemporaryDirectory() as tmp:
             out = pathlib.Path(tmp)
-            with mock.patch.object(
-                self.mod.subprocess, "run", return_value=mock.Mock(returncode=2)
-            ):
+            with mock.patch.object(self.mod.subprocess, "run", return_value=mock.Mock(returncode=2)):
                 self.mod.run_one_attempt(flow_a, 1, out, None, None, False, [])
                 self.mod.run_one_attempt(flow_b, 1, out, None, None, False, [])
             dir_a = out / "Maestro" / "flows" / "area1" / "01-same" / "attempt-1"
@@ -1302,8 +1286,8 @@ class QualificationRunnerOutcomeTest(unittest.TestCase):
             p = pathlib.Path(d.name)
             (p / "01-a.xml").write_text(
                 "<?xml version='1.0'?>\n"
-                '<testsuites><testsuite tests="1" failures="0">'
-                '<testcase id="a" name="a" status="SUCCESS"/></testsuite></testsuites>',
+                "<testsuites><testsuite tests=\"1\" failures=\"0\">"
+                "<testcase id=\"a\" name=\"a\" status=\"SUCCESS\"/></testsuite></testsuites>",
                 encoding="utf-8",
             )
             (p / "run-summary.json").write_text(
@@ -1338,12 +1322,7 @@ class QualificationRunnerOutcomeTest(unittest.TestCase):
                         "commit": "c",
                         "apk_commit_sha": "c",
                     },
-                    run_summary={
-                        "passed": ["01-a"],
-                        "failed": [],
-                        "retried": [],
-                        "not_measured": [],
-                    },
+                    run_summary={"passed": ["01-a"], "failed": [], "retried": [], "not_measured": []},
                     return_code=0,
                     maestro_version=mv,
                 )
@@ -1364,7 +1343,9 @@ class QualificationRunnerOutcomeTest(unittest.TestCase):
                     with mock.patch.object(
                         self.mod.subprocess, "run", return_value=mock.Mock(returncode=2)
                     ):
-                        attempt = self.mod.run_one_attempt(flow, 1, out, None, None, False, [])
+                        attempt = self.mod.run_one_attempt(
+                            flow, 1, out, None, None, False, []
+                        )
         mv_mock.assert_called_once_with("maestro-runner")
         self.assertEqual(attempt.maestro_version, "maestro-runner 1.2.3")
 
@@ -1398,14 +1379,10 @@ class EngineVersionTest(unittest.TestCase):
         self.assertEqual(self.eng.parse_engine_version("Maestro 1.39.0", "maestro"), "1.39.0")
 
     def test_the_runner_banner_version_is_read(self):
-        self.assertEqual(
-            self.eng.parse_engine_version("maestro-runner 1.2.3", "maestro-runner"), "1.2.3"
-        )
+        self.assertEqual(self.eng.parse_engine_version("maestro-runner 1.2.3", "maestro-runner"), "1.2.3")
 
     def test_a_banner_that_says_version_is_read(self):
-        self.assertEqual(
-            self.eng.parse_engine_version("Maestro version 1.39.0", "maestro"), "1.39.0"
-        )
+        self.assertEqual(self.eng.parse_engine_version("Maestro version 1.39.0", "maestro"), "1.39.0")
 
     def test_a_bare_version_output_is_read(self):
         """The CLI prints its version alone; that output is a version."""
@@ -1429,9 +1406,7 @@ class EngineVersionTest(unittest.TestCase):
 
     def test_a_version_number_after_other_words_is_not_the_engines(self):
         """A number that belongs to something else is not a version."""
-        self.assertIsNone(
-            self.eng.parse_engine_version("Maestro version unavailable (build 1.2)", "maestro")
-        )
+        self.assertIsNone(self.eng.parse_engine_version("Maestro version unavailable (build 1.2)", "maestro"))
 
     def test_an_empty_output_names_no_version(self):
         self.assertIsNone(self.eng.parse_engine_version("\n\n", "maestro"))
@@ -1508,9 +1483,7 @@ class SnapshotFailureTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             (root / "Maestro" / "flows" / "tasks").mkdir(parents=True)
-            (root / "Maestro" / "flows" / "tasks" / "01-a.yaml").write_text(
-                "appId: x\n", encoding="utf-8"
-            )
+            (root / "Maestro" / "flows" / "tasks" / "01-a.yaml").write_text("appId: x\n", encoding="utf-8")
             with mock.patch.object(self.mod, "ROOT", root):
                 with mock.patch.object(
                     self.mod.shutil,
@@ -1519,12 +1492,7 @@ class SnapshotFailureTest(unittest.TestCase):
                 ):
                     with self.assertRaises(OSError):
                         self.mod.snapshot_flow(flow)
-                snapshot_root = (
-                    root
-                    / "build"
-                    / "maestro-qualification-snapshot"
-                    / "Maestro__flows__tasks__01-a"
-                )
+                snapshot_root = root / "build" / "maestro-qualification-snapshot" / "Maestro__flows__tasks__01-a"
                 self.assertFalse(snapshot_root.exists(), "a half-copied snapshot must not survive")
 
 
@@ -1610,8 +1578,8 @@ class QualificationRecordWritingTest(unittest.TestCase):
             attempt_dir.mkdir(parents=True, exist_ok=True)
             (attempt_dir / "01-a.xml").write_text(
                 "<?xml version='1.0'?>\n"
-                '<testsuites><testsuite tests="1" failures="0">'
-                '<testcase id="a" name="a" status="SUCCESS"/></testsuite></testsuites>',
+                "<testsuites><testsuite tests=\"1\" failures=\"0\">"
+                "<testcase id=\"a\" name=\"a\" status=\"SUCCESS\"/></testsuite></testsuites>",
                 encoding="utf-8",
             )
             (attempt_dir / "run-summary.json").write_text(
@@ -1765,6 +1733,7 @@ class QualificationRecordWritingTest(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertEqual(data.get("qualifications") or {}, {})
 
+
     def test_transient_edit_during_qualification_does_not_reach_the_attempts(self):
         """The attempts run a snapshot, so a transient edit never reaches them.
 
@@ -1822,14 +1791,12 @@ class QualificationRecordWritingTest(unittest.TestCase):
                 attempt_dir.mkdir(parents=True, exist_ok=True)
                 (attempt_dir / "01-a.xml").write_text(
                     "<?xml version='1.0'?>\n"
-                    '<testsuites><testsuite tests="1" failures="0">'
-                    '<testcase id="a" name="a" status="SUCCESS"/></testsuite></testsuites>',
+                    "<testsuites><testsuite tests=\"1\" failures=\"0\">"
+                    "<testcase id=\"a\" name=\"a\" status=\"SUCCESS\"/></testsuite></testsuites>",
                     encoding="utf-8",
                 )
                 (attempt_dir / "run-summary.json").write_text(
-                    json.dumps(
-                        {"passed": ["01-a"], "failed": [], "retried": [], "not_measured": []}
-                    ),
+                    json.dumps({"passed": ["01-a"], "failed": [], "retried": [], "not_measured": []}),
                     encoding="utf-8",
                 )
                 (attempt_dir / "environment.json").write_text(
@@ -2083,7 +2050,9 @@ class EnvironmentIdentityTest(unittest.TestCase):
 
     def test_one_device_is_one_environment(self):
         """The positive control: three runs on one device are one environment."""
-        ok, reason = mod.is_qualified(self._record(["emulator-5554"] * 3), "sha256:" + "a" * 64, 3)
+        ok, reason = mod.is_qualified(
+            self._record(["emulator-5554"] * 3), "sha256:" + "a" * 64, 3
+        )
         self.assertTrue(ok, reason)
 
     def test_attempt_without_a_device_is_not_a_qualification(self):
@@ -2174,9 +2143,7 @@ class ApkProvenanceTest(unittest.TestCase):
 
     def _runner(self):
         runner_path = pathlib.Path(__file__).resolve().parent.parent / "maestro-qualify-flows.py"
-        spec = importlib.util.spec_from_file_location(
-            "maestro_qualify_flows_provenance", runner_path
-        )
+        spec = importlib.util.spec_from_file_location("maestro_qualify_flows_provenance", runner_path)
         runner = importlib.util.module_from_spec(spec)
         assert spec and spec.loader
         sys.modules[spec.name] = runner
@@ -2222,7 +2189,9 @@ class ApkProvenanceTest(unittest.TestCase):
         for attempt in record["attempts"]:
             attempt.pop("apk_commit_sha")
         issues = self._runner().record_issues(record)
-        self.assertTrue(any("checkout and the APK identity" in issue for issue in issues), issues)
+        self.assertTrue(
+            any("checkout and the APK identity" in issue for issue in issues), issues
+        )
 
 
 class VersionRecognitionTest(unittest.TestCase):
@@ -2416,9 +2385,7 @@ class RunnerRefusalTest(unittest.TestCase):
             run = mock.Mock(returncode=0)
             with mock.patch.object(self.mod, "maestro_version", return_value="1.39.0"):
                 with mock.patch.object(
-                    self.mod.GATE,
-                    "dependency_issues",
-                    return_value=["01-a.yaml references /etc/x.yaml"],
+                    self.mod.GATE, "dependency_issues", return_value=["01-a.yaml references /etc/x.yaml"]
                 ):
                     with mock.patch.object(self.mod.subprocess, "run", side_effect=run):
                         code = self.mod.main(
@@ -2440,6 +2407,7 @@ class RunnerRefusalTest(unittest.TestCase):
         for call_args, _ in run.call_args_list:
             self.assertNotIn("--junit-dir", call_args[0])
         self.assertEqual(data.get("qualifications") or {}, {})
+
 
     def test_flow_that_only_the_snapshot_reaches_is_refused_without_attempts(self):
         """The snapshot is validated, not only the working tree.
@@ -2498,6 +2466,7 @@ class RunnerRefusalTest(unittest.TestCase):
         for call_args, _ in run.call_args_list:
             self.assertNotIn("--junit-dir", call_args[0])
         self.assertEqual(data.get("qualifications") or {}, {})
+
 
     def test_runner_reports_a_baseline_that_does_not_match_its_pin(self):
         """The runner says why it cannot run, instead of raising a traceback.

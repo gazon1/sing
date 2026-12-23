@@ -16,7 +16,6 @@ So the rules are here, once:
   * the path a check compares against and the path a write produces are the
     same value, computed by the same function.
 """
-
 from __future__ import annotations
 
 from pathlib import Path

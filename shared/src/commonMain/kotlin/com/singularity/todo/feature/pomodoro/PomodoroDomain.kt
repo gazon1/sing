@@ -32,6 +32,21 @@ data class PomodoroState(
     val phaseStartedAtEpochMs: Long? = null,
 )
 
+/**
+ * Placeholder session record — emitted when a work phase completes.
+ * Will be replaced by a proper entity in a future iteration.
+ */
+data class PomodoroSession(
+    val id: String =
+        com.singularity.todo.core.ids
+            .nextId(),
+    val taskId: String?,
+    val phase: String,
+    val startedAt: Long,
+    val endedAt: Long,
+    val completedCycles: Int,
+)
+
 internal fun nextPhase(
     current: PomodoroState,
     config: PomodoroConfig,

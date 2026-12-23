@@ -7,7 +7,6 @@
 
 In CI mode (CI=true) raw tracebacks are never printed.
 """
-
 from __future__ import annotations
 
 import contextlib
@@ -88,7 +87,6 @@ def _github_error(
 
 
 # ── public API ───────────────────────────────────────────────────────────────
-
 
 def gate_fail(
     gate_name: str,

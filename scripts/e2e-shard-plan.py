@@ -45,7 +45,6 @@ Exit codes:
   0 — the plan was printed
   1 — the plan file is missing or unreadable, or the shard is out of range
 """
-
 from __future__ import annotations
 
 import json
@@ -181,7 +180,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if suite not in plan:
         print(
-            f"e2e shard plan: no plan for suite {suite!r} (known: {', '.join(sorted(plan))})",
+            f"e2e shard plan: no plan for suite {suite!r} "
+            f"(known: {', '.join(sorted(plan))})",
             file=sys.stderr,
         )
         return 1

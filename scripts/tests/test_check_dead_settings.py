@@ -117,7 +117,8 @@ class CleanTreeTest(DeadSettingsTree):
     def test_a_field_read_in_a_non_common_source_set_counts(self):
         """androidMain is a real consumer, not a copy of the declaration."""
         self.write(
-            "shared/src/androidMain/kotlin/com/singularity/todo/feature/tasks/AndroidNotifier.kt",
+            "shared/src/androidMain/kotlin/com/singularity/todo/feature/tasks/"
+            "AndroidNotifier.kt",
             "val sound = notifications.sound",
         )
         self.feature_file(body="val vibration = notifications.vibration")

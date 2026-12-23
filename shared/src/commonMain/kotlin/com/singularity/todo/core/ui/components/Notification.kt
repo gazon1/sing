@@ -56,14 +56,6 @@ sealed interface Notification {
     /** Request to dismiss / clear any active notification. */
     data object Dismiss : Notification
 
-    /**
-     * No notification — the event is handled via other UI (e.g. an animation).
-     *
-     * It is the absence of a notification, not one: it never takes the notification
-     * that is on screen away. A screen that maps some of its events to None (the note
-     * editor maps its autosave pulse to None) would otherwise close the dialog the
-     * user is reading on the next event of any kind — the AI result and the failure
-     * would vanish before they had been read.
-     */
+    /** No notification — event is handled via other UI (e.g. animation). */
     data object None : Notification
 }

@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.tasks.presentation.theme
 
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
@@ -45,6 +46,16 @@ fun mutedTextColor(): Color = coreMutedTextColor()
  */
 @Composable
 fun placeholderTextColor(): Color = coreMutedTextColor()
+
+/**
+ * A raised surface — a pressed row, a header strip.
+ *
+ * The task surfaces need one step above [ColorScheme.surface] that is still in
+ * the neutral family. `surfaceContainer` is that step in the scheme; naming it
+ * once here keeps the choice out of the call sites.
+ */
+@Composable
+fun elevatedSurfaceColor(): Color = MaterialTheme.colorScheme.surfaceContainerHigh
 
 /**
  * The rim a priority marker wears.

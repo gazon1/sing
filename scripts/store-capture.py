@@ -32,7 +32,6 @@ The manifest is the single source of truth for what a capture is: the file
 names, the order and the profile the images are measured against live in
 `Maestro/capture/manifest.yaml`.
 """
-
 from __future__ import annotations
 
 import argparse
@@ -161,7 +160,9 @@ def _profile(raw: dict) -> Profile:
     width = raw.get("width")
     height = raw.get("height")
     if not width or not height:
-        raise CaptureError(f"the manifest's profile has no width and height: {raw!r}")
+        raise CaptureError(
+            f"the manifest's profile has no width and height: {raw!r}"
+        )
     aspect = None
     if raw.get("aspect"):
         try:
@@ -181,7 +182,8 @@ def _profile(raw: dict) -> Profile:
         # The check below reads a PNG, so a manifest that names another
         # format would promise something nobody verifies.
         raise CaptureError(
-            f"the manifest's profile names a format this command cannot check: {image_format!r}"
+            f"the manifest's profile names a format this command cannot check: "
+            f"{image_format!r}"
         )
     return Profile(
         width=_positive_int(width, "width"),
@@ -216,9 +218,7 @@ def load_manifest(path: Path = MANIFEST_PATH) -> Manifest:
                 )
             )
         except (KeyError, TypeError, ValueError) as exc:
-            raise CaptureError(
-                f"a capture in the manifest is malformed: {entry!r} ({exc})"
-            ) from exc
+            raise CaptureError(f"a capture in the manifest is malformed: {entry!r} ({exc})") from exc
     if not captures:
         raise CaptureError(f"the manifest {path} lists no captures")
     captures.sort(key=lambda capture: capture.order)
@@ -375,17 +375,13 @@ def apply_profile(serial: str) -> list[str]:
         code, out = adb(*read_args, serial=serial)
         if code != 0 or not _holds(out, how, expected):
             raise CaptureError(
-                f"{name} did not take on {serial}: the device reports {out.strip() or 'nothing'}"
+                f"{name} did not take on {serial}: the device reports "
+                f"{out.strip() or 'nothing'}"
             )
     # The timeout does not change a pixel, so a device that refuses it only
     # costs the screen.
     code, out = adb(
-        "shell",
-        "settings",
-        "put",
-        "system",
-        "screen_off_timeout",
-        "1800000",
+        "shell", "settings", "put", "system", "screen_off_timeout", "1800000",
         serial=serial,
     )
     if code != 0:
@@ -414,13 +410,8 @@ def clean_status_bar(serial: str) -> list[str]:
     """
     warnings: list[str] = []
     code, out = adb(
-        "shell",
-        "settings",
-        "put",
-        "global",
-        "status_bar_show_battery_percent",
-        "0",
-        serial=serial,
+        "shell", "settings", "put", "global", "status_bar_show_battery_percent",
+        "0", serial=serial,
     )
     if code != 0:
         detail = out.strip().splitlines()[-1] if out.strip() else "failed"
@@ -493,7 +484,8 @@ def notification_packages(dumps: str) -> list[str]:
         match = re.search(r"\bpkg=(\S+)", line)
         if not match:
             raise ValueError(
-                f"a notification record without a readable package: {line.strip()[:120]}"
+                "a notification record without a readable package: "
+                f"{line.strip()[:120]}"
             )
         if match.group(1) not in packages:
             packages.append(match.group(1))
@@ -573,7 +565,9 @@ def reset_app_settings(serial: str) -> list[str]:
             f"the app could not be stopped on {serial} ({detail}) — its old "
             "settings would come back, so the capture is refused"
         )
-    code, out = adb("shell", "run-as", APP_ID, "rm", "-f", APP_SETTINGS_FILE, serial=serial)
+    code, out = adb(
+        "shell", "run-as", APP_ID, "rm", "-f", APP_SETTINGS_FILE, serial=serial
+    )
     if code != 0:
         detail = out.strip().splitlines()[-1] if out.strip() else "failed"
         raise CaptureError(
@@ -642,9 +636,8 @@ def apk_identity(apk: Path) -> tuple[str, str] | None:
     if aapt is None or not apk.is_file():
         return None
     try:
-        cp = subprocess.run(
-            [aapt, "dump", "badging", str(apk)], capture_output=True, text=True, timeout=60
-        )
+        cp = subprocess.run([aapt, "dump", "badging", str(apk)],
+                            capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
     if cp.returncode != 0:
@@ -655,12 +648,8 @@ def apk_identity(apk: Path) -> tuple[str, str] | None:
 def git_sha() -> str:
     """The short SHA of this checkout."""
     try:
-        cp = subprocess.run(
-            ["git", "-C", str(ROOT), "rev-parse", "--short=12", "HEAD"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
+        cp = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--short=12", "HEAD"],
+                            capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError):
         return "unknown"
     return cp.stdout.strip() if cp.returncode == 0 else "unknown"
@@ -794,12 +783,15 @@ def _expected_scanlines(
     not counted is an image nobody looked at.
     """
     if interlace != 0:
-        raise ValueError("is interlaced, and this checker cannot measure an interlaced image")
+        raise ValueError(
+            "is interlaced, and this checker cannot measure an interlaced image"
+        )
     if color_type not in _PNG_CHANNELS:
         raise ValueError(f"has an unknown colour type ({color_type})")
     if bit_depth not in _PNG_BIT_DEPTHS[color_type]:
         raise ValueError(
-            f"has colour type {color_type} with bit depth {bit_depth}, which is not a legal pair"
+            f"has colour type {color_type} with bit depth {bit_depth}, "
+            "which is not a legal pair"
         )
     channels = _PNG_CHANNELS[color_type]
     row = (width * channels * bit_depth + 7) // 8
@@ -855,7 +847,9 @@ def _reconstruct(raw: bytes, row_bytes: int, height: int, unit: int) -> list[byt
     return rows
 
 
-def _index_outside_palette(rows: list[bytes], width: int, bit_depth: int, entries: int) -> bool:
+def _index_outside_palette(
+    rows: list[bytes], width: int, bit_depth: int, entries: int
+) -> bool:
     """Whether a pixel of an indexed image points outside its palette.
 
     The indices are packed into the bytes of a scanline, most significant
@@ -996,7 +990,9 @@ def validate_png(path: Path, profile: Profile) -> list[str]:
                 # Grey and grey-with-alpha images have no colours to index.
                 problems.append("has a palette a colour type that does not use one")
             elif color_type == 3 and length // 3 > 2**bit_depth:
-                problems.append("has a palette with more entries than its bit depth allows")
+                problems.append(
+                    "has a palette with more entries than its bit depth allows"
+                )
             else:
                 # The palette is legal, so its entries are the colours the
                 # pixels of an indexed image may point at.
@@ -1011,7 +1007,9 @@ def validate_png(path: Path, profile: Profile) -> list[str]:
             # A chunk whose name starts with a capital letter is critical: a
             # decoder that does not know it has to refuse the file. An
             # ancillary chunk (a lower-case name) may be skipped.
-            problems.append(f"has an unknown critical chunk ({kind.decode('ascii', 'replace')})")
+            problems.append(
+                f"has an unknown critical chunk ({kind.decode('ascii', 'replace')})"
+            )
         if seen_idat and kind != b"IDAT":
             idat_ended = True
         position = end + 4
@@ -1028,7 +1026,9 @@ def validate_png(path: Path, profile: Profile) -> list[str]:
     if width == 0 or height == 0:
         problems.append(f"is {width}x{height}, which is not an image")
     if broken_checksums:
-        problems.append(f"has {broken_checksums} chunk(s) with a broken checksum")
+        problems.append(
+            f"has {broken_checksums} chunk(s) with a broken checksum"
+        )
     if not image_data:
         problems.append("carries no image data")
     if not complete:
@@ -1048,7 +1048,9 @@ def validate_png(path: Path, profile: Profile) -> list[str]:
             # full-size header is a file that looks right and shows nothing.
             expected_error: str | None = None
             try:
-                expected = _expected_scanlines(width, height, bit_depth, color_type, interlace)
+                expected = _expected_scanlines(
+                    width, height, bit_depth, color_type, interlace
+                )
             except ValueError as exc:
                 # A shape this checker cannot measure is refused, not skipped:
                 # skipping the check would let an image with no pixels pass.
@@ -1067,7 +1069,9 @@ def validate_png(path: Path, profile: Profile) -> list[str]:
                 row_bytes = expected // height - 1
                 bad = _bad_filter(raw, row_bytes)
                 if bad is not None:
-                    problems.append(f"has a scanline with the invalid filter {bad}")
+                    problems.append(
+                        f"has a scanline with the invalid filter {bad}"
+                    )
                 elif color_type == 3 and palette_entries:
                     # The pixels of an indexed image are indices into the
                     # palette, and an index that points outside it is an
@@ -1076,7 +1080,9 @@ def validate_png(path: Path, profile: Profile) -> list[str]:
                     if _index_outside_palette(rows, width, bit_depth, palette_entries):
                         problems.append("has a pixel that points outside its palette")
     if (width, height) != (profile.width, profile.height):
-        problems.append(f"is {width}x{height}, expected {profile.width}x{profile.height}")
+        problems.append(
+            f"is {width}x{height}, expected {profile.width}x{profile.height}"
+        )
     left, right = profile.aspect
     # width/height against left/right, as a cross product: the tolerance is
     # one percent of the product, so a rounding difference does not fail.
@@ -1134,19 +1140,12 @@ def run_flow(flow: str, serial: str, junit_dir: Path, allow_stale: bool, log_pat
     as a black rectangle.
     """
     command = [
-        "uv",
-        "run",
-        "--project",
-        "scripts/src",
-        "run-maestro",
-        "--flow",
-        flow,
-        "--serial",
-        serial,
+        "uv", "run", "--project", "scripts/src", "run-maestro",
+        "--flow", flow,
+        "--serial", serial,
         "--skip-install",
         "--keep-screen-on",
-        "--junit-dir",
-        str(junit_dir),
+        "--junit-dir", str(junit_dir),
     ]
     if allow_stale:
         # The APK is not this checkout's build, so the runner's own provenance
@@ -1237,14 +1236,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\n=== {capture.order}. {capture.file} ({capture.screen}) ===")
         log_path = logs_dir / f"{capture.stem}.log"
         if not run_flow(capture.flow, serial, junit_dir, not built_here, log_path):
-            results.append(
-                (
-                    capture,
-                    None,
-                    [f"the flow did not pass (see {log_path.relative_to(ROOT)})"],
-                    "failed",
-                )
-            )
+            results.append((capture, None, [f"the flow did not pass (see {log_path.relative_to(ROOT)})"], "failed"))
             print(f"FAILED: the flow did not pass — {log_path.relative_to(ROOT)}")
             continue
         image = output / capture.file

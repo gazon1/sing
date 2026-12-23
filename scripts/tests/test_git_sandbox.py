@@ -41,17 +41,15 @@ class GitSandboxTest(unittest.TestCase):
     """The sandbox, checked against the environment a hook provides."""
 
     def setUp(self) -> None:
-        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="git-sandbox-"))
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix='git-sandbox-'))
         self.addCleanup(shutil.rmtree, self.tmp, True)
-        self.outer = self.tmp / "outer"
+        self.outer = self.tmp / 'outer'
         self.outer.mkdir()
-        _git("init", "-q", "-b", "main", cwd=self.outer, env=sandbox_env(self.tmp))
-        (self.outer / "tracked.txt").write_text("tracked\n", encoding="utf-8")
-        _git("add", "-A", cwd=self.outer, env=sandbox_env(self.tmp))
-        _git("commit", "-q", "-m", "the project", cwd=self.outer, env=sandbox_env(self.tmp))
-        self.outer_head = _git(
-            "rev-parse", "HEAD", cwd=self.outer, env=sandbox_env(self.tmp)
-        ).stdout.strip()
+        _git('init', '-q', '-b', 'main', cwd=self.outer, env=sandbox_env(self.tmp))
+        (self.outer / 'tracked.txt').write_text('tracked\n', encoding='utf-8')
+        _git('add', '-A', cwd=self.outer, env=sandbox_env(self.tmp))
+        _git('commit', '-q', '-m', 'the project', cwd=self.outer, env=sandbox_env(self.tmp))
+        self.outer_head = _git('rev-parse', 'HEAD', cwd=self.outer, env=sandbox_env(self.tmp)).stdout.strip()
 
     def _as_a_hook(self):
         """The environment git hands to a hook: GIT_DIR points at this repository.
@@ -60,16 +58,13 @@ class GitSandboxTest(unittest.TestCase):
         that the sandbox is checked against the real thing rather than against
         a hand-made copy of it.
         """
-        return mock.patch.dict(
-            os.environ,
-            {
-                "GIT_DIR": str(self.outer / ".git"),
-                "GIT_WORK_TREE": str(self.outer),
-            },
-        )
+        return mock.patch.dict(os.environ, {
+            'GIT_DIR': str(self.outer / '.git'),
+            'GIT_WORK_TREE': str(self.outer),
+        })
 
     def _fixture(self) -> pathlib.Path:
-        repo = self.tmp / "fixture"
+        repo = self.tmp / 'fixture'
         repo.mkdir()
         return repo
 
@@ -80,14 +75,12 @@ class GitSandboxTest(unittest.TestCase):
         repo = self._fixture()
 
         with self._as_a_hook():
-            toplevel = _git(
-                "rev-parse", "--show-toplevel", cwd=repo, env=dict(os.environ)
-            ).stdout.strip()
+            toplevel = _git('rev-parse', '--show-toplevel', cwd=repo, env=dict(os.environ)).stdout.strip()
 
         self.assertEqual(
             self.outer.resolve(),
             pathlib.Path(toplevel).resolve(),
-            "the trap this test guards against no longer holds — check the incident",
+            'the trap this test guards against no longer holds — check the incident',
         )
 
     # ── the fix ───────────────────────────────────────────────────────────
@@ -97,8 +90,8 @@ class GitSandboxTest(unittest.TestCase):
 
         with self._as_a_hook():
             env = sandbox_env(self.tmp)  # the hook's variables are in the environment it copies
-            _git("init", "-q", "-b", "main", cwd=repo, env=env)
-            toplevel = _git("rev-parse", "--show-toplevel", cwd=repo, env=env).stdout.strip()
+            _git('init', '-q', '-b', 'main', cwd=repo, env=env)
+            toplevel = _git('rev-parse', '--show-toplevel', cwd=repo, env=env).stdout.strip()
 
         self.assertEqual(repo.resolve(), pathlib.Path(toplevel).resolve())
 
@@ -107,29 +100,25 @@ class GitSandboxTest(unittest.TestCase):
 
         with self._as_a_hook():
             env = sandbox_env(self.tmp)
-            _git("init", "-q", "-b", "main", cwd=repo, env=env)
-            (repo / "a.txt").write_text("a\n", encoding="utf-8")
-            _git("add", "-A", cwd=repo, env=env)
-            _git("commit", "-q", "-m", "a file", cwd=repo, env=env)
+            _git('init', '-q', '-b', 'main', cwd=repo, env=env)
+            (repo / 'a.txt').write_text('a\n', encoding='utf-8')
+            _git('add', '-A', cwd=repo, env=env)
+            _git('commit', '-q', '-m', 'a file', cwd=repo, env=env)
 
-        fixture_head = _git("rev-parse", "HEAD", cwd=repo, env=sandbox_env(self.tmp)).stdout.strip()
-        outer_head = _git(
-            "rev-parse", "HEAD", cwd=self.outer, env=sandbox_env(self.tmp)
-        ).stdout.strip()
+        fixture_head = _git('rev-parse', 'HEAD', cwd=repo, env=sandbox_env(self.tmp)).stdout.strip()
+        outer_head = _git('rev-parse', 'HEAD', cwd=self.outer, env=sandbox_env(self.tmp)).stdout.strip()
 
-        self.assertEqual(self.outer_head, outer_head, "the commit landed in the outer repository")
+        self.assertEqual(self.outer_head, outer_head, 'the commit landed in the outer repository')
         self.assertEqual(
-            "a file",
-            _git("log", "-1", "--format=%s", cwd=repo, env=sandbox_env(self.tmp)).stdout.strip(),
+            'a file',
+            _git('log', '-1', '--format=%s', cwd=repo, env=sandbox_env(self.tmp)).stdout.strip(),
         )
-        self.assertEqual("tracked\n", (self.outer / "tracked.txt").read_text(encoding="utf-8"))
+        self.assertEqual('tracked\n', (self.outer / 'tracked.txt').read_text(encoding='utf-8'))
 
     def test_the_outer_repository_still_has_its_own_history(self):
         """The outer repository is a repository like any other: one commit, its own file."""
-        log = _git(
-            "log", "--format=%s", cwd=self.outer, env=sandbox_env(self.tmp)
-        ).stdout.splitlines()
-        self.assertEqual(["the project"], log)
+        log = _git('log', '--format=%s', cwd=self.outer, env=sandbox_env(self.tmp)).stdout.splitlines()
+        self.assertEqual(['the project'], log)
 
     # ── the identity ───────────────────────────────────────────────────────
 
@@ -152,46 +141,38 @@ class GitSandboxTest(unittest.TestCase):
         """
         repo = self._fixture()
         env = sandbox_env(self.tmp)
-        env["GIT_CONFIG_GLOBAL"] = str(self.tmp / "no-global-config")
-        env["GIT_CONFIG_SYSTEM"] = str(self.tmp / "no-system-config")
-        env["GIT_CONFIG_NOSYSTEM"] = "1"
+        env['GIT_CONFIG_GLOBAL'] = str(self.tmp / 'no-global-config')
+        env['GIT_CONFIG_SYSTEM'] = str(self.tmp / 'no-system-config')
+        env['GIT_CONFIG_NOSYSTEM'] = '1'
         # The setting a runner may carry: git must not guess an identity.
-        env["GIT_CONFIG_COUNT"] = "1"
-        env["GIT_CONFIG_KEY_0"] = "user.useConfigOnly"
-        env["GIT_CONFIG_VALUE_0"] = "true"
+        env['GIT_CONFIG_COUNT'] = '1'
+        env['GIT_CONFIG_KEY_0'] = 'user.useConfigOnly'
+        env['GIT_CONFIG_VALUE_0'] = 'true'
 
-        _git("init", "-q", "-b", "main", cwd=repo, env=env)
-        (repo / "a.txt").write_text("a\n", encoding="utf-8")
-        _git("add", "-A", cwd=repo, env=env)
-        _git("commit", "-q", "-m", "a file", cwd=repo, env=env)
+        _git('init', '-q', '-b', 'main', cwd=repo, env=env)
+        (repo / 'a.txt').write_text('a\n', encoding='utf-8')
+        _git('add', '-A', cwd=repo, env=env)
+        _git('commit', '-q', '-m', 'a file', cwd=repo, env=env)
 
         author = _git(
-            "log",
-            "-1",
-            "--format=%an <%ae>",
-            cwd=repo,
-            env=env,
+            'log', '-1', '--format=%an <%ae>', cwd=repo, env=env,
         ).stdout.strip()
-        self.assertEqual("Sandbox Fixture <sandbox@example.com>", author)
+        self.assertEqual('Sandbox Fixture <sandbox@example.com>', author)
 
     def test_the_sandbox_identity_does_not_come_from_the_developers_config(self):
         """The commit belongs to the fixture, not to whoever ran the test."""
         repo = self._fixture()
         env = sandbox_env(self.tmp)
 
-        _git("init", "-q", "-b", "main", cwd=repo, env=env)
-        (repo / "a.txt").write_text("a\n", encoding="utf-8")
-        _git("add", "-A", cwd=repo, env=env)
-        _git("commit", "-q", "-m", "a file", cwd=repo, env=env)
+        _git('init', '-q', '-b', 'main', cwd=repo, env=env)
+        (repo / 'a.txt').write_text('a\n', encoding='utf-8')
+        _git('add', '-A', cwd=repo, env=env)
+        _git('commit', '-q', '-m', 'a file', cwd=repo, env=env)
 
         author = _git(
-            "log",
-            "-1",
-            "--format=%an <%ae>",
-            cwd=repo,
-            env=env,
+            'log', '-1', '--format=%an <%ae>', cwd=repo, env=env,
         ).stdout.strip()
-        self.assertEqual("Sandbox Fixture <sandbox@example.com>", author)
+        self.assertEqual('Sandbox Fixture <sandbox@example.com>', author)
 
     def test_a_failing_git_command_says_what_git_said(self):
         """A red CI run must show the reason, not only the exit code.
@@ -202,15 +183,15 @@ class GitSandboxTest(unittest.TestCase):
         """
         repo = self._fixture()
         env = sandbox_env(self.tmp)
-        _git("init", "-q", "-b", "main", cwd=repo, env=env)
+        _git('init', '-q', '-b', 'main', cwd=repo, env=env)
 
         with self.assertRaises(subprocess.CalledProcessError) as caught:
-            _git("rev-parse", "--verify", "no-such-ref", cwd=repo, env=env)
+            _git('rev-parse', '--verify', 'no-such-ref', cwd=repo, env=env)
 
         message = str(caught.exception)
-        self.assertIn("no-such-ref", message, "the message must name the command")
-        self.assertIn("fatal", message, "the message must carry git's own words")
+        self.assertIn('no-such-ref', message, 'the message must name the command')
+        self.assertIn('fatal', message, "the message must carry git's own words")
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

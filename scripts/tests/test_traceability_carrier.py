@@ -107,7 +107,8 @@ class PlanTest(unittest.TestCase):
         # A test that cannot tell the two is worse than no test, because it
         # reports a problem that is not there.
         code = "\n".join(
-            line for line in text.splitlines() if not line.lstrip().startswith(("//", "*", "/*"))
+            line for line in text.splitlines()
+            if not line.lstrip().startswith(("//", "*", "/*"))
         )
         self.assertIn("awaitTag", code)
         self.assertNotIn("onNodeWithTag", code)
@@ -176,11 +177,8 @@ class CliTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn("dry run", result.stdout)
         self.assertFalse(
-            (
-                ROOT
-                / "desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/flows/attachment"
-                / "AuthAttach01ScenarioTest.kt"
-            ).exists()
+            (ROOT / "desktopApp/src/jvmTest/kotlin/com/singularity/todo/feature/flows/attachment"
+                   / "AuthAttach01ScenarioTest.kt").exists()
         )
 
     def test_no_refusal_path_leaves_a_file_behind(self):

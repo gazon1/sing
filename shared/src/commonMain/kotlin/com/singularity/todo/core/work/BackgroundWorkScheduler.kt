@@ -1,5 +1,7 @@
 package com.singularity.todo.core.work
 
+import kotlin.time.Duration
+
 /**
  * Runs named work in the background, on whichever background facility the platform has.
  *
@@ -119,3 +121,6 @@ interface BackgroundJobCatalog {
 
     fun all(): List<BackgroundJob>
 }
+
+/** Wall-clock milliseconds handed to WorkManager, which counts in milliseconds. */
+internal fun Duration.toWorkMillis(): Long = inWholeMilliseconds

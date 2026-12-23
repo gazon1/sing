@@ -118,7 +118,9 @@ def generated_seed(export: dict) -> str:
         )
         if result.returncode != 0:
             raise AssertionError(f"the generator failed: {result.stderr}")
-        return (root / "infra/supabase/sync_field_allowlist_seed.sql").read_text(encoding="utf-8")
+        return (
+            root / "infra/supabase/sync_field_allowlist_seed.sql"
+        ).read_text(encoding="utf-8")
 
 
 GENERATED = generated_seed(EXPORT)
@@ -544,7 +546,8 @@ class RowIsANameTest(AllowlistTreeTest):
         """The nearest insert before a row names the table the row belongs to."""
         code, output = self._rows(
             "insert into sync_events (entity_type, field, writable) values\n"
-            "    ('task', 'ghostField', true);\n" + SERVER_MIGRATION
+            "    ('task', 'ghostField', true);\n"
+            + SERVER_MIGRATION
         )
         self.assertEqual(0, code, output)
 
@@ -1329,12 +1332,16 @@ class AssembledNameTest(AllowlistTreeTest):
         table. A write into a piece of the name is reported only when the
         scope holds what the piece may be completed with.
         """
-        code, output = self._rows("insert into sync_events (note) values ('field');\n")
+        code, output = self._rows(
+            "insert into sync_events (note) values ('field');\n"
+        )
         self.assertEqual(0, code, output)
 
     def test_a_write_into_a_piece_of_our_own_is_not_reported(self):
         """Another table's name is another table's business."""
-        code, output = self._rows("insert into sync_field (id) values ('x');\n")
+        code, output = self._rows(
+            "insert into sync_field (id) values ('x');\n"
+        )
         self.assertEqual(0, code, output)
 
     def test_a_statement_whose_value_says_insert_is_not_a_write(self):
@@ -1374,7 +1381,9 @@ class UnfinishedStatementTest(AllowlistTreeTest):
         return code, output
 
     def test_a_statement_that_ends_in_the_middle_of_an_expression_is_reported(self):
-        code, output = self._rows("do $$ begin execute 'insert into ' || $$name$$ ; end $$;\n")
+        code, output = self._rows(
+            "do $$ begin execute 'insert into ' || $$name$$ ; end $$;\n"
+        )
         self.assertEqual(1, code, output)
         self.assertIn("middle of an expression", output)
 
@@ -1706,7 +1715,9 @@ class StringTargetSpellingTest(AllowlistTreeTest):
         The name in a value position is data: the statement runs, and the
         row it writes is a row of another table.
         """
-        code, output = self._rows("insert into audit_log (msg) values ('sync_field_allowlist');\n")
+        code, output = self._rows(
+            "insert into audit_log (msg) values ('sync_field_allowlist');\n"
+        )
         self.assertEqual(0, code, output)
 
 
@@ -1727,14 +1738,16 @@ class InheritanceDoorTest(AllowlistTreeTest):
 
     def test_a_table_that_inherits_from_the_field_table_is_reported(self):
         code, output = self._rows(
-            "create table sync_field_allowlist_child () inherits (sync_field_allowlist);\n"
+            "create table sync_field_allowlist_child () "
+            "inherits (sync_field_allowlist);\n"
         )
         self.assertEqual(1, code, output)
         self.assertIn("inherits", output)
 
     def test_a_table_that_inherits_from_the_qualified_field_table_is_reported(self):
         code, output = self._rows(
-            "create table sync_field_allowlist_child () inherits (public.sync_field_allowlist);\n"
+            "create table sync_field_allowlist_child () "
+            "inherits (public.sync_field_allowlist);\n"
         )
         self.assertEqual(1, code, output)
         self.assertIn("inherits", output)
@@ -1754,7 +1767,9 @@ class InheritanceDoorTest(AllowlistTreeTest):
         self.assertIn("inherits", output)
 
     def test_a_table_that_inherits_from_another_table_is_not_reported(self):
-        code, output = self._rows("create table other_child () inherits (other_table);\n")
+        code, output = self._rows(
+            "create table other_child () inherits (other_table);\n"
+        )
         self.assertEqual(0, code, output)
 
     def test_a_table_that_stops_inheriting_is_not_reported(self):
@@ -1771,7 +1786,8 @@ class InheritanceDoorTest(AllowlistTreeTest):
         business.
         """
         code, output = self._rows(
-            "create table sync_field_allowlist_copy (like sync_field_allowlist including all);\n"
+            "create table sync_field_allowlist_copy (like sync_field_allowlist "
+            "including all);\n"
         )
         self.assertEqual(0, code, output)
 
@@ -1896,7 +1912,7 @@ class WriteTextInAVariableTest(AllowlistTreeTest):
         write into the table is a file where the table's name is in play.
         """
         code, output = self._rows(
-            'insert into sync_events (data) values (\'{"sql": "insert into '
+            "insert into sync_events (data) values ('{\"sql\": \"insert into "
             "sync_field_allowlist (entity_type, field, writable) values "
             "(''task'', ''ghostField'', true)\"}');\n"
             "do $$\n"
@@ -1931,7 +1947,9 @@ class WriteTextInAVariableTest(AllowlistTreeTest):
 
     def test_a_column_list_is_not_a_call(self):
         """`insert into t (a, b)` is a table and its columns, not a call."""
-        code, output = self._rows("insert into sync_events (id, note) values ('x', 'y');\n")
+        code, output = self._rows(
+            "insert into sync_events (id, note) values ('x', 'y');\n"
+        )
         self.assertEqual(0, code, output)
 
 
@@ -2373,7 +2391,9 @@ class RowLiteralSpellingTest(AllowlistTreeTest):
             "    ('task', X'67686F737446', true);\n"
         )
         self.assertEqual(1, code, output)
-        self.assertIn("task.011001110110100001101111011100110111010001000110", output)
+        self.assertIn(
+            "task.011001110110100001101111011100110111010001000110", output
+        )
 
     def test_a_hex_string_of_no_whole_byte_is_read(self):
         """`X'4'` is four bits, and four bits are a text of their own."""
@@ -2620,7 +2640,8 @@ class TableItselfTest(AllowlistTreeTest):
     def test_a_table_created_out_of_a_query_is_reported(self):
         """The rows come from the query, and the statement names no field."""
         code, output = self._rows(
-            "create table sync_field_allowlist as\nselect 'task', 'ghostField', true;\n"
+            "create table sync_field_allowlist as\n"
+            "select 'task', 'ghostField', true;\n"
         )
         self.assertEqual(1, code, output)
         self.assertIn("does not model", output)
@@ -2688,12 +2709,17 @@ class TableItselfTest(AllowlistTreeTest):
 
     def test_a_select_into_the_table_is_reported(self):
         """`select ... into` is the third way PostgreSQL makes a table."""
-        code, output = self._rows("select 'task', 'ghostField', true\ninto sync_field_allowlist;\n")
+        code, output = self._rows(
+            "select 'task', 'ghostField', true\n"
+            "into sync_field_allowlist;\n"
+        )
         self.assertEqual(1, code, output)
         self.assertIn("does not model", output)
 
     def test_an_alter_that_changes_nothing_is_not_reported(self):
-        code, output = self._rows("alter table sync_field_allowlist enable row level security;\n")
+        code, output = self._rows(
+            "alter table sync_field_allowlist enable row level security;\n"
+        )
         self.assertEqual(0, code, output)
 
 

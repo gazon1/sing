@@ -32,7 +32,7 @@ import subprocess
 import sys
 import unittest
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "src"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / 'src'))
 
 from sgate.gatekit.gitenv import INHERITED_FROM_HOOK, sandbox_env, tree_env  # noqa: E402,F401
 
@@ -48,18 +48,16 @@ class GitCommandFailed(subprocess.CalledProcessError):
     """
 
     def __str__(self) -> str:
-        detail = (self.stderr or self.output or "").strip()
+        detail = (self.stderr or self.output or '').strip()
         base = super().__str__()
         return f"{base}: {detail}" if detail else f"{base} (git said nothing)"
 
 
-def git(
-    *args: str, cwd: pathlib.Path, env: dict[str, str] | None = None
-) -> subprocess.CompletedProcess:
+def git(*args: str, cwd: pathlib.Path, env: dict[str, str] | None = None) -> subprocess.CompletedProcess:
     """A git command that must succeed."""
     try:
         return subprocess.run(
-            ["git", *args],
+            ['git', *args],
             cwd=cwd,
             capture_output=True,
             text=True,
@@ -83,9 +81,9 @@ def git_output(*args: str, cwd: pathlib.Path, env: dict[str, str] | None = None)
 
 def assert_own_repository(case: unittest.TestCase, repo: pathlib.Path, env: dict[str, str]) -> None:
     """The repository is the fixture's own, not the one the hook is about."""
-    toplevel = git_output("rev-parse", "--show-toplevel", cwd=repo, env=env)
+    toplevel = git_output('rev-parse', '--show-toplevel', cwd=repo, env=env)
     case.assertEqual(
         repo.resolve(),
         pathlib.Path(toplevel).resolve(),
-        "the fixture repository is not its own repository",
+        'the fixture repository is not its own repository',
     )

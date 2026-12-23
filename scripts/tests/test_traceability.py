@@ -103,7 +103,8 @@ def _junit(directory: pathlib.Path, cases: str, name: str = "TEST-x.xml") -> pat
     return _write(
         directory,
         name,
-        f'<?xml version="1.0" encoding="UTF-8"?><testsuite name="s" tests="1">{cases}</testsuite>',
+        '<?xml version="1.0" encoding="UTF-8"?>'
+        f'<testsuite name="s" tests="1">{cases}</testsuite>',
     )
 
 
@@ -112,10 +113,7 @@ class TestKeyNormalisation(unittest.TestCase):
 
     def test_strips_trailing_parens(self):
         # Desktop shape: no platform suffix, parens present.
-        self.assertEqual(
-            normalise_test_name("shell_boots_into_the_today_agenda()"),
-            "shell_boots_into_the_today_agenda",
-        )
+        self.assertEqual(normalise_test_name("shell_boots_into_the_today_agenda()"), "shell_boots_into_the_today_agenda")
 
     def test_strips_platform_suffix_and_parens(self):
         # shared/KMP shape: BOTH the suffix and the parens.
@@ -138,9 +136,7 @@ class TestKeyNormalisation(unittest.TestCase):
     def test_display_name_survives_normalisation(self):
         # The whole linkage rides on this: a @DisplayName reaches the XML as
         # `name`, so normalisation must not eat the id out of it.
-        self.assertEqual(
-            normalise_test_name("TASK-REC-01 a daily task"), "TASK-REC-01 a daily task"
-        )
+        self.assertEqual(normalise_test_name("TASK-REC-01 a daily task"), "TASK-REC-01 a daily task")
 
     def test_parameterised_name_keeps_its_arguments(self):
         # Only a trailing *empty* paren pair is noise. A real argument list is
@@ -171,9 +167,7 @@ class PrefixToken(unittest.TestCase):
     """The id must be the first token, or it is prose that happens to mention one."""
 
     def test_leading_id_is_extracted(self):
-        self.assertEqual(
-            _scenario_from_prefix_token("TASK-REC-01 create a daily task"), "TASK-REC-01"
-        )
+        self.assertEqual(_scenario_from_prefix_token("TASK-REC-01 create a daily task"), "TASK-REC-01")
 
     def test_bare_id_is_extracted(self):
         self.assertEqual(_scenario_from_prefix_token("TASK-REC-01"), "TASK-REC-01")
@@ -203,9 +197,7 @@ class JunitReader(unittest.TestCase):
                 '<testcase classname="C" name="d()"/>',
             )
             results = {r.name: r.status for r in parse_junit([d])}
-        self.assertEqual(
-            results, {"a()": "failed", "b()": "error", "c()": "skipped", "d()": "passed"}
-        )
+        self.assertEqual(results, {"a()": "failed", "b()": "error", "c()": "skipped", "d()": "passed"})
 
     def test_file_attribute_is_read(self):
         # Maestro identifies a flow by its path; without this the flow join has
@@ -365,9 +357,7 @@ class NormaliseRules(unittest.TestCase):
 
     def test_keeps_linked_testcases_only(self):
         # The 259 legacy tests must not become cases just by being in the XML.
-        report = self._run(
-            '<testcase classname="com.example.Foo" name="does_a_thing()"/>', [_link()], None
-        )
+        report = self._run('<testcase classname="com.example.Foo" name="does_a_thing()"/>', [_link()], None)
         self.assertEqual(report.kept, 1)
         self.assertEqual(report.dropped, 0)
 
@@ -433,12 +423,7 @@ class NormaliseRules(unittest.TestCase):
 
     def test_missing_commit_is_rejected(self):
         with self.assertRaises(ValidationError):
-            self._run(
-                '<testcase classname="com.example.Foo" name="does_a_thing()"/>',
-                [_link()],
-                None,
-                commit="",
-            )
+            self._run('<testcase classname="com.example.Foo" name="does_a_thing()"/>', [_link()], None, commit="")
 
     def test_two_tests_for_one_scenario_is_an_error_not_a_merge(self):
         # A merged cell hides exactly the disagreement the matrix exists to show.
@@ -468,12 +453,7 @@ class NormaliseRules(unittest.TestCase):
             d = pathlib.Path(tmp)
             _junit(d, '<testcase classname="com.example.Foo" name="does_a_thing()"/>')
             with self.assertRaises(ValidationError) as ctx:
-                normalise(
-                    {"TASK-REC-01": _spec()},
-                    [_link(Target.ANDROID)],
-                    {Target.DESKTOP: [d]},
-                    "abc1234",
-                )
+                normalise({"TASK-REC-01": _spec()}, [_link(Target.ANDROID)], {Target.DESKTOP: [d]}, "abc1234")
             self.assertIn("android", str(ctx.exception))
 
 
@@ -498,9 +478,7 @@ class CoverageAndResults(unittest.TestCase):
         # The one thing the previous "one case per test class" model could not
         # express: a scenario that is fine on one target and broken on another.
         spec = _spec()
-        coverage = build_coverage(
-            {"TASK-REC-01": spec}, [_link(Target.ANDROID), _link(Target.DESKTOP)]
-        )
+        coverage = build_coverage({"TASK-REC-01": spec}, [_link(Target.ANDROID), _link(Target.DESKTOP)])
         matrix = build_results(
             coverage,
             [
@@ -519,9 +497,7 @@ class CoverageAndResults(unittest.TestCase):
     def test_rendering_is_deterministic(self):
         # The committed matrix is compared byte-for-byte in CI, so a timestamp
         # or an unordered iteration would make every run a diff.
-        coverage = build_coverage(
-            {"TASK-REC-01": _spec(), "TASK-REC-02": _spec("TASK-REC-02")}, [_link()]
-        )
+        coverage = build_coverage({"TASK-REC-01": _spec(), "TASK-REC-02": _spec("TASK-REC-02")}, [_link()])
         self.assertEqual(render_coverage_matrix(coverage), render_coverage_matrix(coverage))
 
     def test_coverage_render_carries_the_generated_banner(self):
@@ -533,6 +509,7 @@ class CoverageAndResults(unittest.TestCase):
         # A result matrix that does not say which commit is a riddle.
         matrix = build_results(build_coverage({"TASK-REC-01": _spec()}, []), [], "deadbee")
         self.assertIn("deadbee", render_result_matrix(matrix))
+
 
     def test_every_scenario_appears_exactly_once_in_the_table(self):
         # Exactly once per table: a duplicate row means a scenario was counted
@@ -546,7 +523,6 @@ class CoverageAndResults(unittest.TestCase):
 
     def test_targets_iterate_in_a_fixed_order(self):
         self.assertEqual([t.value for t in ALL_TARGETS], ["android", "desktop"])
-
 
 class ResultMatrixScopeLine(unittest.TestCase):
     """A `⌛` column must not read as "not automated" (#150 option 3).
@@ -578,7 +554,7 @@ class ResultMatrixScopeLine(unittest.TestCase):
     def test_missing_android_is_explained_not_just_empty(self):
         rendered = self._render(with_android=False)
         self.assertIn("android did not report", rendered)
-        self.assertIn('not "not automated"', rendered)
+        self.assertIn("not \"not automated\"", rendered)
         # The line must name the workflow, or the reader still has nowhere to go.
         self.assertIn("e2e.yml", rendered)
 
@@ -645,9 +621,7 @@ class RealRepositoryInvariants(unittest.TestCase):
         links = scan_all(specs, REPO_ROOT)
         claimed = {(link.scenario, link.target) for link in links}
         for target in (Target.ANDROID, Target.DESKTOP):
-            self.assertIn(
-                ("TASK-REC-01", target), claimed, f"TASK-REC-01/{target.value} lost its automation"
-            )
+            self.assertIn(("TASK-REC-01", target), claimed, f"TASK-REC-01/{target.value} lost its automation")
 
     def test_scenario_namespace_does_not_collide_with_ui_tags(self):
         from traceability.links import assert_namespace_disjoint
@@ -683,7 +657,8 @@ class DisplayNameKeying(unittest.TestCase):
             # fact as a rule.
             self.assertTrue(
                 link.key.method.startswith(link.scenario + " "),
-                f"key must be the display name for {link.scenario}, got {link.key.method!r}",
+                f"key must be the display name for {link.scenario}, "
+                f"got {link.key.method!r}",
             )
             self.assertIn(" ", link.key.method, "a method name carries no space")
             self.assertIn("fun ", link.detail)
@@ -787,9 +762,7 @@ class MaestroFlowJoin(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory() as tmp:
             d = pathlib.Path(tmp)
-            _junit(
-                d, '<testcase classname="who-knows" name="flow" file="flows/tasks/99-orphan.yaml"/>'
-            )
+            _junit(d, '<testcase classname="who-knows" name="flow" file="flows/tasks/99-orphan.yaml"/>')
             report = normalise(
                 {"TASK-REC-01": _spec(targets=(Target.DESKTOP,))},
                 [link],
@@ -798,8 +771,6 @@ class MaestroFlowJoin(unittest.TestCase):
             )
         self.assertEqual(report.kept, 0)
         self.assertEqual(report.unmapped, 1)
-
-
 class ExitCodeContract(unittest.TestCase):
     """CI acts on these codes, so they are a contract, not an implementation detail."""
 
@@ -876,7 +847,7 @@ class MalformedResultsFile(unittest.TestCase):
 
 
 class ClaimedScenarioWithoutResult(unittest.TestCase):
-    """ "Ran the target, and this scenario still has no result" is a bug.
+    """"Ran the target, and this scenario still has no result" is a bug.
 
     The per-target zero-testcase rule above cannot see this: a target that
     produced 200 testcases passes it even when the single testcase carrying a
@@ -992,7 +963,7 @@ class ClaimedScenarioWithoutResult(unittest.TestCase):
 
 
 class ZeroTestcaseRuleScope(unittest.TestCase):
-    """ "ran and produced nothing" is a bug; "was never run" is not."""
+    """"ran and produced nothing" is a bug; "was never run" is not."""
 
     def _xml(self, body: str):
         d = pathlib.Path(tempfile.mkdtemp())
@@ -1276,10 +1247,8 @@ class AbsenceRulesAreDisjoint(unittest.TestCase):
         _junit(d, cases)
         try:
             normalise(
-                {
-                    "TASK-A-01": _spec("TASK-A-01", id_prefix="TASK-A"),
-                    "TASK-B-01": _spec("TASK-B-01", id_prefix="TASK-B"),
-                },
+                {"TASK-A-01": _spec("TASK-A-01", id_prefix="TASK-A"),
+                 "TASK-B-01": _spec("TASK-B-01", id_prefix="TASK-B")},
                 links,
                 {Target.DESKTOP: [d]},
                 "abc",
@@ -1338,7 +1307,9 @@ class CoverageMatrixCarriesTheProse(unittest.TestCase):
                 steps=("Open the composer.", "Choose Daily."),
                 expected="The next occurrence is dated one day after completion.",
             ),
-            "TASK-OLD-01": _spec("TASK-OLD-01", status=SpecStatus.DEPRECATED, id_prefix="TASK-OLD"),
+            "TASK-OLD-01": _spec(
+                "TASK-OLD-01", status=SpecStatus.DEPRECATED, id_prefix="TASK-OLD"
+            ),
         }
         return render_coverage_matrix(build_coverage(specs, [_link()]))
 
@@ -1348,7 +1319,9 @@ class CoverageMatrixCarriesTheProse(unittest.TestCase):
                 steps=("Open the composer.", "Choose Daily."),
                 expected="The next occurrence is dated one day after completion.",
             ),
-            "TASK-OLD-01": _spec("TASK-OLD-01", status=SpecStatus.DEPRECATED, id_prefix="TASK-OLD"),
+            "TASK-OLD-01": _spec(
+                "TASK-OLD-01", status=SpecStatus.DEPRECATED, id_prefix="TASK-OLD"
+            ),
         }
         return render_details(build_coverage(specs, [_link()]))
 
@@ -1387,14 +1360,8 @@ class CoverageMatrixCarriesTheProse(unittest.TestCase):
         # A `|` in a table cell starts a new column, and the specs are hand-written
         # prose: a scenario about filtering by "project | tag" would render a table
         # with one column too many and no error anywhere.
-        specs = {
-            "TASK-A-01": _spec("TASK-A-01", id_prefix="TASK-A", expected="project | tag | status")
-        }
-        row = [
-            line
-            for line in render_coverage_matrix(build_coverage(specs, [])).splitlines()
-            if "TASK-A-01` |" in line
-        ][0]
+        specs = {"TASK-A-01": _spec("TASK-A-01", id_prefix="TASK-A", expected="project | tag | status")}
+        row = [line for line in render_coverage_matrix(build_coverage(specs, [])).splitlines() if "TASK-A-01` |" in line][0]
         self.assertIn("project \\| tag \\| status", row)
 
     def test_a_long_expected_is_truncated_in_the_cell_but_not_in_the_details(self):
@@ -1531,7 +1498,9 @@ class UnreachableCellsTest(unittest.TestCase):
         scenario, target = coverage.unreachable_holes()[0]
         unreachable = coverage.glyph(scenario, target)
         plain = next(
-            coverage.glyph(s, t) for s, t in coverage.holes() if t not in specs[s].unreachable
+            coverage.glyph(s, t)
+            for s, t in coverage.holes()
+            if t not in specs[s].unreachable
         )
         self.assertNotEqual(unreachable, plain)
         self.assertEqual(unreachable, "◇")
@@ -1652,7 +1621,9 @@ class CarrierRefusesUnreachableTest(unittest.TestCase):
             "test checks has no subject left",
         )
         scenario_id = unreachable[0]
-        result = self._run_carrier(scenario_id, "--target", "desktop", "--dry-run")
+        result = self._run_carrier(
+            scenario_id, "--target", "desktop", "--dry-run"
+        )
         self.assertEqual(result.returncode, 1)
         self.assertIn("недостижимый", result.stdout)
         self.assertNotIn("dry run, не записан", result.stdout)
@@ -1672,7 +1643,9 @@ class CarrierRefusesUnreachableTest(unittest.TestCase):
             ("SYNC-PROFILES-01", "SyncProfiles01ScenarioTest.kt"),
         ):
             with self.subTest(scenario=scenario_id):
-                result = self._run_carrier(scenario_id, "--target", "desktop", "--dry-run")
+                result = self._run_carrier(
+                    scenario_id, "--target", "desktop", "--dry-run"
+                )
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(carrier, result.stdout)
                 self.assertIn("уже несёт", result.stdout)

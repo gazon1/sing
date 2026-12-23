@@ -188,7 +188,7 @@ internal object ApiSurfaceScan {
      * behind a documented one.
      */
     private fun packageOf(lines: List<String>): String =
-        lines.firstNotNullOfOrNull { line -> PACKAGE.find(line)?.groupValues?.get(1) }.orEmpty()
+        lines.firstNotNullOfOrNull { line -> PACKAGE.find(line)?.groupValues?.get(1) } ?: ""
 
     /** The name a declaration is published under: its package and its name. */
     private fun qualifiedName(

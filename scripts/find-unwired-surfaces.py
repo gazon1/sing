@@ -186,7 +186,9 @@ class Detector:
     check: FindFn
     """Given (path→stripped_text dict, corpus string) → list of (kind, message)."""
 
-    precompute: Callable[[dict[pathlib.Path, str]], object] = field(default=lambda _: None)
+    precompute: Callable[[dict[pathlib.Path, str]], object] = field(
+        default=lambda _: None
+    )
     """
     Optional one-time preprocessing over all files.
     Receives (path→stripped_text dict).
@@ -300,9 +302,7 @@ def _check_composable(
             # previewed twice, called by nothing but those two previews.
             outside = len(re.findall(word, shipped_corpus)) - 1
             if outside <= 0:
-                kind = (
-                    "exempt" if _exemption_covers(baseline, files, name, path) else "preview-only"
-                )
+                kind = "exempt" if _exemption_covers(baseline, files, name, path) else "preview-only"
                 findings.append(
                     (
                         kind,
@@ -487,7 +487,10 @@ def _check_expect_unwired(
     # actual without a call (but only if it is NOT also declared as expect).
     # corpus_referenced = set of all names that appear at least once in the corpus
     # (stripped of comments, so only real code references remain).
-    corpus_referenced = {m.group(1) for m in re.finditer(r"\b(\w+)\b", corpus)}
+    corpus_referenced = {
+        m.group(1)
+        for m in re.finditer(r"\b(\w+)\b", corpus)
+    }
     actual_unused = (actual_names - expect_names) - corpus_referenced
     for path, text in code.items():
         for m in _ACTUAL_DECL.finditer(text):
@@ -512,15 +515,11 @@ _TOP_LEVEL_DECL = re.compile(
     r"^(?:object|class|val)\s+(\w+)\s*(?:<[^>]*>)?\s*(?::[^{]*?)?(?:\(|$)",
     re.M,
 )
-_SKIP_INHERITANCE = frozenset(
-    {
-        "Analytics",
-        "NoopAnalytics",
-        "SubscriptionProvider",
-        "NoopSubscriptionProvider",
-        "rememberNotificationPermissionRequester",
-    }
-)
+_SKIP_INHERITANCE = frozenset({
+    "Analytics", "NoopAnalytics",
+    "SubscriptionProvider", "NoopSubscriptionProvider",
+    "rememberNotificationPermissionRequester",
+})
 
 
 def _precompute_dead_symbol(
@@ -631,13 +630,11 @@ def _check_dead_symbol(
                         f" — a test double belongs in test/fakes/, which is where the "
                         f"other 13 live; if it cannot move, say why in the entry"
                     )
-                findings.append(
-                    (
-                        "exempt" if exempt else "dead-symbol",
-                        f"{rel(path)}: {name} has {test_count} test reference(s) but "
-                        f"{prod_count} production reference(s) — {backlog_ref}{placement}",
-                    )
-                )
+                findings.append((
+                    "exempt" if exempt else "dead-symbol",
+                    f"{rel(path)}: {name} has {test_count} test reference(s) but "
+                    f"{prod_count} production reference(s) — {backlog_ref}{placement}",
+                ))
     return findings
 
 
@@ -736,7 +733,7 @@ _KOIN_BINDING = re.compile(
 _INJECT_CALL = re.compile(
     r"(?:get|getAll|inject|koinGet|koinInject|koinViewModel)\s*<([\w.]+)>|"
     r"<([\w.]+)>",  # bare type in scope position (no binding-keyword exclusion needed
-    # because cross-file check prevents a binding from consuming itself)
+                    # because cross-file check prevents a binding from consuming itself)
 )
 # koinViewModel is the Compose extension: import org.koin.androidx.compose.koinViewModel
 # A composable calls it as `koinViewModel<MyViewModel>()` to get a scoped VM.
@@ -821,7 +818,9 @@ def _constructor_index(
             body = _balanced_body(stripped, match.end() - 1)
             if body is None:
                 continue
-            params = [(m.group(1), m.group(2)) for m in _PARAM_DECL.finditer(body)]
+            params = [
+                (m.group(1), m.group(2)) for m in _PARAM_DECL.finditer(body)
+            ]
             if params:
                 index.setdefault(name, params)
     return index
@@ -962,9 +961,7 @@ _PARAMETER = re.compile(
 )
 
 
-def _balanced(
-    text: str, start: int, open_char: str = "(", close_char: str = ")"
-) -> tuple[str, int]:
+def _balanced(text: str, start: int, open_char: str = "(", close_char: str = ")") -> tuple[str, int]:
     """The text between `open_char` at `start` and its match, plus the index after it."""
     depth = 0
     for index in range(start, len(text)):
@@ -974,7 +971,7 @@ def _balanced(
         elif char == close_char:
             depth -= 1
             if depth == 0:
-                return text[start + 1 : index], index + 1
+                return text[start + 1:index], index + 1
     return "", len(text)
 
 
@@ -1237,7 +1234,9 @@ DECLARED_STARTUP: dict[str, str] = {
         "drains the Kermit file writer from the uncaught-exception handler; the flush "
         "it performs is invisible until the crash it was added for"
     ),
-    "initLogging": ("installs the Kermit writers; called per platform before startKoin"),
+    "initLogging": (
+        "installs the Kermit writers; called per platform before startKoin"
+    ),
     "createBackgroundScope": (
         "a factory, not a startup step — declared so the name check does not report it"
     ),
@@ -1247,15 +1246,7 @@ DECLARED_STARTUP: dict[str, str] = {
 def _is_test_source(path: pathlib.Path) -> bool:
     """A file under a test source set, or named like a test."""
     parts = set(path.parts)
-    if parts & {
-        "commonTest",
-        "jvmTest",
-        "androidTest",
-        "androidHostTest",
-        "test",
-        "jvmMain",
-        "androidMain",
-    }:
+    if parts & {"commonTest", "jvmTest", "androidTest", "androidHostTest", "test", "jvmMain", "androidMain"}:
         # jvmMain/androidMain are production source sets whose *paths* contain a segment
         # the word "test" might otherwise match on; they are handled below by name only.
         return bool(parts & {"commonTest", "jvmTest", "androidTest", "androidHostTest", "test"})
@@ -1291,9 +1282,7 @@ def _precompute_startup(
                 # is not a startup step: `StartDateRow` starts with "start" and would
                 # otherwise be reported, which is how a heuristic turns into noise.
                 annotations = [ln.strip() for ln in kept[-3:]]
-                if any(
-                    a.startswith("@Composable") or a.startswith("@Preview") for a in annotations
-                ):
+                if any(a.startswith("@Composable") or a.startswith("@Preview") for a in annotations):
                     continue
                 # Declared here, so it is not a call of itself.
                 name = _TOP_LEVEL_FUN.match(line).group(1)
@@ -1429,8 +1418,7 @@ def read_floor() -> int:
         raise SystemExit(2)
     text = FLOOR_FILE.read_text(encoding="utf-8")
     values = [
-        line.strip()
-        for line in text.splitlines()
+        line.strip() for line in text.splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
     if len(values) != 1 or not values[0].isdigit():

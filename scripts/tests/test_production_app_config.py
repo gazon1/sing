@@ -107,54 +107,12 @@ google: Google = new Google {}
 #: The allowlist of the fixture: the four variables of the two pairs and the
 #: two of the Google client ids.
 FIXTURE_ALLOWLIST = (
-    "SUPABASE_URL"
-    + chr(9)
-    + "publishable-client-config"
-    + chr(9)
-    + "the development url"
-    + chr(9)
-    + "supabase.url"
-    + chr(10)
-    + "SUPABASE_ANON_KEY"
-    + chr(9)
-    + "publishable-client-config"
-    + chr(9)
-    + "the development key"
-    + chr(9)
-    + "supabase.anonKey"
-    + chr(10)
-    + "SUPABASE_PRODUCTION_URL"
-    + chr(9)
-    + "publishable-client-config"
-    + chr(9)
-    + "the production url"
-    + chr(9)
-    + "supabase.production.url"
-    + chr(10)
-    + "SUPABASE_PRODUCTION_ANON_KEY"
-    + chr(9)
-    + "publishable-client-config"
-    + chr(9)
-    + "the production key"
-    + chr(9)
-    + "supabase.production.anonKey"
-    + chr(10)
-    + "GOOGLE_CLIENT_ID"
-    + chr(9)
-    + "public-identifier"
-    + chr(9)
-    + "the development client id"
-    + chr(9)
-    + "google.client.id"
-    + chr(10)
-    + "GOOGLE_PRODUCTION_CLIENT_ID"
-    + chr(9)
-    + "public-identifier"
-    + chr(9)
-    + "the production client id"
-    + chr(9)
-    + "google.production.clientId"
-    + chr(10)
+    "SUPABASE_URL" + chr(9) + "publishable-client-config" + chr(9) + "the development url" + chr(9) + "supabase.url" + chr(10)
+    + "SUPABASE_ANON_KEY" + chr(9) + "publishable-client-config" + chr(9) + "the development key" + chr(9) + "supabase.anonKey" + chr(10)
+    + "SUPABASE_PRODUCTION_URL" + chr(9) + "publishable-client-config" + chr(9) + "the production url" + chr(9) + "supabase.production.url" + chr(10)
+    + "SUPABASE_PRODUCTION_ANON_KEY" + chr(9) + "publishable-client-config" + chr(9) + "the production key" + chr(9) + "supabase.production.anonKey" + chr(10)
+    + "GOOGLE_CLIENT_ID" + chr(9) + "public-identifier" + chr(9) + "the development client id" + chr(9) + "google.client.id" + chr(10)
+    + "GOOGLE_PRODUCTION_CLIENT_ID" + chr(9) + "public-identifier" + chr(9) + "the production client id" + chr(9) + "google.production.clientId" + chr(10)
 )
 
 DEVELOPMENT_CLIENT_ID = "111111-dev.apps.googleusercontent.com"
@@ -340,7 +298,8 @@ class TheGateTest(unittest.TestCase):
         self.assertNotEqual(
             result.returncode,
             0,
-            "the release was allowed - it would ship the client id of the development certificate",
+            "the release was allowed - it would ship the client id of the development "
+            "certificate",
         )
         diagnostics = result.stdout + result.stderr
         self.assertIn("GOOGLE_CLIENT_ID", diagnostics)

@@ -34,10 +34,10 @@ import sys
 import tempfile
 import unittest
 
-MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "check-coverage-task-list.py"
-spec = importlib.util.spec_from_file_location("check_coverage_task_list", MODULE_PATH)
+MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / 'check-coverage-task-list.py'
+spec = importlib.util.spec_from_file_location('check_coverage_task_list', MODULE_PATH)
 mod = importlib.util.module_from_spec(spec)
-sys.modules["check_coverage_task_list"] = mod  # must precede exec_module
+sys.modules['check_coverage_task_list'] = mod  # must precede exec_module
 spec.loader.exec_module(mod)
 
 
@@ -80,11 +80,11 @@ class CoverageTaskListTest(unittest.TestCase):
         self.root = pathlib.Path(self._tmp.name)
         self._original_root = mod.ROOT
         mod.ROOT = self.root
-        (self.root / "settings.gradle.kts").write_text(SETTINGS, encoding="utf-8")
-        (self.root / "build.gradle.kts").write_text(BUILD, encoding="utf-8")
-        self.write("shared/build.gradle.kts", SHARED)
-        self.write("adr-core/build.gradle.kts", ADR_CORE)
-        self.write("adr-cli/build.gradle.kts", ADR_CLI)
+        (self.root / 'settings.gradle.kts').write_text(SETTINGS, encoding='utf-8')
+        (self.root / 'build.gradle.kts').write_text(BUILD, encoding='utf-8')
+        self.write('shared/build.gradle.kts', SHARED)
+        self.write('adr-core/build.gradle.kts', ADR_CORE)
+        self.write('adr-cli/build.gradle.kts', ADR_CLI)
 
     def tearDown(self) -> None:
         mod.ROOT = self._original_root
@@ -93,7 +93,7 @@ class CoverageTaskListTest(unittest.TestCase):
     def write(self, relative: str, text: str) -> None:
         path = self.root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding='utf-8')
 
     def findings(self) -> list[str]:
         return mod.check()
@@ -105,49 +105,46 @@ class CoverageTaskListTest(unittest.TestCase):
         # `:adr-core` is a dependency of `:shared`, so the coverage job builds
         # it and its classes are in the denominator — and its tests never ran.
         self.write(
-            "build.gradle.kts",
-            BUILD.replace('        ":adr-core:jvmTest",\n', ""),
+            'build.gradle.kts',
+            BUILD.replace('        ":adr-core:jvmTest",\n', ''),
         )
         findings = self.findings()
         self.assertTrue(
-            any(":adr-core" in f for f in findings),
-            f"expected the unmeasured project to be reported: {findings}",
+            any(':adr-core' in f for f in findings),
+            f'expected the unmeasured project to be reported: {findings}',
         )
 
     def test_a_module_without_a_jvm_test_task_that_is_not_measured_is_a_finding(self) -> None:
         # `:androidApp` declares no `Test` task at all: the suite is on disk,
         # and the build-script scan never sees it.
         self.write(
-            "settings.gradle.kts",
+            'settings.gradle.kts',
             SETTINGS + 'include(":androidApp")\n',
         )
-        self.write("androidApp/build.gradle.kts", ANDROID_APP)
+        self.write('androidApp/build.gradle.kts', ANDROID_APP)
         self.write(
-            "androidApp/src/androidTest/kotlin/com/singularity/todo/DeviceTest.kt",
+            'androidApp/src/androidTest/kotlin/com/singularity/todo/DeviceTest.kt',
             ANDROID_APP_TEST,
         )
         findings = self.findings()
         self.assertTrue(
-            any(":androidApp" in f for f in findings),
-            f"expected the unmeasured module to be reported: {findings}",
+            any(':androidApp' in f for f in findings),
+            f'expected the unmeasured module to be reported: {findings}',
         )
 
     def test_the_same_module_in_the_list_is_not_a_finding(self) -> None:
         self.write(
-            "settings.gradle.kts",
+            'settings.gradle.kts',
             SETTINGS + 'include(":androidApp")\n',
         )
-        self.write("androidApp/build.gradle.kts", ANDROID_APP)
+        self.write('androidApp/build.gradle.kts', ANDROID_APP)
         self.write(
-            "androidApp/src/androidTest/kotlin/com/singularity/todo/DeviceTest.kt",
+            'androidApp/src/androidTest/kotlin/com/singularity/todo/DeviceTest.kt',
             ANDROID_APP_TEST,
         )
         self.write(
-            "build.gradle.kts",
-            BUILD.replace(
-                '        ":koverXmlReport",',
-                '        ":androidApp:test",\n        ":koverXmlReport",',
-            ),
+            'build.gradle.kts',
+            BUILD.replace('        ":koverXmlReport",', '        ":androidApp:test",\n        ":koverXmlReport",'),
         )
         self.assertEqual(self.findings(), [])
 
@@ -159,34 +156,34 @@ class CoverageTaskListTest(unittest.TestCase):
 
     def test_a_project_excluded_from_the_coverage_scope_is_not_a_finding(self) -> None:
         self.write(
-            "build.gradle.kts",
-            BUILD.replace('        ":adr-core:jvmTest",\n', ""),
+            'build.gradle.kts',
+            BUILD.replace('        ":adr-core:jvmTest",\n', ''),
         )
         self.write(
-            "settings.gradle.kts",
+            'settings.gradle.kts',
             SETTINGS + '\nkover {\n    skipProjects(":adr-core")\n}\n',
         )
         self.assertEqual(self.findings(), [])
 
     def test_a_measured_project_the_build_does_not_contain_is_a_finding(self) -> None:
         self.write(
-            "build.gradle.kts",
+            'build.gradle.kts',
             BUILD.replace('":adr-core:jvmTest",', '":ghost-module:jvmTest",'),
         )
         findings = self.findings()
         self.assertTrue(
-            any(":ghost-module" in f for f in findings),
-            f"expected the unknown project to be reported: {findings}",
+            any(':ghost-module' in f for f in findings),
+            f'expected the unknown project to be reported: {findings}',
         )
 
     def test_a_project_included_only_behind_a_flag_is_out_of_scope(self) -> None:
-        self.write("pro/build.gradle.kts", TEST_TASK)
+        self.write('pro/build.gradle.kts', TEST_TASK)
         self.write(
-            "settings.gradle.kts",
+            'settings.gradle.kts',
             SETTINGS + '\nif (withPro) {\n    include(":pro")\n}\n',
         )
         self.assertEqual(self.findings(), [])
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

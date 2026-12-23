@@ -106,8 +106,8 @@ class TheTypedTitleIsNotCheckedTest(unittest.TestCase):
             flows = pathlib.Path(tmp)
             write_flow(
                 flows,
-                "appId: com.singularity.todo\nname: probe\n---\n"
-                "- tapOn:\n    id: notes_quick_add_input\n"
+                'appId: com.singularity.todo\nname: probe\n---\n'
+                '- tapOn:\n    id: notes_quick_add_input\n'
                 '- inputText: "${RUN_ID} Meeting notes"\n',
             )
             result = run_gate("--flows", str(flows))
@@ -116,7 +116,7 @@ class TheTypedTitleIsNotCheckedTest(unittest.TestCase):
     def test_a_seed_named_in_a_comment_is_not_a_finding(self):
         with tempfile.TemporaryDirectory() as tmp:
             flows = pathlib.Path(tmp)
-            write_flow(flows, '# QUERY: "task=${RUN_ID}_Probe" is the pattern this gate forbids\n')
+            write_flow(flows, "# QUERY: \"task=${RUN_ID}_Probe\" is the pattern this gate forbids\n")
             result = run_gate("--flows", str(flows))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

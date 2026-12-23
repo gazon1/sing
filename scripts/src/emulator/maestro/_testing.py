@@ -8,7 +8,6 @@ configurable map of flow → result. This lets integration tests cover:
 * --skip-install bypassing the gradle call
 * capture_artifacts called on flow failure
 """
-
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -20,7 +19,6 @@ from emulator._device import CommandOutcome
 @dataclass
 class FakeMaestroResult:
     """Simulates subprocess.CompletedProcess for a single Maestro invocation."""
-
     returncode: int = 0
     stdout: str = ""
     stderr: str = ""
@@ -57,6 +55,8 @@ class FakeMaestro:
     def set_device_sha(self, sha: str | None) -> None:
         """Override the SHA reported by apk_sha_from_device."""
         self._device_sha = sha
+
+
 
 
 # ── Clock / FakeProc / FakeAdb: emulator boot-cycle harness ─────────────────────
@@ -164,7 +164,6 @@ class FakeAdb:
         time between successive adb probes inside the start_avd polling loop.
         """
         import unittest.mock
-
         self._clock.sleep(1.0)
         cp = unittest.mock.Mock()
         serial = self.serial or ""
@@ -235,3 +234,4 @@ class FakeAdb:
 
     def time_monotonic(self) -> float:
         return self._clock.monotonic()
+

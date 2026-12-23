@@ -131,7 +131,9 @@ sealed interface NotePreviewState {
 
     data object NotFound : NotePreviewState
 
-    data class Loaded(val note: Note, val backlinks: ImmutableList<Note>) : NotePreviewState
+    data class Loaded(val note: Note, val backlinks: ImmutableList<Note>) : NotePreviewState {
+        val backlinkCount: Int get() = backlinks.size
+    }
 }
 
 /** One-shot intents for [NotePreview]. */

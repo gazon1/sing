@@ -45,7 +45,6 @@ def _without_comments(script: str) -> str:
     without_block = re.sub(r"/\*.*?\*/", "", script, flags=re.DOTALL)
     return re.sub(r"//[^\n]*", "", without_block)
 
-
 #: What the fixture is allowed to reach: the library itself, and the coordinates
 #: `:mvi`'s own graph pulls in.
 ALLOWED_COORDINATES = [
@@ -139,9 +138,7 @@ class ConsumerBoundaryTest(unittest.TestCase):
             )
         )
 
-        self.assertEqual(
-            1, code, "a dependency the common graph never mentions must fail the check"
-        )
+        self.assertEqual(1, code, "a dependency the common graph never mentions must fail the check")
         self.assertIn("androidMain", message)
         self.assertIn("androidx.compose.ui:ui:1.12.2", message)
 
@@ -192,9 +189,7 @@ class ConsumerBoundaryTest(unittest.TestCase):
             )
         )
 
-        self.assertEqual(
-            0, code, f"a legitimate transitive dependency must not fail the check: {message}"
-        )
+        self.assertEqual(0, code, f"a legitimate transitive dependency must not fail the check: {message}")
         self.assertEqual("", message)
         self.assertIn("org.jetbrains.kotlinx:atomicfu", report)
 

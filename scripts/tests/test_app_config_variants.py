@@ -39,17 +39,8 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 SHARED_BUILD = ROOT / "shared" / "build.gradle.kts"
 PLUGIN = (
-    ROOT
-    / "build-logic"
-    / "pkl"
-    / "src"
-    / "main"
-    / "kotlin"
-    / "com"
-    / "singularity"
-    / "todo"
-    / "pkl"
-    / "PklCodegenPlugin.kt"
+    ROOT / "build-logic" / "pkl" / "src" / "main" / "kotlin" / "com" / "singularity"
+    / "todo" / "pkl" / "PklCodegenPlugin.kt"
 )
 ANDROID_BUILD = ROOT / "androidApp" / "build.gradle.kts"
 DEBUG_MANIFEST = ROOT / "androidApp" / "src" / "debug" / "AndroidManifest.xml"
@@ -120,9 +111,7 @@ class TheGeneratedConfigurationTest(unittest.TestCase):
             "- the generated tree is registered twice, or not at all",
         )
         self.assertEqual(
-            re.findall(
-                r"kotlin\.srcDir\([^)]*(?:appConfig|app-config|pkl|generated[\"')])", self.text
-            ),
+            re.findall(r"kotlin\.srcDir\([^)]*(?:appConfig|app-config|pkl|generated[\"')])", self.text),
             [],
             "the build script registers the generated configuration of the application "
             "of its own - the "

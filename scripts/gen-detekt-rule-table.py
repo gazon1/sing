@@ -39,7 +39,10 @@ import click
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 RULE_SRC = ROOT / "detekt-rules/src/main/kotlin/com/singularity/todo/detekt"
 TEST_SRC = ROOT / "detekt-rules/src/test/kotlin/com/singularity/todo/detekt"
-SERVICES = ROOT / "detekt-rules/src/main/resources/META-INF/services/dev.detekt.api.RuleSetProvider"
+SERVICES = (
+    ROOT
+    / "detekt-rules/src/main/resources/META-INF/services/dev.detekt.api.RuleSetProvider"
+)
 DETEKT_YML = ROOT / "config/detekt/detekt.yml"
 SKILL_DIR = ROOT / ".agents/skills/singularity-todo-detekt-rules-authoring"
 
@@ -179,9 +182,7 @@ def test_for(cls: str, rule_id: str) -> str:
         if name in test_names():
             return name
     smoke = TEST_SRC / "RuleFiresSmokeTest.kt"
-    if smoke.exists() and re.search(
-        rf"\b{re.escape(rule_id)}\b", smoke.read_text(encoding="utf-8")
-    ):
+    if smoke.exists() and re.search(rf"\b{re.escape(rule_id)}\b", smoke.read_text(encoding="utf-8")):
         return "RuleFiresSmokeTest (shared)"
     return "—"  # noqa: RUF400
 
@@ -304,10 +305,7 @@ def cli(ctx: click.Context, check: bool) -> None:
                 err=True,
             )
             for rule in untested:
-                click.echo(
-                    f"  {rule} — no dedicated *RuleTest and not named in RuleFiresSmokeTest",
-                    err=True,
-                )
+                click.echo(f"  {rule} — no dedicated *RuleTest and not named in RuleFiresSmokeTest", err=True)
             click.echo(
                 "\nAdd a positive test (one that makes the rule report something), or name the rule "
                 "in RuleFiresSmokeTest if a dedicated class is not warranted. A rule nobody tests is "
@@ -316,9 +314,7 @@ def cli(ctx: click.Context, check: bool) -> None:
                 err=True,
             )
             raise ctx.exit(VALIDATION_FAILURE)
-        click.echo(
-            f"rule inventory: OK — {len(rows)} rules, table matches source, all have a positive control"
-        )
+        click.echo(f"rule inventory: OK — {len(rows)} rules, table matches source, all have a positive control")
         raise ctx.exit(CLEAN)
 
     INVENTORY.write_text(updated, encoding="utf-8")

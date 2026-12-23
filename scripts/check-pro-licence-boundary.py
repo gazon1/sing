@@ -135,8 +135,11 @@ PRO_MODULE = "pro"
 
 def apache_build_files(root: Path) -> list[str]:
     """The build files that ship in the free build."""
-    return [rel for rel in module_build_relpaths(root) if not rel.startswith(f"{PRO_MODULE}/")]
-
+    return [
+        rel
+        for rel in module_build_relpaths(root)
+        if not rel.startswith(f"{PRO_MODULE}/")
+    ]
 
 FSL_SPDX = "SPDX-License-Identifier: FSL-1.1-ALv2"
 APACHE_SPDX = re.compile(r"SPDX-License-Identifier:\s*(Apache-2\.0|GPL|LGPL|AGPL)", re.I)
@@ -173,9 +176,7 @@ def check_no_pro_imports(root: Path) -> list[Violation]:
     """Rule 1 — the dependency arrow points one way only."""
     out: list[Violation] = []
     for path in kt_files(root):
-        for n, line in enumerate(
-            path.read_text(encoding="utf-8", errors="replace").splitlines(), 1
-        ):
+        for n, line in enumerate(path.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
             if PRO_PACKAGE in line and line.lstrip().startswith(("import ", "package ")):
                 out.append(
                     Violation(
@@ -237,13 +238,11 @@ def check_settings_gates_pro(root: Path) -> list[Violation]:
         return [Violation("settings.gradle.kts not found — cannot verify the :pro include")]
     text = settings.read_text(encoding="utf-8")
     if 'include(":pro")' not in text:
-        out.append(
-            Violation("settings.gradle.kts does not include :pro at all — is the module gone?")
-        )
+        out.append(Violation("settings.gradle.kts does not include :pro at all — is the module gone?"))
     elif "withPro" not in text:
         out.append(
             Violation(
-                "settings.gradle.kts includes :pro unconditionally\n"
+                'settings.gradle.kts includes :pro unconditionally\n'
                 "      The public repository must build and pass every gate without pro/. "
                 "Gate the include on `withPro`."
             )
@@ -391,9 +390,7 @@ def verify_apk(apk: Path, expect: str) -> list[Violation]:
 
     if expect == "free":
         if has_vendor:
-            out.append(
-                Violation(f"{apk.name}: contains ru/ok/tracer — proprietary code in the free APK")
-            )
+            out.append(Violation(f"{apk.name}: contains ru/ok/tracer — proprietary code in the free APK"))
         if has_pro_port:
             out.append(Violation(f"{apk.name}: contains TracerCrashReportingPort"))
         if has_pro_app:
@@ -408,11 +405,7 @@ def verify_apk(apk: Path, expect: str) -> list[Violation]:
             )
     else:
         if not has_vendor:
-            out.append(
-                Violation(
-                    f"{apk.name}: expected the vendor SDK, found none — :pro was not compiled in"
-                )
-            )
+            out.append(Violation(f"{apk.name}: expected the vendor SDK, found none — :pro was not compiled in"))
         if not has_pro_port:
             out.append(Violation(f"{apk.name}: expected TracerCrashReportingPort"))
         if not has_pro_app:
@@ -437,16 +430,16 @@ _COMPLIANT_FSL = (
 )
 _SETTINGS = (
     'include(":shared")\n'
-    'val withPro: Boolean = providers.gradleProperty("withPro").orElse("false")\n'
-    'if (withPro) {\n    include(":pro")\n}\n'
+    "val withPro: Boolean = providers.gradleProperty(\"withPro\").orElse(\"false\")\n"
+    "if (withPro) {\n    include(\":pro\")\n}\n"
 )
 _APP_BUILD = (
     "val withPro = true\n"
     "dependencies {\n"
-    '    implementation(project(":shared"))\n'
-    '    if (withPro) {\n        implementation(project(":pro"))\n    }\n'
+    "    implementation(project(\":shared\"))\n"
+    "    if (withPro) {\n        implementation(project(\":pro\"))\n    }\n"
     "}\n"
-    'android { sourceSets { if (withPro) { getByName("main").kotlin.directories.add("src/pro/kotlin") } } }\n'
+    "android { sourceSets { if (withPro) { getByName(\"main\").kotlin.directories.add(\"src/pro/kotlin\") } } }\n"
 )
 _LICENCE_PRO = (
     "# Functional Source License, Version 1.1, ALv2 Future License\n"
@@ -501,30 +494,19 @@ def self_test() -> int:
         _make_compliant(root)
 
         def expect_clean(label: str) -> None:
-            for check in (
-                check_no_pro_imports,
-                check_no_denied_dependencies,
-                check_fsl_files_declare_themselves,
-                check_settings_gates_pro,
-                check_licence_files,
-                check_not_vacuous,
-            ):
+            for check in (check_no_pro_imports, check_no_denied_dependencies,
+                          check_fsl_files_declare_themselves, check_settings_gates_pro,
+                          check_licence_files, check_not_vacuous):
                 v = check(root)
                 if v:
                     failures.append(f"{label}: {check.__name__} reported {v[0]}")
             print(f"  clean case: {label} — no violation")
 
         def expect_caught(label: str, check, mutate) -> None:
-            saved = {
-                p: p.read_bytes()
-                for p in [
-                    root / "shared/build.gradle.kts",
-                    root / "settings.gradle.kts",
-                    root / "LICENSE.pro",
-                    root / "shared/src/commonMain/kotlin/com/singularity/todo/Thing.kt",
-                    root / "pro/src/main/kotlin/com/singularity/todo/pro/Thing.kt",
-                ]
-            }
+            saved = {p: p.read_bytes() for p in
+                     [root / "shared/build.gradle.kts", root / "settings.gradle.kts",
+                      root / "LICENSE.pro", root / "shared/src/commonMain/kotlin/com/singularity/todo/Thing.kt",
+                      root / "pro/src/main/kotlin/com/singularity/todo/pro/Thing.kt"]}
             try:
                 mutate()
                 if not check(root):
@@ -540,36 +522,28 @@ def self_test() -> int:
         expect_caught(
             "core importing pro",
             check_no_pro_imports,
-            lambda: (
-                root / "shared/src/commonMain/kotlin/com/singularity/todo/Thing.kt"
-            ).write_text(
+            lambda: (root / "shared/src/commonMain/kotlin/com/singularity/todo/Thing.kt").write_text(
                 "package com.singularity.todo.feature.tasks\n\n"
                 "import com.singularity.todo.pro.observability.TracerCrashReportingPort\n\n"
-                "class Thing\n",
-                encoding="utf-8",
-            ),
+                "class Thing\n", encoding="utf-8"),
         )
         expect_caught(
             "a vendor dependency in a free build file",
             check_no_denied_dependencies,
             lambda: (root / "shared/build.gradle.kts").write_text(
-                'dependencies { implementation("ru.ok.tracer:tracer-crash-report:1.4.0") }\n',
-                encoding="utf-8",
-            ),
+                "dependencies { implementation(\"ru.ok.tracer:tracer-crash-report:1.4.0\") }\n",
+                encoding="utf-8"),
         )
         expect_caught(
             "an FSL file with no SPDX tag",
             check_fsl_files_declare_themselves,
             lambda: (root / "pro/src/main/kotlin/com/singularity/todo/pro/Thing.kt").write_text(
-                "package com.singularity.todo.pro\n\nclass Thing\n", encoding="utf-8"
-            ),
+                "package com.singularity.todo.pro\n\nclass Thing\n", encoding="utf-8"),
         )
         expect_caught(
             "an unconditional :pro include",
             check_settings_gates_pro,
-            lambda: (root / "settings.gradle.kts").write_text(
-                'include(":pro")\n', encoding="utf-8"
-            ),
+            lambda: (root / "settings.gradle.kts").write_text('include(":pro")\n', encoding="utf-8"),
         )
         expect_caught(
             "a missing LICENSE.pro",
@@ -604,13 +578,9 @@ def self_test() -> int:
         expect_caught(
             "an FSL tree that has gone empty",
             check_not_vacuous,
-            lambda: [
-                p.unlink()
-                for p in [
-                    root / "pro/src/main/kotlin/com/singularity/todo/pro/Thing.kt",
-                    root / "androidApp/src/pro/kotlin/com/singularity/todo/pro/Pro.kt",
-                ]
-            ],
+            lambda: [p.unlink() for p in
+                     [root / "pro/src/main/kotlin/com/singularity/todo/pro/Thing.kt",
+                      root / "androidApp/src/pro/kotlin/com/singularity/todo/pro/Pro.kt"]],
         )
 
     if failures:
@@ -626,23 +596,12 @@ def self_test() -> int:
 # CLI
 # --------------------------------------------------------------------------
 
-
 @click.command()
-@click.option(
-    "--self-test", "run_self_test", is_flag=True, help="prove each rule fires on a violating tree"
-)
-@click.option(
-    "--verify-apk",
-    type=click.Path(exists=False, path_type=Path),
-    default=None,
-    help="also assert a built APK matches the source claim",
-)
-@click.option(
-    "--expect",
-    type=click.Choice(["free", "pro"]),
-    default="free",
-    help="what the APK should contain (default: free)",
-)
+@click.option("--self-test", "run_self_test", is_flag=True, help="prove each rule fires on a violating tree")
+@click.option("--verify-apk", type=click.Path(exists=False, path_type=Path), default=None,
+              help="also assert a built APK matches the source claim")
+@click.option("--expect", type=click.Choice(["free", "pro"]), default="free",
+              help="what the APK should contain (default: free)")
 @click.pass_context
 def cli(ctx: click.Context, run_self_test: bool, verify_apk: Path | None, expect: str) -> None:
     # The parameter is not named `self_test`: click derives a parameter name from
@@ -654,21 +613,14 @@ def cli(ctx: click.Context, run_self_test: bool, verify_apk: Path | None, expect
         raise ctx.exit(code)
 
     violations: list[Violation] = []
-    for check in (
-        check_no_pro_imports,
-        check_no_denied_dependencies,
-        check_fsl_files_declare_themselves,
-        check_settings_gates_pro,
-        check_licence_files,
-        check_not_vacuous,
-    ):
+    for check in (check_no_pro_imports, check_no_denied_dependencies,
+                  check_fsl_files_declare_themselves, check_settings_gates_pro,
+                  check_licence_files, check_not_vacuous):
         violations += check(ROOT)
 
     core_n, fsl_n = len(kt_files(ROOT)), len(fsl_files(ROOT))
-    click.echo(
-        f"pro-boundary: {core_n} Apache-2.0 source file(s), {fsl_n} FSL source file(s), "
-        f"{len(DENIED_GROUPS)} denied dependency group(s)"
-    )
+    click.echo(f"pro-boundary: {core_n} Apache-2.0 source file(s), {fsl_n} FSL source file(s), "
+               f"{len(DENIED_GROUPS)} denied dependency group(s)")
 
     if verify_apk:
         violations += verify_apk(verify_apk, expect)
@@ -680,6 +632,8 @@ def cli(ctx: click.Context, run_self_test: bool, verify_apk: Path | None, expect
             click.echo(f"  - {v}", err=True)
         raise ctx.exit(VALIDATION_FAILURE)
     raise ctx.exit(CLEAN)
+
+
 
 
 if __name__ == "__main__":

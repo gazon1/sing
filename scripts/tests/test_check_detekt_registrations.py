@@ -19,9 +19,11 @@ import subprocess
 import tempfile
 import unittest
 
-SCRIPT = pathlib.Path(__file__).resolve().parent.parent / "check-detekt-registrations.py"
+SCRIPT = (
+    pathlib.Path(__file__).resolve().parent.parent / 'check-detekt-registrations.py'
+)
 
-PROVIDER = """package com.example
+PROVIDER = '''package com.example
 
 import dev.detekt.api.RuleSetId
 import dev.detekt.api.RuleSetProvider
@@ -29,18 +31,18 @@ import dev.detekt.api.RuleSetProvider
 class FakeProvider : RuleSetProvider {
     override val ruleSetId: RuleSetId = RuleSetId("fake-rule")
 }
-"""
+'''
 
-DETEKT_YML = """fake-rule:
+DETEKT_YML = '''fake-rule:
   active: true
-"""
+'''
 
-SERVICE = "com.example.FakeProvider\n"
+SERVICE = 'com.example.FakeProvider\n'
 
-MODULE_GRADLE = """tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
+MODULE_GRADLE = '''tasks.withType<io.gitlab.arturbosch.detekt.Detekt>().configureEach {
     ignoreFailures = %s
 }
-"""
+'''
 
 
 class DetektRegistrationFixture:
@@ -48,39 +50,33 @@ class DetektRegistrationFixture:
 
     def __init__(self, root: pathlib.Path) -> None:
         self.root = root
-        scripts = root / "scripts"
+        scripts = root / 'scripts'
         scripts.mkdir(parents=True, exist_ok=True)
         shutil.copy(SCRIPT, scripts / SCRIPT.name)
-        yml = root / "config" / "detekt"
+        yml = root / 'config' / 'detekt'
         yml.mkdir(parents=True, exist_ok=True)
-        (yml / "detekt.yml").write_text(DETEKT_YML, encoding="utf-8")
+        (yml / 'detekt.yml').write_text(DETEKT_YML, encoding='utf-8')
         service = (
-            root
-            / "detekt-rules"
-            / "src"
-            / "main"
-            / "resources"
-            / "META-INF"
-            / "services"
-            / "dev.detekt.api.RuleSetProvider"
+            root / 'detekt-rules' / 'src' / 'main' / 'resources' / 'META-INF'
+            / 'services' / 'dev.detekt.api.RuleSetProvider'
         )
         service.parent.mkdir(parents=True, exist_ok=True)
-        service.write_text(SERVICE, encoding="utf-8")
-        source = root / "detekt-rules" / "src" / "main" / "kotlin"
+        service.write_text(SERVICE, encoding='utf-8')
+        source = root / 'detekt-rules' / 'src' / 'main' / 'kotlin'
         source.mkdir(parents=True, exist_ok=True)
-        (source / "FakeProvider.kt").write_text(PROVIDER, encoding="utf-8")
+        (source / 'FakeProvider.kt').write_text(PROVIDER, encoding='utf-8')
 
     def add_module(self, name: str, ignore_failures: str) -> None:
         module = self.root / name
         module.mkdir(parents=True, exist_ok=True)
-        (module / "build.gradle.kts").write_text(MODULE_GRADLE % ignore_failures, encoding="utf-8")
+        (module / 'build.gradle.kts').write_text(
+            MODULE_GRADLE % ignore_failures, encoding='utf-8'
+        )
 
     def run(self) -> subprocess.CompletedProcess:
         return subprocess.run(
-            ["python3", str(self.root / "scripts" / SCRIPT.name)],
-            capture_output=True,
-            text=True,
-            cwd=self.root,
+            ['python3', str(self.root / 'scripts' / SCRIPT.name)],
+            capture_output=True, text=True, cwd=self.root,
         )
 
 
@@ -91,28 +87,28 @@ class IgnoreFailuresInvariant(unittest.TestCase):
         self.fixture = DetektRegistrationFixture(pathlib.Path(self._tmp.name))
 
     def test_a_module_that_disables_detekt_failures_is_reported(self):
-        self.fixture.add_module("broken-module", "true")
+        self.fixture.add_module('broken-module', 'true')
 
         result = self.fixture.run()
 
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn("broken-module/build.gradle.kts", result.stdout)
-        self.assertIn("ignoreFailures = true", result.stdout)
+        self.assertIn('broken-module/build.gradle.kts', result.stdout)
+        self.assertIn('ignoreFailures = true', result.stdout)
 
     def test_a_module_that_keeps_detekt_failures_passes(self):
-        self.fixture.add_module("sound-module", "false")
+        self.fixture.add_module('sound-module', 'false')
 
         result = self.fixture.run()
 
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertIn("OK", result.stdout)
+        self.assertIn('OK', result.stdout)
 
     def test_a_prose_mention_of_the_flag_is_not_a_declaration(self):
-        module = self.fixture.root / "commenting-module"
+        module = self.fixture.root / 'commenting-module'
         module.mkdir(parents=True, exist_ok=True)
-        (module / "build.gradle.kts").write_text(
-            "// detekt is configured with ignoreFailures = true elsewhere\n",
-            encoding="utf-8",
+        (module / 'build.gradle.kts').write_text(
+            '// detekt is configured with ignoreFailures = true elsewhere\n',
+            encoding='utf-8',
         )
 
         result = self.fixture.run()
@@ -127,5 +123,5 @@ class IgnoreFailuresInvariant(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

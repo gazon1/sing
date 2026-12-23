@@ -179,7 +179,12 @@ class TableTest(BaselineTreeTest):
         indent reported every ruleset's flag as a rule's — eleven "rules" for
         a file with five.
         """
-        self.write_config("style:\n  active: true\n  MagicNumber:\n    active: false\n")
+        self.write_config(
+            "style:\n"
+            "  active: true\n"
+            "  MagicNumber:\n"
+            "    active: false\n"
+        )
         code, output = self.run_tool()
         self.assertEqual(0, code, output)
         self.assertIn("rules declared `active: false`: 1", output)
@@ -217,7 +222,9 @@ class RealRepositoryTest(unittest.TestCase):
     def test_the_tool_runs_against_this_repository(self):
         """The measurement is re-runnable; it only ever reads."""
         buffer = io.StringIO()
-        with unittest.mock.patch.object(sys, "argv", ["measure-baseline-composition.py"]):
+        with unittest.mock.patch.object(
+            sys, "argv", ["measure-baseline-composition.py"]
+        ):
             with contextlib.redirect_stdout(buffer), contextlib.redirect_stderr(buffer):
                 code = measure.main()
         output = buffer.getvalue()

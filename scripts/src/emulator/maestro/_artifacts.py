@@ -1,5 +1,4 @@
 """maestro._artifacts — failure artifact capture (screenshot, logcat)."""
-
 from __future__ import annotations
 
 import re
@@ -43,10 +42,7 @@ def _report_seed_failure(flow_name: str, logcat: str) -> None:
 
 
 def capture_artifacts(
-    serial: str,
-    flow_name: str,
-    artifact_dir: Path,
-    deps: "DeviceDeps",
+    serial: str, flow_name: str, artifact_dir: Path, deps: "DeviceDeps",
 ) -> None:
     """Screencap + logcat at failure time. Best-effort.
 

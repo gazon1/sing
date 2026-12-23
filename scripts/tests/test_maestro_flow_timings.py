@@ -23,7 +23,9 @@ import sys
 import tempfile
 import unittest
 
-MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "maestro-flow-timings.py"
+MODULE_PATH = (
+    pathlib.Path(__file__).resolve().parent.parent / "maestro-flow-timings.py"
+)
 spec = importlib.util.spec_from_file_location("maestro_flow_timings", MODULE_PATH)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
@@ -32,7 +34,7 @@ spec.loader.exec_module(mod)
 def _report(flow: str, seconds: float) -> str:
     return (
         '<?xml version="1.0" encoding="UTF-8"?>\n'
-        '<testsuite name="maestro" tests="1" failures="0">\n'
+        "<testsuite name=\"maestro\" tests=\"1\" failures=\"0\">\n"
         f'  <testcase name="{flow}" classname="{flow}" file="{flow}" '
         f'time="{seconds}"/>\n'
         "</testsuite>\n"
@@ -101,7 +103,9 @@ class EmptyStateTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             results = pathlib.Path(tmp) / "results"
             results.mkdir()
-            (results / "a.xml").write_text(_report("Maestro/flows/a.yaml", 3.5), encoding="utf-8")
+            (results / "a.xml").write_text(
+                _report("Maestro/flows/a.yaml", 3.5), encoding="utf-8"
+            )
             out = self._list(results)
         self.assertIn("Maestro/flows/a.yaml", out)
         self.assertNotIn("falls back to counting flows", out)
@@ -122,7 +126,9 @@ class RecordTest(unittest.TestCase):
 
     def _floor(self, tmp: pathlib.Path) -> pathlib.Path:
         path = tmp / "maestro-flow-timings.txt"
-        path.write_text("# a floor\nMaestro/flows/a.yaml 10\n", encoding="utf-8")
+        path.write_text(
+            "# a floor\nMaestro/flows/a.yaml 10\n", encoding="utf-8"
+        )
         return path
 
     def _run(self, floor: pathlib.Path, results: pathlib.Path) -> int:
@@ -153,7 +159,9 @@ class RecordTest(unittest.TestCase):
             floor = self._floor(tmp_path)
             results = tmp_path / "results"
             results.mkdir()
-            (results / "a.xml").write_text(_report("Maestro/flows/a.yaml", 7.5), encoding="utf-8")
+            (results / "a.xml").write_text(
+                _report("Maestro/flows/a.yaml", 7.5), encoding="utf-8"
+            )
             self._run(floor, results)
             self.assertIn("Maestro/flows/a.yaml 7.5", floor.read_text(encoding="utf-8"))
 
@@ -165,7 +173,9 @@ class RecordTest(unittest.TestCase):
             floor = self._floor(tmp_path)
             results = tmp_path / "results"
             results.mkdir()
-            (results / "a.xml").write_text(_report("Maestro/flows/a.yaml", 20.0), encoding="utf-8")
+            (results / "a.xml").write_text(
+                _report("Maestro/flows/a.yaml", 20.0), encoding="utf-8"
+            )
             self._run(floor, results)
             self.assertIn("Maestro/flows/a.yaml 10", floor.read_text(encoding="utf-8"))
             self.assertNotIn("Maestro/flows/a.yaml 20", floor.read_text(encoding="utf-8"))

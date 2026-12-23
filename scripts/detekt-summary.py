@@ -27,7 +27,6 @@ Exit code is 0 when there is something to read and 1 when there is no report
 at all — a report that is missing is a different thing from a report that is
 empty.
 """
-
 from __future__ import annotations
 
 import json
@@ -73,32 +72,26 @@ def summarise(findings: list[tuple[str, str, int]], limit: int) -> list[dict[str
             {
                 "rule": rule,
                 "count": len(places),
-                "places": [{"file": name, "line": line} for name, line in sorted(places)[:limit]],
+                "places": [
+                    {"file": name, "line": line}
+                    for name, line in sorted(places)[:limit]
+                ],
             },
         )
     return summary
 
 
 @click.command()
-@click.option(
-    "--root",
-    type=click.Path(file_okay=False, path_type=Path),
-    default=DEFAULT_ROOT,
-    help="The tree to read the reports from.",
-)
-@click.option("--module", "modules", multiple=True, help="Only this module's report. Repeatable.")
-@click.option("--limit", default=10, show_default=True, help="How many places to show per rule.")
-@click.option(
-    "--report",
-    "reports",
-    multiple=True,
-    type=click.Path(path_type=Path),
-    help="A report file to read instead of the known ones.",
-)
+@click.option("--root", type=click.Path(file_okay=False, path_type=Path), default=DEFAULT_ROOT,
+              help="The tree to read the reports from.")
+@click.option("--module", "modules", multiple=True,
+              help="Only this module's report. Repeatable.")
+@click.option("--limit", default=10, show_default=True,
+              help="How many places to show per rule.")
+@click.option("--report", "reports", multiple=True, type=click.Path(path_type=Path),
+              help="A report file to read instead of the known ones.")
 @click.option("--json", "as_json", is_flag=True, help="Emit JSON instead of text.")
-def cli(
-    root: Path, modules: tuple[str, ...], limit: int, reports: tuple[Path, ...], as_json: bool
-) -> None:
+def cli(root: Path, modules: tuple[str, ...], limit: int, reports: tuple[Path, ...], as_json: bool) -> None:
     """Print the detekt findings grouped by rule."""
     found: dict[str, list[tuple[str, str, int]]] = {}
     for report in reports:
@@ -134,9 +127,7 @@ def cli(
         total = report["total"]
         click.echo(f"{module}: {total} finding(s)")
         for entry in report["rules"]:
-            places = ", ".join(
-                f"{place['file'].rsplit('/', 1)[-1]}:{place['line']}" for place in entry["places"]
-            )
+            places = ", ".join(f"{place['file'].rsplit('/', 1)[-1]}:{place['line']}" for place in entry["places"])
             click.echo(f"  {entry['rule']} — {entry['count']}")
             click.echo(f"      {places}")
     click.echo()

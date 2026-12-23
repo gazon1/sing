@@ -30,8 +30,8 @@ import unittest
 
 import click
 
-MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "check-ui-wait-budgets.py"
-spec = importlib.util.spec_from_file_location("check_ui_wait_budgets", MODULE_PATH)
+MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / 'check-ui-wait-budgets.py'
+spec = importlib.util.spec_from_file_location('check_ui_wait_budgets', MODULE_PATH)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
@@ -50,11 +50,11 @@ class TreeFixture(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self._tmp.name)
-        self.catalogue = self.root / "ui-wait-budgets.txt"
-        self.element_kinds = self.root / "maestro-element-kinds.txt"
-        self.text_waits_floor = self.root / "ui-wait-text-waits-floor.txt"
-        self.shell_probe = self.root / "ShellProbe.kt"
-        self.maestro = self.root / "Maestro"
+        self.catalogue = self.root / 'ui-wait-budgets.txt'
+        self.element_kinds = self.root / 'maestro-element-kinds.txt'
+        self.text_waits_floor = self.root / 'ui-wait-text-waits-floor.txt'
+        self.shell_probe = self.root / 'ShellProbe.kt'
+        self.maestro = self.root / 'Maestro'
 
         self._saved = (
             mod.ROOT,
@@ -83,21 +83,21 @@ class TreeFixture(unittest.TestCase):
         self._tmp.cleanup()
 
     def write_catalogue(self, text):
-        self.catalogue.write_text(text, encoding="utf-8")
+        self.catalogue.write_text(text, encoding='utf-8')
 
     def write_element_kinds(self, text):
-        self.element_kinds.write_text(text, encoding="utf-8")
+        self.element_kinds.write_text(text, encoding='utf-8')
 
     def write_text_waits_floor(self, count=0):
-        self.text_waits_floor.write_text(f"{count}\n", encoding="utf-8")
+        self.text_waits_floor.write_text(f"{count}\n", encoding='utf-8')
 
     def write_shell_probe(self, text=SHELL_PROBE_SOURCE):
-        self.shell_probe.write_text(text, encoding="utf-8")
+        self.shell_probe.write_text(text, encoding='utf-8')
 
     def write_flow(self, relative_path, text):
         path = self.maestro / relative_path
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text, encoding="utf-8")
+        path.write_text(text, encoding='utf-8')
 
 
 CATALOGUE = """\
@@ -204,20 +204,22 @@ appId: com.singularity.todo
 class CatalogueParsingTest(unittest.TestCase):
     def test_comments_and_blank_lines_are_not_budgets(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "catalogue.txt"
-            path.write_text("# a comment\n\nshell 30000\nkind shell 30000\n", encoding="utf-8")
+            path = pathlib.Path(tmp) / 'catalogue.txt'
+            path.write_text(
+                '# a comment\n\nshell 30000\nkind shell 30000\n', encoding='utf-8'
+            )
             original = mod.CATALOGUE
             mod.CATALOGUE = path
             try:
-                self.assertEqual({"shell": 30000}, mod.catalogue_budgets())
-                self.assertEqual({"shell": 30000}, mod.kind_budgets())
+                self.assertEqual({'shell': 30000}, mod.catalogue_budgets())
+                self.assertEqual({'shell': 30000}, mod.kind_budgets())
             finally:
                 mod.CATALOGUE = original
 
     def test_a_line_that_is_not_a_budget_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "catalogue.txt"
-            path.write_text("shell = 30000\nkind shell 30000\n", encoding="utf-8")
+            path = pathlib.Path(tmp) / 'catalogue.txt'
+            path.write_text('shell = 30000\nkind shell 30000\n', encoding='utf-8')
             original = mod.CATALOGUE
             mod.CATALOGUE = path
             try:
@@ -228,8 +230,10 @@ class CatalogueParsingTest(unittest.TestCase):
 
     def test_a_budget_listed_twice_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "catalogue.txt"
-            path.write_text("shell 30000\nshell 8000\nkind shell 30000\n", encoding="utf-8")
+            path = pathlib.Path(tmp) / 'catalogue.txt'
+            path.write_text(
+                'shell 30000\nshell 8000\nkind shell 30000\n', encoding='utf-8'
+            )
             original = mod.CATALOGUE
             mod.CATALOGUE = path
             try:
@@ -240,8 +244,10 @@ class CatalogueParsingTest(unittest.TestCase):
 
     def test_a_kind_listed_twice_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "catalogue.txt"
-            path.write_text("shell 30000\nkind shell 30000\nkind shell 8000\n", encoding="utf-8")
+            path = pathlib.Path(tmp) / 'catalogue.txt'
+            path.write_text(
+                'shell 30000\nkind shell 30000\nkind shell 8000\n', encoding='utf-8'
+            )
             original = mod.CATALOGUE
             mod.CATALOGUE = path
             try:
@@ -252,8 +258,8 @@ class CatalogueParsingTest(unittest.TestCase):
 
     def test_a_kind_line_without_a_budget_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "catalogue.txt"
-            path.write_text("shell 30000\nkind shell\n", encoding="utf-8")
+            path = pathlib.Path(tmp) / 'catalogue.txt'
+            path.write_text('shell 30000\nkind shell\n', encoding='utf-8')
             original = mod.CATALOGUE
             mod.CATALOGUE = path
             try:
@@ -264,8 +270,8 @@ class CatalogueParsingTest(unittest.TestCase):
 
     def test_an_empty_catalogue_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "catalogue.txt"
-            path.write_text("# nothing here\n", encoding="utf-8")
+            path = pathlib.Path(tmp) / 'catalogue.txt'
+            path.write_text('# nothing here\n', encoding='utf-8')
             original = mod.CATALOGUE
             mod.CATALOGUE = path
             try:
@@ -278,16 +284,16 @@ class CatalogueParsingTest(unittest.TestCase):
 class KotlinConstantParsingTest(unittest.TestCase):
     def test_constants_are_read_including_underscores(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "ShellProbe.kt"
-            path.write_text(SHELL_PROBE_SOURCE, encoding="utf-8")
+            path = pathlib.Path(tmp) / 'ShellProbe.kt'
+            path.write_text(SHELL_PROBE_SOURCE, encoding='utf-8')
             original = mod.SHELL_PROBE
             mod.SHELL_PROBE = path
             try:
                 self.assertEqual(
                     {
-                        "SHELL_TIMEOUT_MS": 30000,
-                        "TAB_TIMEOUT_MS": 10000,
-                        "UI_DEVICE_TIMEOUT_MS": 15000,
+                        'SHELL_TIMEOUT_MS': 30000,
+                        'TAB_TIMEOUT_MS': 10000,
+                        'UI_DEVICE_TIMEOUT_MS': 15000,
                     },
                     mod.kotlin_budgets(),
                 )
@@ -298,19 +304,19 @@ class KotlinConstantParsingTest(unittest.TestCase):
 class ElementKindParsingTest(unittest.TestCase):
     def test_a_mapping_is_read_as_element_to_kind(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "kinds.txt"
-            path.write_text("# c\nmenu_settings menu\n", encoding="utf-8")
+            path = pathlib.Path(tmp) / 'kinds.txt'
+            path.write_text('# c\nmenu_settings menu\n', encoding='utf-8')
             original = mod.ELEMENT_KINDS
             mod.ELEMENT_KINDS = path
             try:
-                self.assertEqual({"menu_settings": "menu"}, mod.element_kinds())
+                self.assertEqual({'menu_settings': 'menu'}, mod.element_kinds())
             finally:
                 mod.ELEMENT_KINDS = original
 
     def test_a_mapping_to_a_kind_the_catalogue_does_not_price_is_an_error(self):
         with tempfile.TemporaryDirectory() as tmp:
-            path = pathlib.Path(tmp) / "kinds.txt"
-            path.write_text("menu_settings unpriced\n", encoding="utf-8")
+            path = pathlib.Path(tmp) / 'kinds.txt'
+            path.write_text('menu_settings unpriced\n', encoding='utf-8')
             original = mod.ELEMENT_KINDS
             mod.ELEMENT_KINDS = path
             try:
@@ -326,7 +332,7 @@ class ScanTest(TreeFixture):
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_AT_BUDGET)
+        self.write_flow('flows/smoke/01.yaml', FLOW_AT_BUDGET)
         self.assertEqual([], mod.scan())
 
     def test_a_maestro_wait_below_its_kind_budget_is_a_finding(self):
@@ -334,51 +340,51 @@ class ScanTest(TreeFixture):
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_AT_OTHER_BUDGET)
+        self.write_flow('flows/smoke/01.yaml', FLOW_AT_OTHER_BUDGET)
         findings = mod.scan()
         self.assertEqual(1, len(findings))
-        self.assertEqual("wait disagrees with its kind's budget", findings[0]["kind"])
-        self.assertIn("nav_tab_today", findings[0]["detail"])
-        self.assertIn("shell", findings[0]["detail"])
+        self.assertEqual("wait disagrees with its kind's budget", findings[0]['kind'])
+        self.assertIn('nav_tab_today', findings[0]['detail'])
+        self.assertIn('shell', findings[0]['detail'])
 
     def test_a_wait_nested_in_a_conditional_run_flow_is_a_finding(self):
         self.write_catalogue(CATALOGUE)
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
-        self.write_flow("helpers/seed.yaml", FLOW_WITH_A_NESTED_WAIT)
+        self.write_flow('helpers/seed.yaml', FLOW_WITH_A_NESTED_WAIT)
         findings = mod.scan()
         self.assertEqual(1, len(findings))
-        self.assertEqual("wait disagrees with its kind's budget", findings[0]["kind"])
-        self.assertIn("nav_tab_today", findings[0]["detail"])
+        self.assertEqual("wait disagrees with its kind's budget", findings[0]['kind'])
+        self.assertIn('nav_tab_today', findings[0]['detail'])
 
     def test_a_maestro_wait_without_a_timeout_is_a_finding(self):
         self.write_catalogue(CATALOGUE)
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_WITHOUT_TIMEOUT)
+        self.write_flow('flows/smoke/01.yaml', FLOW_WITHOUT_TIMEOUT)
         findings = mod.scan()
         self.assertEqual(1, len(findings))
-        self.assertEqual("wait without a timeout", findings[0]["kind"])
+        self.assertEqual('wait without a timeout', findings[0]['kind'])
 
     def test_an_element_nobody_budgeted_is_a_finding(self):
         self.write_catalogue(CATALOGUE)
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_FOR_UNMAPPED_ELEMENT)
+        self.write_flow('flows/smoke/01.yaml', FLOW_FOR_UNMAPPED_ELEMENT)
         findings = mod.scan()
         self.assertEqual(1, len(findings))
-        self.assertEqual("element nobody budgeted", findings[0]["kind"])
-        self.assertIn("nobody_budgeted_this", findings[0]["detail"])
+        self.assertEqual('element nobody budgeted', findings[0]['kind'])
+        self.assertIn('nobody_budgeted_this', findings[0]['detail'])
 
     def test_a_wait_for_another_budgeted_element_is_not_a_finding(self):
         self.write_catalogue(CATALOGUE)
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_FOR_OTHER_ELEMENT)
+        self.write_flow('flows/smoke/01.yaml', FLOW_FOR_OTHER_ELEMENT)
         self.assertEqual([], mod.scan())
 
     def test_a_wait_for_a_text_is_counted_and_priced_by_the_floor(self):
@@ -394,7 +400,7 @@ class ScanTest(TreeFixture):
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_FOR_A_TEXT)
+        self.write_flow('flows/smoke/01.yaml', FLOW_FOR_A_TEXT)
 
         # At floor 1 the wait is tolerated.
         self.write_text_waits_floor(1)
@@ -405,8 +411,8 @@ class ScanTest(TreeFixture):
         self.write_text_waits_floor(0)
         findings = mod.scan()
         self.assertEqual(1, len(findings))
-        self.assertEqual("more waits than the floor allows", findings[0]["kind"])
-        self.assertIn("text", findings[0]["detail"])
+        self.assertEqual('more waits than the floor allows', findings[0]['kind'])
+        self.assertIn('text', findings[0]['detail'])
 
     def test_a_text_wait_written_as_a_mapping_is_counted_too(self):
         """`visible: {text: "…"}` is the other shape a text target takes."""
@@ -414,11 +420,11 @@ class ScanTest(TreeFixture):
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor(0)
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_FOR_A_TEXT_AS_MAPPING)
+        self.write_flow('flows/smoke/01.yaml', FLOW_FOR_A_TEXT_AS_MAPPING)
 
         findings = mod.scan()
         self.assertEqual(1, len(findings))
-        self.assertEqual("more waits than the floor allows", findings[0]["kind"])
+        self.assertEqual('more waits than the floor allows', findings[0]['kind'])
 
     def test_a_wait_with_a_budgeted_id_is_not_counted_as_a_text_wait(self):
         """An id-bearing wait is priced by its kind; it is not unpriced debt."""
@@ -426,7 +432,7 @@ class ScanTest(TreeFixture):
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor(0)
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_AT_BUDGET)
+        self.write_flow('flows/smoke/01.yaml', FLOW_AT_BUDGET)
         self.assertEqual([], mod.scan())
 
     def test_a_missing_floor_is_an_error_rather_than_zero(self):
@@ -435,90 +441,92 @@ class ScanTest(TreeFixture):
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_AT_BUDGET)
+        self.write_flow('flows/smoke/01.yaml', FLOW_AT_BUDGET)
         self.text_waits_floor.unlink()
         with self.assertRaises(click.ClickException):
             mod.scan()
 
     def test_a_kind_budget_that_disagrees_with_the_instrumented_shell_is_a_finding(self):
-        self.write_catalogue(CATALOGUE.replace("kind shell 30000", "kind shell 12000"))
+        self.write_catalogue(CATALOGUE.replace('kind shell 30000', 'kind shell 12000'))
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
         self.write_flow(
-            "flows/smoke/01.yaml",
-            FLOW_AT_BUDGET.replace("timeout: 30000", "timeout: 12000"),
+            'flows/smoke/01.yaml',
+            FLOW_AT_BUDGET.replace('timeout: 30000', 'timeout: 12000'),
         )
         findings = mod.scan()
         self.assertEqual(1, len(findings))
         self.assertEqual(
-            "the shell kind disagrees with the instrumented shell budget",
-            findings[0]["kind"],
+            'the shell kind disagrees with the instrumented shell budget',
+            findings[0]['kind'],
         )
 
     def test_the_shell_element_must_be_budgeted_as_the_shell_kind(self):
         self.write_catalogue(CATALOGUE)
-        self.write_element_kinds(ELEMENT_KINDS.replace("nav_tab_today shell", "nav_tab_today tab"))
+        self.write_element_kinds(
+            ELEMENT_KINDS.replace('nav_tab_today shell', 'nav_tab_today tab')
+        )
         self.write_text_waits_floor()
         self.write_shell_probe()
         self.write_flow(
-            "flows/smoke/01.yaml",
-            FLOW_AT_BUDGET.replace("timeout: 30000", "timeout: 10000"),
+            'flows/smoke/01.yaml',
+            FLOW_AT_BUDGET.replace('timeout: 30000', 'timeout: 10000'),
         )
         findings = mod.scan()
         self.assertEqual(1, len(findings))
         self.assertEqual(
-            "the shell element is not budgeted as the shell kind",
-            findings[0]["kind"],
+            'the shell element is not budgeted as the shell kind',
+            findings[0]['kind'],
         )
 
     def test_a_kind_budget_below_the_floor_is_a_finding(self):
-        self.write_catalogue(CATALOGUE.replace("kind menu 5000", "kind menu 1000"))
+        self.write_catalogue(CATALOGUE.replace('kind menu 5000', 'kind menu 1000'))
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_AT_BUDGET)
+        self.write_flow('flows/smoke/01.yaml', FLOW_AT_BUDGET)
         findings = mod.scan()
         self.assertEqual(1, len(findings))
-        self.assertEqual("kind budget is below the floor", findings[0]["kind"])
+        self.assertEqual('kind budget is below the floor', findings[0]['kind'])
 
     def test_a_constant_that_drifted_from_the_catalogue_is_a_finding(self):
         self.write_catalogue(CATALOGUE)
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe(
-            SHELL_PROBE_SOURCE.replace("SHELL_TIMEOUT_MS = 30_000L", "SHELL_TIMEOUT_MS = 8_000L")
+            SHELL_PROBE_SOURCE.replace('SHELL_TIMEOUT_MS = 30_000L', 'SHELL_TIMEOUT_MS = 8_000L')
         )
-        self.write_flow("flows/smoke/01.yaml", FLOW_AT_BUDGET)
+        self.write_flow('flows/smoke/01.yaml', FLOW_AT_BUDGET)
         findings = mod.scan()
         self.assertEqual(1, len(findings))
-        self.assertEqual("constant disagrees with the catalogue", findings[0]["kind"])
+        self.assertEqual('constant disagrees with the catalogue', findings[0]['kind'])
 
     def test_a_constant_the_catalogue_does_not_carry_is_a_finding(self):
         self.write_catalogue(CATALOGUE)
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe(
-            SHELL_PROBE_SOURCE + "\ninternal const val POPUP_TIMEOUT_MS = 5_000L\n"
+            SHELL_PROBE_SOURCE + '\ninternal const val POPUP_TIMEOUT_MS = 5_000L\n'
         )
-        self.write_flow("flows/smoke/01.yaml", FLOW_AT_BUDGET)
+        self.write_flow('flows/smoke/01.yaml', FLOW_AT_BUDGET)
         findings = mod.scan()
         self.assertEqual(1, len(findings))
-        self.assertEqual("constant is not in the catalogue", findings[0]["kind"])
+        self.assertEqual('constant is not in the catalogue', findings[0]['kind'])
 
     def test_a_catalogue_without_a_shell_budget_is_a_finding(self):
         self.write_catalogue(
-            "tab 10000\ndevice 15000\n"
-            "kind shell 30000\nkind tab 10000\nkind menu 5000\nkind field 5000\n"
-            "kind button 5000\nkind item 8000\nkind dialog 5000\n"
+            'tab 10000\ndevice 15000\n'
+            'kind shell 30000\nkind tab 10000\nkind menu 5000\nkind field 5000\n'
+            'kind button 5000\nkind item 8000\nkind dialog 5000\n'
         )
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_AT_BUDGET)
+        self.write_flow('flows/smoke/01.yaml', FLOW_AT_BUDGET)
         findings = mod.scan()
         self.assertEqual(1, len(findings))
-        self.assertEqual("catalogue has no shell budget", findings[0]["kind"])
+        self.assertEqual('catalogue has no shell budget', findings[0]['kind'])
 
 
 class RepositoryAgreementTest(unittest.TestCase):
@@ -531,53 +539,45 @@ class RepositoryAgreementTest(unittest.TestCase):
         """The gate checks the tree it is asked about, not its worktree."""
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            (root / "config" / "docs").mkdir(parents=True)
-            (root / "config" / "docs" / "ui-wait-budgets.txt").write_text(
-                CATALOGUE, encoding="utf-8"
+            (root / 'config' / 'docs').mkdir(parents=True)
+            (root / 'config' / 'docs' / 'ui-wait-budgets.txt').write_text(
+                CATALOGUE, encoding='utf-8'
             )
-            (root / "config" / "docs" / "maestro-element-kinds.txt").write_text(
-                ELEMENT_KINDS, encoding="utf-8"
+            (root / 'config' / 'docs' / 'maestro-element-kinds.txt').write_text(
+                ELEMENT_KINDS, encoding='utf-8'
             )
-            (root / "config" / "docs" / "ui-wait-text-waits-floor.txt").write_text(
-                "0\n", encoding="utf-8"
+            (root / 'config' / 'docs' / 'ui-wait-text-waits-floor.txt').write_text(
+                '0\n', encoding='utf-8'
             )
-            probe = (
-                root
-                / "androidApp"
-                / "src"
-                / "androidTest"
-                / "kotlin"
-                / "com"
-                / "singularity"
-                / "todo"
-                / "ui"
-            )
+            probe = root / 'androidApp' / 'src' / 'androidTest' / 'kotlin' / 'com' / 'singularity' / 'todo' / 'ui'
             probe.mkdir(parents=True)
-            (probe / "ShellProbe.kt").write_text(SHELL_PROBE_SOURCE, encoding="utf-8")
-            flow = root / "Maestro" / "flows" / "smoke"
+            (probe / 'ShellProbe.kt').write_text(SHELL_PROBE_SOURCE, encoding='utf-8')
+            flow = root / 'Maestro' / 'flows' / 'smoke'
             flow.mkdir(parents=True)
-            (flow / "01.yaml").write_text(FLOW_AT_BUDGET, encoding="utf-8")
+            (flow / '01.yaml').write_text(FLOW_AT_BUDGET, encoding='utf-8')
 
             self.assertEqual([], mod.scan(root))
 
             # A tree whose catalogue disagrees is a finding in that tree — even
             # when the repository this test runs in agrees.
-            (root / "config" / "docs" / "ui-wait-budgets.txt").write_text(
-                CATALOGUE.replace("shell 30000", "shell 8000"), encoding="utf-8"
+            (root / 'config' / 'docs' / 'ui-wait-budgets.txt').write_text(
+                CATALOGUE.replace('shell 30000', 'shell 8000'), encoding='utf-8'
             )
             findings = mod.scan(root)
             self.assertTrue(findings)
-            self.assertEqual("constant disagrees with the catalogue", findings[0]["kind"])
+            self.assertEqual('constant disagrees with the catalogue', findings[0]['kind'])
 
             # And the tree that is named is the tree that is checked: a flow in
             # it that disagrees with its kind is a finding there.
-            (root / "config" / "docs" / "ui-wait-budgets.txt").write_text(
-                CATALOGUE, encoding="utf-8"
+            (root / 'config' / 'docs' / 'ui-wait-budgets.txt').write_text(
+                CATALOGUE, encoding='utf-8'
             )
-            (flow / "02.yaml").write_text(FLOW_AT_OTHER_BUDGET, encoding="utf-8")
+            (flow / '02.yaml').write_text(FLOW_AT_OTHER_BUDGET, encoding='utf-8')
             findings = mod.scan(root)
             self.assertEqual(1, len(findings))
-            self.assertEqual("wait disagrees with its kind's budget", findings[0]["kind"])
+            self.assertEqual(
+                "wait disagrees with its kind's budget", findings[0]['kind']
+            )
 
 
 class CliContractTest(TreeFixture):
@@ -588,33 +588,33 @@ class CliContractTest(TreeFixture):
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_AT_BUDGET)
-        self.assertEqual(0, mod.main(["--quiet"]))
+        self.write_flow('flows/smoke/01.yaml', FLOW_AT_BUDGET)
+        self.assertEqual(0, mod.main(['--quiet']))
 
     def test_a_tree_with_a_finding_exits_one(self):
         self.write_catalogue(CATALOGUE)
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_AT_OTHER_BUDGET)
-        self.assertEqual(1, mod.main(["--quiet"]))
+        self.write_flow('flows/smoke/01.yaml', FLOW_AT_OTHER_BUDGET)
+        self.assertEqual(1, mod.main(['--quiet']))
 
     def test_json_output_carries_the_findings(self):
         self.write_catalogue(CATALOGUE)
         self.write_element_kinds(ELEMENT_KINDS)
         self.write_text_waits_floor()
         self.write_shell_probe()
-        self.write_flow("flows/smoke/01.yaml", FLOW_AT_OTHER_BUDGET)
+        self.write_flow('flows/smoke/01.yaml', FLOW_AT_OTHER_BUDGET)
         import io
         from contextlib import redirect_stdout
 
         buffer = io.StringIO()
         with redirect_stdout(buffer):
-            code = mod.main(["--json"])
+            code = mod.main(['--json'])
         self.assertEqual(1, code)
         payload = json.loads(buffer.getvalue())
-        self.assertEqual(1, len(payload["findings"]))
+        self.assertEqual(1, len(payload['findings']))
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

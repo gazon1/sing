@@ -39,7 +39,6 @@ Usage:
 
 Exit code is 0 by default and 1 under `--check` when anything is found.
 """
-
 from __future__ import annotations
 
 import json

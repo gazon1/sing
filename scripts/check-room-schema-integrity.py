@@ -151,9 +151,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 SCHEMA_RELATIVE = Path("core-database/schemas/com.singularity.todo.core.database.AppDatabase")
 SCHEMA_DIR = ROOT / SCHEMA_RELATIVE
-APP_DATABASE = (
-    ROOT / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
-)
+APP_DATABASE = ROOT / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
 
 # Version pairs that legitimately have no `AutoMigration` entry, because the
 # migration is a manual `Migration` registered via `addMigrations` and needs
@@ -231,7 +229,6 @@ def set_floor(value: int) -> None:
     global SUPPORTED_FROM_VERSION
     SUPPORTED_FROM_VERSION = value
 
-
 MIN_EXPORTS = 2
 
 
@@ -246,16 +243,12 @@ class Violation:
 
 # ── parsing ────────────────────────────────────────────────────────────────
 
-_VERSION_RE = re.compile(
-    r"^\s*(?:const\s+val|public\s+const\s+val)\s+SCHEMA_VERSION\s*=\s*(\d+)\s*", re.MULTILINE
-)
+_VERSION_RE = re.compile(r"^\s*(?:const\s+val|public\s+const\s+val)\s+SCHEMA_VERSION\s*=\s*(\d+)\s*", re.MULTILINE)
 _OLDEST_SUPPORTED_RE = re.compile(
     r"^\s*(?:const\s+val|public\s+const\s+val)\s+OLDEST_SUPPORTED_SCHEMA_VERSION\s*=\s*(\d+)\s*",
     re.MULTILINE,
 )
-_AUTO_MIGRATION_RE = re.compile(
-    r"AutoMigration\(\s*from\s*=\s*(\d+)\s*,\s*to\s*=\s*(\d+)\s*,\s*spec\s*=\s*(\w+)"
-)
+_AUTO_MIGRATION_RE = re.compile(r"AutoMigration\(\s*from\s*=\s*(\d+)\s*,\s*to\s*=\s*(\d+)\s*,\s*spec\s*=\s*(\w+)")
 _TABLE_NAME_RE = re.compile(r'tableName\s*=\s*"([^"]+)"')
 
 
@@ -379,9 +372,7 @@ def mod_scenarios_dir(root: Path) -> str:
 # ── rules ──────────────────────────────────────────────────────────────────
 
 
-def check_head_agrees(
-    schema_dir: Path, declared_version: int | None, root: Path
-) -> list[Violation]:
+def check_head_agrees(schema_dir: Path, declared_version: int | None, root: Path) -> list[Violation]:
     """Rule 1: the newest export exists and its version is SCHEMA_VERSION."""
     out: list[Violation] = []
     if declared_version is None:
@@ -462,9 +453,7 @@ def check_chain_continuous(
     return out
 
 
-def check_entities_agree(
-    schema_dir: Path, declared_version: int | None, root: Path
-) -> list[Violation]:
+def check_entities_agree(schema_dir: Path, declared_version: int | None, root: Path) -> list[Violation]:
     """Rule 3: tables in the head export match tables declared in source."""
     out: list[Violation] = []
     if declared_version is None:
@@ -477,13 +466,11 @@ def check_entities_agree(
     head = max(exports)
     exported = read_schema_tables(exports[head])
     if exported is None:
-        return [
-            Violation("entities-agree", f"{exports[head].name} is not readable Room schema JSON")
-        ]
+        return [Violation("entities-agree", f"{exports[head].name} is not readable Room schema JSON")]
 
     declared = source_table_names(root)
     if not declared:
-        return [Violation("entities-agree", 'no `tableName = "..."` found in shared source')]
+        return [Violation("entities-agree", "no `tableName = \"...\"` found in shared source")]
 
     only_exported = sorted(exported - declared)
     if only_exported:
@@ -497,9 +484,7 @@ def check_entities_agree(
     return out
 
 
-def check_columns_agree(
-    schema_dir: Path, declared_version: int | None, root: Path
-) -> list[Violation]:
+def check_columns_agree(schema_dir: Path, declared_version: int | None, root: Path) -> list[Violation]:
     """Rule 4: the head export's columns are the columns the entities declare.
 
     Room writes the export at build time: KSP reads the `@Entity` classes and
@@ -525,9 +510,7 @@ def check_columns_agree(
     head = max(exports)
     exported_entities = read_schema_entities(exports[head])
     if exported_entities is None:
-        return [
-            Violation("columns-agree", f"{exports[head].name} is not readable Room schema JSON")
-        ]
+        return [Violation("columns-agree", f"{exports[head].name} is not readable Room schema JSON")]
 
     declared = room_entities(root / "core-database/src", "commonMain")
     if not declared:
@@ -569,8 +552,16 @@ def check_columns_agree(
                     "columns-agree",
                     f"table {table!r}: the entity declares {list(entity.columns)}, "
                     f"{head}.json declares {exported_columns[table]}. "
-                    + (f"Missing from the export: {only_declared}. " if only_declared else "")
-                    + (f"Not declared by the entity: {only_exported}. " if only_exported else "")
+                    + (
+                        f"Missing from the export: {only_declared}. "
+                        if only_declared
+                        else ""
+                    )
+                    + (
+                        f"Not declared by the entity: {only_exported}. "
+                        if only_exported
+                        else ""
+                    )
                     + "The export and the code describe different tables.",
                 )
             )
@@ -650,10 +641,11 @@ SCENARIO_DIR_RELATIVE = "shared/src/jvmTest/resources/migrations"
 
 #: The test the scenarios are generated into.
 SCENARIO_TEST_RELATIVE = (
-    "shared/src/jvmTest/kotlin/com/singularity/todo/core/database/GeneratedMigrationScenarioTest.kt"
+    "shared/src/jvmTest/kotlin/com/singularity/todo/core/database/"
+    "GeneratedMigrationScenarioTest.kt"
 )
 
-ROUND_TRIP_HEADER = """package com.singularity.todo.core.database
+ROUND_TRIP_HEADER = '''package com.singularity.todo.core.database
 
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.params.ParameterizedTest
@@ -692,7 +684,7 @@ import org.junit.jupiter.params.provider.ValueSource
 @Tag("slow")
 class MigrationRoundTripTest {
 
-"""
+'''
 
 
 def migration_steps(root: Path) -> list[tuple[int, int]]:
@@ -722,7 +714,7 @@ def render_roundtrip_test(steps: list[tuple[int, int]]) -> str:
     """
     versions = "".join(f"            {from_version},\n" for from_version, _to_version in steps)
     body = (
-        '    @ParameterizedTest(name = "the upgrade from v{0} lands on the head schema")\n'
+        "    @ParameterizedTest(name = \"the upgrade from v{0} lands on the head schema\")\n"
         "    @ValueSource(\n"
         "        ints = [\n"
         f"{versions}"
@@ -748,7 +740,7 @@ def create_sql_columns(create_sql: str) -> list[str] | None:
     end = create_sql.rfind(")")
     if start < 0 or end <= start:
         return None
-    body = create_sql[start + 1 : end]
+    body = create_sql[start + 1:end]
     parts: list[str] = []
     depth = 0
     current = ""
@@ -995,9 +987,7 @@ def check_scenarios_say_something(root: Path) -> list[Violation]:
     return out
 
 
-def check_scenarios_are_about_a_step_of_the_chain(
-    root: Path, auto: set[tuple[int, int]]
-) -> list[Violation]:
+def check_scenarios_are_about_a_step_of_the_chain(root: Path, auto: set[tuple[int, int]]) -> list[Violation]:
     """Every scenario file must be about a step the chain actually runs.
 
     A scenario names the step it was written for — `from` and `to` — and the
@@ -1045,18 +1035,10 @@ def check_not_vacuous(schema_dir: Path, root: Path) -> list[Violation]:
                 f"matches nothing must not be reported as a pass",
             )
         )
-    if not (
-        root
-        / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
-    ).is_file():
+    if not (root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt").is_file():
         out.append(Violation("not-vacuous", "AppDatabase.kt is missing; nothing was checked"))
     if not source_table_names(root):
-        out.append(
-            Violation(
-                "not-vacuous",
-                "no entity table names found in :core-database source; rule 3 is inert",
-            )
-        )
+        out.append(Violation("not-vacuous", "no entity table names found in :core-database source; rule 3 is inert"))
     return out
 
 
@@ -1139,10 +1121,7 @@ def check_floor_is_declared_in_code(source: str) -> list[Violation]:
 
 def run_all(root: Path) -> list[Violation]:
     schema_dir = root / SCHEMA_RELATIVE
-    app_db = (
-        root
-        / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
-    )
+    app_db = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
 
     if not app_db.is_file():
         return [Violation("setup", f"{app_db} is missing")]
@@ -1255,7 +1234,7 @@ def _make_compliant(root: Path) -> None:
     (db_dir / "AppDatabaseFactory.kt").write_text(
         "package com.singularity.todo.core.database\n"
         "object AppDatabaseFactory {\n"
-        '    fun build() = Room.databaseBuilder<AppDatabase>(name = "x")\n'
+        "    fun build() = Room.databaseBuilder<AppDatabase>(name = \"x\")\n"
         "        .addMigrations(Migration5To6())\n"
         "        .build()\n"
         "}\n"
@@ -1287,7 +1266,7 @@ def _make_compliant(root: Path) -> None:
             "  - name: a claim\n"
             "    seed: []\n"
             "    expect:\n"
-            '      - sql: "SELECT 1"\n'
+            "      - sql: \"SELECT 1\"\n"
             "        equals: 1\n",
             encoding="utf-8",
         )
@@ -1318,10 +1297,9 @@ def _bump_export_to_six(root: Path) -> None:
             }
         )
     )
-    (
-        root
-        / "core-database/src/commonMain/kotlin/com/singularity/todo/feature/tasks/SyncShadowEntity.kt"
-    ).write_text('@Entity(tableName = "sync_shadow")\nclass SyncShadowEntity\n')
+    (root / "core-database/src/commonMain/kotlin/com/singularity/todo/feature/tasks/SyncShadowEntity.kt").write_text(
+        '@Entity(tableName = "sync_shadow")\nclass SyncShadowEntity\n'
+    )
 
 
 def self_test() -> int:
@@ -1354,41 +1332,21 @@ def self_test() -> int:
             MANUAL_MIGRATIONS.update(saved_manual)
 
     def _drop_auto_migration(root: Path) -> None:
-        p = (
-            root
-            / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
-        )
-        p.write_text(
-            p.read_text().replace(
-                "AutoMigration(from = 5, to = 6, spec = Migration5To6::class),", ""
-            )
-        )
+        p = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
+        p.write_text(p.read_text().replace("AutoMigration(from = 5, to = 6, spec = Migration5To6::class),", ""))
 
     def _extra_table_in_export(root: Path) -> None:
         schema_dir = root / SCHEMA_RELATIVE
         (schema_dir / "6.json").write_text(
-            json.dumps(
-                {
-                    "database": {
-                        "version": 6,
-                        "entities": [{"tableName": "tasks"}, {"tableName": "ghost"}],
-                    }
-                }
-            )
+            json.dumps({"database": {"version": 6, "entities": [{"tableName": "tasks"}, {"tableName": "ghost"}]}})
         )
 
     def _bump_annotation_past_export(root: Path) -> None:
-        p = (
-            root
-            / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
-        )
+        p = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
         p.write_text(p.read_text().replace("SCHEMA_VERSION = 6", "SCHEMA_VERSION = 7"))
 
     def _unparseable_version(root: Path) -> None:
-        p = (
-            root
-            / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
-        )
+        p = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
         p.write_text(p.read_text().replace("SCHEMA_VERSION = 6", "SCHEMA_VERSION = ???"))
 
     def _empty_schema_dir(root: Path) -> None:
@@ -1396,10 +1354,7 @@ def self_test() -> int:
             p.unlink()
 
     def _no_entities_in_source(root: Path) -> None:
-        p = (
-            root
-            / "core-database/src/commonMain/kotlin/com/singularity/todo/feature/tasks/TaskEntity.kt"
-        )
+        p = root / "core-database/src/commonMain/kotlin/com/singularity/todo/feature/tasks/TaskEntity.kt"
         p.write_text("class TaskEntity\n")
 
     def _manual_without_a_class(root: Path) -> None:
@@ -1415,10 +1370,7 @@ def self_test() -> int:
 
     def _stale_floor(root: Path) -> None:
         """A migration starts below the declared floor — the floor has gone stale."""
-        db = (
-            root
-            / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
-        )
+        db = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
         db.write_text(
             db.read_text().replace(
                 "AutoMigration(from = 5, to = 6, spec = Migration5To6::class),",
@@ -1451,7 +1403,8 @@ def self_test() -> int:
         """
         db_dir = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database"
         (db_dir / "Migration4To5.kt").write_text(
-            "package com.singularity.todo.core.database\nclass Migration4To5 : Migration(4, 5)\n"
+            "package com.singularity.todo.core.database\n"
+            "class Migration4To5 : Migration(4, 5)\n"
         )
         MANUAL_MIGRATIONS[(4, 5)] = "Migration4To5"
 
@@ -1462,10 +1415,7 @@ def self_test() -> int:
         would make the tests upgrade a database the gate believes is out of
         range — silently, because both numbers look plausible.
         """
-        db = (
-            root
-            / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
-        )
+        db = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
         db.write_text(
             db.read_text().replace(
                 "const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5",
@@ -1475,11 +1425,10 @@ def self_test() -> int:
 
     def _code_declares_no_floor(root: Path) -> None:
         """The code carries no declaration at all."""
-        db = (
-            root
-            / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
+        db = root / "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
+        db.write_text(
+            db.read_text().replace("const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5\n", "")
         )
-        db.write_text(db.read_text().replace("const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5\n", ""))
 
     def _stale_roundtrip_test(root: Path) -> None:
         """The generated test no longer covers the step that was added last.
@@ -1488,9 +1437,7 @@ def self_test() -> int:
         and it has quietly stopped testing the newest migration.
         """
         p = root / ROUND_TRIP_TEST_RELATIVE
-        p.write_text(
-            p.read_text().replace("            5,\n", "            4,\n"), encoding="utf-8"
-        )
+        p.write_text(p.read_text().replace("            5,\n", "            4,\n"), encoding="utf-8")
 
     def _missing_roundtrip_test(root: Path) -> None:
         """The generated test is gone entirely."""
@@ -1504,9 +1451,7 @@ def self_test() -> int:
         host. The rule has to see it without Gradle.
         """
         p = root / ROUND_TRIP_TEST_RELATIVE
-        p.write_text(
-            p.read_text() + "\n" + "// " + ("x" * MAX_LINE_LENGTH) + "\n", encoding="utf-8"
-        )
+        p.write_text(p.read_text() + "\n" + "// " + ("x" * MAX_LINE_LENGTH) + "\n", encoding="utf-8")
 
     def _column_in_entity_not_in_export(root: Path) -> None:
         """The entity grew a column and the schema was never re-exported.
@@ -1515,18 +1460,12 @@ def self_test() -> int:
         after a build, on the second minute of CI, on the branch that made
         the change. Before the rule, the export was compared with itself.
         """
-        p = (
-            root
-            / "core-database/src/commonMain/kotlin/com/singularity/todo/feature/tasks/TaskEntity.kt"
-        )
+        p = root / "core-database/src/commonMain/kotlin/com/singularity/todo/feature/tasks/TaskEntity.kt"
         p.write_text(p.read_text().replace("val id: String", "val id: String, val title: String"))
 
     def _table_in_entity_not_in_export(root: Path) -> None:
         """A new table was declared and the export was not re-exported."""
-        p = (
-            root
-            / "core-database/src/commonMain/kotlin/com/singularity/todo/feature/tasks/GhostEntity.kt"
-        )
+        p = root / "core-database/src/commonMain/kotlin/com/singularity/todo/feature/tasks/GhostEntity.kt"
         p.write_text('@Entity(tableName = "ghosts")\nclass GhostEntity(val id: String)\n')
 
     def _stale_scenario_test(root: Path) -> None:
@@ -1542,7 +1481,7 @@ def self_test() -> int:
         scenario_dir.mkdir(parents=True, exist_ok=True)
         (scenario_dir / "31-to-32.yaml").write_text(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
         test_path = root / SCENARIO_TEST_RELATIVE
@@ -1555,7 +1494,7 @@ def self_test() -> int:
         scenario_dir.mkdir(parents=True, exist_ok=True)
         (scenario_dir / "31-to-32.yaml").write_text(
             "from: 31\nto: 32\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
         test_path = root / SCENARIO_TEST_RELATIVE
@@ -1604,7 +1543,7 @@ def self_test() -> int:
         path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
         path.write_text(
             "from: 44\nto: 46\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
 
@@ -1613,7 +1552,7 @@ def self_test() -> int:
         path = root / mod_scenarios_dir(root) / "55-to-56.yaml"
         path.write_text(
             "from: 55\nto: 56\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
 
@@ -1627,7 +1566,7 @@ def self_test() -> int:
         path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
         path.write_text(
             "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed: a statement\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
 
@@ -1643,7 +1582,7 @@ def self_test() -> int:
             "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed:\n"
             "      - sql: \"INSERT INTO tasks (id) VALUES ('t1')\"\n"
             "        table: tasks\n        row:\n          id: t1\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
 
@@ -1653,7 +1592,7 @@ def self_test() -> int:
         path.write_text(
             "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed:\n"
             "      - row:\n          id: t1\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
 
@@ -1671,7 +1610,7 @@ def self_test() -> int:
         path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
         path.write_text(
             "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed: []\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals:\n          a: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals:\n          a: 1\n",
             encoding="utf-8",
         )
 
@@ -1681,7 +1620,7 @@ def self_test() -> int:
         path.write_text(
             "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed: []\n"
             "    note: something the reader would never see\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
 
@@ -1695,7 +1634,7 @@ def self_test() -> int:
         path = root / mod_scenarios_dir(root) / "45-to-46.yaml"
         path.write_text(
             "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed:\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
 
@@ -1709,7 +1648,7 @@ def self_test() -> int:
         path.write_text(
             "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed:\n"
             "      - table: tasks\n        row:\n          123: t1\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
 
@@ -1724,7 +1663,7 @@ def self_test() -> int:
             "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed:\n"
             "      - task:\n          id: t1\n          columns:\n            title: a task\n"
             "        columns:\n          title: another task\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
 
@@ -1739,7 +1678,7 @@ def self_test() -> int:
         path.write_text(
             "from: 45\nto: 46\nscenarios:\n  - name: a claim\n    seed: []\n"
             "    name: another claim\n"
-            '    expect:\n      - sql: "SELECT 1"\n        equals: 1\n',
+            "    expect:\n      - sql: \"SELECT 1\"\n        equals: 1\n",
             encoding="utf-8",
         )
 
@@ -1753,8 +1692,7 @@ def self_test() -> int:
         data = json.loads(path.read_text())
         entity = data["database"]["entities"][0]
         entity["createSql"] = entity["createSql"].replace(
-            "(`id` TEXT NOT NULL",
-            "(`id` TEXT NOT NULL, `extra` TEXT",
+            "(`id` TEXT NOT NULL", "(`id` TEXT NOT NULL, `extra` TEXT",
         )
         path.write_text(json.dumps(data))
 
@@ -1764,23 +1702,13 @@ def self_test() -> int:
     expect_caught("newer export than annotation", _bump_export_to_six, "head-agrees")
     expect_caught("missing auto migration", _drop_auto_migration, "chain-continuous")
     expect_caught("export has a table no entity declares", _extra_table_in_export, "entities-agree")
-    expect_caught(
-        "annotation bumped without a rebuild", _bump_annotation_past_export, "head-agrees"
-    )
+    expect_caught("annotation bumped without a rebuild", _bump_annotation_past_export, "head-agrees")
     expect_caught("unparseable SCHEMA_VERSION", _unparseable_version, "head-agrees")
     expect_caught("empty schema dir", _empty_schema_dir, "not-vacuous")
     expect_caught("no entities in source", _no_entities_in_source, "not-vacuous")
-    expect_caught(
-        "manual migration claimed without a class",
-        _manual_without_a_class,
-        "manual-migrations-real",
-    )
+    expect_caught("manual migration claimed without a class", _manual_without_a_class, "manual-migrations-real")
     expect_caught("stale support floor", _stale_floor, "floor-consistent")
-    expect_caught(
-        "the code declares a different floor",
-        _code_declares_a_different_floor,
-        "floor-declared-in-code",
-    )
+    expect_caught("the code declares a different floor", _code_declares_a_different_floor, "floor-declared-in-code")
     expect_caught("the code declares no floor", _code_declares_no_floor, "floor-declared-in-code")
     expect_caught("stale round-trip test", _stale_roundtrip_test, "roundtrip-test-current")
     expect_caught(
@@ -1789,15 +1717,9 @@ def self_test() -> int:
         "roundtrip-test-current",
     )
     expect_caught("missing round-trip test", _missing_roundtrip_test, "roundtrip-test-current")
-    expect_caught(
-        "export DDL disagrees with its columns", _export_ddl_disagrees, "export-ddl-matches-fields"
-    )
-    expect_caught(
-        "a stale generated scenario test", _stale_scenario_test, "migration-scenarios-current"
-    )
-    expect_caught(
-        "a missing generated scenario test", _missing_scenario_test, "migration-scenarios-current"
-    )
+    expect_caught("export DDL disagrees with its columns", _export_ddl_disagrees, "export-ddl-matches-fields")
+    expect_caught("a stale generated scenario test", _stale_scenario_test, "migration-scenarios-current")
+    expect_caught("a missing generated scenario test", _missing_scenario_test, "migration-scenarios-current")
     expect_caught(
         "a manual migration without a scenario",
         _manual_migration_without_a_scenario,
@@ -1873,12 +1795,8 @@ def self_test() -> int:
         _scenario_with_a_key_written_twice,
         "scenario-format",
     )
-    expect_caught(
-        "a column the export does not have", _column_in_entity_not_in_export, "columns-agree"
-    )
-    expect_caught(
-        "a table the export does not have", _table_in_entity_not_in_export, "columns-agree"
-    )
+    expect_caught("a column the export does not have", _column_in_entity_not_in_export, "columns-agree")
+    expect_caught("a table the export does not have", _table_in_entity_not_in_export, "columns-agree")
 
     saved_floor = get_floor()
     try:
@@ -1910,9 +1828,7 @@ def self_test() -> int:
             _make_compliant(root)
             found = run_all(root)
             if not any(v.rule == "manual-migrations-real" for v in found):
-                failures.append(
-                    "phantom MANUAL_MIGRATIONS entry: expected manual-migrations-real to fire"
-                )
+                failures.append("phantom MANUAL_MIGRATIONS entry: expected manual-migrations-real to fire")
     finally:
         MANUAL_MIGRATIONS.clear()
         MANUAL_MIGRATIONS.update(saved)
@@ -1928,9 +1844,7 @@ def self_test() -> int:
 
 
 @click.command()
-@click.option(
-    "--self-test", "run_self_test", is_flag=True, help="plant each defect and assert it is caught"
-)
+@click.option("--self-test", "run_self_test", is_flag=True, help="plant each defect and assert it is caught")
 @click.option("--json", "emit_json", is_flag=True, help="Emit the verdict as JSON.")
 @click.option("--write", "do_write", is_flag=True, help="Regenerate the round-trip test.")
 @click.pass_context
@@ -2004,49 +1918,42 @@ def cli(ctx: click.Context, run_self_test: bool, emit_json: bool, do_write: bool
     violations = run_all(ROOT)
     if violations:
         if emit_json:
-            click.echo(
-                json.dumps(
-                    {
-                        "passed": False,
-                        "blocking_errors": [str(v) for v in violations],
-                        "violations": [{"rule": v.rule, "message": v.message} for v in violations],
-                    },
-                    ensure_ascii=False,
-                )
-            )
+            click.echo(json.dumps(
+                {
+                    "passed": False,
+                    "blocking_errors": [str(v) for v in violations],
+                    "violations": [
+                        {"rule": v.rule, "message": v.message} for v in violations
+                    ],
+                },
+                ensure_ascii=False,
+            ))
             raise ctx.exit(VALIDATION_FAILURE)
         click.echo(f"Room schema integrity: {len(violations)} violation(s)", err=True)
         for v in violations:
             click.echo(f"  {v}", err=True)
         raise ctx.exit(VALIDATION_FAILURE)
 
-    version = parse_schema_version(
-        (
-            ROOT
-            / str(
-                "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
-            )
-        ).read_text()
-    )
+    version = parse_schema_version((ROOT / str(
+        "core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt"
+    )).read_text())
     count = len(exported_versions(SCHEMA_DIR))
     if emit_json:
-        click.echo(
-            json.dumps(
-                {
-                    "passed": True,
-                    "blocking_errors": [],
-                    "violations": [],
-                    "schema_version": version,
-                    "exported_schemas": count,
-                },
-                ensure_ascii=False,
-            )
-        )
+        click.echo(json.dumps(
+            {
+                "passed": True,
+                "blocking_errors": [],
+                "violations": [],
+                "schema_version": version,
+                "exported_schemas": count,
+            },
+            ensure_ascii=False,
+        ))
         raise ctx.exit(CLEAN)
-    click.echo(
-        f"Room schema integrity: SCHEMA_VERSION {version}, {count} exported schemas, chain continuous"
-    )
+    click.echo(f"Room schema integrity: SCHEMA_VERSION {version}, {count} exported schemas, chain continuous")
     raise ctx.exit(CLEAN)
+
+
 
 
 if __name__ == "__main__":

@@ -17,7 +17,6 @@ Exit codes:
     0  — all imports successful (or --dry-run shows no errors)
     1  — one or more imports failed
 """
-
 from __future__ import annotations
 
 import argparse
@@ -103,15 +102,13 @@ def extract_adr_refs_from_adr(adr_path: Path) -> list[dict]:
         re.MULTILINE,
     ):
         seq, slug, title, status, notes = m.groups()
-        rows.append(
-            {
-                "sequence": seq.strip(),
-                "slug": slug.strip(),
-                "title": title.strip(),
-                "status": status.strip(),
-                "notes": notes.strip(),
-            }
-        )
+        rows.append({
+            "sequence": seq.strip(),
+            "slug": slug.strip(),
+            "title": title.strip(),
+            "status": status.strip(),
+            "notes": notes.strip(),
+        })
     return rows
 
 
@@ -140,10 +137,8 @@ def is_stub(proposal_path: Path) -> bool:
     if not proposal_path.exists():
         return True
     text = proposal_path.read_text(encoding="utf-8")
-    return (
-        "this is a migrated historical ADR" in text.lower()
-        or "this change migrates an existing ADR" in text.lower()
-    )
+    return "this is a migrated historical ADR" in text.lower() or \
+           "this change migrates an existing ADR" in text.lower()
 
 
 def is_hand_written(issue_file: Path) -> bool:
@@ -220,9 +215,7 @@ def create_issue_record(
     return record
 
 
-def import_change(
-    change_dir: Path, dry_run: bool = False, replace: bool = False
-) -> tuple[bool, str]:
+def import_change(change_dir: Path, dry_run: bool = False, replace: bool = False) -> tuple[bool, str]:
     """
     Import one OpenSpec change directory as a spec-kit issue.
     Returns (success, message).
@@ -276,10 +269,7 @@ def import_change(
         return True, f"SKIP (hand-written, left alone): {issue_file}"
 
     if dry_run:
-        return (
-            True,
-            f"DRY-RUN: would write {issue_file}\n  title={title}, status={status}, adr_refs={len(adr_refs)}",
-        )
+        return True, f"DRY-RUN: would write {issue_file}\n  title={title}, status={status}, adr_refs={len(adr_refs)}"
 
     ISSUES_DIR.mkdir(parents=True, exist_ok=True)
     content = yaml.dump(
@@ -306,13 +296,9 @@ def import_change(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="Bulk-import OpenSpec changes to spec-kit issues")
-    parser.add_argument(
-        "--dry-run", action="store_true", help="Show what would be imported without writing files"
-    )
+    parser.add_argument("--dry-run", action="store_true", help="Show what would be imported without writing files")
     parser.add_argument("--replace", action="store_true", help="Replace existing issue records")
-    parser.add_argument(
-        "--only-active", action="store_true", help="Only import active changes (skip archive/)"
-    )
+    parser.add_argument("--only-active", action="store_true", help="Only import active changes (skip archive/)")
     parser.add_argument("--only-archive", action="store_true", help="Only import archived changes")
     args = parser.parse_args()
 
@@ -324,8 +310,7 @@ def main() -> int:
 
     if not args.only_archive:
         active_dirs = sorted(
-            d
-            for d in OPSSPEC_CHANGES.iterdir()
+            d for d in OPSSPEC_CHANGES.iterdir()
             if d.is_dir() and not d.name.startswith(".") and d.name != "archive"
         )
         changes_dirs.extend(active_dirs)

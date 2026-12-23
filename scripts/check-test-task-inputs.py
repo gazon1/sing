@@ -106,7 +106,7 @@ ROOT_LOOKAHEAD = 400
 # end up on different lines, and a pattern that requires them on one line
 # stops seeing the declarations that are there — which reads as a gate
 # reporting missing inputs on a tree that declares them.
-INPUT_RE = re.compile(r"inputs\s*\.\s*(?:dir|files?)\((?P<body>.*?)\)\s*(?:\.|\n|$)", re.S)
+INPUT_RE = re.compile(r'inputs\s*\.\s*(?:dir|files?)\((?P<body>.*?)\)\s*(?:\.|\n|$)', re.S)
 
 # Path-ish argument inside an inputs call. The BASE is captured as well as the path:
 # `rootProject.file("config/detekt/detekt.yml")` and
@@ -129,8 +129,8 @@ PATH_ARG_RE = re.compile(
     # root inside the module, and skipped it: the tree was never checked. A gate that
     # cannot see a repo-relative root is a gate that reports green about a tree it
     # never looked at, which is the failure this script exists to prevent.
-    r"(?P<base>rootProject\.layout\.projectDirectory|rootProject\.projectDirectory"
-    r"|layout\.projectDirectory|rootProject|project)"
+    r'(?P<base>rootProject\.layout\.projectDirectory|rootProject\.projectDirectory'
+    r'|layout\.projectDirectory|rootProject|project)'
     r'\s*\.\s*(?:dir|file)\(\s*"(?P<path>[^"]+)"\s*\)',
     re.S,
 )
@@ -162,20 +162,19 @@ def analyse(root: pathlib.Path) -> tuple[list[str], list[str], int, int]:
     checked = 0
     path_properties = 0
     for build_file in module_build_files(root):
-        text = build_file.read_text(encoding="utf-8", errors="replace")
+        text = build_file.read_text(encoding='utf-8', errors='replace')
         module_dir = build_file.parent.resolve()
         rel_module = module_dir.relative_to(root).as_posix()
 
         declared_inputs: list[pathlib.Path] = []
         for match in INPUT_RE.finditer(text):
-            for arg in PATH_ARG_RE.finditer(match.group("body")):
+            for arg in PATH_ARG_RE.finditer(match.group('body')):
                 declared_inputs.append(
-                    _resolve(module_dir, root, arg.group("base"), arg.group("path"))
-                )
+                    _resolve(module_dir, root, arg.group('base'), arg.group('path')))
 
         for match in SYSTEM_PROPERTY_RE.finditer(text):
-            name = match.group("name")
-            window = text[match.end() : match.end() + ROOT_LOOKAHEAD]
+            name = match.group('name')
+            window = text[match.end():match.end() + ROOT_LOOKAHEAD]
             arg = PATH_ARG_RE.search(window)
             if not arg:
                 # A system property whose value is not a path (a boolean, a tag) is not
@@ -183,7 +182,7 @@ def analyse(root: pathlib.Path) -> tuple[list[str], list[str], int, int]:
                 # property with no literal path has no path to declare.
                 continue
             path_properties += 1
-            resolved = _resolve(module_dir, root, arg.group("base"), arg.group("path"))
+            resolved = _resolve(module_dir, root, arg.group('base'), arg.group('path'))
             if not escapes_module(module_dir, resolved):
                 continue  # inside the module: already a compile input
             checked += 1
@@ -191,19 +190,15 @@ def analyse(root: pathlib.Path) -> tuple[list[str], list[str], int, int]:
                 resolved == candidate or _is_ancestor(candidate, resolved)
                 for candidate in declared_inputs
             )
-            shown = (
-                resolved.relative_to(root).as_posix()
-                if resolved.is_relative_to(root)
-                else str(resolved)
-            )
+            shown = resolved.relative_to(root).as_posix() if resolved.is_relative_to(root) else str(resolved)
             if covered:
-                notes.append(f"{rel_module}: {name} -> {shown} (declared)")
+                notes.append(f'{rel_module}: {name} -> {shown} (declared)')
             else:
                 findings.append(
-                    f"{rel_module}: root property {name!r} resolves to {shown}, which is "
-                    f"outside {rel_module}, but no inputs.dir/inputs.file covers it. A test "
-                    f"task reading that tree will report a stale verdict — the gate looks "
-                    f"green while describing a file it never re-read."
+                    f'{rel_module}: root property {name!r} resolves to {shown}, which is '
+                    f'outside {rel_module}, but no inputs.dir/inputs.file covers it. A test '
+                    f'task reading that tree will report a stale verdict — the gate looks '
+                    f'green while describing a file it never re-read.'
                 )
     return findings, notes, checked, path_properties
 
@@ -222,10 +217,10 @@ def _resolve(module_dir: pathlib.Path, root: pathlib.Path, base: str, raw: str) 
     repo-relative root read as a module-relative one resolves inside the module, and a
     root inside the module needs no declaration — so the tree is never checked.
     """
-    if base.startswith("rootProject"):
-        return pathlib.Path(root, raw.lstrip("/")).resolve()
-    if raw.startswith("/"):
-        return pathlib.Path(root, raw.lstrip("/")).resolve()
+    if base.startswith('rootProject'):
+        return pathlib.Path(root, raw.lstrip('/')).resolve()
+    if raw.startswith('/'):
+        return pathlib.Path(root, raw.lstrip('/')).resolve()
     return pathlib.Path(module_dir, raw).resolve()
 
 
@@ -243,14 +238,16 @@ def _is_ancestor(candidate: pathlib.Path, target: pathlib.Path) -> bool:
 @click.pass_context
 def cli(ctx: click.Context, verbose: bool, emit_json: bool) -> None:
     if not module_build_files(ROOT):
-        message = "no module build files found — refusing to pass on an empty scan"
+        message = (
+            'no module build files found — refusing to pass on an empty scan'
+        )
         if emit_json:
-            click.echo(
-                json.dumps({"passed": False, "blocking_errors": [message]}, ensure_ascii=False)
-            )
+            click.echo(json.dumps(
+                {"passed": False, "blocking_errors": [message]}, ensure_ascii=False
+            ))
         else:
             click.echo(
-                f"check_test_task_inputs.py: {message}",
+                f'check_test_task_inputs.py: {message}',
                 err=True,
             )
         raise ctx.exit(IO_ERROR)
@@ -258,30 +255,28 @@ def cli(ctx: click.Context, verbose: bool, emit_json: bool) -> None:
     findings, notes, checked, path_properties = analyse(ROOT)
     if verbose:
         for note in notes:
-            click.echo(f"  {note}")
+            click.echo(f'  {note}')
 
     if findings:
         if emit_json:
-            click.echo(
-                json.dumps(
-                    {
-                        "passed": False,
-                        "blocking_errors": list(findings),
-                        "findings": list(findings),
-                        "checked_roots": checked,
-                    },
-                    ensure_ascii=False,
-                )
-            )
+            click.echo(json.dumps(
+                {
+                    "passed": False,
+                    "blocking_errors": list(findings),
+                    "findings": list(findings),
+                    "checked_roots": checked,
+                },
+                ensure_ascii=False,
+            ))
             raise ctx.exit(VALIDATION_FAILURE)
-        click.echo(f"check_test_task_inputs.py: {len(findings)} finding(s)")
+        click.echo(f'check_test_task_inputs.py: {len(findings)} finding(s)')
         for finding in findings:
-            click.echo(f"ERROR: {finding}")
+            click.echo(f'ERROR: {finding}')
         click.echo(
-            "Fix: add inputs.dir(...) for the tree, on the task that reads it, with "
-            "PathSensitivity.RELATIVE and a withPropertyName. Then prove it with a "
-            "probe — edit the file, re-run the same command, and confirm the task is "
-            "no longer UP-TO-DATE. A fix that is not probed is a comment."
+            'Fix: add inputs.dir(...) for the tree, on the task that reads it, with '
+            'PathSensitivity.RELATIVE and a withPropertyName. Then prove it with a '
+            'probe — edit the file, re-run the same command, and confirm the task is '
+            'no longer UP-TO-DATE. A fix that is not probed is a comment.'
         )
         raise ctx.exit(VALIDATION_FAILURE)
 
@@ -296,50 +291,48 @@ def cli(ctx: click.Context, verbose: bool, emit_json: bool) -> None:
         # tree unless it is called out. This is the same distinction as
         # `check-test-runs.py`'s "ran 0 tests" floor.
         message = (
-            "found 0 path-valued system properties, so this run proves nothing. "
-            "Either the parser stopped matching the declarations, or the repository "
-            "has no test task passing a path to its JVM. Both must be resolved by "
-            "hand before this gate is trusted; do not read the empty result as a pass."
+            'found 0 path-valued system properties, so this run proves nothing. '
+            'Either the parser stopped matching the declarations, or the repository '
+            'has no test task passing a path to its JVM. Both must be resolved by '
+            'hand before this gate is trusted; do not read the empty result as a pass.'
         )
         if emit_json:
-            click.echo(
-                json.dumps(
-                    {
-                        "passed": False,
-                        "blocking_errors": [message],
-                        "checked_roots": checked,
-                        "path_properties": path_properties,
-                    },
-                    ensure_ascii=False,
-                )
-            )
+            click.echo(json.dumps(
+                {
+                    "passed": False,
+                    "blocking_errors": [message],
+                    "checked_roots": checked,
+                    "path_properties": path_properties,
+                },
+                ensure_ascii=False,
+            ))
             raise ctx.exit(VALIDATION_FAILURE)
         click.echo(
-            f"check_test_task_inputs.py: ERROR — {message}",
+            f'check_test_task_inputs.py: ERROR — {message}',
             err=True,
         )
         raise ctx.exit(VALIDATION_FAILURE)
 
     if emit_json:
-        click.echo(
-            json.dumps(
-                {
-                    "passed": True,
-                    "blocking_errors": [],
-                    "checked_roots": checked,
-                    "path_properties": path_properties,
-                },
-                ensure_ascii=False,
-            )
-        )
+        click.echo(json.dumps(
+            {
+                "passed": True,
+                "blocking_errors": [],
+                "checked_roots": checked,
+                "path_properties": path_properties,
+            },
+            ensure_ascii=False,
+        ))
         raise ctx.exit(CLEAN)
 
     click.echo(
-        f"check_test_task_inputs.py: OK — {checked} external root(s) checked, "
-        f"all declared as task inputs"
+        f'check_test_task_inputs.py: OK — {checked} external root(s) checked, '
+        f'all declared as task inputs'
     )
     raise ctx.exit(CLEAN)
 
 
-if __name__ == "__main__":
+
+
+if __name__ == '__main__':
     raise SystemExit(run(cli))

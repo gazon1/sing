@@ -25,8 +25,8 @@ import pathlib
 import tempfile
 import unittest
 
-MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "android-instrumentation.py"
-spec = importlib.util.spec_from_file_location("android_instrumentation", MODULE_PATH)
+MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / 'android-instrumentation.py'
+spec = importlib.util.spec_from_file_location('android_instrumentation', MODULE_PATH)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
@@ -44,58 +44,68 @@ class LanePathsTestCase(unittest.TestCase):
         root = pathlib.Path(self._temporary.name)
         self._original_report = mod.REPORT_DIR
         self._original_serial = mod.SERIAL_FILE
-        mod.REPORT_DIR = root / "report"
-        mod.SERIAL_FILE = root / "device-serial.txt"
-        os.environ.pop("SKIP_ADB", None)
+        mod.REPORT_DIR = root / 'report'
+        mod.SERIAL_FILE = root / 'device-serial.txt'
+        os.environ.pop('SKIP_ADB', None)
 
     def tearDown(self):
         mod.REPORT_DIR = self._original_report
         mod.SERIAL_FILE = self._original_serial
         self._temporary.cleanup()
 
-    def seed_stale_state(self, serial="emulator-5554"):
+    def seed_stale_state(self, serial='emulator-5554'):
         """The state an earlier run leaves behind."""
         mod.REPORT_DIR.mkdir(parents=True, exist_ok=True)
-        (mod.REPORT_DIR / "TEST-old.xml").write_text("<testsuite/>", encoding="utf-8")
+        (mod.REPORT_DIR / 'TEST-old.xml').write_text('<testsuite/>', encoding='utf-8')
         mod.SERIAL_FILE.parent.mkdir(parents=True, exist_ok=True)
-        mod.SERIAL_FILE.write_text(f"{serial}\n", encoding="utf-8")
+        mod.SERIAL_FILE.write_text(f'{serial}\n', encoding='utf-8')
 
 
 class PickSerialTest(unittest.TestCase):
     """`adb devices` prints a header and one line per device; only `device` is ready."""
 
     def test_no_device_attached_is_no_serial(self):
-        self.assertIsNone(mod.pick_serial("List of devices attached\n\n"))
+        self.assertIsNone(mod.pick_serial(
+            'List of devices attached\n\n'
+        ))
 
     def test_one_device_is_its_serial(self):
         self.assertEqual(
-            "emulator-5554",
-            mod.pick_serial("List of devices attached\nemulator-5554\tdevice\n"),
+            'emulator-5554',
+            mod.pick_serial(
+                'List of devices attached\n'
+                'emulator-5554\tdevice\n'
+            ),
         )
 
     def test_the_first_device_wins(self):
         self.assertEqual(
-            "emulator-5554",
+            'emulator-5554',
             mod.pick_serial(
-                "List of devices attached\nemulator-5554\tdevice\nemulator-5556\tdevice\n"
+                'List of devices attached\n'
+                'emulator-5554\tdevice\n'
+                'emulator-5556\tdevice\n'
             ),
         )
 
     def test_a_device_that_is_not_ready_is_not_a_device(self):
-        for state in ("offline", "unauthorized", "unbootdevice", "authorizing"):
+        for state in ('offline', 'unauthorized', 'unbootdevice', 'authorizing'):
             with self.subTest(state=state):
-                self.assertIsNone(
-                    mod.pick_serial(f"List of devices attached\nemulator-5554\t{state}\n")
-                )
+                self.assertIsNone(mod.pick_serial(
+                    'List of devices attached\n'
+                    f'emulator-5554\t{state}\n'
+                ))
 
     def test_the_header_is_not_a_device(self):
-        self.assertIsNone(mod.pick_serial("List of devices attached\n"))
+        self.assertIsNone(mod.pick_serial('List of devices attached\n'))
 
     def test_a_ready_device_beats_an_unready_one(self):
         self.assertEqual(
-            "emulator-5556",
+            'emulator-5556',
             mod.pick_serial(
-                "List of devices attached\nemulator-5554\toffline\nemulator-5556\tdevice\n"
+                'List of devices attached\n'
+                'emulator-5554\toffline\n'
+                'emulator-5556\tdevice\n'
             ),
         )
 
@@ -105,26 +115,26 @@ class SkipTest(LanePathsTestCase):
 
     def setUp(self):
         super().setUp()
-        self._previous = os.environ.get("SKIP_ADB")
+        self._previous = os.environ.get('SKIP_ADB')
         self._called = False
         self._original = mod.adb_devices
 
         def _called_devices():
             self._called = True
-            return "List of devices attached\nemulator-5554\tdevice\n"
+            return 'List of devices attached\nemulator-5554\tdevice\n'
 
         mod.adb_devices = _called_devices
 
     def tearDown(self):
         mod.adb_devices = self._original
         if self._previous is None:
-            os.environ.pop("SKIP_ADB", None)
+            os.environ.pop('SKIP_ADB', None)
         else:
-            os.environ["SKIP_ADB"] = self._previous
+            os.environ['SKIP_ADB'] = self._previous
         super().tearDown()
 
     def test_skipping_does_not_call_adb(self):
-        os.environ["SKIP_ADB"] = "1"
+        os.environ['SKIP_ADB'] = '1'
         self.assertEqual(0, mod.main([]))
         self.assertFalse(self._called)
 
@@ -135,7 +145,7 @@ class NoDeviceTest(LanePathsTestCase):
     def setUp(self):
         super().setUp()
         self._original = mod.adb_devices
-        mod.adb_devices = lambda: "List of devices attached\n"
+        mod.adb_devices = lambda: 'List of devices attached\n'
 
     def tearDown(self):
         mod.adb_devices = self._original
@@ -152,7 +162,7 @@ class GradleFailureTest(LanePathsTestCase):
         super().setUp()
         self._original_adb = mod.adb_devices
         self._original_gradle = mod.run_gradle
-        mod.adb_devices = lambda: "List of devices attached\nemulator-5554\tdevice\n"
+        mod.adb_devices = lambda: 'List of devices attached\nemulator-5554\tdevice\n'
         mod.run_gradle = lambda task, serial: 1
 
     def tearDown(self):
@@ -176,7 +186,7 @@ class LaneStateTest(LanePathsTestCase):
 
     def test_a_skipped_run_leaves_no_report_and_no_serial(self):
         self.seed_stale_state()
-        os.environ["SKIP_ADB"] = "1"
+        os.environ['SKIP_ADB'] = '1'
         self.assertEqual(0, mod.main([]))
         self.assertFalse(mod.REPORT_DIR.exists())
         self.assertFalse(mod.SERIAL_FILE.exists())
@@ -184,7 +194,7 @@ class LaneStateTest(LanePathsTestCase):
     def test_a_run_without_a_device_leaves_no_report_and_no_serial(self):
         self.seed_stale_state()
         original = mod.adb_devices
-        mod.adb_devices = lambda: "List of devices attached\n"
+        mod.adb_devices = lambda: 'List of devices attached\n'
         try:
             self.assertEqual(0, mod.main([]))
         finally:
@@ -195,7 +205,7 @@ class LaneStateTest(LanePathsTestCase):
     def test_a_run_records_the_device_it_used(self):
         original_adb = mod.adb_devices
         original_gradle = mod.run_gradle
-        mod.adb_devices = lambda: "List of devices attached\nemulator-5554\tdevice\n"
+        mod.adb_devices = lambda: 'List of devices attached\nemulator-5554\tdevice\n'
         mod.run_gradle = lambda task, serial: 0
         try:
             self.assertEqual(0, mod.main([]))
@@ -203,10 +213,10 @@ class LaneStateTest(LanePathsTestCase):
             mod.adb_devices = original_adb
             mod.run_gradle = original_gradle
         self.assertEqual(
-            "emulator-5554",
-            mod.SERIAL_FILE.read_text(encoding="utf-8").strip(),
+            'emulator-5554',
+            mod.SERIAL_FILE.read_text(encoding='utf-8').strip(),
         )
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

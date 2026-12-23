@@ -203,7 +203,7 @@ def create_metadata(
     if package_base_url is not None:
         repomd = packages / "repodata" / "repomd.xml"
         text = repomd.read_text(encoding="utf-8")
-        if '<location href="repodata/' not in text:
+        if "<location href=\"repodata/" not in text:
             raise RepositoryError("createrepo_c did not write repository metadata locations")
 
 

@@ -181,7 +181,8 @@ class SlotPoolTest(unittest.TestCase):
         env["SINGULARITY_GRADLE_SLOT_WAIT_SECS"] = "0"
         env["SINGULARITY_GRADLE_MIN_FREE_GIB"] = "16"
         env["SINGULARITY_MEMINFO_FILE"] = str(slots / "meminfo")
-        (slots / "meminfo").write_text(meminfo(total_gib=64, available_gib=40), encoding="utf-8")
+        (slots / "meminfo").write_text(meminfo(total_gib=64, available_gib=40),
+                                       encoding="utf-8")
         return env
 
     def test_a_busy_pool_names_the_slots(self):
@@ -269,7 +270,8 @@ class SlotPoolTest(unittest.TestCase):
 class WaitingTest(unittest.TestCase):
     """The wait itself, with a clock that only the test controls."""
 
-    def _run_pool(self, content: str, wait_secs: int = 2, hold: bool = True) -> tuple[int, str]:
+    def _run_pool(self, content: str, wait_secs: int = 2,
+                    hold: bool = True) -> tuple[int, str]:
         with tempfile.TemporaryDirectory() as directory:
             slots = pathlib.Path(directory)
             meminfo_path = slots / "meminfo"
@@ -341,7 +343,8 @@ class MixedPoolTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             slots = pathlib.Path(directory)
             meminfo_path = slots / "meminfo"
-            meminfo_path.write_text(meminfo(total_gib=64, available_gib=3), encoding="utf-8")
+            meminfo_path.write_text(meminfo(total_gib=64, available_gib=3),
+                                    encoding="utf-8")
             env = pool_env()
             env["SINGULARITY_GRADLE_MIN_FREE_GIB"] = "16"
             handle = (slots / "slot-1.lock").open("w")
@@ -351,9 +354,8 @@ class MixedPoolTest(unittest.TestCase):
             def sleep(seconds: float) -> None:
                 """The memory comes back while the pool waits."""
                 if free_memory:
-                    meminfo_path.write_text(
-                        meminfo(total_gib=64, available_gib=40), encoding="utf-8"
-                    )
+                    meminfo_path.write_text(meminfo(total_gib=64, available_gib=40),
+                                            encoding="utf-8")
 
             try:
                 with redirect_stderr(stderr):
@@ -398,9 +400,8 @@ class StatusTest(unittest.TestCase):
             env["SINGULARITY_GRADLE_SLOTS_DIR"] = str(slots)
             env["SINGULARITY_GRADLE_SLOT_COUNT"] = "3"
             env["SINGULARITY_MEMINFO_FILE"] = str(slots / "meminfo")
-            (slots / "meminfo").write_text(
-                meminfo(total_gib=64, available_gib=40), encoding="utf-8"
-            )
+            (slots / "meminfo").write_text(meminfo(total_gib=64, available_gib=40),
+                                           encoding="utf-8")
             return subprocess.run(
                 [sys.executable, str(SCRIPT), "--status"],
                 env=env,
@@ -446,7 +447,8 @@ class ThresholdTest(unittest.TestCase):
                 "gradle.slot.min.free.gib=lots\n", encoding="utf-8"
             )
             meminfo_path = root / "meminfo"
-            meminfo_path.write_text(meminfo(total_gib=64, available_gib=40), encoding="utf-8")
+            meminfo_path.write_text(meminfo(total_gib=64, available_gib=40),
+                                    encoding="utf-8")
             self.assertEqual(gradle_slot.min_free_gib({}, root, meminfo_path), 16)
 
     def test_the_threshold_is_capped_at_half_of_the_machine(self):
@@ -455,14 +457,16 @@ class ThresholdTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             meminfo_path = pathlib.Path(directory) / "meminfo"
-            meminfo_path.write_text(meminfo(total_gib=8, available_gib=4), encoding="utf-8")
+            meminfo_path.write_text(meminfo(total_gib=8, available_gib=4),
+                                    encoding="utf-8")
             self.assertEqual(gradle_slot.min_free_gib({}, root, meminfo_path), 4)
 
     def test_the_environment_overrides_the_recorded_threshold(self):
         with tempfile.TemporaryDirectory() as directory:
             root = pathlib.Path(directory)
             meminfo_path = pathlib.Path(directory) / "meminfo"
-            meminfo_path.write_text(meminfo(total_gib=64, available_gib=40), encoding="utf-8")
+            meminfo_path.write_text(meminfo(total_gib=64, available_gib=40),
+                                    encoding="utf-8")
             env = {"SINGULARITY_GRADLE_MIN_FREE_GIB": "24"}
             self.assertEqual(gradle_slot.min_free_gib(env, root, meminfo_path), 24)
 
@@ -471,11 +475,14 @@ class PoolLocationTest(unittest.TestCase):
     """Where the slot files live."""
 
     def test_the_pool_is_off_when_the_directory_is_zero(self):
-        self.assertEqual(gradle_slot.slots_dir_of({"SINGULARITY_GRADLE_SLOTS_DIR": "0"}), "0")
+        self.assertEqual(gradle_slot.slots_dir_of({"SINGULARITY_GRADLE_SLOTS_DIR": "0"}),
+                         "0")
 
     def test_the_pool_lives_in_the_runtime_directory(self):
         env = {"XDG_RUNTIME_DIR": "/run/user/1000"}
-        self.assertEqual(gradle_slot.slots_dir_of(env), "/run/user/1000/singularity-gradle-slots")
+        self.assertEqual(
+            gradle_slot.slots_dir_of(env), "/run/user/1000/singularity-gradle-slots"
+        )
 
     def test_the_pool_falls_back_to_tmp(self):
         self.assertEqual(gradle_slot.slots_dir_of({}), "/tmp/singularity-gradle-slots")

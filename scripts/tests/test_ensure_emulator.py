@@ -7,7 +7,6 @@ The package's core logic (device detection, readiness, AVD lifecycle) is tested
 here without the emulator itself by patching the adb subprocess layer and the
 /proc scan.
 """
-
 from __future__ import annotations
 
 import contextlib
@@ -53,7 +52,6 @@ from emulator.maestro._testing import Clock, FakeAdb, FakeProc
 
 # ── helpers ───────────────────────────────────────────────────────────────────
 
-
 def _make_fake_try_run(table: dict[str, str | None]):
     """Return a try_run_detailed-like callable backed by a dict.
 
@@ -61,19 +59,16 @@ def _make_fake_try_run(table: dict[str, str | None]):
            A key of "*" matches any command not explicitly listed.
            A value of None means the command failed.
     """
-
     def fake(args: list[str], *, timeout: float = 5, **kwargs):
         key = " ".join(args)
         value = table.get(key, table.get("*"))
         if value is None:
             return CommandOutcome(False, "", "", 1, False)
         return CommandOutcome(True, value, "", 0, False)
-
     return fake
 
 
 # ── readiness tests ────────────────────────────────────────────────────────────
-
 
 def _std_table(serial: str) -> dict[str, str | None]:
     """A table where all readiness checks pass for the given serial."""
@@ -87,6 +82,7 @@ def _std_table(serial: str) -> dict[str, str | None]:
 
 
 class DeviceIsReadyTest(unittest.TestCase):
+
     def _run(self, serial: str, table: dict[str, str | None]):
         with unittest.mock.patch.object(_device, "try_run_detailed", _make_fake_try_run(table)):
             return ee.device_is_ready(serial)
@@ -100,10 +96,8 @@ class DeviceIsReadyTest(unittest.TestCase):
         self.assertFalse(self._run("emulator-5554", t))
 
     def test_boot_completed_not_1_returns_false(self):
-        t = {
-            **_std_table("emulator-5554"),
-            "adb -s emulator-5554 shell getprop sys.boot_completed": "0",
-        }
+        t = {**_std_table("emulator-5554"),
+             "adb -s emulator-5554 shell getprop sys.boot_completed": "0"}
         self.assertFalse(self._run("emulator-5554", t))
 
     def test_pm_path_empty_returns_false(self):
@@ -119,10 +113,7 @@ class DeviceIsReadyTest(unittest.TestCase):
         self.assertFalse(self._run("emulator-5554", t))
 
     def test_sf_timeout_returns_false(self):
-        t = {
-            **_std_table("emulator-5554"),
-            "adb -s emulator-5554 shell dumpsys SurfaceFlinger": None,
-        }
+        t = {**_std_table("emulator-5554"), "adb -s emulator-5554 shell dumpsys SurfaceFlinger": None}
         self.assertFalse(self._run("emulator-5554", t))
 
     def test_empty_serial_returns_false(self):
@@ -130,6 +121,7 @@ class DeviceIsReadyTest(unittest.TestCase):
 
 
 class FirstReadyDeviceTest(unittest.TestCase):
+
     def _run(self, table: dict[str, str | None]):
         with unittest.mock.patch.object(_device, "try_run_detailed", _make_fake_try_run(table)):
             return ee.first_ready_device()
@@ -153,26 +145,24 @@ class FirstReadyDeviceTest(unittest.TestCase):
         self.assertIsNone(self._run({"adb devices": "List of devices attached\n"}))
 
     def test_device_not_ready_returns_none(self):
-        t = {
-            **_std_table("emulator-5554"),
-            "adb -s emulator-5554 shell getprop sys.boot_completed": "0",
-        }
+        t = {**_std_table("emulator-5554"),
+             "adb -s emulator-5554 shell getprop sys.boot_completed": "0"}
         self.assertIsNone(self._run(t))
 
 
 class FindReadyTest(unittest.TestCase):
+
     def _run(self, pin: str, table: dict[str, str | None]):
         with unittest.mock.patch.object(_device, "try_run_detailed", _make_fake_try_run(table)):
             return ee.find_ready(pin)
 
     def test_pin_ready_returns_pin(self):
-        self.assertEqual(self._run("emulator-5556", _std_table("emulator-5556")), "emulator-5556")
+        self.assertEqual(self._run("emulator-5556", _std_table("emulator-5556")),
+                         "emulator-5556")
 
     def test_pin_not_ready_returns_none(self):
-        t = {
-            "adb devices": "List of devices attached\nemulator-5556 device\n",
-            "adb -s emulator-5556 get-state": "offline",
-        }
+        t = {"adb devices": "List of devices attached\nemulator-5556 device\n",
+             "adb -s emulator-5556 get-state": "offline"}
         self.assertIsNone(self._run("emulator-5556", t))
 
     def test_no_pin_returns_first_ready(self):
@@ -181,8 +171,8 @@ class FindReadyTest(unittest.TestCase):
 
 # ── _avd_is_running ───────────────────────────────────────────────────────────
 
-
 class AvdIsRunningTest(unittest.TestCase):
+
     def _patch(self, value: bool):
         return unittest.mock.patch.object(ee, "_avd_is_running", lambda: value)
 
@@ -203,19 +193,16 @@ class AvdIsRunningTest(unittest.TestCase):
             # Patch os.listdir and Path.read_bytes to capture that they're called
             # with /proc paths, proving pgrep is not used.
             captured_pids = []
-
             def fake_listdir(path: str):
                 if path == "/proc":
                     captured_pids.extend(["1", "2"])
                     return captured_pids
                 return os.listdir(path)
-
             def fake_read(path: pathlib.Path):
                 s = str(path)
                 if s == "/proc/1/cmdline":
                     return b"qemu-system-x86_64\x00-avd\x00Medium_Phone\x00-no-snapshot"
                 raise FileNotFoundError()
-
             with unittest.mock.patch.object(os, "listdir", fake_listdir):
                 with unittest.mock.patch.object(pathlib.Path, "read_bytes", fake_read):
                     result = orig()
@@ -230,8 +217,8 @@ class AvdIsRunningTest(unittest.TestCase):
 
 # ── startup_lock ───────────────────────────────────────────────────────────────
 
-
 class StartupLockTest(unittest.TestCase):
+
     def test_acquires_and_releases_cleanly(self):
         """Lock is acquired immediately when free; released on context exit."""
         with tempfile.TemporaryDirectory() as tmp:
@@ -284,31 +271,27 @@ class StartupLockTest(unittest.TestCase):
 
 # ── pin semantics ─────────────────────────────────────────────────────────────
 
-
 class PinSemanticsTest(unittest.TestCase):
+
     def _run(self, pin: str, table: dict[str, str | None]):
         with unittest.mock.patch.object(_device, "try_run_detailed", _make_fake_try_run(table)):
             return ee.find_ready(pin)
 
     def test_pin_not_ready_is_not_silently_ignored(self):
-        t = {
-            "adb devices": "List of devices attached\nemulator-5556 device\n",
-            "adb -s emulator-5556 get-state": "offline",
-        }
+        t = {"adb devices": "List of devices attached\nemulator-5556 device\n",
+             "adb -s emulator-5556 get-state": "offline"}
         self.assertIsNone(self._run("emulator-5556", t))
 
     def test_physical_serial_rejected_when_offline(self):
-        t = {
-            "adb devices": "List of devices attached\nABCXYZ device\n",
-            "adb -s ABCXYZ get-state": "unauthorized",
-        }
+        t = {"adb devices": "List of devices attached\nABCXYZ device\n",
+             "adb -s ABCXYZ get-state": "unauthorized"}
         self.assertIsNone(self._run("ABCXYZ", t))
 
 
 # ── exit codes ───────────────────────────────────────────────────────────────
 
-
 class ExitCodesTest(unittest.TestCase):
+
     def test_exit_code_constants(self):
         self.assertEqual(ee.EXIT_OK, 0)
         self.assertEqual(ee.EXIT_NOT_READY, 1)
@@ -319,8 +302,8 @@ class ExitCodesTest(unittest.TestCase):
 
 # ── main() argument parsing ───────────────────────────────────────────────────
 
-
 class MainArgParsingTest(unittest.TestCase):
+
     def test_main_no_device_returns_not_ready(self):
         """When no device is ready and the AVD cannot be started, returns its code.
 
@@ -329,7 +312,8 @@ class MainArgParsingTest(unittest.TestCase):
         standalone_mode=False so main() returns the exit code directly.
         """
         with unittest.mock.patch.object(_startup, "find_ready", return_value=None):
-            with unittest.mock.patch.object(_startup, "start_avd", return_value=ee.EXIT_NOT_READY):
+            with unittest.mock.patch.object(_startup, "start_avd",
+                                            return_value=ee.EXIT_NOT_READY):
                 rc = ee.main([], standalone_mode=False)
                 self.assertEqual(rc, ee.EXIT_NOT_READY)
 
@@ -346,14 +330,10 @@ class IntegrationTest(unittest.TestCase):
     must be patched via sys.modules['time'] for virtual-clock tests to work.
     """
 
-    def _run_start_avd(
-        self,
-        serial: str,
-        fake: FakeAdb,
-        boot_timeout: int = 300,
-        avd_running: bool = False,
-        lock_conflict_log: bool = False,
-    ) -> int:
+    def _run_start_avd(self, serial: str, fake: FakeAdb,
+                       boot_timeout: int = 300,
+                       avd_running: bool = False,
+                       lock_conflict_log: bool = False) -> int:
         """Call start_avd with FakeAdb wired in.
 
         Uses a real Mock (not MagicMock) for time so that:
@@ -386,9 +366,8 @@ class IntegrationTest(unittest.TestCase):
         # open("wb") truncates the file before it reads) and also sidesteps the
         # pathlib open() patching complexity.  The real log file is untouched.
         if lock_conflict_log:
-            conflict_text = (
-                "Failed to get write lock for AVD. Another emulator instance may be running.\n"
-            )
+            conflict_text = ("Failed to get write lock for AVD. "
+                              "Another emulator instance may be running.\n")
 
             def fake_read_text(self_, *args, **kwargs):
                 # 'self' here is the cfg.log_file (patched as log_path).
@@ -406,20 +385,17 @@ class IntegrationTest(unittest.TestCase):
         cfg.boot_timeout = boot_timeout
         try:
             with contextlib.redirect_stderr(io.StringIO()):
-                with (
-                    unittest.mock.patch.object(_device, "try_run_detailed", fake.try_run_detailed),
-                    unittest.mock.patch.object(_device, "popen", fake.popen),
-                    unittest.mock.patch.object(ee, "popen", fake.popen),
-                    unittest.mock.patch.object(ee, "_avd_is_running", lambda: avd_running),
-                    unittest.mock.patch.object(cfg, "log_file", log_path),
-                    unittest.mock.patch.object(cfg, "android_avd_home", pathlib.Path("/tmp")),
-                    unittest.mock.patch.object(_device, "list_avds", lambda: [cfg.avd]),
-                    unittest.mock.patch.object(_startup.time, "sleep", fake.time_sleep),
-                    unittest.mock.patch.object(_startup.time, "monotonic", fake_monotonic),
-                    unittest.mock.patch.object(pathlib.Path, "read_text", fake_read_text)
-                    if fake_read_text
-                    else contextlib.nullcontext(),
-                ):
+                with unittest.mock.patch.object(_device, "try_run_detailed", fake.try_run_detailed), \
+                     unittest.mock.patch.object(_device, "popen", fake.popen), \
+                     unittest.mock.patch.object(ee, "popen", fake.popen), \
+                     unittest.mock.patch.object(ee, "_avd_is_running", lambda: avd_running), \
+                     unittest.mock.patch.object(cfg, "log_file", log_path), \
+                     unittest.mock.patch.object(cfg, "android_avd_home", pathlib.Path("/tmp")), \
+                     unittest.mock.patch.object(_device, "list_avds", lambda: [cfg.avd]), \
+                     unittest.mock.patch.object(_startup.time, "sleep", fake.time_sleep), \
+                     unittest.mock.patch.object(_startup.time, "monotonic", fake_monotonic), \
+                     unittest.mock.patch.object(pathlib.Path, "read_text",
+                                                fake_read_text) if fake_read_text else contextlib.nullcontext():
                     return ee.start_avd(serial)
         finally:
             cfg.avd = orig_avd
@@ -462,8 +438,8 @@ class IntegrationTest(unittest.TestCase):
         device_is_ready() returns False, the polling loop never finds a ready device,
         and the deadline expires → EXIT_TIMEOUT.
         """
-        fake = FakeAdb(boot_time=0.0)  # boot completes instantly
-        fake._unauthorized = True  # get-state will return "unauthorized"
+        fake = FakeAdb(boot_time=0.0)   # boot completes instantly
+        fake._unauthorized = True        # get-state will return "unauthorized"
         rc = self._run_start_avd("emulator-5554", fake, boot_timeout=3)
         self.assertEqual(rc, ee.EXIT_TIMEOUT)
 
@@ -471,8 +447,8 @@ class IntegrationTest(unittest.TestCase):
         """Device boots (boot_completed=1, pm path OK) but SurfaceFlinger is
         unresponsive. device_is_ready() never returns True → EXIT_TIMEOUT.
         """
-        fake = FakeAdb(boot_time=0.0)  # boot completes instantly
-        fake._sf_responsive = False  # dumpsys SurfaceFlinger → None
+        fake = FakeAdb(boot_time=0.0)    # boot completes instantly
+        fake._sf_responsive = False      # dumpsys SurfaceFlinger → None
         rc = self._run_start_avd("emulator-5554", fake, boot_timeout=3)
         self.assertEqual(rc, ee.EXIT_TIMEOUT)
 
@@ -518,12 +494,10 @@ class AcquireDeviceTest(unittest.TestCase):
 
     def _locked(self, *, raises: bool = False):
         if raises:
-
             @contextlib.contextmanager
             def lock(_timeout):
                 raise TimeoutError("locked")
                 yield  # pragma: no cover — unreachable, keeps it a generator
-
             return lock
         return contextlib.nullcontext()
 
@@ -549,10 +523,8 @@ class AcquireDeviceTest(unittest.TestCase):
         # find_ready answers None for the fast path and the in-lock re-check, then
         # the serial acquire_device re-probes for after start_avd returns.
         seq = [None, None, "emulator-5556"]
-        with (
-            unittest.mock.patch.object(_startup, "find_ready", side_effect=seq),
-            unittest.mock.patch.object(_startup, "start_avd", fake_start),
-        ):
+        with unittest.mock.patch.object(_startup, "find_ready", side_effect=seq), \
+             unittest.mock.patch.object(_startup, "start_avd", fake_start):
             acq = acquire_device("")
         self.assertEqual(started, [""], "the AVD must be started when no pin is given")
         self.assertEqual(acq.serial, "emulator-5556")
@@ -560,13 +532,10 @@ class AcquireDeviceTest(unittest.TestCase):
 
     def test_physical_pin_never_starts_an_avd(self):
         started: list[str] = []
-        with (
-            unittest.mock.patch.object(_startup, "device_is_ready", return_value=False),
-            unittest.mock.patch.object(
-                _startup, "start_avd", lambda pin: started.append(pin) or ee.EXIT_OK
-            ),
-            unittest.mock.patch.object(_startup, "adb", return_value=""),
-        ):
+        with unittest.mock.patch.object(_startup, "device_is_ready", return_value=False), \
+             unittest.mock.patch.object(_startup, "start_avd",
+                                         lambda pin: started.append(pin) or ee.EXIT_OK), \
+             unittest.mock.patch.object(_startup, "adb", return_value=""):
             acq = acquire_device("R58M1234ABC")
         self.assertEqual(started, [], "a pinned physical device must not boot an AVD")
         self.assertIsNone(acq.serial)
@@ -582,30 +551,23 @@ class AcquireDeviceTest(unittest.TestCase):
         """A pinned-but-unready AVD is the crash case recovery exists for."""
         started: list[str] = []
         seq = [None, None, "emulator-5554"]
-        with (
-            unittest.mock.patch.object(_startup, "find_ready", side_effect=seq),
-            unittest.mock.patch.object(
-                _startup, "start_avd", lambda pin: started.append(pin) or ee.EXIT_OK
-            ),
-        ):
+        with unittest.mock.patch.object(_startup, "find_ready", side_effect=seq), \
+             unittest.mock.patch.object(_startup, "start_avd",
+                                         lambda pin: started.append(pin) or ee.EXIT_OK):
             acq = acquire_device("emulator-5554")
         self.assertEqual(started, ["emulator-5554"])
         self.assertEqual(acq.serial, "emulator-5554")
 
     def test_crash_propagates_exit_crashed(self):
-        with (
-            unittest.mock.patch.object(_startup, "find_ready", return_value=None),
-            unittest.mock.patch.object(_startup, "start_avd", return_value=ee.EXIT_CRASHED),
-        ):
+        with unittest.mock.patch.object(_startup, "find_ready", return_value=None), \
+             unittest.mock.patch.object(_startup, "start_avd", return_value=ee.EXIT_CRASHED):
             acq = acquire_device("")
         self.assertEqual(acq.exit_code, ee.EXIT_CRASHED)
         self.assertIsNone(acq.serial)
 
     def test_boot_timeout_propagates_exit_timeout(self):
-        with (
-            unittest.mock.patch.object(_startup, "find_ready", return_value=None),
-            unittest.mock.patch.object(_startup, "start_avd", return_value=ee.EXIT_TIMEOUT),
-        ):
+        with unittest.mock.patch.object(_startup, "find_ready", return_value=None), \
+             unittest.mock.patch.object(_startup, "start_avd", return_value=ee.EXIT_TIMEOUT):
             acq = acquire_device("")
         self.assertEqual(acq.exit_code, ee.EXIT_TIMEOUT)
 
@@ -616,19 +578,15 @@ class AcquireDeviceTest(unittest.TestCase):
         readiness check runs before giving up.
         """
         seq = [None, "emulator-5554"]
-        with (
-            unittest.mock.patch.object(_startup, "find_ready", side_effect=seq),
-            unittest.mock.patch.object(_startup, "startup_lock", self._locked(raises=True)),
-        ):
+        with unittest.mock.patch.object(_startup, "find_ready", side_effect=seq), \
+             unittest.mock.patch.object(_startup, "startup_lock", self._locked(raises=True)):
             acq = acquire_device("")
         self.assertEqual(acq.serial, "emulator-5554")
         self.assertEqual(acq.exit_code, ee.EXIT_OK)
 
     def test_lock_timeout_with_no_device_reports_lock(self):
-        with (
-            unittest.mock.patch.object(_startup, "find_ready", return_value=None),
-            unittest.mock.patch.object(_startup, "startup_lock", self._locked(raises=True)),
-        ):
+        with unittest.mock.patch.object(_startup, "find_ready", return_value=None), \
+             unittest.mock.patch.object(_startup, "startup_lock", self._locked(raises=True)):
             acq = acquire_device("")
         self.assertIsNone(acq.serial)
         self.assertEqual(acq.exit_code, ee.EXIT_LOCK)
@@ -638,16 +596,13 @@ class AcquireDeviceTest(unittest.TestCase):
 
         Flattening it into EXIT_LOCK would hide the cause behind a retry.
         """
-
         @contextlib.contextmanager
         def exploding(_timeout):
             raise OSError("lock file unreadable")
             yield  # pragma: no cover
 
-        with (
-            unittest.mock.patch.object(_startup, "find_ready", return_value=None),
-            unittest.mock.patch.object(_startup, "startup_lock", exploding),
-        ):
+        with unittest.mock.patch.object(_startup, "find_ready", return_value=None), \
+             unittest.mock.patch.object(_startup, "startup_lock", exploding):
             with self.assertRaises(OSError):
                 acquire_device("")
 
@@ -700,12 +655,8 @@ class MainOutputContractTest(unittest.TestCase):
     def test_main_prints_only_the_serial(self):
         out, err = io.StringIO(), io.StringIO()
         deps, pinned_host = self._run_main(Acquisition("emulator-5554", ee.EXIT_OK))
-        with (
-            contextlib.redirect_stdout(out),
-            contextlib.redirect_stderr(err),
-            unittest.mock.patch.object(_cli, "_emulator_deps", deps),
-            pinned_host,
-        ):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+             unittest.mock.patch.object(_cli, "_emulator_deps", deps), pinned_host:
             rc = ee.main([], standalone_mode=False)
         self.assertEqual(rc, ee.EXIT_OK)
         self.assertEqual(out.getvalue(), "emulator-5554\n")
@@ -714,16 +665,13 @@ class MainOutputContractTest(unittest.TestCase):
     def test_main_prints_nothing_when_no_device(self):
         out = io.StringIO()
         deps, pinned_host = self._run_main(Acquisition(None, ee.EXIT_NOT_READY))
-        with (
-            contextlib.redirect_stdout(out),
-            contextlib.redirect_stderr(io.StringIO()),
-            unittest.mock.patch.object(_cli, "_emulator_deps", deps),
-            pinned_host,
-        ):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()), \
+             unittest.mock.patch.object(_cli, "_emulator_deps", deps), pinned_host:
             rc = ee.main([], standalone_mode=False)
         self.assertEqual(rc, ee.EXIT_NOT_READY)
         self.assertEqual(out.getvalue(), "")
         self.assertEqual(len(deps.calls), 1, "the fake acquisition was bypassed")
+
 
     def test_a_host_without_the_emulator_binary_never_reaches_acquisition(self):
         # The mirror of the two tests above, so the capability check is an
@@ -733,12 +681,9 @@ class MainOutputContractTest(unittest.TestCase):
         # first.
         deps = self._deps(Acquisition("emulator-5554", ee.EXIT_OK))
         out, err = io.StringIO(), io.StringIO()
-        with (
-            contextlib.redirect_stdout(out),
-            contextlib.redirect_stderr(err),
-            unittest.mock.patch.object(_cli, "_emulator_deps", deps),
-            unittest.mock.patch.object(_cli, "_emulator_binary_available", return_value=False),
-        ):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err), \
+             unittest.mock.patch.object(_cli, "_emulator_deps", deps), \
+             unittest.mock.patch.object(_cli, "_emulator_binary_available", return_value=False):
             rc = ee.main([], standalone_mode=False)
         self.assertEqual(rc, ee.EXIT_NOT_READY)
         self.assertEqual(out.getvalue(), "")
@@ -746,6 +691,7 @@ class MainOutputContractTest(unittest.TestCase):
 
 
 class IsPhysicalPinTest(unittest.TestCase):
+
     def test_console_port_pin_is_not_physical(self):
         self.assertFalse(_startup._is_physical_pin("emulator-5554"))
         self.assertFalse(_startup._is_physical_pin("emulator-5556"))
@@ -772,20 +718,22 @@ class ListAvdsTest(unittest.TestCase):
             self.assertIsNone(_device.list_avds())
 
     def test_it_parses_the_names_out_of_the_tool_output(self):
-        output = "Available Android Virtual Devices:\n    Pixel_7_API_34\n    singularity-api36\n"
-        with (
-            unittest.mock.patch.object(_device.shutil, "which", return_value="/bin/emulator"),
-            unittest.mock.patch.object(_device, "try_run", return_value=self._completed(output)),
-        ):
-            self.assertEqual(["Pixel_7_API_34", "singularity-api36"], _device.list_avds())
+        output = (
+            "Available Android Virtual Devices:\n"
+            "    Pixel_7_API_34\n"
+            "    singularity-api36\n"
+        )
+        with unittest.mock.patch.object(_device.shutil, "which", return_value="/bin/emulator"), \
+             unittest.mock.patch.object(_device, "try_run",
+                                        return_value=self._completed(output)):
+            self.assertEqual(
+                ["Pixel_7_API_34", "singularity-api36"], _device.list_avds()
+            )
 
     def test_it_reports_a_failing_tool_as_an_empty_list(self):
-        with (
-            unittest.mock.patch.object(_device.shutil, "which", return_value="/bin/emulator"),
-            unittest.mock.patch.object(
-                _device, "try_run", return_value=self._completed("", returncode=1)
-            ),
-        ):
+        with unittest.mock.patch.object(_device.shutil, "which", return_value="/bin/emulator"), \
+             unittest.mock.patch.object(_device, "try_run",
+                                        return_value=self._completed("", returncode=1)):
             self.assertEqual([], _device.list_avds())
 
 
@@ -801,12 +749,10 @@ class AvdPreflightTest(unittest.TestCase):
         orig_avd = ee.cfg.avd
         ee.cfg.avd = avd
         try:
-            with (
-                unittest.mock.patch.object(_device, "list_avds", return_value=listed),
-                unittest.mock.patch.object(_startup, "logger") as log,
-                unittest.mock.patch.object(ee, "_avd_is_running", lambda: False),
-                unittest.mock.patch.object(ee, "popen") as popen,
-            ):
+            with unittest.mock.patch.object(_device, "list_avds", return_value=listed), \
+                 unittest.mock.patch.object(_startup, "logger") as log, \
+                 unittest.mock.patch.object(ee, "_avd_is_running", lambda: False), \
+                 unittest.mock.patch.object(ee, "popen") as popen:
                 rc = ee.start_avd("")
                 message = " ".join(str(c) for c in log.error.call_args_list)
                 self.assertEqual(0, popen.call_count, "the emulator must not be launched")
@@ -954,7 +900,8 @@ class DevicePreparationTest(unittest.TestCase):
             f"the emulator was never unlocked: {commands}",
         )
         self.assertTrue(
-            any("show_ime_with_hard_keyboard" in c and c.rstrip().endswith("0") for c in commands),
+            any("show_ime_with_hard_keyboard" in c and c.rstrip().endswith("0")
+                for c in commands),
             f"the IME was left on: {commands}",
         )
 
@@ -967,8 +914,7 @@ class DevicePreparationTest(unittest.TestCase):
         """
         commands = self._prepared_commands("R58M1234ABC")
         self.assertEqual(
-            [],
-            commands,
+            [], commands,
             "a physical device was touched by prepare_device: it must be left alone",
         )
 
@@ -986,10 +932,9 @@ class DevicePreparationTest(unittest.TestCase):
         """
         commands = self._prepared_commands("emulator-5554")
         self.assertTrue(
-            any(
-                "screen_off_timeout" in c and c.rstrip().endswith(_startup.SCREEN_OFF_TIMEOUT_MS)
-                for c in commands
-            ),
+            any("screen_off_timeout" in c
+                and c.rstrip().endswith(_startup.SCREEN_OFF_TIMEOUT_MS)
+                for c in commands),
             f"the emulator's screen can still go off during the run: {commands}",
         )
 
@@ -1056,11 +1001,11 @@ class DevicePreparationTest(unittest.TestCase):
             acq = _startup.acquire_device("R58M1234ABC")
         self.assertTrue(acq, f"the device was not acquired: {acq}")
         preparation = [
-            c for c in seen if "input keyevent" in c or "show_ime_with_hard_keyboard" in c
+            c for c in seen
+            if "input keyevent" in c or "show_ime_with_hard_keyboard" in c
         ]
         self.assertEqual(
-            [],
-            preparation,
+            [], preparation,
             f"acquiring a physical device prepared it: {preparation}",
         )
 

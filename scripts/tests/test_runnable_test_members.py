@@ -53,7 +53,7 @@ def load_fixtures() -> list[tuple[str, bool, str]]:
     for line in FIXTURE_FILE.read_text(encoding="utf-8").splitlines():
         if line.startswith(HEADER):
             flush()
-            ident, _, verdict = line[len(HEADER) :].strip().partition("|")
+            ident, _, verdict = line[len(HEADER):].strip().partition("|")
             ident, verdict = ident.strip(), verdict.strip()
             if verdict not in {"runnable", "not-runnable"}:
                 raise AssertionError(f"fixture {ident!r}: bad verdict {verdict!r}")

@@ -82,7 +82,7 @@ def _legend_results() -> list[str]:
 _ANDROID_CAVEAT = (
     "The Android flows run in `e2e.yml`, a different workflow from the "
     "one that builds this matrix, so their JUnit XML never reaches it. A `⌛` in "
-    'that column means "not filled here", not "not automated" — the flows are '
+    "that column means \"not filled here\", not \"not automated\" — the flows are "
     "tagged and run, and `Maestro/flows/**` is the source for the coverage matrix."
 )
 
@@ -170,7 +170,9 @@ def render_coverage_matrix(coverage: Coverage) -> str:
         for scenario_id in scenario_ids:
             spec: ScenarioSpec = coverage.specs[scenario_id]
             glyphs = " | ".join(coverage.glyph(scenario_id, target) for target in ALL_TARGETS)
-            lines.append(f"| `{scenario_id}` | {spec.title} | {glyphs} | {_cell(spec.expected)} |")
+            lines.append(
+                f"| `{scenario_id}` | {spec.title} | {glyphs} | {_cell(spec.expected)} |"
+            )
         lines.append("")
 
     if holes:

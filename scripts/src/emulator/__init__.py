@@ -15,7 +15,6 @@ them patched a copy nobody read: the code reads `cfg.avd`, so
 `emulator.AVD = 'Pixel_7'` changed nothing at all. A stale alias is not a
 harmless extra name; it is a patch target that silently does nothing.
 """
-
 from __future__ import annotations
 
 from emulator._cli import main

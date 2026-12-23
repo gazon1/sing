@@ -279,7 +279,9 @@ class StepOrderTest(unittest.TestCase):
 
     def test_the_links_are_posted_after_the_report_is_published(self):
         deploy = _index_of("Publish Allure report to GitHub Pages")
-        link = _index_of("Link the report on the merged PR and on the issues it closes (advisory)")
+        link = _index_of(
+            "Link the report on the merged PR and on the issues it closes (advisory)"
+        )
         self.assertLess(deploy, link)
 
 
@@ -567,11 +569,11 @@ class GateAggregationTest(unittest.TestCase):
         self.assertRegex(pinned, r"^[0-9a-f]{40}$")
 
     def test_the_aggregation_is_given_every_job_the_gate_needs(self):
-        with_ = _aggregation_step().get("with") or {}
+        with_ = (_aggregation_step().get("with") or {})
         self.assertEqual("$" + "{{ toJSON(needs) }}", str(with_.get("jobs") or ""))
 
     def test_the_aggregation_forbids_only_the_skips_the_policy_found(self):
-        with_ = _aggregation_step().get("with") or {}
+        with_ = (_aggregation_step().get("with") or {})
         self.assertEqual(
             "$" + "{{ steps.policy.outputs.allowed_skips }}",
             str(with_.get("allowed-skips") or ""),
@@ -590,7 +592,7 @@ class GateAggregationTest(unittest.TestCase):
         )
 
     def test_the_policy_reads_the_event_of_the_run(self):
-        env = _gate_step("policy").get("env") or {}
+        env = (_gate_step("policy").get("env") or {})
         self.assertIn("github.event_name", str(env.get("EVENT") or ""))
         self.assertIn("github.event.pull_request.base.ref", str(env.get("BASE") or ""))
         self.assertIn("github.ref", str(env.get("REF") or ""))

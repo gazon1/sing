@@ -21,7 +21,6 @@ BASELINE_FILE = EVALS_DIR / "baseline.json"
 
 def load_yaml(path: Path) -> dict:
     import yaml
-
     with open(path) as f:
         return yaml.safe_load(f)
 
@@ -101,13 +100,11 @@ def main():
     for task_name in sorted(tasks):
         result = run_task(task_name, verbose=args.verbose)
         graded = grade_task(task_name, result)
-        results.append(
-            {
-                "task": task_name,
-                "definition": result,
-                "grade": graded,
-            }
-        )
+        results.append({
+            "task": task_name,
+            "definition": result,
+            "grade": graded,
+        })
 
     if args.json:
         print(json.dumps(results, indent=2))

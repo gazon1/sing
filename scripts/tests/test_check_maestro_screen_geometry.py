@@ -24,57 +24,57 @@ import pathlib
 import tempfile
 import unittest
 
-MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / "check-maestro-screen-geometry.py"
-spec = importlib.util.spec_from_file_location("check_maestro_screen_geometry", MODULE_PATH)
+MODULE_PATH = pathlib.Path(__file__).resolve().parent.parent / 'check-maestro-screen-geometry.py'
+spec = importlib.util.spec_from_file_location('check_maestro_screen_geometry', MODULE_PATH)
 mod = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mod)
 
-HEADER = "appId: com.singularity.todo\nname: probe\n---\n"
+HEADER = 'appId: com.singularity.todo\nname: probe\n---\n'
 
 
 def flow(*commands: str) -> str:
     """A flow file with the given command lines."""
-    return HEADER + "".join(f"- {command}\n" for command in commands)
+    return HEADER + ''.join(f'- {command}\n' for command in commands)
 
 
 class PixelCoordinatesTest(unittest.TestCase):
     def _findings(self, body: str):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            path = root / "probe.yaml"
-            path.write_text(body, encoding="utf-8")
+            path = root / 'probe.yaml'
+            path.write_text(body, encoding='utf-8')
             return mod.check_flow(path, root)
 
     def test_a_swipe_in_pixels_is_a_finding(self):
-        findings = self._findings(flow("swipe:\n    start: 105, 2000\n    end: 105, 1600"))
-        self.assertEqual(2, len(findings), "both ends of the swipe name a pixel")
-        self.assertTrue(all(f.command == "swipe" for f in findings))
+        findings = self._findings(flow('swipe:\n    start: 105, 2000\n    end: 105, 1600'))
+        self.assertEqual(2, len(findings), 'both ends of the swipe name a pixel')
+        self.assertTrue(all(f.command == 'swipe' for f in findings))
 
     def test_a_swipe_in_pixels_without_a_space_is_a_finding(self):
-        findings = self._findings(flow("swipe:\n    start: 105,2000"))
+        findings = self._findings(flow('swipe:\n    start: 105,2000'))
         self.assertEqual(1, len(findings))
 
     def test_a_swipe_as_a_share_of_the_screen_is_fine(self):
         findings = self._findings(flow('swipe:\n    start: "50%, 88%"\n    end: "50%, 62%"'))
-        self.assertEqual([], findings, "a share of the screen is the same gesture everywhere")
+        self.assertEqual([], findings, 'a share of the screen is the same gesture everywhere')
 
     def test_a_swipe_on_the_element_that_scrolls_is_fine(self):
         findings = self._findings(
-            flow("swipe:\n    direction: UP\n    element:\n      id: settings_nav_rail_scroll")
+            flow('swipe:\n    direction: UP\n    element:\n      id: settings_nav_rail_scroll')
         )
-        self.assertEqual([], findings, "the display is not part of the claim")
+        self.assertEqual([], findings, 'the display is not part of the claim')
 
     def test_a_tap_on_a_pixel_is_a_finding(self):
         findings = self._findings(flow('tapOn:\n    point: "10, 20"'))
         self.assertEqual(1, len(findings))
-        self.assertEqual("tapOn", findings[0].command)
+        self.assertEqual('tapOn', findings[0].command)
 
     def test_a_tap_on_an_element_is_fine(self):
-        findings = self._findings(flow("tapOn:\n    id: tasks_fab"))
+        findings = self._findings(flow('tapOn:\n    id: tasks_fab'))
         self.assertEqual([], findings)
 
     def test_a_flow_without_geometry_is_clean(self):
-        findings = self._findings(flow("tapOn:\n    id: tasks_fab", "hideKeyboard"))
+        findings = self._findings(flow('tapOn:\n    id: tasks_fab', 'hideKeyboard'))
         self.assertEqual([], findings)
 
 
@@ -84,30 +84,30 @@ class ExceptionsRegistryTest(unittest.TestCase):
     def _check(self, body: str, exceptions):
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
-            path = root / "probe.yaml"
-            path.write_text(body, encoding="utf-8")
+            path = root / 'probe.yaml'
+            path.write_text(body, encoding='utf-8')
             return mod.check_flows(root, exceptions)
 
     def test_a_flow_without_an_exception_is_a_finding(self):
-        findings = self._check(flow("swipe:\n    start: 105, 2000"), {})
+        findings = self._check(flow('swipe:\n    start: 105, 2000'), {})
         self.assertEqual(1, len(findings))
 
     def test_a_listed_flow_is_not_a_finding(self):
         findings = self._check(
-            flow("swipe:\n    start: 105, 2000"),
-            {"probe.yaml": "the rail does not scroll under a Maestro swipe"},
+            flow('swipe:\n    start: 105, 2000'),
+            {'probe.yaml': 'the rail does not scroll under a Maestro swipe'},
         )
         self.assertEqual([], findings)
 
     def test_a_listed_flow_without_a_reason_is_a_finding(self):
-        findings = self._check(flow("swipe:\n    start: 105, 2000"), {"probe.yaml": ""})
+        findings = self._check(flow('swipe:\n    start: 105, 2000'), {'probe.yaml': ''})
         self.assertEqual(1, len(findings))
-        self.assertEqual("exception", findings[0].command)
+        self.assertEqual('exception', findings[0].command)
 
     def test_a_stale_exception_is_a_finding(self):
-        findings = self._check(flow("tapOn:\n    id: tasks_fab"), {"probe.yaml": "a reason"})
+        findings = self._check(flow('tapOn:\n    id: tasks_fab'), {'probe.yaml': 'a reason'})
         self.assertEqual(1, len(findings))
-        self.assertEqual("exception", findings[0].command)
+        self.assertEqual('exception', findings[0].command)
 
     def test_the_repository_registry_covers_every_pixel(self):
         """Every listed flow says why, and the registry may be empty.
@@ -121,7 +121,7 @@ class ExceptionsRegistryTest(unittest.TestCase):
         """
         exceptions = mod.read_exceptions(mod.EXCEPTIONS_FILE)
         for flow_path, reason in exceptions.items():
-            self.assertTrue(reason, f"{flow_path} must say why")
+            self.assertTrue(reason, f'{flow_path} must say why')
 
 
 class RealTreeTest(unittest.TestCase):
@@ -135,9 +135,9 @@ class RealTreeTest(unittest.TestCase):
         self.assertEqual(
             [],
             [f._asdict() for f in findings],
-            "no flow may name a pixel: the gesture has to mean the same on every display",
+            'no flow may name a pixel: the gesture has to mean the same on every display',
         )
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

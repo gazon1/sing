@@ -58,13 +58,8 @@ def _run_gate(config_text=None, *args, config_path=None):
             config_path = pathlib.Path(tmp) / "ratchet.json"
             config_path.write_text(config_text or "", encoding="utf-8")
         return subprocess.run(
-            [
-                sys.executable,
-                str(SCRIPTS / "check-traceability-ratchet.py"),
-                "--config",
-                str(config_path),
-                *args,
-            ],
+            [sys.executable, str(SCRIPTS / "check-traceability-ratchet.py"),
+             "--config", str(config_path), *args],
             capture_output=True,
             text=True,
             cwd=ROOT,

@@ -62,24 +62,8 @@ OPT_OUT_PATH = REPO_ROOT / "config" / "docs" / "maestro-not-scenarios.txt"
 #: that row lands in the low band and asks for a human rather than guessing.
 _STOPWORDS = frozenset(
     {
-        "a",
-        "an",
-        "and",
-        "the",
-        "to",
-        "of",
-        "in",
-        "on",
-        "for",
-        "with",
-        "is",
-        "flow",
-        "tab",
-        "screen",
-        "view",
-        "detail",
-        "open",
-        "ok",
+        "a", "an", "and", "the", "to", "of", "in", "on", "for", "with", "is",
+        "flow", "tab", "screen", "view", "detail", "open", "ok",
     }
 )
 
@@ -224,10 +208,7 @@ def _count_commands(text: str) -> int:
     return sum(
         1
         for line in body.splitlines()
-        if re.match(
-            r"^\s*-\s+(tapOn|inputText|swipe|assertVisible|extendedWaitUntil|runFlow|back|openLink|pressKey|hideKeyboard|waitForAnimationToEnd)\b",
-            line,
-        )
+        if re.match(r"^\s*-\s+(tapOn|inputText|swipe|assertVisible|extendedWaitUntil|runFlow|back|openLink|pressKey|hideKeyboard|waitForAnimationToEnd)\b", line)
     )
 
 

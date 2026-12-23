@@ -32,17 +32,7 @@ DEFAULT_OUTPUT = ROOT / "config" / "docs" / "issues-snapshot.json"
 
 def run_gh(args: list[str]) -> list[dict]:
     """Call `gh issue list` and return parsed JSON, or exit with an error."""
-    cmd = [
-        "gh",
-        "issue",
-        "list",
-        "--state",
-        "all",
-        "--json",
-        "number,state,title,body",
-        "--limit",
-        "500",
-    ]
+    cmd = ["gh", "issue", "list", "--state", "all", "--json", "number,state,title,body", "--limit", "500"]
     try:
         result = subprocess.run(
             cmd + args,
@@ -51,9 +41,7 @@ def run_gh(args: list[str]) -> list[dict]:
             check=True,
         )
     except FileNotFoundError:
-        print(
-            "ERROR: `gh` is not installed. Install it from https://cli.github.com/", file=sys.stderr
-        )
+        print("ERROR: `gh` is not installed. Install it from https://cli.github.com/", file=sys.stderr)
         sys.exit(1)
     except subprocess.CalledProcessError as exc:
         print(f"ERROR: `gh issue list` exited {exc.returncode}", file=sys.stderr)

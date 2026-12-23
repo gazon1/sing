@@ -40,13 +40,15 @@ from collections.abc import Sequence
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 #: The ref the branch is compared against.
-UPSTREAM_REF = "origin/main"
+UPSTREAM_REF = 'origin/main'
 
 #: The commands the check runs. They are module constants so that a test can
 #: drive the same functions with a fake command.
-FETCH_COMMAND: tuple[str, ...] = ("git", "fetch", "origin")
-DIVERGENCE_COMMAND: tuple[str, ...] = ("git", "rev-list", "--count", f"HEAD..{UPSTREAM_REF}")
-CHECKOUT_STATE_COMMAND: tuple[str, ...] = ("python3", "-m", "sgate", "checkout-state")
+FETCH_COMMAND: tuple[str, ...] = ('git', 'fetch', 'origin')
+DIVERGENCE_COMMAND: tuple[str, ...] = (
+    'git', 'rev-list', '--count', f'HEAD..{UPSTREAM_REF}'
+)
+CHECKOUT_STATE_COMMAND: tuple[str, ...] = ('python3', '-m', 'sgate', 'checkout-state')
 
 #: How many lines of the fetch output are worth showing: the tail says whether
 #: the fetch worked and what it brought.
@@ -56,7 +58,7 @@ FETCH_TAIL_LINES = 3
 CHECKOUT_STATE_TAIL_LINES = 20
 
 #: The count of a checkout that cannot say how far behind it is.
-UNKNOWN_DIVERGENCE = "?"
+UNKNOWN_DIVERGENCE = '?'
 
 
 def capture(
@@ -185,18 +187,19 @@ def report(
     @param env the environment of the commands, or None for the inherited one.
     @return the lines of the report.
     """
-    lines: list[str] = ["=== session-start-check ==="]
+    lines: list[str] = ['=== session-start-check ===']
     lines.extend(fetch_lines(fetch_command, cwd, env))
-    lines.append("--- divergence ---")
+    lines.append('--- divergence ---')
     behind = divergence_count(divergence_command, cwd, env)
-    lines.append(f"commits behind origin/main: {behind}")
-    if behind not in ("0", UNKNOWN_DIVERGENCE):
+    lines.append(f'commits behind origin/main: {behind}')
+    if behind not in ('0', UNKNOWN_DIVERGENCE):
         lines.append(
-            f"WARNING: branch is {behind} commits behind main. Consider rebase/cherry-pick."
+            f'WARNING: branch is {behind} commits behind main. '
+            'Consider rebase/cherry-pick.'
         )
-    lines.append("--- checkout state ---")
+    lines.append('--- checkout state ---')
     lines.extend(checkout_state_lines(checkout_state_command, cwd, env))
-    lines.append("=== done ===")
+    lines.append('=== done ===')
     return lines
 
 
@@ -212,7 +215,7 @@ def checkout_state_env() -> dict[str, str]:
     @return the environment of the checkout-state command.
     """
     env = dict(os.environ)
-    env["PYTHONPATH"] = str(ROOT / "scripts" / "src")
+    env['PYTHONPATH'] = str(ROOT / 'scripts' / 'src')
     return env
 
 
@@ -228,5 +231,5 @@ def main() -> int:
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     sys.exit(main())

@@ -275,7 +275,13 @@ def report_links(base_url: str, population: str, run_number: str) -> tuple[str, 
 
 def comment_body(run_url: str, latest_url: str) -> str:
     """The comment body: the two links, and the marker that finds it again."""
-    return f"{MARKER}\nAllure report of this run:\n{run_url}\n\nLatest report:\n{latest_url}\n"
+    return (
+        f"{MARKER}\n"
+        "Allure report of this run:\n"
+        f"{run_url}\n\n"
+        "Latest report:\n"
+        f"{latest_url}\n"
+    )
 
 
 def is_our_comment(comment: dict[str, Any]) -> bool:
@@ -395,7 +401,11 @@ def upsert_comment(repo: str, number: int, body: str, runner: Runner) -> str:
     is left alone, and a new comment is posted beside it.
     """
     existing = find_marker_comment(fetch_comments(repo, number, runner))
-    if existing is not None and existing.get("id") is not None and is_our_comment(existing):
+    if (
+        existing is not None
+        and existing.get("id") is not None
+        and is_our_comment(existing)
+    ):
         json_document(
             runner,
             [

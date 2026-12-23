@@ -26,7 +26,7 @@ SUITE = (
     '<testcase classname="{cls}" name="{case}">{body}</testcase>'
     "</testsuite>"
 )
-BODIES = {"pass": "", "fail": '<failure message="boom"/>', "skip": "<skipped/>"}
+BODIES = {"pass": "", "fail": "<failure message=\"boom\"/>", "skip": "<skipped/>"}
 
 
 def write_run(directory: pathlib.Path, cases) -> pathlib.Path:
@@ -48,14 +48,11 @@ class TestReadReport(unittest.TestCase):
 
     def test_maps_every_state(self):
         with tempfile.TemporaryDirectory() as tmp:
-            d = write_run(
-                pathlib.Path(tmp),
-                [
-                    ("A", "one", "pass"),
-                    ("A", "two", "fail"),
-                    ("A", "three", "skip"),
-                ],
-            )
+            d = write_run(pathlib.Path(tmp), [
+                ("A", "one", "pass"),
+                ("A", "two", "fail"),
+                ("A", "three", "skip"),
+            ])
             self.assertEqual(
                 cft.read_report(d),
                 {"A::one": "passed", "A::two": "failed", "A::three": "skipped"},
@@ -77,12 +74,12 @@ class TestCompare(unittest.TestCase):
     def test_buckets_are_mutually_sensible(self):
         buckets = cft.compare(
             {
-                "A::passed_now": "passed",  # stays green
-                "A::broke": "passed",  # -> new failure
-                "A::flaky": "failed",  # -> recovered: the flake witness
-                "A::chronic": "failed",  # -> still failing
-                "A::vanished": "passed",  # -> gone from the report
-                "A::newly_skipped": "passed",  # -> passed, now skipped
+                "A::passed_now": "passed",     # stays green
+                "A::broke": "passed",          # -> new failure
+                "A::flaky": "failed",          # -> recovered: the flake witness
+                "A::chronic": "failed",       # -> still failing
+                "A::vanished": "passed",      # -> gone from the report
+                "A::newly_skipped": "passed", # -> passed, now skipped
             },
             {
                 "A::passed_now": "passed",
@@ -90,7 +87,7 @@ class TestCompare(unittest.TestCase):
                 "A::flaky": "passed",
                 "A::chronic": "failed",
                 "A::newly_skipped": "skipped",
-                "A::first_time": "skipped",  # skipped on arrival: not a "became"
+                "A::first_time": "skipped",   # skipped on arrival: not a "became"
             },
         )
         self.assertEqual(buckets["new_failures"], ["A::broke"])
@@ -132,12 +129,9 @@ class TestGate(unittest.TestCase):
         # removed `main()` left six tests failing with an AttributeError — a suite
         # that reports a broken gate for a reason that has nothing to do with it.
         argv = [
-            "--current",
-            str(current_dir),
-            "--previous",
-            str(previous_dir),
-            "--baseline",
-            str(self.baseline),
+            "--current", str(current_dir),
+            "--previous", str(previous_dir),
+            "--baseline", str(self.baseline),
         ] + list(extra)
         return cft.run(cft.cli.main, argv)
 

@@ -16,7 +16,6 @@ misreads the source cannot be caught by a check that reads the same source.
 Usage: python3 infra/gen_sync_allowlist_sql.py <project-root>
 Output: infra/supabase/sync_field_allowlist_seed.sql
 """
-
 import json
 import os
 import sys
@@ -40,22 +39,14 @@ lines.append("-- DO NOT EDIT — generated from the derived sync field lists")
 lines.append("-- Source: config/docs/sync-field-allowlist.json")
 lines.append("-- Re-run: python3 infra/gen_sync_allowlist_sql.py")
 lines.append("--")
-lines.append(
-    "-- This file DESCRIBES the field table the server is expected to hold; it is"
-)
+lines.append("-- This file DESCRIBES the field table the server is expected to hold; it is")
 lines.append("-- not a migration to apply. The live table is seeded by the dated")
-lines.append(
-    "-- migrations in infra/supabase/migrations/, which the gate reads statement by"
-)
-lines.append(
-    "-- statement — and whatever it cannot read there it reports, so a row of the"
-)
+lines.append("-- migrations in infra/supabase/migrations/, which the gate reads statement by")
+lines.append("-- statement — and whatever it cannot read there it reports, so a row of the")
 lines.append("-- table it did not see is a failure with a name on it, not a row that")
 lines.append("-- quietly disappears. Applying this file on a database")
 lines.append("-- whose table already holds older rows would not bring that table up to")
-lines.append(
-    "-- date: the insert is conflict-tolerant and adds nothing for a field that"
-)
+lines.append("-- date: the insert is conflict-tolerant and adds nothing for a field that")
 lines.append("-- is already there.")
 lines.append("")
 lines.append("insert into sync_field_allowlist (entity_type, field, writable) values")

@@ -109,19 +109,23 @@ def partition_reporting(
     declared = declared_rules(config_text)
     reporting = baseline_rules(baseline_text)
 
-    undeclared = {rule: n for rule, n in reporting.items() if _norm(rule) not in declared}
+    undeclared = {
+        rule: n for rule, n in reporting.items() if _norm(rule) not in declared
+    }
     # Both sides go through `_norm`. This compared the raw baseline name against
     # the already-normalised set, so the count was structurally 0 and read as
     # "no declared rule is reporting" — a number that looks like a measurement
     # and can only ever say one thing. Same shape as the text-shape gates: the
     # verdict below was computed correctly, and the line above it was decoration.
-    declared_and_reporting = {rule: n for rule, n in reporting.items() if _norm(rule) in declared}
+    declared_and_reporting = {
+        rule: n for rule, n in reporting.items() if _norm(rule) in declared
+    }
     return declared, reporting, undeclared, declared_and_reporting
 
 
 @click.command()
 @click.option(
-    "--baseline",
+    '--baseline',
     default=str(DEFAULT_BASELINE),
     help="detekt baseline to read findings from (default: config/detekt/baseline-shared.xml)",
 )
@@ -159,6 +163,8 @@ def cli(ctx: click.Context, baseline: str) -> None:
     click.echo("")
     click.echo("check-rule-intent: OK — every reporting rule is a declared decision")
     raise ctx.exit(CLEAN)
+
+
 
 
 if __name__ == "__main__":

@@ -97,7 +97,6 @@ job (`scripts/check-room-schema-integrity.py`), not the runner's.
 
 ADR `docs/decisions/2026-10-22-the-gate-suite-runs-this-checkout.md`.
 """
-
 from __future__ import annotations
 
 import math
@@ -307,9 +306,7 @@ def sql_value(value: object) -> str:
         return repr(value)
     if isinstance(value, str):
         if _carries_nul(value):
-            raise ValueError(
-                "a scenario value must not carry a NUL — SQLite reads a statement as text"
-            )
+            raise ValueError("a scenario value must not carry a NUL — SQLite reads a statement as text")
         return "'" + value.replace("'", "''") + "'"
     raise ValueError(f"a scenario value must be a scalar, got {type(value).__name__}")
 
@@ -435,7 +432,9 @@ def _render_seed(seed: Seed, indent: int) -> list[str]:
         else:
             lines.append(f"{pad}    columns = mapOf(")
             for name, value in seed.columns.items():
-                lines.append(f'{pad}        "{kotlin_escape(name)}" to "{kotlin_escape(value)}",')
+                lines.append(
+                    f'{pad}        "{kotlin_escape(name)}" to "{kotlin_escape(value)}",'
+                )
             lines.append(f"{pad}    ),")
         lines.append(f"{pad}),")
         return lines
@@ -738,7 +737,9 @@ def _columns_that_are_not_identifiers(columns: object) -> list[str]:
     if not isinstance(columns, dict):
         return []
     return sorted(
-        str(name) for name in columns if isinstance(name, str) and not SQL_IDENTIFIER.match(name)
+        str(name)
+        for name in columns
+        if isinstance(name, str) and not SQL_IDENTIFIER.match(name)
     )
 
 
@@ -885,12 +886,8 @@ def _seed_entry_problems(label: str, entry: object) -> list[str]:
         ]
     unnamed = sorted(str(name) for name in values if not isinstance(name, str) or not name.strip())
     if unnamed:
-        return [
-            f"{label}: the columns {', '.join(unnamed)} must be named — a column's name is a string"
-        ]
-    unreadable = sorted(
-        str(name) for name in values if isinstance(name, str) and not SQL_IDENTIFIER.match(name)
-    )
+        return [f"{label}: the columns {', '.join(unnamed)} must be named — a column's name is a string"]
+    unreadable = sorted(str(name) for name in values if isinstance(name, str) and not SQL_IDENTIFIER.match(name))
     if unreadable:
         return [
             f"{label}: the columns {', '.join(unreadable)} must be names SQLite reads as "
@@ -907,9 +904,7 @@ def _expect_entry_problems(label: str, entry: object) -> list[str]:
     because that is what a column comes back as.
     """
     if not isinstance(entry, dict):
-        return [
-            f"{label}: every expectation must be a mapping with a query and the value it returns"
-        ]
+        return [f"{label}: every expectation must be a mapping with a query and the value it returns"]
     if "sql" not in entry:
         return [f"{label}: every expectation needs a query"]
     if "equals" not in entry:
@@ -937,9 +932,7 @@ def _expect_entry_problems(label: str, entry: object) -> list[str]:
         ]
     unknown = _unknown_keys(entry, {"sql", "equals"})
     if unknown:
-        return [
-            f"{label}: an expectation must not carry {', '.join(unknown)} — it carries a query and a value"
-        ]
+        return [f"{label}: an expectation must not carry {', '.join(unknown)} — it carries a query and a value"]
     return []
 
 
@@ -961,13 +954,9 @@ def scenario_file_problems(path: Path) -> list[str]:
     from_version = data.get("from")
     to_version = data.get("to")
     if not isinstance(from_version, int) or isinstance(from_version, bool):
-        problems.append(
-            f"{path.name}: 'from' must be the version the step starts at, got {from_version!r}"
-        )
+        problems.append(f"{path.name}: 'from' must be the version the step starts at, got {from_version!r}")
     if not isinstance(to_version, int) or isinstance(to_version, bool):
-        problems.append(
-            f"{path.name}: 'to' must be the version the step ends at, got {to_version!r}"
-        )
+        problems.append(f"{path.name}: 'to' must be the version the step ends at, got {to_version!r}")
     if isinstance(from_version, int) and isinstance(to_version, int):
         if to_version <= from_version:
             problems.append(
@@ -1002,9 +991,7 @@ def scenario_file_problems(path: Path) -> list[str]:
 
     for index, raw in enumerate(scenarios):
         if not isinstance(raw, dict):
-            problems.append(
-                f"{path.name}: scenario {index + 1} must be a mapping with name, seed and expect"
-            )
+            problems.append(f"{path.name}: scenario {index + 1} must be a mapping with name, seed and expect")
             continue
         scenario_name = raw.get("name")
         if not isinstance(scenario_name, str) or not scenario_name.strip():
@@ -1102,7 +1089,7 @@ def kotlin_convention_findings(source: str) -> list[str]:
     return findings
 
 
-_HEADER = """package com.singularity.todo.core.database
+_HEADER = '''package com.singularity.todo.core.database
 
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
@@ -1123,9 +1110,9 @@ private val SCENARIOS: List<Scenario> = listOf(
 __SCENARIOS__,
 )
 
-"""
+'''
 
-_TEST = """/**
+_TEST = '''/**
  * The semantics of the migrations, generated from the scenario files.
  *
  * GENERATED FILE — do not edit. The scenarios live in the YAML files under
@@ -1163,4 +1150,4 @@ class GeneratedMigrationScenarioTest {
         }
     }
 }
-"""
+'''

@@ -30,37 +30,25 @@ from analyse import SRC, cluster_of, resolve, scan_sources
 
 BASELINE_MEDIAN = 60.055  # measured, results/SUMMARY.tsv, p0-in-process-2..6
 JVM_SOURCE_SETS = ("commonMain", "jvmMain")
-MODIFIERS = (
-    r"(?:(?:open|abstract|sealed|data|inline|suspend|operator|infix|tailrec|const|override|"
-    r"expect|actual|lateinit|external|annotation|value|internal)\s+)*"
-)
+MODIFIERS = (r"(?:(?:open|abstract|sealed|data|inline|suspend|operator|infix|tailrec|const|override|"
+              r"expect|actual|lateinit|external|annotation|value|internal)\s+)*")
 # A declaration a dependent module can see. Indentation is the only depth signal available from a
 # diff without parsing: members sit at <=4 spaces, locals deeper. `private` is excluded because it
 # cannot appear in a dependent's compile classpath — the spot check in replay.md shows both rules.
-TYPE_DECL = re.compile(
-    r"^[+-]( {0,4})" + MODIFIERS + r"(?:fun|class|interface|object|typealias)\b"
-)
+TYPE_DECL = re.compile(r"^[+-]( {0,4})" + MODIFIERS + r"(?:fun|class|interface|object|typealias)\b")
 PROP_DECL = re.compile(r"^[+-]" + MODIFIERS + r"(?:val|var)\b")
 PRIVATE_DECL = re.compile(r"^[+-]\s*private\b")
 
 
-ROOT = subprocess.run(
-    ["git", "rev-parse", "--show-toplevel"],
-    capture_output=True,
-    text=True,
-    check=True,
-    cwd=HERE,
-).stdout.strip()
+ROOT = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True,
+                      check=True, cwd=HERE).stdout.strip()
 
 
 def sh(*args):
-    return subprocess.run(
-        args, capture_output=True, text=True, check=True, cwd=ROOT
-    ).stdout
+    return subprocess.run(args, capture_output=True, text=True, check=True, cwd=ROOT).stdout
 
 
 # ── cost curves ─────────────────────────────────────────────────────────────────────────────────────
-
 
 def read_cost_results(path):
     """{mix: {size: [task_s, ...]}} from the cost-model SUMMARY.tsv, warm-up (cycle 0) excluded."""
@@ -84,11 +72,7 @@ def read_cost_results(path):
 def median(values):
     ordered = sorted(values)
     middle = len(ordered) // 2
-    return (
-        ordered[middle]
-        if len(ordered) % 2
-        else (ordered[middle - 1] + ordered[middle]) / 2
-    )
+    return ordered[middle] if len(ordered) % 2 else (ordered[middle - 1] + ordered[middle]) / 2
 
 
 def fit(points):
@@ -126,31 +110,15 @@ def curves(samples):
                 continue
             la, lb = fit(rest)
             loo.append((x, y, (la + lb * x - y) / y * 100))
-        out[mix] = {
-            "a": a,
-            "b": b,
-            "r2": r2,
-            "residuals": residuals,
-            "loo": loo,
-            "points": points,
-            "max": max(points)[0],
-        }
+        out[mix] = {"a": a, "b": b, "r2": r2, "residuals": residuals, "loo": loo,
+                    "points": points, "max": max(points)[0]}
     return out
 
 
 # ── history ────────────────────────────────────────────────────────────────────────────────────────
 
-
 def commits_since(since):
-    raw = sh(
-        "git",
-        "log",
-        f"--since={since}",
-        "--pretty=format:COMMIT %H",
-        "--name-only",
-        "--",
-        SRC,
-    )
+    raw = sh("git", "log", f"--since={since}", "--pretty=format:COMMIT %H", "--name-only", "--", SRC)
     commits, current = [], None
     for line in raw.splitlines():
         if line.startswith("COMMIT "):
@@ -163,25 +131,11 @@ def commits_since(since):
 
 def rename_map(since):
     """old path -> new path, resolved to a fixpoint so a->b->c becomes a->c."""
-    raw = sh(
-        "git",
-        "log",
-        f"--since={since}",
-        "-M",
-        "--name-status",
-        "--pretty=format:COMMIT",
-        "--",
-        SRC,
-    )
+    raw = sh("git", "log", f"--since={since}", "-M", "--name-status", "--pretty=format:COMMIT", "--", SRC)
     direct = {}
     for line in raw.splitlines():
         parts = line.split("\t")
-        if (
-            len(parts) == 3
-            and parts[0].startswith("R")
-            and parts[1].startswith(SRC)
-            and parts[2].startswith(SRC)
-        ):
+        if len(parts) == 3 and parts[0].startswith("R") and parts[1].startswith(SRC) and parts[2].startswith(SRC):
             direct[parts[1]] = parts[2]
     changed = True
     while changed:
@@ -204,9 +158,7 @@ def abi_commits(commits, jvm_files):
         interesting = [path for path in paths if path in jvm_files]
         if not interesting:
             continue
-        patch = sh(
-            "git", "show", "--format=", "--unified=0", "-M", sha, "--", *interesting
-        )
+        patch = sh("git", "show", "--format=", "--unified=0", "-M", sha, "--", *interesting)
         for line in patch.splitlines():
             if PRIVATE_DECL.match(line):
                 continue
@@ -218,7 +170,6 @@ def abi_commits(commits, jvm_files):
 
 # ── scenarios ─────────────────────────────────────────────────────────────────────────────────────
 
-
 def module_of(cluster, scenario):
     if scenario == "S0":
         return "all"
@@ -228,30 +179,11 @@ def module_of(cluster, scenario):
     if cluster.startswith("feature/"):
         return cluster
     groups = {
-        "ui": {"core/ui"},
-        "platform": {"core/platform", "core/files", "core/mcp", "core/process"},
+        "ui": {"core/ui"}, "platform": {"core/platform", "core/files", "core/mcp", "core/process"},
         "text": {"core/text", "core/format", "core/links", "core/ids", "core/version"},
-        "data": {
-            "core/database",
-            "core/sync",
-            "core/backup",
-            "core/tree",
-            "core/attachments",
-        },
-        "kernel": {
-            "core/coroutines",
-            "core/error",
-            "core/observability",
-            "core/log",
-            "core/security",
-        },
-        "settings": {
-            "core/settings",
-            "core/auth",
-            "core/config",
-            "core/appearance",
-            "core/draft",
-        },
+        "data": {"core/database", "core/sync", "core/backup", "core/tree", "core/attachments"},
+        "kernel": {"core/coroutines", "core/error", "core/observability", "core/log", "core/security"},
+        "settings": {"core/settings", "core/auth", "core/config", "core/appearance", "core/draft"},
         "di": {"core/di"},
     }
     for name, members in groups.items():
@@ -281,25 +213,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--since", default="2026-05-05")
     parser.add_argument("--results", default=os.path.join(HERE, "results"))
-    parser.add_argument(
-        "--skip-abi", action="store_true", help="reuse the classification if it is slow"
-    )
+    parser.add_argument("--skip-abi", action="store_true", help="reuse the classification if it is slow")
     args = parser.parse_args()
 
     samples = read_cost_results(os.path.join(args.results, "cost-model", "SUMMARY.tsv"))
     fitted = curves(samples)
     if "compose-koin" not in fitted or "bare" not in fitted:
-        raise SystemExit(
-            "need both a bare and a compose-koin curve — run run-cost-model.sh first"
-        )
+        raise SystemExit("need both a bare and a compose-koin curve — run run-cost-model.sh first")
 
-    print(
-        "# curves: "
-        + ", ".join(
-            f"{m}: a={v['a']:.2f} b={v['b']:.5f} R2={v['r2']:.3f}"
-            for m, v in fitted.items()
-        )
-    )
+    print("# curves: " + ", ".join(
+        f"{m}: a={v['a']:.2f} b={v['b']:.5f} R2={v['r2']:.3f}" for m, v in fitted.items()))
 
     # Gate B is a shape check against a *measured* point: fit the smaller sizes, predict the largest,
     # compare with what it actually took. Fitting all points and predicting 1238 would be in-sample and
@@ -308,37 +231,26 @@ def main():
     top = control["max"]
     smaller = [(size, value) for size, value in control["points"] if size != top]
     if len(smaller) < 2:
-        raise SystemExit(
-            "Gate B needs at least three measured sizes on the compose-koin curve"
-        )
+        raise SystemExit("Gate B needs at least three measured sizes on the compose-koin curve")
     lo_a, lo_b = fit(smaller)
     measured_top = dict(control["points"])[top]
     predicted_top = lo_a + lo_b * top
     loo = (predicted_top - measured_top) / measured_top * 100
-    print(
-        f"# Gate B: fit on N={[x for x, _ in smaller]}, predict N={top} "
-        f"(x{top / max(x for x, _ in smaller):.1f} beyond the fit) -> {predicted_top:.1f}s "
-        f"vs measured {measured_top:.1f}s ({loo:+.1f}%)"
-    )
+    print(f"# Gate B: fit on N={[x for x, _ in smaller]}, predict N={top} "
+          f"(x{top / max(x for x, _ in smaller):.1f} beyond the fit) -> {predicted_top:.1f}s "
+          f"vs measured {measured_top:.1f}s ({loo:+.1f}%)")
     if abs(loo) > 20:
         raise SystemExit(f"Gate B failed: {loo:+.1f}% (> ±20%)")
 
     # Parity, reported not gated: can this stand stand in for :shared at all?
     predicted_shared = control["a"] + control["b"] * 1238
     parity = (predicted_shared - BASELINE_MEDIAN) / BASELINE_MEDIAN * 100
-    print(
-        f"# parity: compose-koin curve at N=1238 -> {predicted_shared:.1f}s vs :shared "
-        f"{BASELINE_MEDIAN:.3f}s ({parity:+.1f}%)"
-    )
+    print(f"# parity: compose-koin curve at N=1238 -> {predicted_shared:.1f}s vs :shared "
+          f"{BASELINE_MEDIAN:.3f}s ({parity:+.1f}%)")
 
     files = scan_sources(ROOT)
-    cluster_of_path = {
-        path: cluster_of(info["package"] or "(no package)")
-        for path, info in files.items()
-    }
-    jvm_files = {
-        path for path, info in files.items() if info["source_set"] in JVM_SOURCE_SETS
-    }
+    cluster_of_path = {path: cluster_of(info["package"] or "(no package)") for path, info in files.items()}
+    jvm_files = {path for path, info in files.items() if info["source_set"] in JVM_SOURCE_SETS}
     renames = rename_map(args.since)
     commits = commits_since(args.since)
 
@@ -360,53 +272,33 @@ def main():
             continue  # costs nothing in compileKotlinJvm: tests, androidMain only
         resolved.append((sha, touched))
 
-    print(
-        f"# history: {len(commits)} commits, {len(resolved)} usable, {unresolved} with an unresolvable path"
-    )
+    print(f"# history: {len(commits)} commits, {len(resolved)} usable, {unresolved} with an unresolvable path")
 
-    flagged = (
-        set()
-        if args.skip_abi
-        else abi_commits(
-            [(sha, [p for p in paths if p in files]) for sha, paths in commits],
-            jvm_files,
-        )
-    )
+    flagged = set() if args.skip_abi else abi_commits([(sha, [p for p in paths if p in files]) for sha, paths in commits], jvm_files)
     resolved_shas = {sha for sha, _ in resolved}
     abi_share = len(flagged & resolved_shas) / max(len(resolved), 1) * 100
-    print(
-        f"# ABI-classified: {len(flagged & resolved_shas)} of {len(resolved)} usable commits ({abi_share:.0f}%) touch a declaration line"
-    )
+    print(f"# ABI-classified: {len(flagged & resolved_shas)} of {len(resolved)} usable commits ({abi_share:.0f}%) touch a declaration line")
+
 
     def scenario_rows(scale):
         out = []
         for scenario in ("S0", "S1", "S2"):
-            modules = {
-                cluster: module_of(cluster, scenario)
-                for cluster in set(cluster_of_path.values())
-            }
+            modules = {cluster: module_of(cluster, scenario) for cluster in set(cluster_of_path.values())}
             sizes = Counter(modules[cluster_of_path[path]] for path in jvm_files)
             mix_of = {}
             for module in sizes:
-                clusters = {
-                    cluster_of_path[path]
-                    for path in jvm_files
-                    if modules[cluster_of_path[path]] == module
-                }
+                clusters = {cluster_of_path[path] for path in jvm_files
+                            if modules[cluster_of_path[path]] == module}
                 ui = any(c.startswith("feature/") or c == "core/ui" for c in clusters)
                 mix_of[module] = "compose-koin" if ui else "bare"
 
             # The module graph covers JVM-compiled code only: a module with no files in the compile
             # iteration is not a dependency of anything here.
-            packages = {
-                files[path]["package"] for path in jvm_files if files[path]["package"]
-            }
+            packages = {files[path]["package"] for path in jvm_files if files[path]["package"]}
             package_module = {}
             for path in jvm_files:
                 if files[path]["package"]:
-                    package_module.setdefault(
-                        files[path]["package"], modules[cluster_of_path[path]]
-                    )
+                    package_module.setdefault(files[path]["package"], modules[cluster_of_path[path]])
             depends = defaultdict(set)
             for path in jvm_files:
                 source_module = modules[cluster_of_path[path]]
@@ -427,65 +319,38 @@ def main():
                 curve = fitted[mix_of[module]]
                 return (curve["a"] + curve["b"] * sizes[module]) * scale
 
-            for bucket, abi_set in (
-                ("body-only", set()),
-                ("all-abi", {c for c, _ in resolved}),
-                ("classified", flagged),
-            ):
+            for bucket, abi_set in (("body-only", set()), ("all-abi", {c for c, _ in resolved}),
+                                    ("classified", flagged)):
                 serial, parallel = [], []
                 for sha, touched in resolved:
                     # A cluster with no JVM-compiled file (tests, androidMain-only) is in no module that
                     # compileKotlinJvm builds, so it costs nothing here — counted, not billed as free.
-                    touched_modules = {
-                        modules[c] for c in touched if sizes.get(modules[c], 0) > 0
-                    }
+                    touched_modules = {modules[c] for c in touched if sizes.get(modules[c], 0) > 0}
                     if sha in abi_set:
-                        touched_modules |= set().union(
-                            *(dependents[m] for m in touched_modules)
-                        )
+                        touched_modules |= set().union(*(dependents[m] for m in touched_modules))
                     durations = [duration(m) for m in touched_modules]
                     serial.append(sum(durations))
                     # Within one commit the modules compile in parallel over workers.max=2 — the
                     # optimistic aggregation. Across commits they are not summed: one edit, one build.
                     parallel.append(makespan(durations))
-                out.append(
-                    (
-                        scenario,
-                        bucket,
-                        median(serial),
-                        p80(serial),
-                        sum(serial) / len(serial),
-                        median(parallel),
-                        p80(parallel),
-                        len(sizes),
-                    )
-                )
+                out.append((scenario, bucket, median(serial), p80(serial), sum(serial) / len(serial),
+                            median(parallel), p80(parallel), len(sizes)))
         return out
 
     def report(rows, label):
         base_p80 = next(r[3] for r in rows if r[0] == "S0")
         base_mean = next(r[4] for r in rows if r[0] == "S0")
         print(f"\n# {label}")
-        print(
-            "scenario\tbracket\tserial_med\tserial_p80\tserial_mean\tpar_med\tpar_p80\t"
-            "vs_S0_p80\tvs_S0_mean\tmodules"
-        )
+        print("scenario\tbracket\tserial_med\tserial_p80\tserial_mean\tpar_med\tpar_p80\t"
+              "vs_S0_p80\tvs_S0_mean\tmodules")
         for scenario, bucket, med, p80s, mean, pmed, pp80, count in rows:
-            print(
-                f"{scenario}\t{bucket}\t{med:.1f}\t{p80s:.1f}\t{mean:.1f}\t{pmed:.1f}\t{pp80:.1f}\t"
-                f"{(p80s - base_p80) / base_p80 * 100:+.0f}%\t"
-                f"{(mean - base_mean) / base_mean * 100:+.0f}%\t{count}"
-            )
+            print(f"{scenario}\t{bucket}\t{med:.1f}\t{p80s:.1f}\t{mean:.1f}\t{pmed:.1f}\t{pp80:.1f}\t"
+                  f"{(p80s - base_p80) / base_p80 * 100:+.0f}%\t"
+                  f"{(mean - base_mean) / base_mean * 100:+.0f}%\t{count}")
 
-    report(
-        scenario_rows(1.0),
-        "raw model (parity is off, see above — ratios are the comparable part)",
-    )
+    report(scenario_rows(1.0), "raw model (parity is off, see above — ratios are the comparable part)")
     calibrated = BASELINE_MEDIAN / predicted_shared
-    report(
-        scenario_rows(calibrated),
-        f"model calibrated to the measured baseline (x{calibrated:.1f})",
-    )
+    report(scenario_rows(calibrated), f"model calibrated to the measured baseline (x{calibrated:.1f})")
     return 0
 
 

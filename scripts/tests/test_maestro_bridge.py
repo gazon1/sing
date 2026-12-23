@@ -7,7 +7,6 @@ The bridge is the only channel a Maestro script has to the host, so what it
 refuses matters as much as what it runs: a bridge that executed whatever it was
 asked to would turn every flow into a remote shell.
 """
-
 from __future__ import annotations
 
 import json

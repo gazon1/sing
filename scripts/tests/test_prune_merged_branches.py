@@ -790,9 +790,7 @@ class TheRequestToGithubIsTheRequestItClaimsToBe(unittest.TestCase):
         self.assertEqual(0, code)
         # Without the field the answer carries no commit, so nothing can be
         # compared with the local tip.
-        answer = json.loads(
-            gh(["pr", "list", "--state", "merged", "--repo", REPO, "--json", "number,headRefName"])
-        )
+        answer = json.loads(gh(["pr", "list", "--state", "merged", "--repo", REPO, "--json", "number,headRefName"]))
         self.assertNotIn("headRefOid", answer[0])
 
     def test_the_request_asks_for_this_repository(self):
@@ -844,14 +842,12 @@ class TheRequestToGithubIsTheRequestItClaimsToBe(unittest.TestCase):
         self.assertGreaterEqual(limit, len(prs))
         # And the stand-in honours the limit, so a smaller one would hide the
         # last pull requests — and their branches would leave the plan.
-        answer = json.loads(
-            gh(["pr", "list", "--state", "merged", "--repo", REPO, "--limit", "30"])
-        )
+        answer = json.loads(gh(["pr", "list", "--state", "merged", "--repo", REPO, "--limit", "30"]))
         self.assertEqual(30, len(answer))
 
 
 class TheLocalOnlyIndicatorSaysTheTruth(unittest.TestCase):
-    """ "Is there another copy of these commits?" — and the answer is exact.
+    """"Is there another copy of these commits?" — and the answer is exact.
 
     The indicator counts the commits that exist in no `origin/*` and in no
     `main`: those are the ones that would disappear without a trace.

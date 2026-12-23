@@ -1,5 +1,4 @@
 """maestro._cli — Click CLI entry point with loguru structured logging."""
-
 from __future__ import annotations
 
 import json
@@ -46,8 +45,8 @@ def _col(code: str, s: str) -> str:
     return f"\033[{code}m{s}\033[0m" if is_tty else s
 
 
-RED = lambda s: _col("0;31", s)
-GREEN = lambda s: _col("0;32", s)
+RED    = lambda s: _col("0;31", s)
+GREEN  = lambda s: _col("0;32", s)
 YELLOW = lambda s: _col("0;33", s)
 
 
@@ -114,7 +113,8 @@ def _install_debug(serial: str, deps: DeviceDeps) -> str | None:
         acquired = deps.acquire_device(serial)
         if not acquired:
             logger.error(
-                f"could not recover {serial}: {_EXIT_REASON.get(acquired.exit_code, 'unknown')}"
+                f"could not recover {serial}: "
+                f"{_EXIT_REASON.get(acquired.exit_code, 'unknown')}"
             )
             return None
         serial = acquired.serial
@@ -244,7 +244,9 @@ def _reinstall_app(serial: str, deps: DeviceDeps, skip_install: bool) -> bool:
     logger.warning("the app is not on the device — installing it again")
     cp = deps.gradle_install_debug(serial)
     if cp.returncode != 0:
-        logger.error(f"installDebug failed (rc={cp.returncode}); the app could not be put back")
+        logger.error(
+            f"installDebug failed (rc={cp.returncode}); the app could not be put back"
+        )
         return False
     if not deps.app_installed(serial):
         logger.error("the app was installed but is still not on the device")
@@ -260,87 +262,40 @@ def _reinstall_app(serial: str, deps: DeviceDeps, skip_install: bool) -> bool:
         "tag selection — the `just` recipes pass them that way."
     ),
 )
-@click.option(
-    "--flow",
-    "-f",
-    "flow",
-    default=None,
-    help="Flow directory, file, or glob (default: Maestro/flows)",
-)
-@click.option(
-    "--tags",
-    "-t",
-    "tags",
-    default=None,
-    help="Comma-separated tags to filter; flow must declare one of them",
-)
-@click.option(
-    "--exclude-tags",
-    "exclude_tags",
-    default=None,
-    help="Comma-separated tags to exclude; a flow declaring any of them is skipped",
-)
-@click.option(
-    "--serial",
-    "-s",
-    "serial",
-    default=None,
-    help="Pin a specific device serial (also set via SERIAL env var)",
-)
-@click.option(
-    "--skip-install", is_flag=True, help="Skip APK install (reuse whatever is on the device)"
-)
-@click.option(
-    "--allow-stale-apk",
-    is_flag=True,
-    help="Do not verify that the installed APK matches this checkout",
-)
-@click.option(
-    "--maestro-max-retries",
-    type=int,
-    default=2,
-    help="Max device-recovery retries per flow (default: 2)",
-)
-@click.option(
-    "--maestro-cleanup",
-    type=click.Choice(["all", "off"]),
-    default="all",
-    help="Fixture cleanup scope (default: all)",
-)
-@click.option(
-    "--junit-dir",
-    "junit_dir",
-    default=None,
-    help="Directory for JUnit XML results (default: <repo>/build/maestro-results)",
-)
-@click.option(
-    "--dry-run", is_flag=True, help="Show which flows would run and exit; no device or APK needed"
-)
-@click.option(
-    "--shard",
-    type=int,
-    default=None,
-    help="Run only flows for this shard (1-based, use with --shards)",
-)
-@click.option("--shards", type=int, default=None, help="Total number of shards (use with --shard)")
-@click.option(
-    "--resume",
-    is_flag=True,
-    help="Skip the flows that already have a clean report from an earlier run",
-)
-@click.option(
-    "--keep-screen-on", is_flag=True, help="Leave the device's screen on when the run ends"
-)
-@click.option(
-    "--engine",
-    type=click.Choice(list(ENGINES)),
-    default=None,
-    help=(
-        "Which executor runs the flows: 'maestro' (the Maestro CLI, the "
-        "default) or 'maestro-runner' (a Go binary that reads the same "
-        "flows without a JVM)"
-    ),
-)
+@click.option("--flow", "-f", "flow", default=None,
+              help="Flow directory, file, or glob (default: Maestro/flows)")
+@click.option("--tags", "-t", "tags", default=None,
+              help="Comma-separated tags to filter; flow must declare one of them")
+@click.option("--exclude-tags", "exclude_tags", default=None,
+              help="Comma-separated tags to exclude; a flow declaring any of them is skipped")
+@click.option("--serial", "-s", "serial", default=None,
+              help="Pin a specific device serial (also set via SERIAL env var)")
+@click.option("--skip-install", is_flag=True,
+              help="Skip APK install (reuse whatever is on the device)")
+@click.option("--allow-stale-apk", is_flag=True,
+              help="Do not verify that the installed APK matches this checkout")
+@click.option("--maestro-max-retries", type=int, default=2,
+              help="Max device-recovery retries per flow (default: 2)")
+@click.option("--maestro-cleanup", type=click.Choice(["all", "off"]),
+              default="all", help="Fixture cleanup scope (default: all)")
+@click.option("--junit-dir", "junit_dir", default=None,
+              help="Directory for JUnit XML results (default: <repo>/build/maestro-results)")
+@click.option("--dry-run", is_flag=True,
+              help="Show which flows would run and exit; no device or APK needed")
+@click.option("--shard", type=int, default=None,
+              help="Run only flows for this shard (1-based, use with --shards)")
+@click.option("--shards", type=int, default=None,
+              help="Total number of shards (use with --shard)")
+@click.option("--resume", is_flag=True,
+              help="Skip the flows that already have a clean report from an earlier run")
+@click.option("--keep-screen-on", is_flag=True,
+              help="Leave the device's screen on when the run ends")
+@click.option("--engine", type=click.Choice(list(ENGINES)), default=None,
+              help=(
+                  "Which executor runs the flows: 'maestro' (the Maestro CLI, the "
+                  "default) or 'maestro-runner' (a Go binary that reads the same "
+                  "flows without a JVM)"
+              ))
 @click.pass_context
 def main(
     ctx: click.Context,
@@ -417,7 +372,8 @@ def main(
 
         seed_variants = {"seed-task", "seed_task", "seedtask"}
         seed_dep_flows = [
-            f.relative_to(ROOT) for f in flows if any(v in f.read_text() for v in seed_variants)
+            f.relative_to(ROOT) for f in flows
+            if any(v in f.read_text() for v in seed_variants)
         ]
         if seed_dep_flows:
             logger.info(f"\nFlows referencing seed-task dependency ({len(seed_dep_flows)}):")
@@ -559,9 +515,7 @@ def main(
         installed_sha = deps.apk_sha_from_device(serial)
         if not installed_sha:
             logger.error("Cannot read build id from installed APK.")
-            logger.error(
-                "The installed binary is unidentifiable; results prove nothing about this checkout."
-            )
+            logger.error("The installed binary is unidentifiable; results prove nothing about this checkout.")
             return ctx.exit(EXIT_FAIL)
         if installed_sha != expected_sha:
             logger.error("Installed APK is not this checkout's build.")
@@ -612,7 +566,10 @@ def main(
         return ctx.exit(EXIT_FAIL)
 
     if shards is not None and shard is not None:
-        sharded: list[Path] = [f for i, f in enumerate(flows) if (i % shards) == (shard - 1)]
+        sharded: list[Path] = [
+            f for i, f in enumerate(flows)
+            if (i % shards) == (shard - 1)
+        ]
         logger.info(f"Shard {shard}/{shards}: {len(sharded)} of {len(flows)} flows")
         flows = sharded
 
@@ -644,11 +601,14 @@ def main(
         # A resume re-runs the flows that are not finished and leaves the ones
         # that are. The reports are the record: there is no second list that
         # could disagree with them.
-        already = [f for f in flows if _report_is_clean(junit_path / f"{f.stem}.xml")]
+        already = [
+            f for f in flows if _report_is_clean(junit_path / f"{f.stem}.xml")
+        ]
         if already:
             flows = [f for f in flows if f not in already]
             logger.info(
-                f"Resume: {len(already)} flow(s) already have a clean report and are not run again"
+                f"Resume: {len(already)} flow(s) already have a clean report and "
+                f"are not run again"
             )
         if not flows:
             logger.info("Resume: every selected flow already has a clean report")
@@ -721,7 +681,7 @@ def main(
             logger.error(f"the flow was not measured: {exc}")
             not_measured.append(flow_name)
             if not _reinstall_app(serial, deps, skip_install):
-                not_run = [f.stem for f in flows[index + 1 :]]
+                not_run = [f.stem for f in flows[index + 1:]]
                 logger.error(
                     f"the app could not be put back on the device; the run stops "
                     f"here. {len(not_run)} flow(s) did not run: "
@@ -739,7 +699,7 @@ def main(
             # not failures: they are flows that were never reached, and the
             # report has to say which. Continuing would turn one lost device
             # into ninety failures and hide the cause.
-            not_run = [f.stem for f in flows[index + 1 :]]
+            not_run = [f.stem for f in flows[index + 1:]]
             logger.error(f"the run stopped: {exc}")
             logger.error(
                 f"{len(not_run)} flow(s) did not run because the device was lost: "
@@ -809,7 +769,8 @@ def main(
     if deps.device_alive(serial):
         logcat = deps.adb_on(serial, "shell", "logcat", "-d") or ""
         crashes = re.findall(
-            r"FATAL EXCEPTION|AndroidRuntime.*com\.singularity\.todo", logcat, re.IGNORECASE
+            r"FATAL EXCEPTION|AndroidRuntime.*com\.singularity\.todo",
+            logcat, re.IGNORECASE
         )
         if crashes:
             logger.error("=== App crashes detected in logcat ===")

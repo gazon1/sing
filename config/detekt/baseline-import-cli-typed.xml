@@ -2,5 +2,8 @@
 <SmellBaseline>
   <ManuallySuppressedIssues/>
   <CurrentIssues>
+    <ID>Deprecation:Mapper.kt:Instant</ID>
+    <ID>Deprecation:Mapper.kt:Mapper$Instant</ID>
+    <ID>Deprecation:Mapper.kt:monthNumber</ID>
   </CurrentIssues>
 </SmellBaseline>

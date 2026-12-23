@@ -36,7 +36,6 @@ a number.
     python3 scripts/maestro-flow-timings.py --record    # fold a run into the floor
     python3 scripts/maestro-flow-timings.py --json      # machine-readable
 """
-
 from __future__ import annotations
 
 import argparse
@@ -184,7 +183,8 @@ def main(argv: list[str] | None = None) -> int:
             where = pathlib.Path(args.results)
             if _has_run(where):
                 print(
-                    f"the Maestro reports in {where} name no flow with a time — nothing to record"
+                    f"the Maestro reports in {where} name no flow with a time — "
+                    "nothing to record"
                 )
             else:
                 print(

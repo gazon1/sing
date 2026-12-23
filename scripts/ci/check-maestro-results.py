@@ -81,7 +81,6 @@ Exit codes:
     2 — the results directory is missing, or the floor, catalogue or registry
         could not be read
 """
-
 from __future__ import annotations
 
 import json
@@ -308,12 +307,16 @@ def read_floor(path: pathlib.Path) -> dict[str, int]:
             continue
         parts = stripped.split()
         if len(parts) != 2:
-            raise ValueError(f"{path}: '{stripped}' is not '<scope> <number>'")
+            raise ValueError(
+                f"{path}: '{stripped}' is not '<scope> <number>'"
+            )
         scope, number = parts
         try:
             floors[scope] = int(number)
         except ValueError as exc:
-            raise ValueError(f"{path}: '{number}' is not a number of flows") from exc
+            raise ValueError(
+                f"{path}: '{number}' is not a number of flows"
+            ) from exc
     return floors
 
 
@@ -411,7 +414,9 @@ def read_environment(path: pathlib.Path) -> tuple[RunEnvironment | None, list[Fi
     )
 
 
-def compare_environment(registry: Registry, run: RunEnvironment | None) -> list[Finding]:
+def compare_environment(
+    registry: Registry, run: RunEnvironment | None
+) -> list[Finding]:
     """Whether the run happened where the floor was calibrated.
 
     Only `kind` and `api` are compared: the device name is a property of the
@@ -638,7 +643,9 @@ def measure(
             )
         )
 
-    measurement.unknown_causes, measurement.regressed_causes = judge_causes(measurement, registry)
+    measurement.unknown_causes, measurement.regressed_causes = judge_causes(
+        measurement, registry
+    )
     measurement.absent_causes = [
         cause
         for key, cause in sorted(registry.causes.items())
@@ -647,7 +654,9 @@ def measure(
     return measurement
 
 
-def judge_causes(measurement: Measurement, registry: Registry) -> tuple[list[str], list[str]]:
+def judge_causes(
+    measurement: Measurement, registry: Registry
+) -> tuple[list[str], list[str]]:
     """The causes the run produced that the registry does not accept.
 
     Two of them are findings and neither of them is a count:
@@ -789,10 +798,14 @@ def format_measurement(measurement: Measurement, registry: Registry) -> str:
     return "\n".join(lines)
 
 
-def build_payload(measurement: Measurement, registry: Registry) -> dict[str, object]:
+def build_payload(
+    measurement: Measurement, registry: Registry
+) -> dict[str, object]:
     """The JSON document: the measurement, the causes, and the cross-checks."""
     causes: list[dict[str, object]] = []
-    for key, flows in sorted(measurement.causes.items(), key=lambda item: (-len(item[1]), item[0])):
+    for key, flows in sorted(
+        measurement.causes.items(), key=lambda item: (-len(item[1]), item[0])
+    ):
         cause = registry.causes.get(key)
         causes.append(
             {
@@ -851,7 +864,9 @@ def build_payload(measurement: Measurement, registry: Registry) -> dict[str, obj
             ),
             "matches": measurement.environment_matches,
         },
-        "findings": [{"kind": f.kind, "detail": f.detail} for f in measurement.findings],
+        "findings": [
+            {"kind": f.kind, "detail": f.detail} for f in measurement.findings
+        ],
     }
 
 
@@ -964,10 +979,16 @@ def cli(
     measurement.findings += environment_findings
     # The environment matches when the run said where it happened and that
     # place is the one the floor was calibrated in.
-    measurement.environment_matches = run_environment is not None and not environment_findings
+    measurement.environment_matches = (
+        run_environment is not None and not environment_findings
+    )
 
     if as_json:
-        click.echo(json.dumps(build_payload(measurement, registry), indent=2, ensure_ascii=False))
+        click.echo(
+            json.dumps(
+                build_payload(measurement, registry), indent=2, ensure_ascii=False
+            )
+        )
     elif not quiet:
         click.echo(format_measurement(measurement, registry))
 

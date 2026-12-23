@@ -179,7 +179,6 @@ class McpServerEndToEndTest {
     }
 
     @Test
-    @Suppress("ThreadSleepInTest") // A spawned OS process has no virtual clock: the wait is real by nature.
     fun server_blocks_until_stdin_closes() {
         assertTheFatJarExists()
 

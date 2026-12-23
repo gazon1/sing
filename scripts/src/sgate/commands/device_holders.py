@@ -59,7 +59,6 @@ from sgate.commands.base import CLEAN, CONFIG_ERROR, register
 #: How long `adb devices` may take before the command gives up on it.
 ADB_TIMEOUT_SECONDS = 10
 
-
 def _lock_dir() -> pathlib.Path:
     """Where the device locks live.
 
@@ -148,7 +147,7 @@ def _locks(lock_dir: pathlib.Path) -> list[dict[str, object]]:
         raise FileNotFoundError(str(exc)) from exc
     for name in names:
         entry = lock_dir / name
-        serial = name[len(prefix) : -len(suffix)]
+        serial = name[len(prefix): -len(suffix)]
         owner: int | None = None
         try:
             text = entry.read_text(encoding="utf-8").strip()
@@ -299,7 +298,9 @@ def device_holders(emit_json: bool, serial: str | None) -> None:
     else:
         click.echo(_report(locks, devices))
         if unknown is not None:
-            click.echo(f"no such device: {unknown} — it is neither locked nor connected")
+            click.echo(
+                f"no such device: {unknown} — it is neither locked nor connected"
+            )
     if serial is not None and any(entry["held"] for entry in locks):
         raise SystemExit(1)
     raise SystemExit(CLEAN)

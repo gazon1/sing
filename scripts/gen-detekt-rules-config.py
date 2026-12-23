@@ -27,11 +27,9 @@ import sys
 import click
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SRC = ROOT / "config" / "detekt" / "detekt.yml"
-DST = ROOT / "config" / "detekt" / "detekt-rules-module.yml"
-RULES_SRC = (
-    ROOT / "detekt-rules" / "src" / "main" / "kotlin" / "com" / "singularity" / "todo" / "detekt"
-)
+SRC = ROOT / 'config' / 'detekt' / 'detekt.yml'
+DST = ROOT / 'config' / 'detekt' / 'detekt-rules-module.yml'
+RULES_SRC = ROOT / 'detekt-rules' / 'src' / 'main' / 'kotlin' / 'com' / 'singularity' / 'todo' / 'detekt'
 
 HEADER = """# detekt config for the :detekt-rules module itself.
 #
@@ -68,13 +66,10 @@ HEADER = """# detekt config for the :detekt-rules module itself.
 # PassThroughUseCaseRule.checkFunction — 13 returns, the worst here — is the honest upper
 # bound rather than an accident.
 OVERRIDES = [
-    (
-        "style",
-        """  ReturnCount:
+    ("style", """  ReturnCount:
     # See the module header: guard clauses are how an unsatisfiable guard stays visible.
     active: true
-    max: 16""",
-    ),
+    max: 16"""),
 ]
 
 
@@ -227,41 +222,39 @@ def apply_overrides(body: str) -> str:
 
 def custom_rule_set_ids() -> set[str]:
     out = subprocess.run(
-        ["grep", "-rhoE", r'RuleSetId\("[a-z0-9-]+"\)', str(RULES_SRC)],
-        capture_output=True,
-        text=True,
-        check=False,
+        ['grep', '-rhoE', r'RuleSetId\("[a-z0-9-]+"\)', str(RULES_SRC)],
+        capture_output=True, text=True, check=False,
     ).stdout
-    return {m.split('"')[1] for m in out.split() if m.startswith("RuleSetId(")}
+    return {m.split('"')[1] for m in out.split() if m.startswith('RuleSetId(')}
 
 
 def render(ids: set[str]) -> str:
     out: list[str] = []
     skipping = False
     for line in SRC.read_text().splitlines(keepends=True):
-        if line and not line[0].isspace() and line.rstrip().endswith(":"):
+        if line and not line[0].isspace() and line.rstrip().endswith(':'):
             skipping = line.rstrip()[:-1] in ids
         if not skipping:
             out.append(line)
-    return HEADER + apply_overrides("".join(out))
+    return HEADER + apply_overrides(''.join(out))
 
 
 @click.command()
-@click.option("--check", is_flag=True)
+@click.option('--check', is_flag=True)
 @click.pass_context
 def cli(ctx: click.Context, check: bool) -> None:
     ids = custom_rule_set_ids()
     if not ids:
-        click.echo("no custom ruleSetId found — is detekt-rules in the expected place?", err=True)
+        click.echo('no custom ruleSetId found — is detekt-rules in the expected place?', err=True)
         raise ctx.exit(IO_ERROR)
     expected = render(ids)
 
     if check:
-        current = DST.read_text() if DST.exists() else ""
+        current = DST.read_text() if DST.exists() else ''
         if current != expected:
-            click.echo(f"{DST.relative_to(ROOT)} is stale — run scripts/gen-detekt-rules-config.py")
+            click.echo(f'{DST.relative_to(ROOT)} is stale — run scripts/gen-detekt-rules-config.py')
             raise ctx.exit(VALIDATION_FAILURE)
-        click.echo(f"detekt-rules-module.yml is up to date ({len(ids)} custom blocks excluded)")
+        click.echo(f'detekt-rules-module.yml is up to date ({len(ids)} custom blocks excluded)')
         raise ctx.exit(CLEAN)
 
     # The file this writes is parsed by SnakeYAML, which rejects a repeated key outright
@@ -273,14 +266,14 @@ def cli(ctx: click.Context, check: bool) -> None:
     if duplicate is not None:
         key, line_no = duplicate
         click.echo(
-            f"refusing to write {DST.relative_to(ROOT)}: duplicate key {key!r} at line {line_no}. "
-            f"SnakeYAML rejects the whole file, so the rule-set config would be unreachable.",
+            f'refusing to write {DST.relative_to(ROOT)}: duplicate key {key!r} at line {line_no}. '
+            f'SnakeYAML rejects the whole file, so the rule-set config would be unreachable.',
             err=True,
         )
         raise ctx.exit(VALIDATION_FAILURE)
 
     DST.write_text(expected)
-    click.echo(f"wrote {DST.relative_to(ROOT)} ({len(ids)} custom rule-set blocks excluded)")
+    click.echo(f'wrote {DST.relative_to(ROOT)} ({len(ids)} custom rule-set blocks excluded)')
     raise ctx.exit(CLEAN)
 
 
@@ -291,5 +284,5 @@ def main(argv=None) -> int:
         raise
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     raise SystemExit(main())

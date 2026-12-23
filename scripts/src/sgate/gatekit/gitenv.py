@@ -61,10 +61,10 @@ from collections.abc import Iterator
 #: The order is the order of the sentence above, and it is the order the ADR
 #: of 2026-10-23 names: the four that reach the developer's repository.
 INHERITED_FROM_HOOK = (
-    "GIT_DIR",
-    "GIT_WORK_TREE",
-    "GIT_INDEX_FILE",
-    "GIT_COMMON_DIR",
+    'GIT_DIR',
+    'GIT_WORK_TREE',
+    'GIT_INDEX_FILE',
+    'GIT_COMMON_DIR',
 )
 
 #: The variables that say where the objects of a repository live. They name a
@@ -73,19 +73,19 @@ INHERITED_FROM_HOOK = (
 #: quarantine. A push that keeps its objects in a scratch store names them;
 #: to see them; a fixture that builds a repository of its own must not.
 INHERITED_OBJECT_STORE = (
-    "GIT_OBJECT_DIRECTORY",
-    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
-    "GIT_QUARANTINE_PATH",
+    'GIT_OBJECT_DIRECTORY',
+    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+    'GIT_QUARANTINE_PATH',
 )
 
 #: The identity a commit made inside the sandbox carries. Git reads these
 #: before any configuration file, so a commit in the sandbox is attributed to
 #: the fixture and to nobody else.
 SANDBOX_IDENTITY = {
-    "GIT_AUTHOR_NAME": "Sandbox Fixture",
-    "GIT_AUTHOR_EMAIL": "sandbox@example.com",
-    "GIT_COMMITTER_NAME": "Sandbox Fixture",
-    "GIT_COMMITTER_EMAIL": "sandbox@example.com",
+    'GIT_AUTHOR_NAME': 'Sandbox Fixture',
+    'GIT_AUTHOR_EMAIL': 'sandbox@example.com',
+    'GIT_COMMITTER_NAME': 'Sandbox Fixture',
+    'GIT_COMMITTER_EMAIL': 'sandbox@example.com',
 }
 
 
@@ -162,19 +162,19 @@ def sandbox_env(root: pathlib.Path) -> dict[str, str]:
     # A fixture's repository has its own objects: the store of the tree the
     # fixture was started in is not the fixture's.
     env = tree_env(keep=())
-    env["GIT_CEILING_DIRECTORIES"] = str(root)
+    env['GIT_CEILING_DIRECTORIES'] = str(root)
     env.update(SANDBOX_IDENTITY)
     return env
 
 
 def main(argv: list[str]) -> int:
     """Print the shell statement that removes the inherited Git variables."""
-    if argv != ["--shell"]:
-        print("usage: gitenv.py --shell", file=sys.stderr)
+    if argv != ['--shell']:
+        print('usage: gitenv.py --shell', file=sys.stderr)
         return 2
-    print("unset " + " ".join(INHERITED_FROM_HOOK + INHERITED_OBJECT_STORE))
+    print('unset ' + ' '.join(INHERITED_FROM_HOOK + INHERITED_OBJECT_STORE))
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     raise SystemExit(main(sys.argv[1:]))

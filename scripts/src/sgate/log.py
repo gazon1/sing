@@ -10,7 +10,6 @@ Usage:
     logger.warning("message")
     logger.error("message")
 """
-
 from __future__ import annotations
 
 import sys
@@ -33,7 +32,6 @@ except ValueError:
 
 def _is_ci() -> bool:
     import os
-
     return bool(os.environ.get("CI"))
 
 

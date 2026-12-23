@@ -45,7 +45,7 @@ def slug(s: str) -> str:
     for ch in s.strip():
         if ch.isalnum():
             if pending_sep and result:
-                result.append("_")
+                result.append('_')
             result.append(ch.lower())
             pending_sep = False
         else:
@@ -58,7 +58,7 @@ def slug(s: str) -> str:
         result.pop(0)
     if not result:
         return "untitled"
-    return "".join(result)
+    return ''.join(result)
 
 
 # ---------------------------------------------------------------------------
@@ -70,7 +70,9 @@ def slug(s: str) -> str:
 # remains as a fallback for tags that use string templates or are defined
 # outside the simple `const val NAME = "value"` pattern.
 # ---------------------------------------------------------------------------
-_STATIC_CONST_PATTERN = re.compile(r'const\s+val\s+(\w+)\s*=\s*"([^"]+)"')
+_STATIC_CONST_PATTERN = re.compile(
+    r'const\s+val\s+(\w+)\s*=\s*"([^"]+)"'
+)
 
 
 def _testtags_path() -> Path:
@@ -88,7 +90,9 @@ def _testtags_path() -> Path:
         candidate = root / relative
         if candidate.exists():
             return candidate
-    return root / ("shared-ui/src/commonMain/kotlin/com/singularity/todo/core/ui/TestTags.kt")
+    return root / (
+        "shared-ui/src/commonMain/kotlin/com/singularity/todo/core/ui/TestTags.kt"
+    )
 
 
 def _parse_testtags_kt() -> Set[str]:
@@ -117,8 +121,11 @@ def _live_dynamic_prefixes() -> Set[str]:
         return set()
     return {
         f"{m.group(1)}_"
-        for m in _DYNAMIC_GENERATOR_PATTERN.finditer(testtags.read_text(encoding="utf-8"))
+        for m in _DYNAMIC_GENERATOR_PATTERN.finditer(
+            testtags.read_text(encoding="utf-8")
+        )
     }
+
 
 
 def _is_stale_entry(de_id: str, live_prefixes: Set[str]) -> bool:
@@ -487,14 +494,14 @@ ALLOWLIST: Set[str] = {
 # ---------------------------------------------------------------------------
 # Template variable pattern (${VAR}) used in shared sub-flows
 # ---------------------------------------------------------------------------
-TEMPLATE_VAR_PATTERN = re.compile(r"\$\{[A-Z_][A-Z0-9_]*\}")
+TEMPLATE_VAR_PATTERN = re.compile(r'\$\{[A-Z_][A-Z0-9_]*\}')
 
 # A template that is NOT the uppercase env form: `${output.stamp}` and the
 # like. The uppercase form is what a flow receives through `runFlow … env:`,
 # and the runner substitutes it before the flow runs. The `output.` form is
 # what a flow's OWN script produced — it only exists inside the flow that
 # computed it, so a selector that holds it can never resolve.
-COMPUTED_VALUE_PATTERN = re.compile(r"\$\{(?![A-Z_][A-Z0-9_]*\})[^}]*\}")
+COMPUTED_VALUE_PATTERN = re.compile(r'\$\{(?![A-Z_][A-Z0-9_]*\})[^}]*\}')
 
 
 # ---------------------------------------------------------------------------
@@ -504,7 +511,7 @@ def collect_ids_from_file(path: Path) -> List[Tuple[str, int, str]]:
     """Return list of (id_value, line_number, flow_file) tuples."""
     ids = []
     try:
-        docs = yaml.safe_load_all(path.read_text(encoding="utf-8"))
+        docs = yaml.safe_load_all(path.read_text(encoding='utf-8'))
     except Exception as e:
         print(f"::error::failed to parse {path}: {e}", file=sys.stderr)
         return []
@@ -519,7 +526,7 @@ def collect_ids_from_file(path: Path) -> List[Tuple[str, int, str]]:
 
 # The keys a Maestro `inputText` command may carry besides `text`. Every one of
 # them is a selector, and every one of them is dropped without a word.
-INPUT_TEXT_SELECTOR_KEYS = ("id", "idRegex", "text", "textRegex", "label")
+INPUT_TEXT_SELECTOR_KEYS = ('id', 'idRegex', 'text', 'textRegex', 'label')
 
 
 def collect_input_text_selectors(path: Path) -> List[Tuple[List[str], str]]:
@@ -542,14 +549,14 @@ def collect_input_text_selectors(path: Path) -> List[Tuple[List[str], str]]:
     """
     found: List[Tuple[List[str], str]] = []
     try:
-        docs = yaml.safe_load_all(path.read_text(encoding="utf-8"))
+        docs = yaml.safe_load_all(path.read_text(encoding='utf-8'))
     except Exception:
         return found
 
     def walk(node) -> None:
         if isinstance(node, dict):
             for key, value in node.items():
-                if key == "inputText" and isinstance(value, dict):
+                if key == 'inputText' and isinstance(value, dict):
                     selectors = [k for k in INPUT_TEXT_SELECTOR_KEYS if k in value]
                     if selectors:
                         found.append((selectors, str(path)))
@@ -569,17 +576,12 @@ def _collect_ids_recursive(node, path: Path, line_base: int = 0) -> List[Tuple[s
     results = []
     if isinstance(node, dict):
         for key, value in node.items():
-            if key == "id" and isinstance(value, str):
+            if key == 'id' and isinstance(value, str):
                 # Get line number from YAML parse info if available
-                lc = getattr(value, "__line__", None) or 0
+                lc = getattr(value, '__line__', None) or 0
                 results.append((value, lc, str(path)))
-            elif key in (
-                "assertVisible",
-                "tapOn",
-                "extendedWaitUntil",
-                "scrollUntilVisible",
-                "openLink",
-            ):
+            elif key in ('assertVisible', 'tapOn', 'extendedWaitUntil',
+                         'scrollUntilVisible', 'openLink'):
                 # These keys hold sub-structures that may contain id:
                 results.extend(_collect_ids_recursive(value, path))
             else:
@@ -689,9 +691,7 @@ def main() -> int:
         )
         for sid in stale_dynamic:
             warnings.append(f"    - {sid}")
-        warnings.append(
-            "  Remove stale entries from DYNAMIC_EXPANSIONS when the corresponding feature is removed."
-        )
+        warnings.append("  Remove stale entries from DYNAMIC_EXPANSIONS when the corresponding feature is removed.")
 
     # Sort errors by file for stable output
     errors.sort()

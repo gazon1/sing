@@ -22,16 +22,16 @@ import sys
 
 # The environment a git command must not inherit when it means *this* checkout.
 # The answer belongs to the canon; this gate takes it from there.
-_scripts_src = str(pathlib.Path(__file__).resolve().parent / "src")
+_scripts_src = str(pathlib.Path(__file__).resolve().parent / 'src')
 if _scripts_src not in sys.path:
     sys.path.insert(0, _scripts_src)
 
 from sgate.gatekit.gitenv import tree_env  # noqa: E402
 
-INVENTORY = "docs/architecture/shell-inventory.md"
+INVENTORY = 'docs/architecture/shell-inventory.md'
 
 #: A shebang that makes a tracked file a shell entrypoint.
-SHELL_SHEBANGS = ("bash", "/bin/sh", "/usr/bin/env sh", "/usr/bin/env bash")
+SHELL_SHEBANGS = ('bash', '/bin/sh', '/usr/bin/env sh', '/usr/bin/env bash')
 
 
 def is_shell(path: pathlib.Path) -> bool:
@@ -40,27 +40,24 @@ def is_shell(path: pathlib.Path) -> bool:
     Two kinds count: a tracked `*.sh` file, and a tracked file without a suffix
     whose shebang names a shell (`./gw`, `.githooks/pre-commit`).
     """
-    if path.suffix == ".sh":
+    if path.suffix == '.sh':
         return True
     try:
-        first = path.read_text(encoding="utf-8", errors="replace").splitlines()[:1]
+        first = path.read_text(encoding='utf-8', errors='replace').splitlines()[:1]
     except OSError:
         return False
-    if not first or not first[0].startswith("#!"):
+    if not first or not first[0].startswith('#!'):
         return False
     return any(marker in first[0] for marker in SHELL_SHEBANGS)
 
 
 def tracked_files(root: pathlib.Path) -> list[str]:
     result = subprocess.run(
-        ["git", "-C", str(root), "ls-files"],
-        capture_output=True,
-        text=True,
-        check=False,
-        env=tree_env(),
+        ['git', '-C', str(root), 'ls-files'],
+        capture_output=True, text=True, check=False, env=tree_env(),
     )
     if result.returncode != 0:
-        print(f"check-shell-inventory.py: git ls-files failed in {root}", file=sys.stderr)
+        print(f'check-shell-inventory.py: git ls-files failed in {root}', file=sys.stderr)
         raise SystemExit(2)
     return [line for line in result.stdout.splitlines() if line]
 
@@ -75,48 +72,41 @@ def listed_inventory(inventory_text: str, path: str) -> bool:
     if path in inventory_text:
         return True
     for parent in pathlib.PurePosixPath(path).parents:
-        if parent == pathlib.PurePosixPath("."):
+        if parent == pathlib.PurePosixPath('.'):
             break
-        if f"{parent}/" in inventory_text:
+        if f'{parent}/' in inventory_text:
             return True
     return False
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", default=None, help="the checkout to inspect")
+    parser.add_argument('--root', default=None, help='the checkout to inspect')
     args = parser.parse_args()
 
-    root = (
-        pathlib.Path(args.root).resolve()
-        if args.root
-        else pathlib.Path(__file__).resolve().parent.parent
-    )
+    root = pathlib.Path(args.root).resolve() if args.root else pathlib.Path(__file__).resolve().parent.parent
     inventory_path = root / INVENTORY
     if not inventory_path.is_file():
-        print(f"check-shell-inventory.py: missing {INVENTORY}", file=sys.stderr)
+        print(f'check-shell-inventory.py: missing {INVENTORY}', file=sys.stderr)
         return 1
-    inventory_text = inventory_path.read_text(encoding="utf-8")
+    inventory_text = inventory_path.read_text(encoding='utf-8')
 
     unlisted = [
-        path
-        for path in tracked_files(root)
+        path for path in tracked_files(root)
         if is_shell(root / path) and not listed_inventory(inventory_text, path)
     ]
     if unlisted:
         for path in unlisted:
-            print(
-                f"ERROR: {path} is a tracked shell entrypoint and {INVENTORY} does not "
-                "give it a disposition"
-            )
-        print("")
-        print(
-            f"check-shell-inventory.py: {len(unlisted)} shell entrypoint(s) without a disposition"
-        )
+            print(f'ERROR: {path} is a tracked shell entrypoint and {INVENTORY} does not '
+                  'give it a disposition')
+        print('')
+        print(f'check-shell-inventory.py: {len(unlisted)} shell entrypoint(s) without a '
+                  'disposition')
         return 1
-    print(f"check-shell-inventory.py: OK — every tracked shell entrypoint is listed in {INVENTORY}")
+    print(f'check-shell-inventory.py: OK — every tracked shell entrypoint is listed in '
+          f'{INVENTORY}')
     return 0
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     raise SystemExit(main())

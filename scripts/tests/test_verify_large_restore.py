@@ -193,12 +193,16 @@ class ProfileScopeTest(unittest.TestCase):
         "INSERT INTO tags (id, name, user_id) VALUES ('gx', 'other', 'u2')",
         "INSERT INTO task_tags (task_id, tag_id) VALUES ('t1', 'g1')",
         "INSERT INTO task_tags (task_id, tag_id) VALUES ('x1', 'gx')",
-        "INSERT INTO notes (id, title, task_id, user_id) VALUES ('n1', 'Note 1', 't1', 'u1')",
-        "INSERT INTO notes (id, title, task_id, user_id) VALUES ('nx', 'Other note', 'x1', 'u2')",
+        "INSERT INTO notes (id, title, task_id, user_id) "
+        "VALUES ('n1', 'Note 1', 't1', 'u1')",
+        "INSERT INTO notes (id, title, task_id, user_id) "
+        "VALUES ('nx', 'Other note', 'x1', 'u2')",
         "INSERT INTO checklist_items (id, task_id) VALUES ('c1', 't1')",
         "INSERT INTO checklist_items (id, task_id) VALUES ('cx', 'x1')",
-        "INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES ('t1', 't1')",
-        "INSERT INTO task_dependencies (task_id, depends_on_task_id) VALUES ('x1', 'x1')",
+        "INSERT INTO task_dependencies (task_id, depends_on_task_id) "
+        "VALUES ('t1', 't1')",
+        "INSERT INTO task_dependencies (task_id, depends_on_task_id) "
+        "VALUES ('x1', 'x1')",
     ]
 
     def test_the_count_is_the_scopes_own(self):
@@ -431,7 +435,9 @@ class ProfileScopeTest(unittest.TestCase):
             after_dir = tmp / "after"
             after_dir.mkdir()
             after = _database(after_dir, ["INSERT INTO tasks (id, title) VALUES ('t1', 'T')"])
-            problems, _ = driver.untouched_profile_problems(before, after, "u1", same_profile=True)
+            problems, _ = driver.untouched_profile_problems(
+                before, after, "u1", same_profile=True
+            )
             self.assertEqual(problems, [])
 
     def test_the_scope_of_the_restored_dataset(self):
@@ -458,7 +464,9 @@ class ProfileScopeTest(unittest.TestCase):
                 ],
             )
             self.assertEqual(driver.relationship_problems(path, "u1"), [])
-            self.assertIn("task_tags without a task: 1", driver.relationship_problems(path, "u2"))
+            self.assertIn(
+                "task_tags without a task: 1", driver.relationship_problems(path, "u2")
+            )
 
     def test_the_default_profile_carries_the_plain_user_id(self):
         """The app's own mapping: the default profile's rows carry the user
@@ -480,9 +488,7 @@ class ProfileSwitchTest(unittest.TestCase):
     """
 
     def test_the_profile_of_the_run_name_may_be_wiped(self):
-        self.assertIsNone(
-            driver.profile_switch_problem("verify-large-restore", "verify-large-restore")
-        )
+        self.assertIsNone(driver.profile_switch_problem("verify-large-restore", "verify-large-restore"))
 
     def test_a_profile_of_another_name_may_not(self):
         problem = driver.profile_switch_problem("Personal", "verify-large-restore")
@@ -535,11 +541,15 @@ class ActiveProfileTest(unittest.TestCase):
     PROFILE_ID = "e2cd571f-c792-4826-bdfa-d05659144256"
 
     def _read(self, payload: bytes, code: int = 0):
-        with unittest.mock.patch.object(driver, "adb_bytes", lambda *a, **k: (code, payload)):
+        with unittest.mock.patch.object(
+            driver, "adb_bytes", lambda *a, **k: (code, payload)
+        ):
             return driver.active_profile_id("device")
 
     def test_the_id_is_read_from_the_file(self):
-        payload = b"\x0a\x11active_profile_id\x12\x1a" + self.PROFILE_ID.encode("ascii")
+        payload = (
+            b"\x0a\x11active_profile_id\x12\x1a" + self.PROFILE_ID.encode("ascii")
+        )
         self.assertEqual(self._read(payload), self.PROFILE_ID)
 
     def test_an_id_that_is_not_of_the_app_shape_is_not_read(self):
@@ -591,9 +601,7 @@ class ScopedLookupTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             path = self._database_with_two_profiles(Path(raw))
             self.assertEqual(sorted(driver.task_titles(path, "u1")), ["Task 1", "Task 2", "Task 3"])
-            self.assertEqual(
-                sorted(driver.task_titles(path, "u2")), ["Other 1", "Other 2", "Other 3"]
-            )
+            self.assertEqual(sorted(driver.task_titles(path, "u2")), ["Other 1", "Other 2", "Other 3"])
 
     def test_the_titles_without_a_scope_are_the_whole_database(self):
         with tempfile.TemporaryDirectory() as raw:
@@ -734,7 +742,8 @@ class RelationshipProblemsTest(unittest.TestCase):
             path = _database(
                 Path(raw),
                 [
-                    "INSERT INTO tasks (id, title, project_id) VALUES ('t1', 'Task 1', 'missing')",
+                    "INSERT INTO tasks (id, title, project_id) "
+                    "VALUES ('t1', 'Task 1', 'missing')",
                 ],
             )
             problems = driver.relationship_problems(path)
@@ -1111,9 +1120,7 @@ class TitleForTagTest(unittest.TestCase):
 
     def test_the_title_whose_slug_is_the_tag(self):
         with self._with_titles(["Task 2", "Buy milk"]):
-            self.assertEqual(
-                driver.title_for_tag(Path("todo.db"), "task_item_buy_milk"), "Buy milk"
-            )
+            self.assertEqual(driver.title_for_tag(Path("todo.db"), "task_item_buy_milk"), "Buy milk")
 
     def test_a_tag_that_belongs_to_no_task_has_no_title(self):
         with self._with_titles(["Task 2"]):
@@ -1139,9 +1146,7 @@ class WaitForTaskRowTest(unittest.TestCase):
     def test_a_list_that_never_shows_a_row_gives_up(self):
         with unittest.mock.patch.object(driver, "first_task_row", return_value=None):
             with unittest.mock.patch.object(driver.time, "sleep"):
-                with unittest.mock.patch.object(
-                    driver.time, "monotonic", side_effect=[0.0, 0.0, 61.0]
-                ):
+                with unittest.mock.patch.object(driver.time, "monotonic", side_effect=[0.0, 0.0, 61.0]):
                     self.assertIsNone(driver.wait_for_task_row("device", timeout=60))
 
 
@@ -1197,9 +1202,7 @@ class PullDatabaseTest(unittest.TestCase):
         them — every table comes back as "could not be read".
         """
         with tempfile.TemporaryDirectory() as raw:
-            with unittest.mock.patch.object(
-                driver, "pull_database", side_effect=driver.RunError("no")
-            ):
+            with unittest.mock.patch.object(driver, "pull_database", side_effect=driver.RunError("no")):
                 counts, problem = driver.pull_counts("device", Path(raw))
 
             self.assertTrue(problem)
@@ -1393,7 +1396,9 @@ class WarmUpTest(unittest.TestCase):
     restore for it.
     """
 
-    AGENDA_DUMP = '<?xml version="1.0"?><hierarchy><node resource-id="nav_tab_inbox" /></hierarchy>'
+    AGENDA_DUMP = (
+        '<?xml version="1.0"?><hierarchy><node resource-id="nav_tab_inbox" /></hierarchy>'
+    )
     LOCK_DUMP = '<?xml version="1.0"?><hierarchy><node resource-id="keyguard_root" /></hierarchy>'
 
     def test_the_agenda_is_the_proof_that_the_identity_is_there(self):
@@ -1410,7 +1415,9 @@ class WarmUpTest(unittest.TestCase):
 
         with unittest.mock.patch.object(driver, "adb", fake_adb):
             with unittest.mock.patch.object(driver, "wake_unlock", lambda serial: None):
-                with unittest.mock.patch.object(driver, "ui_dump", lambda serial: self.AGENDA_DUMP):
+                with unittest.mock.patch.object(
+                    driver, "ui_dump", lambda serial: self.AGENDA_DUMP
+                ):
                     driver.warm_up_app("device")
 
         self.assertIn(("shell", "am", "start", "-n", f"{driver.APP_ID}/.MainActivity"), seen)
@@ -1560,9 +1567,7 @@ class InterruptedImportProblemsTest(unittest.TestCase):
         return {key: 0 for key in self.EXPECTED}
 
     def test_an_empty_profile_is_what_the_check_looks_for(self):
-        self.assertEqual(
-            driver.interrupted_import_problems(True, True, self._empty(), self.EXPECTED), []
-        )
+        self.assertEqual(driver.interrupted_import_problems(True, True, self._empty(), self.EXPECTED), [])
 
     def test_a_profile_with_entities_but_no_task_is_part_of_the_dataset(self):
         counts = self._empty()
@@ -1749,7 +1754,8 @@ def _device_database(tmp: Path) -> Path:
     return _database(
         tmp,
         [
-            "INSERT INTO profiles (id, name, is_default) VALUES ('default', 'Personal', 1)",
+            "INSERT INTO profiles (id, name, is_default) "
+            "VALUES ('default', 'Personal', 1)",
             "INSERT INTO tasks (id, title, user_id) VALUES ('home', 'Home task', 'u1')",
         ]
         + _restored_statements(),
@@ -1777,7 +1783,6 @@ def _create_profile(db: Path, profile_id: str, name: str) -> None:
 
 def _profile_patches(db: Path | None = None) -> list:
     """The profile the run works in, and the one the device was left in."""
-
     def switch(serial, profile_name, expected_id, previous_id):
         # The switch creates the profile when the device does not have it, and
         # the app writes its row into the database — so the copy of the
@@ -1815,13 +1820,10 @@ class LinkIdentityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             db = _database(tmp, _restored_statements())
-            self.assertEqual(
-                driver.link_identity_problems(
-                    driver.payload_links(_archive_with(tmp, _payload())),
-                    driver.restored_links(db),
-                ),
-                [],
-            )
+            self.assertEqual(driver.link_identity_problems(
+                driver.payload_links(_archive_with(tmp, _payload())),
+                driver.restored_links(db),
+            ), [])
 
     def test_a_lost_parent_is_a_lost_relation(self):
         """A subtask whose parent was dropped keeps every count."""
@@ -1829,13 +1831,10 @@ class LinkIdentityTest(unittest.TestCase):
             tmp = Path(raw)
             # The subtask is still there — it is only its parent that was
             # dropped, so every count of the dataset still holds.
-            db = _database(
-                tmp,
-                [
-                    statement.replace("'p1', 't1')", "'p1', NULL)")
-                    for statement in _restored_statements()
-                ],
-            )
+            db = _database(tmp, [
+                statement.replace("'p1', 't1')", "'p1', NULL)")
+                for statement in _restored_statements()
+            ])
             problems = driver.link_identity_problems(
                 driver.payload_links(_archive_with(tmp, _payload())),
                 driver.restored_links(db),
@@ -1846,11 +1845,9 @@ class LinkIdentityTest(unittest.TestCase):
     def test_a_link_that_is_not_in_the_dataset_is_a_problem(self):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
-            db = _database(
-                tmp,
-                _restored_statements()
-                + ["INSERT INTO task_tags (task_id, tag_id) VALUES ('t2', 'g1')"],
-            )
+            db = _database(tmp, _restored_statements() + [
+                "INSERT INTO task_tags (task_id, tag_id) VALUES ('t2', 'g1')"
+            ])
             problems = driver.link_identity_problems(
                 driver.payload_links(_archive_with(tmp, _payload())),
                 driver.restored_links(db),
@@ -1862,15 +1859,11 @@ class LinkIdentityTest(unittest.TestCase):
         """A task that lost its project keeps every count of the dataset."""
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
-            db = _database(
-                tmp,
-                [
-                    statement.replace(
-                        "VALUES ('t1', 'Task 1', 'p1', NULL)", "VALUES ('t1', 'Task 1', NULL, NULL)"
-                    )
-                    for statement in _restored_statements()
-                ],
-            )
+            db = _database(tmp, [
+                statement.replace("VALUES ('t1', 'Task 1', 'p1', NULL)",
+                                  "VALUES ('t1', 'Task 1', NULL, NULL)")
+                for statement in _restored_statements()
+            ])
             problems = driver.link_identity_problems(
                 driver.payload_links(_archive_with(tmp, _payload())),
                 driver.restored_links(db),
@@ -1882,14 +1875,11 @@ class LinkIdentityTest(unittest.TestCase):
     def test_a_task_without_its_tag_is_a_lost_relation(self):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
-            db = _database(
-                tmp,
-                [
-                    statement
-                    for statement in _restored_statements()
-                    if "INSERT INTO task_tags" not in statement
-                ],
-            )
+            db = _database(tmp, [
+                statement
+                for statement in _restored_statements()
+                if "INSERT INTO task_tags" not in statement
+            ])
             problems = driver.link_identity_problems(
                 driver.payload_links(_archive_with(tmp, _payload())),
                 driver.restored_links(db),
@@ -1901,14 +1891,11 @@ class LinkIdentityTest(unittest.TestCase):
     def test_a_task_without_its_dependency_is_a_lost_relation(self):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
-            db = _database(
-                tmp,
-                [
-                    statement
-                    for statement in _restored_statements()
-                    if "INSERT INTO task_dependencies" not in statement
-                ],
-            )
+            db = _database(tmp, [
+                statement
+                for statement in _restored_statements()
+                if "INSERT INTO task_dependencies" not in statement
+            ])
             problems = driver.link_identity_problems(
                 driver.payload_links(_archive_with(tmp, _payload())),
                 driver.restored_links(db),
@@ -1977,14 +1964,12 @@ class DeviceClaimTest(unittest.TestCase):
             str(out_dir),
         ]
         with unittest.mock.patch.dict(os.environ, {"MAESTRO_LOCK_DIR": str(lock_dir)}):
-            with (
-                unittest.mock.patch.object(
-                    driver.capture, "resolve_device", lambda serial, devices: "test-device"
-                ),
-                unittest.mock.patch.object(driver.capture, "attached_devices", lambda: []),
-                unittest.mock.patch.object(
-                    driver, "device_facts", lambda serial: {"model": "test device"}
-                ),
+            with unittest.mock.patch.object(
+                driver.capture, "resolve_device", lambda serial, devices: "test-device"
+            ), unittest.mock.patch.object(
+                driver.capture, "attached_devices", lambda: []
+            ), unittest.mock.patch.object(
+                driver, "device_facts", lambda serial: {"model": "test device"}
             ):
                 return driver.main(argv)
 
@@ -2041,17 +2026,18 @@ class DeviceClaimTest(unittest.TestCase):
             out = tmp / "out"
             out.mkdir()
             argv = ["--serial", "test-device", "--out", str(out)]
-            with unittest.mock.patch.dict(os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}):
-                with (
-                    unittest.mock.patch.object(
-                        driver.capture, "resolve_device", lambda serial, devices: "test-device"
-                    ),
-                    unittest.mock.patch.object(driver.capture, "attached_devices", lambda: []),
-                    unittest.mock.patch.object(
-                        driver, "device_facts", lambda serial: {"model": "test device"}
-                    ),
-                    unittest.mock.patch.object(driver.capture, "build_capture_apk") as build,
-                ):
+            with unittest.mock.patch.dict(
+                os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}
+            ):
+                with unittest.mock.patch.object(
+                    driver.capture, "resolve_device", lambda serial, devices: "test-device"
+                ), unittest.mock.patch.object(
+                    driver.capture, "attached_devices", lambda: []
+                ), unittest.mock.patch.object(
+                    driver, "device_facts", lambda serial: {"model": "test device"}
+                ), unittest.mock.patch.object(
+                    driver.capture, "build_capture_apk"
+                ) as build:
                     exit_code = driver.main(argv)
             self.assertEqual(exit_code, driver.EXIT_SETUP)
             report = self._report(out)
@@ -2086,7 +2072,9 @@ def _device_patches(tmp: Path, db: Path | None = None):
             driver.capture, "resolve_device", lambda serial, devices: "test-device"
         ),
         unittest.mock.patch.object(driver.capture, "attached_devices", lambda: []),
-        unittest.mock.patch.object(driver, "device_facts", lambda serial: {"model": "test device"}),
+        unittest.mock.patch.object(
+            driver, "device_facts", lambda serial: {"model": "test device"}
+        ),
         unittest.mock.patch.object(driver.capture, "install_apk", lambda serial, apk: None),
         unittest.mock.patch.object(
             driver.capture, "verify_identity", lambda serial, apk, built: ("pkg", "1.0")
@@ -2094,7 +2082,9 @@ def _device_patches(tmp: Path, db: Path | None = None):
         unittest.mock.patch.object(
             driver, "verify_installed_apk", lambda serial, apk: "md5:" + "0" * 32
         ),
-        unittest.mock.patch.object(driver, "installed_app_is_debuggable", lambda serial: True),
+        unittest.mock.patch.object(
+            driver, "installed_app_is_debuggable", lambda serial: True
+        ),
         unittest.mock.patch.object(driver, "database_version", lambda serial: None),
         unittest.mock.patch.object(
             driver,
@@ -2119,7 +2109,8 @@ def _device_patches(tmp: Path, db: Path | None = None):
         unittest.mock.patch.object(
             driver,
             "check_interrupted_import",
-            lambda serial, out, arc, apk=None, expected_counts=None, scope=None, file_name=None: {
+            lambda serial, out, arc, apk=None, expected_counts=None, scope=None,
+            file_name=None: {
                 "interrupted": True,
                 "importStarted": True,
                 "evidence": "the app's own working indicator was on the screen",
@@ -2259,6 +2250,7 @@ class LateFailureReportTest(unittest.TestCase):
         """Every collaborator the run talks to, faked to a device that works."""
         return _device_patches(tmp)
 
+
     def test_the_measurements_survive_a_failure_late_in_the_run(self):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
@@ -2267,7 +2259,9 @@ class LateFailureReportTest(unittest.TestCase):
             apk = tmp / "the.apk"
             apk.write_bytes(b"not really an APK")
             argv = ["--serial", "test-device", "--apk", str(apk), "--out", str(out)]
-            with unittest.mock.patch.dict(os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}):
+            with unittest.mock.patch.dict(
+                os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}
+            ):
                 with contextlib.ExitStack() as stack:
                     for patch in self._patches(tmp):
                         stack.enter_context(patch)
@@ -2334,7 +2328,9 @@ class LateFailureReportTest(unittest.TestCase):
             apk = tmp / "the.apk"
             apk.write_bytes(b"not really an APK")
             argv = ["--serial", "test-device", "--apk", str(apk), "--out", str(out)]
-            with unittest.mock.patch.dict(os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}):
+            with unittest.mock.patch.dict(
+                os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}
+            ):
                 with contextlib.ExitStack() as stack:
                     for patch in self._patches(tmp):
                         stack.enter_context(patch)
@@ -2365,7 +2361,9 @@ class LateFailureReportTest(unittest.TestCase):
             apk = tmp / "the.apk"
             apk.write_bytes(b"not really an APK")
             argv = ["--serial", "test-device", "--apk", str(apk), "--out", str(out)]
-            with unittest.mock.patch.dict(os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}):
+            with unittest.mock.patch.dict(
+                os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}
+            ):
                 with contextlib.ExitStack() as stack:
                     for patch in self._patches(tmp):
                         stack.enter_context(patch)
@@ -2430,15 +2428,11 @@ class FlowExitBeforeScreenTest(unittest.TestCase):
             stack.enter_context(
                 unittest.mock.patch.object(driver, "flow_command", lambda *a, **k: ["maestro"])
             )
-            stack.enter_context(
-                unittest.mock.patch.object(driver, "wake_unlock", lambda serial: None)
-            )
+            stack.enter_context(unittest.mock.patch.object(driver, "wake_unlock", lambda serial: None))
             stack.enter_context(unittest.mock.patch.object(driver.subprocess, "Popen", fake_popen))
             stack.enter_context(unittest.mock.patch.object(driver, "wait_for_flow_exit", fake_wait))
             stack.enter_context(unittest.mock.patch.object(driver, "ui_dump", fake_dump))
-            stack.enter_context(
-                unittest.mock.patch.object(driver.time, "sleep", lambda seconds: None)
-            )
+            stack.enter_context(unittest.mock.patch.object(driver.time, "sleep", lambda seconds: None))
             outcome = driver._restore_and_watch_once("device", "archive.zip", log, timeout=30)
         return order, outcome
 
@@ -2502,15 +2496,11 @@ class ConfirmationMomentTest(unittest.TestCase):
             stack.enter_context(
                 unittest.mock.patch.object(driver, "flow_command", lambda *a, **k: ["maestro"])
             )
-            stack.enter_context(
-                unittest.mock.patch.object(driver, "wake_unlock", lambda serial: None)
-            )
+            stack.enter_context(unittest.mock.patch.object(driver, "wake_unlock", lambda serial: None))
             stack.enter_context(unittest.mock.patch.object(driver.subprocess, "Popen", fake_popen))
             stack.enter_context(unittest.mock.patch.object(driver, "wait_for_flow_exit", fake_wait))
             stack.enter_context(unittest.mock.patch.object(driver, "ui_dump", fake_dump))
-            stack.enter_context(
-                unittest.mock.patch.object(driver.time, "sleep", lambda seconds: None)
-            )
+            stack.enter_context(unittest.mock.patch.object(driver.time, "sleep", lambda seconds: None))
             return driver._restore_and_watch_once("device", "archive.zip", log, timeout=30)
 
     def test_the_completed_step_is_the_moment_the_import_started(self):
@@ -2584,7 +2574,9 @@ class ProfileNameTest(unittest.TestCase):
             victim.write_text("somebody else's archive", encoding="utf-8")
             with self.assertRaises(driver.RunError):
                 driver.generate_archive("x/../../../synthetic-victim", 42, out)
-            self.assertEqual(victim.read_text(encoding="utf-8"), "somebody else's archive")
+            self.assertEqual(
+                victim.read_text(encoding="utf-8"), "somebody else's archive"
+            )
 
 
 class OutputDirectoryReservationTest(unittest.TestCase):
@@ -2737,10 +2729,8 @@ class MoreLinkIdentityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             statements = [
-                statement.replace(
-                    "VALUES ('n2', 'Note 2', NULL, 'p1', 'n1')",
-                    "VALUES ('n2', 'Note 2', NULL, 'p2', 'n1')",
-                )
+                statement.replace("VALUES ('n2', 'Note 2', NULL, 'p1', 'n1')",
+                                  "VALUES ('n2', 'Note 2', NULL, 'p2', 'n1')")
                 for statement in _restored_statements_with_more_links()
             ]
             expected, actual = self._links(tmp, statements)
@@ -2753,9 +2743,8 @@ class MoreLinkIdentityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             statements = [
-                statement.replace(
-                    "VALUES ('p2', 'Project 2', 'p1')", "VALUES ('p2', 'Project 2', NULL)"
-                )
+                statement.replace("VALUES ('p2', 'Project 2', 'p1')",
+                                  "VALUES ('p2', 'Project 2', NULL)")
                 for statement in _restored_statements_with_more_links()
             ]
             expected, actual = self._links(tmp, statements)
@@ -2767,10 +2756,8 @@ class MoreLinkIdentityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             statements = [
-                statement.replace(
-                    "VALUES ('n1', 'Note 1', 't1', NULL, NULL)",
-                    "VALUES ('n1', 'Note 1', NULL, NULL, NULL)",
-                )
+                statement.replace("VALUES ('n1', 'Note 1', 't1', NULL, NULL)",
+                                  "VALUES ('n1', 'Note 1', NULL, NULL, NULL)")
                 for statement in _restored_statements_with_more_links()
             ]
             expected, actual = self._links(tmp, statements)
@@ -2783,10 +2770,8 @@ class MoreLinkIdentityTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as raw:
             tmp = Path(raw)
             statements = [
-                statement.replace(
-                    "VALUES ('n2', 'Note 2', NULL, 'p1', 'n1')",
-                    "VALUES ('n2', 'Note 2', NULL, 'p1', NULL)",
-                )
+                statement.replace("VALUES ('n2', 'Note 2', NULL, 'p1', 'n1')",
+                                  "VALUES ('n2', 'Note 2', NULL, 'p1', NULL)")
                 for statement in _restored_statements_with_more_links()
             ]
             expected, actual = self._links(tmp, statements)
@@ -2805,7 +2790,8 @@ class NegativePhaseExitCodeTest(unittest.TestCase):
     successful restore of a dataset the app refused or half wrote.
     """
 
-    def _patches(self, tmp: Path, over_budget_problems: list[str], interrupted_problems: list[str]):
+    def _patches(self, tmp: Path, over_budget_problems: list[str],
+                 interrupted_problems: list[str]):
         """Every collaborator of the run, faked to a device that works."""
         archive = _archive_with(tmp, _payload())
         db = _device_database(tmp)
@@ -2835,7 +2821,9 @@ class NegativePhaseExitCodeTest(unittest.TestCase):
             unittest.mock.patch.object(
                 driver, "verify_installed_apk", lambda serial, apk: "md5:" + "0" * 32
             ),
-            unittest.mock.patch.object(driver, "installed_app_is_debuggable", lambda serial: True),
+            unittest.mock.patch.object(
+                driver, "installed_app_is_debuggable", lambda serial: True
+            ),
             unittest.mock.patch.object(driver, "database_version", lambda serial: None),
             unittest.mock.patch.object(
                 driver,
@@ -2860,7 +2848,8 @@ class NegativePhaseExitCodeTest(unittest.TestCase):
             unittest.mock.patch.object(
                 driver,
                 "check_interrupted_import",
-                lambda serial, out, arc, apk=None, expected_counts=None, scope=None, file_name=None: {
+                lambda serial, out, arc, apk=None, expected_counts=None, scope=None,
+                file_name=None: {
                     "interrupted": True,
                     "importStarted": True,
                     "evidence": "the app's own working indicator was on the screen",
@@ -2886,9 +2875,7 @@ class NegativePhaseExitCodeTest(unittest.TestCase):
             unittest.mock.patch.object(
                 driver, "wait_for_task_row", lambda serial, timeout=180: "task_item_task_1"
             ),
-            unittest.mock.patch.object(
-                driver, "title_for_tag", lambda db_dir, tag, scope=None: "Task 1"
-            ),
+            unittest.mock.patch.object(driver, "title_for_tag", lambda db_dir, tag, scope=None: "Task 1"),
             unittest.mock.patch.object(
                 driver, "related_task", lambda db_dir, scope=None: ("t2", "Task 2")
             ),
@@ -2897,13 +2884,14 @@ class NegativePhaseExitCodeTest(unittest.TestCase):
             ),
         ]
 
-    def _run(
-        self, tmp: Path, out: Path, over_budget_problems: list[str], interrupted_problems: list[str]
-    ) -> int:
+    def _run(self, tmp: Path, out: Path, over_budget_problems: list[str],
+             interrupted_problems: list[str]) -> int:
         apk = tmp / "the.apk"
         apk.write_bytes(b"not really an APK")
         argv = ["--serial", "test-device", "--apk", str(apk), "--out", str(out)]
-        with unittest.mock.patch.dict(os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}):
+        with unittest.mock.patch.dict(
+            os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}
+        ):
             with contextlib.ExitStack() as stack:
                 for patch in self._patches(tmp, over_budget_problems, interrupted_problems):
                     stack.enter_context(patch)
@@ -2960,8 +2948,10 @@ class ProfileOwnershipTest(unittest.TestCase):
         return _database(
             tmp,
             [
-                "INSERT INTO profiles (id, name, is_default) VALUES ('default', 'Personal', 1)",
-                f"INSERT INTO profiles (id, name, is_default) VALUES ('{profile_id}', '{name}', 0)",
+                "INSERT INTO profiles (id, name, is_default) "
+                "VALUES ('default', 'Personal', 1)",
+                "INSERT INTO profiles (id, name, is_default) "
+                f"VALUES ('{profile_id}', '{name}', 0)",
                 "INSERT INTO tasks (id, title, user_id) VALUES ('home', 'Home task', 'u1')",
             ],
         )
@@ -3027,7 +3017,9 @@ class ProfileOwnershipTest(unittest.TestCase):
             apk = tmp / "the.apk"
             apk.write_bytes(b"not really an APK")
             argv = ["--serial", "test-device", "--apk", str(apk), "--out", str(out)]
-            with unittest.mock.patch.dict(os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}):
+            with unittest.mock.patch.dict(
+                os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}
+            ):
                 with contextlib.ExitStack() as stack:
                     for patch in _device_patches(tmp):
                         stack.enter_context(patch)
@@ -3049,9 +3041,7 @@ class ProfileOwnershipTest(unittest.TestCase):
             driver.profile_ownership_problem(None, None, driver.TEST_PROFILE_NAME),
         )
         self.assertIsNone(
-            driver.profile_ownership_problem(
-                TEST_PROFILE_ID, TEST_PROFILE_ID, driver.TEST_PROFILE_NAME
-            ),
+            driver.profile_ownership_problem(TEST_PROFILE_ID, TEST_PROFILE_ID, driver.TEST_PROFILE_NAME),
         )
         self.assertIsNotNone(
             driver.profile_ownership_problem(
@@ -3086,7 +3076,9 @@ class ProfileOwnershipTest(unittest.TestCase):
             report = json.loads((out / "report.json").read_text(encoding="utf-8"))
             self.assertNotEqual(report.get("failure"), "setup")
             self.assertEqual(report["profile"]["testProfile"]["name"], "run-2")
-            self.assertEqual(report["profile"]["testProfile"]["claimedBy"], "files/run-2.owner")
+            self.assertEqual(
+                report["profile"]["testProfile"]["claimedBy"], "files/run-2.owner"
+            )
 
     def test_a_switch_that_lands_on_another_profile_is_not_wiped(self):
         """The switch waits for the profile to change, and any change would do
@@ -3113,7 +3105,9 @@ class ProfileOwnershipTest(unittest.TestCase):
             apk = tmp / "the.apk"
             apk.write_bytes(b"not really an APK")
             argv = ["--serial", "test-device", "--apk", str(apk), "--out", str(out)]
-            with unittest.mock.patch.dict(os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}):
+            with unittest.mock.patch.dict(
+                os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}
+            ):
                 with contextlib.ExitStack() as stack:
                     for patch in _device_patches(tmp, db):
                         stack.enter_context(patch)
@@ -3243,7 +3237,9 @@ class ArchiveNameTest(unittest.TestCase):
             apk = tmp / "the.apk"
             apk.write_bytes(b"not really an APK")
             argv = ["--serial", "test-device", "--apk", str(apk), "--out", str(out)]
-            with unittest.mock.patch.dict(os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}):
+            with unittest.mock.patch.dict(
+                os.environ, {"MAESTRO_LOCK_DIR": str(tmp / "locks")}
+            ):
                 with contextlib.ExitStack() as stack:
                     for patch in _device_patches(tmp):
                         stack.enter_context(patch)
@@ -3260,15 +3256,18 @@ class ArchiveNameTest(unittest.TestCase):
 
 def _flow_patches(browse_ok: bool = True) -> list:
     """The patches of a run that gets all the way to the screens."""
-
     def run_flow(serial, flow, env, log, timeout=1200, apk=None):
         return browse_ok if flow == "browse-imported-data.yaml" else True
 
     return [
         unittest.mock.patch.object(driver, "run_flow", run_flow),
         unittest.mock.patch.object(driver, "wait_for_task_row", lambda serial: "t1"),
-        unittest.mock.patch.object(driver, "title_for_tag", lambda db, tag, scope=None: "Task 1"),
-        unittest.mock.patch.object(driver, "related_task", lambda db, scope=None: ("t2", "Task 2")),
+        unittest.mock.patch.object(
+            driver, "title_for_tag", lambda db, tag, scope=None: "Task 1"
+        ),
+        unittest.mock.patch.object(
+            driver, "related_task", lambda db, scope=None: ("t2", "Task 2")
+        ),
         unittest.mock.patch.object(
             driver, "picker_candidate", lambda db, current_id, scope=None: ("t3", "Task 3")
         ),
@@ -3304,7 +3303,9 @@ class SwitchBackFailureTest(unittest.TestCase):
                     _create_profile(db, TEST_PROFILE_ID, profile_name)
                     return TEST_PROFILE_ID
 
-                stack.enter_context(unittest.mock.patch.object(driver, "switch_profile", switch))
+                stack.enter_context(
+                    unittest.mock.patch.object(driver, "switch_profile", switch)
+                )
                 return driver.main(argv)
 
     def test_a_run_that_cannot_come_back_does_not_report_success(self):
@@ -3318,7 +3319,10 @@ class SwitchBackFailureTest(unittest.TestCase):
             self.assertFalse(report["profileLeftBehind"]["restored"])
             self.assertEqual(report["status"], "failed")
             self.assertTrue(
-                any("left in the profile" in problem for problem in report["verdict"]["problems"]),
+                any(
+                    "left in the profile" in problem
+                    for problem in report["verdict"]["problems"]
+                ),
                 report["verdict"]["problems"],
             )
 

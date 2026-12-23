@@ -34,15 +34,15 @@ SCRIPTS = pathlib.Path(__file__).resolve().parent.parent
 ROOT = SCRIPTS.parent
 
 #: The switch that says Gradle is there and the fixtures have to hold.
-GRADLE_ENV = "DETEKT_TYPED_FIXTURES_GRADLE"
+GRADLE_ENV = 'DETEKT_TYPED_FIXTURES_GRADLE'
 
 #: The Gradle wrapper this checkout runs: the private one locally (every
 #: worktree has a Gradle home of its own), the plain one in CI, where the
 #: workflow sets the Gradle home up itself.
-WRAPPER = "./gradlew" if os.environ.get("CI") else "./gw"
+WRAPPER = './gradlew' if os.environ.get('CI') else './gw'
 
 #: The flag that puts the fixtures into the build.
-FIXTURE_FLAG = "-PdetektTypedFixtures=true"
+FIXTURE_FLAG = '-PdetektTypedFixtures=true'
 
 #: How long a Gradle run may take. The build of this repository is not small,
 #: and a timeout that is too short fails the gate for the wrong reason.
@@ -54,51 +54,51 @@ GRADLE_TIMEOUT = 900
 #: belongs to — and the list is what says that the convention holds for every
 #: shape of the build.
 EXPECTED_TASKS = {
-    ":scripts:detekt-typed-fixtures:jvm": (
-        "detektMain",
-        "detektTest",
-        "detektBaselineMain",
-        "detektBaselineTest",
+    ':scripts:detekt-typed-fixtures:jvm': (
+        'detektMain',
+        'detektTest',
+        'detektBaselineMain',
+        'detektBaselineTest',
     ),
-    ":scripts:detekt-typed-fixtures:kmp": (
-        "detektMainJvm",
-        "detektTestJvm",
-        "detektDevJvm",
-        "detektBaselineMainJvm",
-        "detektBaselineTestJvm",
-        "detektBaselineDevJvm",
+    ':scripts:detekt-typed-fixtures:kmp': (
+        'detektMainJvm',
+        'detektTestJvm',
+        'detektDevJvm',
+        'detektBaselineMainJvm',
+        'detektBaselineTestJvm',
+        'detektBaselineDevJvm',
     ),
-    ":scripts:detekt-typed-fixtures:android": (
-        "detektDebug",
-        "detektRelease",
-        "detektDebugUnitTest",
-        "detektDebugAndroidTest",
-        "detektBaselineDebug",
-        "detektBaselineRelease",
-        "detektBaselineDebugUnitTest",
-        "detektBaselineDebugAndroidTest",
+    ':scripts:detekt-typed-fixtures:android': (
+        'detektDebug',
+        'detektRelease',
+        'detektDebugUnitTest',
+        'detektDebugAndroidTest',
+        'detektBaselineDebug',
+        'detektBaselineRelease',
+        'detektBaselineDebugUnitTest',
+        'detektBaselineDebugAndroidTest',
     ),
 }
 
 #: The coverage task of every compilation of every fixture. The task is the
 #: check itself: it fails when the analysis reads less than the compilation.
 COVERAGE_TASKS = (
-    ":scripts:detekt-typed-fixtures:jvm:detektTypedSourceCoverageMain",
-    ":scripts:detekt-typed-fixtures:jvm:detektTypedSourceCoverageTest",
-    ":scripts:detekt-typed-fixtures:kmp:detektTypedSourceCoverageMainJvm",
-    ":scripts:detekt-typed-fixtures:kmp:detektTypedSourceCoverageTestJvm",
-    ":scripts:detekt-typed-fixtures:kmp:detektTypedSourceCoverageDevJvm",
-    ":scripts:detekt-typed-fixtures:android:detektTypedSourceCoverageDebug",
-    ":scripts:detekt-typed-fixtures:android:detektTypedSourceCoverageRelease",
-    ":scripts:detekt-typed-fixtures:android:detektTypedSourceCoverageDebugUnitTest",
-    ":scripts:detekt-typed-fixtures:android:detektTypedSourceCoverageDebugAndroidTest",
+    ':scripts:detekt-typed-fixtures:jvm:detektTypedSourceCoverageMain',
+    ':scripts:detekt-typed-fixtures:jvm:detektTypedSourceCoverageTest',
+    ':scripts:detekt-typed-fixtures:kmp:detektTypedSourceCoverageMainJvm',
+    ':scripts:detekt-typed-fixtures:kmp:detektTypedSourceCoverageTestJvm',
+    ':scripts:detekt-typed-fixtures:kmp:detektTypedSourceCoverageDevJvm',
+    ':scripts:detekt-typed-fixtures:android:detektTypedSourceCoverageDebug',
+    ':scripts:detekt-typed-fixtures:android:detektTypedSourceCoverageRelease',
+    ':scripts:detekt-typed-fixtures:android:detektTypedSourceCoverageDebugUnitTest',
+    ':scripts:detekt-typed-fixtures:android:detektTypedSourceCoverageDebugAndroidTest',
 )
 
 
 def _gradle(*arguments: str) -> subprocess.CompletedProcess[str]:
     """A Gradle run of this checkout, with its output captured."""
     return subprocess.run(
-        [WRAPPER, *arguments, "--console=plain"],
+        [WRAPPER, *arguments, '--console=plain'],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -110,15 +110,15 @@ def _task_names(output: str) -> set[str]:
     """The names of the tasks a `tasks --all` run printed."""
     names = set()
     for line in output.splitlines():
-        name, separator, _ = line.partition(" - ")
-        if separator and name and " " not in name:
+        name, separator, _ = line.partition(' - ')
+        if separator and name and ' ' not in name:
             names.add(name)
     return names
 
 
 @unittest.skipUnless(
-    os.environ.get(GRADLE_ENV) == "1",
-    f"set {GRADLE_ENV}=1 to run the Gradle-backed fixture checks",
+    os.environ.get(GRADLE_ENV) == '1',
+    f'set {GRADLE_ENV}=1 to run the Gradle-backed fixture checks',
 )
 class DetektTypedFixturesTest(unittest.TestCase):
     """The fixtures of the typed detekt wiring, and the builds it must refuse."""
@@ -127,14 +127,14 @@ class DetektTypedFixturesTest(unittest.TestCase):
         """The plugin's naming convention holds for the three shapes."""
         for module, expected in EXPECTED_TASKS.items():
             with self.subTest(module=module):
-                result = _gradle(f"{module}:tasks", "--all", FIXTURE_FLAG)
+                result = _gradle(f'{module}:tasks', '--all', FIXTURE_FLAG)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 names = _task_names(result.stdout)
                 missing = [name for name in expected if name not in names]
                 self.assertEqual(
                     missing,
                     [],
-                    f"{module} has no typed task for {missing}",
+                    f'{module} has no typed task for {missing}',
                 )
 
     def test_every_compilation_is_covered(self) -> None:
@@ -145,22 +145,22 @@ class DetektTypedFixturesTest(unittest.TestCase):
     def test_a_source_root_the_analysis_does_not_read_is_caught_by_name(self) -> None:
         """A root the analysis skips is named in the failure, not passed over."""
         result = _gradle(
-            ":scripts:detekt-typed-fixtures:jvm:detektTypedSourceCoverageMain",
-            "-PdetektTypedFixtures=uncovered",
+            ':scripts:detekt-typed-fixtures:jvm:detektTypedSourceCoverageMain',
+            '-PdetektTypedFixtures=uncovered',
         )
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         output = result.stdout + result.stderr
-        self.assertIn("does not analyse every source root", output)
-        self.assertIn("src/main/extra/kotlin", output)
+        self.assertIn('does not analyse every source root', output)
+        self.assertIn('src/main/extra/kotlin', output)
 
     def test_a_target_the_plugin_analyses_no_task_for_is_refused(self) -> None:
         """A native target is refused by name instead of skipped in silence."""
-        result = _gradle("help", "-PdetektTypedFixtures=native")
+        result = _gradle('help', '-PdetektTypedFixtures=native')
         self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
         output = result.stdout + result.stderr
-        self.assertIn("is a native target", output)
-        self.assertIn("linuxX64", output)
+        self.assertIn('is a native target', output)
+        self.assertIn('linuxX64', output)
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()

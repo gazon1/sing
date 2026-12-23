@@ -1,5 +1,4 @@
 """emulator._types — shared constants, exit codes, and runtime configuration."""
-
 from __future__ import annotations
 
 import os
@@ -43,12 +42,12 @@ class Config(BaseModel):
         default_factory=lambda: shlex.split(os.environ.get("EMULATOR_EXTRA_FLAGS", ""))
     )
     log_file: Path = Field(
-        default_factory=lambda: Path(
-            os.environ.get("EMULATOR_LOG", "/tmp/singularity-emulator.log")
-        )
+        default_factory=lambda: Path(os.environ.get("EMULATOR_LOG", "/tmp/singularity-emulator.log"))
     )
     lock_file: Path = Field(
-        default_factory=lambda: Path(os.environ.get("TMPDIR", "/tmp")) / "ensure-emulator.lock"
+        default_factory=lambda: Path(
+            os.environ.get("TMPDIR", "/tmp")
+        ) / "ensure-emulator.lock"
     )
     android_avd_home: Path = Field(
         default_factory=lambda: Path(

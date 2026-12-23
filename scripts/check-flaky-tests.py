@@ -43,7 +43,6 @@ asks for the reason, so the answer is written down rather than remembered.
 Fails when a run contains a failure nobody has acknowledged. It never suppresses
 a failure: the build result still comes from Gradle, this only annotates it.
 """
-
 import pathlib
 import sys
 
@@ -157,18 +156,11 @@ def compare(previous: dict, current: dict):
 @click.option("--previous", default="", help="JUnit XML dir of the previous run")
 @click.option("--baseline", default=str(BASELINE))
 @click.option("--summary", default="", help="append a markdown section here")
-@click.option(
-    "--allow-missing-previous", is_flag=True, help="exit 0 when there is nothing to compare against"
-)
+@click.option("--allow-missing-previous", is_flag=True,
+              help="exit 0 when there is nothing to compare against")
 @click.pass_context
-def cli(
-    ctx: click.Context,
-    current: str,
-    previous: str,
-    baseline: str,
-    summary: str,
-    allow_missing_previous: bool,
-) -> None:
+def cli(ctx: click.Context, current: str, previous: str, baseline: str,
+        summary: str, allow_missing_previous: bool) -> None:
     current_path = pathlib.Path(current)
     rep = read_report(current_path)
     if not rep:
@@ -217,9 +209,8 @@ def cli(
     if known:
         click.echo(f"acknowledged flaky failures: {len(known)}")
     if buckets["recovered"]:
-        click.echo(
-            f"flake witnesses (failed in the previous run, passed now): {len(buckets['recovered'])}"
-        )
+        click.echo(f"flake witnesses (failed in the previous run, passed now): "
+                   f"{len(buckets['recovered'])}")
         for t in buckets["recovered"]:
             click.echo(f"  {t}")
 
@@ -229,9 +220,8 @@ def cli(
             fh.write("\n".join(lines) + "\n" if lines else "No status changes.\n")
 
     if unacknowledged:
-        click.echo(
-            "\nUnacknowledged test failures — no entry in config/docs/flaky-baseline.txt:", err=True
-        )
+        click.echo("\nUnacknowledged test failures — no entry in "
+                   "config/docs/flaky-baseline.txt:", err=True)
         for t in unacknowledged:
             click.echo(f"  {t}", err=True)
         click.echo(
@@ -242,6 +232,8 @@ def cli(
         )
         raise ctx.exit(VALIDATION_FAILURE)
     raise ctx.exit(CLEAN)
+
+
 
 
 if __name__ == "__main__":

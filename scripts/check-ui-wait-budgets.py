@@ -86,7 +86,6 @@ Usage: python3 scripts/check-ui-wait-budgets.py [--json] [--quiet] [--root DIR]
 `--root` names the tree to check, so that a gate can judge a tree that is not
 the worktree it happens to run in.
 """
-
 from __future__ import annotations
 
 import json
@@ -234,7 +233,9 @@ def _parse_catalogue(root: pathlib.Path | None = None) -> tuple[dict[str, int], 
             )
         name = match.group("name")
         if name in budgets:
-            raise click.ClickException(f"{catalogue}:{number}: the budget {name!r} is listed twice")
+            raise click.ClickException(
+                f"{catalogue}:{number}: the budget {name!r} is listed twice"
+            )
         budgets[name] = int(match.group("value"))
     if not budgets:
         raise click.ClickException(f"{catalogue} promises no budgets at all")
@@ -262,7 +263,11 @@ def read_text_waits_floor(root: pathlib.Path | None = None) -> int:
     report every text wait as a finding, and a floor that cannot be read is a
     floor that cannot fail.
     """
-    path = (root / "config" / "docs" / "ui-wait-text-waits-floor.txt") if root else TEXT_WAITS_FLOOR
+    path = (
+        (root / "config" / "docs" / "ui-wait-text-waits-floor.txt")
+        if root
+        else TEXT_WAITS_FLOOR
+    )
     if not path.is_file():
         raise click.ClickException(
             f"{path} does not exist — the gate has no measured baseline for the "
@@ -315,7 +320,9 @@ def element_kinds(root: pathlib.Path | None = None) -> dict[str, str]:
                 f"{kind!r}, which the catalogue does not price"
             )
         if element in mapping:
-            raise click.ClickException(f"{path}:{number}: the element {element!r} is listed twice")
+            raise click.ClickException(
+                f"{path}:{number}: the element {element!r} is listed twice"
+            )
         mapping[element] = kind
     return mapping
 
@@ -323,21 +330,17 @@ def element_kinds(root: pathlib.Path | None = None) -> dict[str, str]:
 def kotlin_budgets(root: pathlib.Path | None = None) -> dict[str, int]:
     """The wait constants the instrumented suite declares, as constant name -> ms."""
     probe = (
-        (
-            root
-            / "androidApp"
-            / "src"
-            / "androidTest"
-            / "kotlin"
-            / "com"
-            / "singularity"
-            / "todo"
-            / "ui"
-            / "ShellProbe.kt"
-        )
-        if root
-        else SHELL_PROBE
-    )
+        root
+        / "androidApp"
+        / "src"
+        / "androidTest"
+        / "kotlin"
+        / "com"
+        / "singularity"
+        / "todo"
+        / "ui"
+        / "ShellProbe.kt"
+    ) if root else SHELL_PROBE
     try:
         text = probe.read_text(encoding="utf-8")
     except OSError as exc:
@@ -386,7 +389,9 @@ def maestro_waits(root: pathlib.Path | None = None) -> list[dict]:
         try:
             documents = list(yaml.safe_load_all(path.read_text(encoding="utf-8")))
         except yaml.YAMLError as exc:
-            raise click.ClickException(f"cannot parse {path}: {exc}") from exc
+            raise click.ClickException(
+                f"cannot parse {path}: {exc}"
+            ) from exc
         for document in documents:
             if not isinstance(document, list):
                 continue

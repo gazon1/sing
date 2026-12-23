@@ -6,7 +6,6 @@ Run with: python3 -m unittest discover -s scripts/tests
 These tests cover the pure functions: flow_tags, flow_has_tag, collect_flows,
 filter_flows_by_tag, as well as FakeMaestro integration tests.
 """
-
 from __future__ import annotations
 
 import dataclasses
@@ -57,8 +56,8 @@ os.environ["MAESTRO_LOCK_DIR"] = _LOCK_DIR
 
 # ── pure function tests ────────────────────────────────────────────────────────
 
-
 class FlowTagsTest(unittest.TestCase):
+
     def test_regression_tag_found(self):
         f = ROOT / "Maestro/flows/tasks/01-set-priority.yaml"
         self.assertTrue(flow_has_tag(f, "regression"))
@@ -85,6 +84,7 @@ class FlowTagsTest(unittest.TestCase):
 
 
 class CollectFlowsTest(unittest.TestCase):
+
     def test_directory_returns_sorted_yaml_files(self):
         flows_dir = ROOT / "Maestro/flows/tasks"
         flows = collect_flows(flows_dir)
@@ -108,6 +108,7 @@ class CollectFlowsTest(unittest.TestCase):
 
 
 class FilterFlowsByTagTest(unittest.TestCase):
+
     def test_filter_by_regression_tag(self):
         flows_dir = ROOT / "Maestro/flows/tasks"
         all_flows = collect_flows(flows_dir)
@@ -144,7 +145,10 @@ def _helpers_reached_by_flows() -> set[str]:
     dead while it runs on every single flow.
     """
     helpers = {h.name: h for h in sorted((ROOT / "Maestro/helpers").glob("*.yaml"))}
-    flows = [flow.read_text(encoding="utf-8") for flow in (ROOT / "Maestro/flows").rglob("*.yaml")]
+    flows = [
+        flow.read_text(encoding="utf-8")
+        for flow in (ROOT / "Maestro/flows").rglob("*.yaml")
+    ]
     reached: set[str] = set()
     frontier = [name for name in helpers if any(name in text for text in flows)]
     while frontier:
@@ -153,7 +157,10 @@ def _helpers_reached_by_flows() -> set[str]:
             continue
         reached.add(name)
         text = helpers[name].read_text(encoding="utf-8")
-        frontier.extend(other for other in helpers if other not in reached and other in text)
+        frontier.extend(
+            other for other in helpers
+            if other not in reached and other in text
+        )
     return reached
 
 
@@ -230,7 +237,6 @@ class MaestroHelpersInventoryTest(unittest.TestCase):
 
 # ── integration tests ───────────────────────────────────────────────────────────
 
-
 def _make_deps(
     fake_maestro: FakeMaestro,
     *,
@@ -272,13 +278,7 @@ def _make_deps(
             return f"List of devices attached\n{serial}\tdevice\n" if alive[0] else ""
         if len(args) >= 3 and args[0] == "-s" and args[2] == "get-state":
             return "device" if alive[0] else "unknown"
-        if (
-            len(args) >= 5
-            and args[0] == "-s"
-            and args[2] == "shell"
-            and args[3] == "echo"
-            and args[4] == "ping"
-        ):
+        if len(args) >= 5 and args[0] == "-s" and args[2] == "shell" and args[3] == "echo" and args[4] == "ping":
             return "ping" if alive[0] else None
         if len(args) >= 5 and args[0] == "-s" and args[2] == "shell" and args[3] == "dumpsys":
             return f"versionName=1.0.0+{maestro_result_sha}"
@@ -323,7 +323,8 @@ def _make_deps(
         # code explaining why not). The old fake returned a bare serial and
         # modelled only a readiness re-check, which is what let the "no device
         # when SERIAL is empty" bug through.
-        return Acquisition(serial if alive[0] else None, EXIT_OK if alive[0] else EXIT_NOT_READY)
+        return Acquisition(serial if alive[0] else None,
+                           EXIT_OK if alive[0] else EXIT_NOT_READY)
 
     return DeviceDeps(
         try_run=fake_try_run,
@@ -361,22 +362,18 @@ class RunMaestroIntegrationTest(unittest.TestCase):
         for the seconds it takes to come back, so the recovery has to be a
         plain retry.
         """
-        fake = FakeMaestro(
-            [
-                FakeMaestroResult(1, stderr="Device server died"),
-                FakeMaestroResult(0, stdout="flow passed"),
-            ]
-        )
+        fake = FakeMaestro([
+            FakeMaestroResult(1, stderr="Device server died"),
+            FakeMaestroResult(0, stdout="flow passed"),
+        ])
         resets: list[str] = []
         deps = _make_deps(fake)
-        deps = DeviceDeps(
-            **{
-                **deps.__dict__,
-                "reset_adb_server": lambda: resets.append("reset"),
-                "probe_device_health": lambda s: DeviceHealth("alive", "it answered"),
-                "emulator_process_alive": lambda: True,
-            }
-        )
+        deps = DeviceDeps(**{
+            **deps.__dict__,
+            "reset_adb_server": lambda: resets.append("reset"),
+            "probe_device_health": lambda s: DeviceHealth("alive", "it answered"),
+            "emulator_process_alive": lambda: True,
+        })
         flow = ROOT / "Maestro/flows/smoke/01-launch-today.yaml"
 
         with unittest.mock.patch("emulator.maestro._runner.time.sleep", lambda _s: None):
@@ -401,18 +398,17 @@ class RunMaestroIntegrationTest(unittest.TestCase):
         resets: list[str] = []
         acquired: list[str] = []
         deps = _make_deps(fake)
-        deps = DeviceDeps(
-            **{
-                **deps.__dict__,
-                "device_alive": lambda s: False,
-                "reset_adb_server": lambda: resets.append("reset"),
-                "probe_device_health": lambda s: DeviceHealth("gone", "no answer"),
-                "emulator_process_alive": lambda: False,
-                "acquire_device": lambda pin: (
-                    acquired.append(pin) or Acquisition("emulator-5554", EXIT_OK)
-                ),
-            }
-        )
+        deps = DeviceDeps(**{
+            **deps.__dict__,
+            "device_alive": lambda s: False,
+            "reset_adb_server": lambda: resets.append("reset"),
+            "probe_device_health": lambda s: DeviceHealth("gone", "no answer"),
+            "emulator_process_alive": lambda: False,
+            "acquire_device": lambda pin: (
+                acquired.append(pin)
+                or Acquisition("emulator-5554", EXIT_OK)
+            ),
+        })
         flow = ROOT / "Maestro/flows/smoke/01-launch-today.yaml"
 
         with unittest.mock.patch("emulator.maestro._runner.time.sleep", lambda _s: None):
@@ -437,13 +433,10 @@ class RunMaestroIntegrationTest(unittest.TestCase):
         deps = _make_deps(fake)
         flow = ROOT / "Maestro/flows/smoke/01-launch-today.yaml"
         ok, run_id, _attempts = run_one_flow(
-            flow,
-            serial="emulator-5554",
+            flow, serial="emulator-5554",
             junit_dir=pathlib.Path("/tmp/junit"),
-            skip_install=False,
-            allow_stale=False,
-            max_retries=0,
-            expected_sha="abc123def456",
+            skip_install=False, allow_stale=False,
+            max_retries=0, expected_sha="abc123def456",
             deps=deps,
         )
         self.assertTrue(ok)
@@ -456,13 +449,10 @@ class RunMaestroIntegrationTest(unittest.TestCase):
         deps = _make_deps(fake)
         flow = ROOT / "Maestro/flows/smoke/01-launch-today.yaml"
         ok, run_id, _attempts = run_one_flow(
-            flow,
-            serial="emulator-5554",
+            flow, serial="emulator-5554",
             junit_dir=pathlib.Path("/tmp/junit"),
-            skip_install=False,
-            allow_stale=False,
-            max_retries=0,
-            expected_sha="abc123def456",
+            skip_install=False, allow_stale=False,
+            max_retries=0, expected_sha="abc123def456",
             deps=deps,
         )
         self.assertFalse(ok)
@@ -475,13 +465,10 @@ class RunMaestroIntegrationTest(unittest.TestCase):
         deps = _make_deps(fake, device_alive=True)
         flow = ROOT / "Maestro/flows/smoke/01-launch-today.yaml"
         ok, run_id, _attempts = run_one_flow(
-            flow,
-            serial="emulator-5554",
+            flow, serial="emulator-5554",
             junit_dir=pathlib.Path("/tmp/junit"),
-            skip_install=False,
-            allow_stale=False,
-            max_retries=2,
-            expected_sha="abc123def456",
+            skip_install=False, allow_stale=False,
+            max_retries=2, expected_sha="abc123def456",
             deps=deps,
         )
         self.assertTrue(ok)
@@ -493,13 +480,10 @@ class RunMaestroIntegrationTest(unittest.TestCase):
         deps = _make_deps(fake, device_alive=True)
         flow = ROOT / "Maestro/flows/smoke/01-launch-today.yaml"
         ok, run_id, _attempts = run_one_flow(
-            flow,
-            serial="emulator-5554",
+            flow, serial="emulator-5554",
             junit_dir=pathlib.Path("/tmp/junit"),
-            skip_install=False,
-            allow_stale=False,
-            max_retries=2,
-            expected_sha="abc123def456",
+            skip_install=False, allow_stale=False,
+            max_retries=2, expected_sha="abc123def456",
             deps=deps,
         )
         self.assertFalse(ok)
@@ -513,13 +497,10 @@ class RunMaestroIntegrationTest(unittest.TestCase):
         deps = _make_deps(fake, maestro_result_sha="abc123def456", device_alive=True)
         flow = ROOT / "Maestro/flows/smoke/01-launch-today.yaml"
         ok, run_id, _attempts = run_one_flow(
-            flow,
-            serial="emulator-5554",
+            flow, serial="emulator-5554",
             junit_dir=pathlib.Path("/tmp/junit"),
-            skip_install=False,
-            allow_stale=False,
-            max_retries=2,
-            expected_sha="abc123def456",
+            skip_install=False, allow_stale=False,
+            max_retries=2, expected_sha="abc123def456",
             deps=deps,
         )
         # SHA mismatch after device relaunch → signals caller to reinstall
@@ -587,24 +568,17 @@ class RunMaestroIntegrationTest(unittest.TestCase):
             from click.testing import CliRunner
 
             from emulator.maestro import EXIT_PASS
-
             runner = CliRunner()
-            result = runner.invoke(
-                _cli.main,
-                [
-                    "--flow",
-                    str(ROOT / "Maestro/flows/smoke/01-launch-today.yaml"),
-                    "--serial",
-                    "emulator-5554",
-                    "--skip-install",
-                    "--allow-stale-apk",
-                ],
-            )
+            result = runner.invoke(_cli.main, [
+                "--flow", str(ROOT / "Maestro/flows/smoke/01-launch-today.yaml"),
+                "--serial", "emulator-5554",
+                "--skip-install",
+                "--allow-stale-apk",
+            ])
             self.assertEqual(result.exit_code, EXIT_PASS, f"output={result.output}")
 
             self.assertEqual(
-                gradle_install_mock.call_count,
-                0,
+                gradle_install_mock.call_count, 0,
                 "gradle_install_debug should NOT be called when --skip-install is set",
             )
         finally:
@@ -693,9 +667,8 @@ class AcquireDeviceRegressionTest(unittest.TestCase):
         """
         adb_calls: list[str] = []
         deps = self._deps(lambda pin: Acquisition("emulator-5554", EXIT_OK))
-        deps = DeviceDeps(
-            **{**deps.__dict__, "adb_on": lambda serial, *a, **kw: adb_calls.append(serial) or ""}
-        )
+        deps = DeviceDeps(**{**deps.__dict__,
+                             "adb_on": lambda serial, *a, **kw: adb_calls.append(serial) or ""})
 
         result = self._invoke(
             deps, ["--flow", str(self.FLOW), "--skip-install", "--allow-stale-apk"]
@@ -749,12 +722,9 @@ class UnreportedFlowTest(unittest.TestCase):
             return CliRunner().invoke(
                 _cli.main,
                 [
-                    "--flow",
-                    str(self.FLOW),
-                    "--skip-install",
-                    "--allow-stale-apk",
-                    "--junit-dir",
-                    str(junit_dir),
+                    "--flow", str(self.FLOW),
+                    "--skip-install", "--allow-stale-apk",
+                    "--junit-dir", str(junit_dir),
                 ],
             )
         finally:
@@ -816,7 +786,6 @@ class UnreportedFlowTest(unittest.TestCase):
             )
             old = stale.stat().st_mtime
             import os
-
             os.utime(stale, (old - 3600, old - 3600))
             result = self._invoke(self._deps(write_report=False), junit_dir)
         self.assertEqual(result.exit_code, EXIT_FAIL)
@@ -898,12 +867,10 @@ class RunIdTest(unittest.TestCase):
         # The first attempt fails with a device-level signature, so the runner
         # retries — and a retry is a new attempt, which must not reuse the id
         # of the one that failed.
-        fake = FakeMaestro(
-            [
-                FakeMaestroResult(1, stderr="devices connected"),
-                FakeMaestroResult(0, stdout="flow passed"),
-            ]
-        )
+        fake = FakeMaestro([
+            FakeMaestroResult(1, stderr="devices connected"),
+            FakeMaestroResult(0, stdout="flow passed"),
+        ])
         deps = _make_deps(fake, maestro_argv=argv)
         flow = ROOT / "Maestro/flows/smoke/01-launch-today.yaml"
 
@@ -912,13 +879,10 @@ class RunIdTest(unittest.TestCase):
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 ok, run_id, attempts = run_one_flow(
-                    flow,
-                    serial="emulator-5554",
+                    flow, serial="emulator-5554",
                     junit_dir=pathlib.Path(tmp),
-                    skip_install=False,
-                    allow_stale=False,
-                    max_retries=1,
-                    expected_sha="abc123def456",
+                    skip_install=False, allow_stale=False,
+                    max_retries=1, expected_sha="abc123def456",
                     deps=deps,
                 )
         finally:
@@ -927,27 +891,24 @@ class RunIdTest(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(2, attempts, "the device-level failure was not retried")
 
-        declared = [value for cmd in argv for value in cmd if value.startswith("RUN_ID=")]
+        declared = [value for cmd in argv for value in cmd
+                    if value.startswith("RUN_ID=")]
         self.assertEqual(
-            2,
-            len(declared),
+            2, len(declared),
             f"every attempt must hand the flow its own run id: {argv}",
         )
         self.assertNotEqual(
-            declared[0],
-            declared[1],
+            declared[0], declared[1],
             "a retry reused the failed attempt's run id",
         )
         self.assertEqual(
-            f"RUN_ID={run_id}",
-            declared[-1],
+            f"RUN_ID={run_id}", declared[-1],
             "the id the flow was handed is not the one the runner reports",
         )
 
         logged = [line for line in records if "run id:" in line]
         self.assertEqual(
-            2,
-            len(logged),
+            2, len(logged),
             f"every attempt must log the run id it minted: {records}",
         )
         self.assertIn(run_id, logged[-1])
@@ -1015,12 +976,9 @@ class FailedFlowCleanupTest(unittest.TestCase):
         from click.testing import CliRunner
 
         argv = [
-            "--flow",
-            str(flows),
-            "--skip-install",
-            "--allow-stale-apk",
-            "--junit-dir",
-            str(pathlib.Path(tmp) / "junit"),
+            "--flow", str(flows),
+            "--skip-install", "--allow-stale-apk",
+            "--junit-dir", str(pathlib.Path(tmp) / "junit"),
         ]
 
         orig = _cli._default_device_deps
@@ -1039,14 +997,12 @@ class FailedFlowCleanupTest(unittest.TestCase):
         self.assertGreaterEqual(len(attempts), 2, "the smoke suite has fewer than two flows")
         second = attempts[1]
         self.assertGreaterEqual(
-            cleanup_before[second],
-            1,
+            cleanup_before[second], 1,
             f"the failing flow's fixtures were still on the device when "
             f"{second} started (cleanup calls so far: {cleanup_before[second]})",
         )
         self.assertEqual(
-            len(cleanup_calls),
-            len(attempts),
+            len(cleanup_calls), len(attempts),
             f"every flow must be swept exactly once: {cleanup_calls}",
         )
 
@@ -1061,8 +1017,7 @@ class FailedFlowCleanupTest(unittest.TestCase):
 
         for index, flow in enumerate(attempts, start=1):
             self.assertEqual(
-                cleanup_before[flow],
-                index,
+                cleanup_before[flow], index,
                 f"{flow} started with {cleanup_before[flow]} wipe(s) before it; "
                 f"exactly one wipe per flow is what isolates them",
             )
@@ -1115,12 +1070,9 @@ class FailedFlowCleanupTest(unittest.TestCase):
                 CliRunner().invoke(
                     _cli.main,
                     [
-                        "--flow",
-                        str(flows),
-                        "--skip-install",
-                        "--allow-stale-apk",
-                        "--junit-dir",
-                        str(pathlib.Path(tmp) / "junit"),
+                        "--flow", str(flows),
+                        "--skip-install", "--allow-stale-apk",
+                        "--junit-dir", str(pathlib.Path(tmp) / "junit"),
                     ],
                 )
             finally:
@@ -1200,12 +1152,9 @@ class SessionResetTest(unittest.TestCase):
             result = CliRunner().invoke(
                 _cli.main,
                 [
-                    "--flow",
-                    str(flows),
-                    "--skip-install",
-                    "--allow-stale-apk",
-                    "--junit-dir",
-                    str(pathlib.Path(tmp) / "junit"),
+                    "--flow", str(flows),
+                    "--skip-install", "--allow-stale-apk",
+                    "--junit-dir", str(pathlib.Path(tmp) / "junit"),
                 ],
             )
         finally:
@@ -1221,7 +1170,7 @@ class SessionResetTest(unittest.TestCase):
         maestro_at = [i for i, (kind, _) in enumerate(timeline) if kind == "maestro"]
         self.assertGreaterEqual(len(maestro_at), 2, f"expected two flows, timeline={timeline}")
         for index, position in enumerate(maestro_at):
-            window = timeline[maestro_at[index - 1] if index else 0 : position]
+            window = timeline[maestro_at[index - 1] if index else 0:position]
             calls = [value for kind, value in window if kind == "adb"]
             self.assertTrue(
                 any("am force-stop" in call for call in calls),
@@ -1302,9 +1251,7 @@ class SleepScreenTest(unittest.TestCase):
 
         deps.adb_on.assert_not_called()
 
-    def _run_cli(
-        self, *extra: str, serial: str = "emulator-5554"
-    ) -> tuple[object, list[tuple[str, ...]]]:
+    def _run_cli(self, *extra: str, serial: str = "emulator-5554") -> tuple[object, list[tuple[str, ...]]]:
         fake_maestro = FakeMaestro([FakeMaestroResult(0)])
         recorded: list[tuple[str, ...]] = []
 
@@ -1351,10 +1298,8 @@ class SleepScreenTest(unittest.TestCase):
             result = CliRunner().invoke(
                 _cli.main,
                 [
-                    "--flow",
-                    str(ROOT / "Maestro/flows/smoke/01-launch-today.yaml"),
-                    "--serial",
-                    serial,
+                    "--flow", str(ROOT / "Maestro/flows/smoke/01-launch-today.yaml"),
+                    "--serial", serial,
                     "--skip-install",
                     "--allow-stale-apk",
                     *extra,
@@ -1424,7 +1369,9 @@ class TheEngineIsNotThereTest(unittest.TestCase):
                     '<?xml version="1.0" encoding="UTF-8"?>\n'
                     '<testsuite name="smoke" tests="1" failures="0"/>\n'
                 )
-                return unittest.mock.Mock(returncode=0, stdout="flow passed", stderr="")
+                return unittest.mock.Mock(
+                    returncode=0, stdout="flow passed", stderr=""
+                )
             return inner(cmd, **kw)
 
         return dataclasses.replace(deps, try_run=try_run, engine_ready=engine_ready)
@@ -1450,7 +1397,9 @@ class TheEngineIsNotThereTest(unittest.TestCase):
     def test_a_dry_run_does_not_need_the_engine(self):
         """A dry run reads the flow files and drives nothing."""
         deps = self._deps(engine_ready=lambda engine: False)
-        result = self._invoke(deps, ["--flow", str(self.FLOW), "--dry-run"])
+        result = self._invoke(
+            deps, ["--flow", str(self.FLOW), "--dry-run"]
+        )
         self.assertEqual(result.exit_code, EXIT_PASS, f"output={result.output}")
 
     def test_a_bundle_that_brings_its_own_engine_is_not_refused(self):

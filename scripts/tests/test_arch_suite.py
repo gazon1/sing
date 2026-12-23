@@ -51,7 +51,9 @@ class DeclarationTest(unittest.TestCase):
         self.assertEqual(arch_suite.directory_marker(), "/arch/")
 
     def test_it_declares_the_report_directory(self):
-        self.assertEqual(arch_suite.report_dir(), "shared/build/test-results/archTest")
+        self.assertEqual(
+            arch_suite.report_dir(), "shared/build/test-results/archTest"
+        )
 
 
 class OneDeclarationTest(unittest.TestCase):
@@ -127,7 +129,9 @@ class ReaderAgreementTest(unittest.TestCase):
             module.EXCLUDED_PATHS["shared:jvmTest"],
             (arch_suite.path_fragment(),),
         )
-        self.assertEqual(module.SOURCE_SETS["shared:archTest"], arch_suite.report_dir())
+        self.assertEqual(
+            module.SOURCE_SETS["shared:archTest"], arch_suite.report_dir()
+        )
 
 
 if __name__ == "__main__":
