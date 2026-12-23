@@ -1,12 +1,24 @@
 package com.singularity.todo.feature.ai.tools
 
+import com.singularity.todo.core.adk.ProductionToolbox
 import com.singularity.todo.core.adk.UserDataSnapshot
 import com.singularity.todo.core.adk.answerFor
 import com.singularity.todo.core.adk.carriesResult
+import com.singularity.todo.core.adk.productionToolbox
 import com.singularity.todo.core.adk.runAdkToolCall
+import com.singularity.todo.core.llm.ModelResolver
+import com.singularity.todo.core.llm.contract.ChatMessage
+import com.singularity.todo.core.llm.contract.CompletionPort
+import com.singularity.todo.core.llm.contract.ModelId
 import com.singularity.todo.core.platform.HostEnvironmentPort
 import com.singularity.todo.feature.ai.McpToolCatalog
 import com.singularity.todo.feature.ai.WriteBehavior
+import com.singularity.todo.feature.notes.domain.port.NotesRepository
+import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
+import com.singularity.todo.feature.proposals.domain.port.ProposalRepository
+import com.singularity.todo.feature.tags.TagsRepository
+import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeNotesRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
@@ -19,15 +31,17 @@ import com.singularity.todo.test.fakes.TestUsers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
+import org.koin.core.module.Module
+import org.koin.dsl.module
 import java.io.File
 import kotlin.io.path.createTempDirectory
-import kotlin.io.path.deleteRecursively
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Clock
 
 /**
  * The two direct-write exceptions, driven through the in-app agent.
@@ -40,6 +54,14 @@ import kotlin.test.assertTrue
  * the agent, they change a decision file and nothing else. Not a task, not a note, not a
  * project, not a tag.
  *
+ * ## Where the tools come from
+ *
+ * The tools are the app's own: they are resolved from the app's own Koin graph, with only
+ * the storage they write to and the repositories they would touch replaced. So the tools
+ * that write here are the very instances the app hands to the agent -- and the repositories
+ * they would write to are the fakes the snapshot reads, which is what makes "they wrote
+ * nothing of the user's data" a statement about the wired tool and not about a stand-in.
+ *
  * ## Why this is a separate file
  *
  * The other half of this boundary -- every proposal-gated tool, driven through the agent --
@@ -51,16 +73,50 @@ import kotlin.test.assertTrue
 @Tag("slow")
 @Tag("slow:data")
 class AdrToolsAdkBoundaryTest {
-    private val temporaries = mutableListOf<File>()
+    /**
+     * The world one scenario acts on.
+     *
+     * A world per scenario: the rows and the proposals of one scenario are not the
+     * rows and the proposals of another, and a test that shares them measures the
+     * other test as well.
+     */
+    private class World {
+        val clock = FakeClock()
+        val user = TestUsers.DEFAULT
+        val currentUser = FakeProfileAwareCurrentUser(user)
+        val proposals = FakeProposalRepository(clock)
+        val tasks = FakeTaskRepository(explicitCurrentUser = currentUser)
+        val notes = FakeNotesRepository(currentUser = currentUser)
+        val projects = FakeProjectsRepository(currentUser = currentUser)
+        val tags = FakeTagsRepository(currentUser = currentUser)
 
-    private val clock = FakeClock()
-    private val user = TestUsers.DEFAULT
-    private val currentUser = FakeProfileAwareCurrentUser(user)
-    private val proposals = FakeProposalRepository(clock)
-    private val tasks = FakeTaskRepository(explicitCurrentUser = currentUser)
-    private val notes = FakeNotesRepository(currentUser = currentUser)
-    private val projects = FakeProjectsRepository(currentUser = currentUser)
-    private val tags = FakeTagsRepository(currentUser = currentUser)
+        /** The temporary directory the decisions are written to. */
+        val temporary: File = createTempDirectory("adr-adk-boundary").toFile()
+
+        /** A storage over a checkout of its own, so the test writes nothing into the repository. */
+        fun storage(): AdrStorage {
+            temporary.resolve("docs/decisions").mkdirs()
+            return AdrStorage(
+                host = FakeHost(temporary.absolutePath, temporary.absolutePath),
+                clock = clock,
+                timeZone = TEST_TZ,
+            )
+        }
+
+        /** The state of the user's own data. */
+        suspend fun snapshot(): UserDataSnapshot =
+            UserDataSnapshot.of(
+                tasks = tasks,
+                notes = notes,
+                projects = projects,
+                tags = tags,
+            )
+
+        /** Removes what the test wrote. */
+        fun cleanUp() {
+            temporary.deleteRecursively()
+        }
+    }
 
     /** The host the ADR storage is pointed at. */
     private class FakeHost(private val workingDir: String, private val homeDir: String) : HostEnvironmentPort {
@@ -71,41 +127,63 @@ class AdrToolsAdkBoundaryTest {
         override fun applicationDataDirectory(): String = homeDir + "/.singularity-todo"
     }
 
-    /** A storage over a checkout of its own, so the test writes nothing into the repository. */
-    private fun storage(): AdrStorage {
-        val working = createTempDirectory("adr-adk-boundary").toFile().also { temporaries += it }
-        working.resolve("docs/decisions").mkdirs()
-        return AdrStorage(
-            host = FakeHost(working.absolutePath, working.absolutePath),
-            clock = clock,
-            timeZone = TEST_TZ,
-        )
-    }
-
-    private fun cleanUp() {
-        temporaries.forEach { it.deleteRecursively() }
-        temporaries.clear()
-    }
+    /**
+     * The app's own graph, with the storage the tools write to and the repositories they
+     * would touch replaced.
+     *
+     * The tools are the app's own; only what they write to is replaced. Everything else --
+     * the tool list, the tool factories -- is production, so the tool under test is the
+     * instance the app hands to the agent.
+     */
+    private fun overrides(
+        world: World,
+        storage: AdrStorage,
+    ): Module =
+        module {
+            single<AdrStorage> { storage }
+            single<ProposalRepository> { world.proposals }
+            single<TaskRepository> { world.tasks }
+            single<NotesRepository> { world.notes }
+            single<ProjectsRepository> { world.projects }
+            single<TagsRepository> { world.tags }
+            single<ProfileAwareCurrentUser> { world.currentUser }
+            single<Clock> { world.clock }
+            single<CompletionPort> {
+                object : CompletionPort {
+                    override suspend fun complete(
+                        messages: List<ChatMessage>,
+                        model: ModelId,
+                    ): ChatMessage.Assistant = ChatMessage.Assistant(text = "{}")
+                }
+            }
+            single<ModelResolver> {
+                object : ModelResolver {
+                    override suspend fun resolve(): ModelId = ModelId(provider = "scripted", model = "scripted")
+                }
+            }
+        }
 
     @Test
     fun `write_adr writes a decision and nothing of the user's data`() =
         runTest {
-            val storage = storage()
+            val world = World()
             try {
-                val before = snapshot()
+                val storage = world.storage()
+                val before = world.snapshot()
 
                 val run =
-                    runAdkToolCall(
-                        tool =
-                            WriteAdrTool(storage),
-                        args =
-                            mapOf(
-                                "slug" to SLUG,
-                                "title" to "Example decision",
-                                "tags" to emptyList<String>(),
-                                "body" to "The body of the decision.",
-                            ),
-                    )
+                    withToolbox(world, storage) { toolbox ->
+                        runAdkToolCall(
+                            tool = toolbox.tool("write_adr"),
+                            args =
+                                mapOf(
+                                    "slug" to SLUG,
+                                    "title" to "Example decision",
+                                    "tags" to emptyList<String>(),
+                                    "body" to "The body of the decision.",
+                                ),
+                        )
+                    }
 
                 assertNull(run.failure, "the run of write_adr failed: ${run.failure?.message}")
                 val answer =
@@ -117,9 +195,12 @@ class AdrToolsAdkBoundaryTest {
                     answer.carriesResult(),
                     "write_adr did not answer with its result: ${answer.response}",
                 )
-                assertEquals(before, snapshot(), "write_adr changed the user's data")
+                assertEquals(before, world.snapshot(), "write_adr changed the user's data")
                 assertTrue(
-                    proposals.watchWaitingProposals().first().isEmpty(),
+                    world.proposals
+                        .watchWaitingProposals()
+                        .first()
+                        .isEmpty(),
                     "write_adr proposed a change; it is a direct write and does not propose",
                 )
                 val file = File(storage.filePath(SLUG))
@@ -143,15 +224,16 @@ class AdrToolsAdkBoundaryTest {
                     "write_adr wrote something besides the decision",
                 )
             } finally {
-                cleanUp()
+                world.cleanUp()
             }
         }
 
     @Test
     fun `update_adr changes the status of a decision and nothing of the user's data`() =
         runTest {
-            val storage = storage()
+            val world = World()
             try {
+                val storage = world.storage()
                 storage.writeAdr(
                     slug = SLUG,
                     title = "Example decision",
@@ -159,14 +241,16 @@ class AdrToolsAdkBoundaryTest {
                     body = "The body of the decision.",
                 )
                 val file = File(storage.filePath(SLUG))
-                val before = snapshot()
+                val before = world.snapshot()
                 val bodyBefore = bodyOf(file.readText())
 
                 val run =
-                    runAdkToolCall(
-                        tool = UpdateAdrTool(storage),
-                        args = mapOf("slug" to SLUG, "status" to "accepted"),
-                    )
+                    withToolbox(world, storage) { toolbox ->
+                        runAdkToolCall(
+                            tool = toolbox.tool("update_adr"),
+                            args = mapOf("slug" to SLUG, "status" to "accepted"),
+                        )
+                    }
 
                 assertNull(run.failure, "the run of update_adr failed: ${run.failure?.message}")
                 val answer =
@@ -178,9 +262,12 @@ class AdrToolsAdkBoundaryTest {
                     answer.carriesResult(),
                     "update_adr did not answer with its result: ${answer.response}",
                 )
-                assertEquals(before, snapshot(), "update_adr changed the user's data")
+                assertEquals(before, world.snapshot(), "update_adr changed the user's data")
                 assertTrue(
-                    proposals.watchWaitingProposals().first().isEmpty(),
+                    world.proposals
+                        .watchWaitingProposals()
+                        .first()
+                        .isEmpty(),
                     "update_adr proposed a change; it is a direct write and does not propose",
                 )
                 val text = file.readText()
@@ -196,7 +283,7 @@ class AdrToolsAdkBoundaryTest {
                     "update_adr wrote a decision of its own",
                 )
             } finally {
-                cleanUp()
+                world.cleanUp()
             }
         }
 
@@ -224,19 +311,12 @@ class AdrToolsAdkBoundaryTest {
         )
     }
 
-    /**
-     * The state of the user's own data.
-     *
-     * Every row the user owns, every field of it — not only the names, which a
-     * change of anything else would leave alone.
-     */
-    private suspend fun snapshot(): UserDataSnapshot =
-        UserDataSnapshot.of(
-            tasks = tasks,
-            notes = notes,
-            projects = projects,
-            tags = tags,
-        )
+    /** The app's own toolbox, pointed at this storage, closed when the test is over. */
+    private suspend fun <T> withToolbox(
+        world: World,
+        storage: AdrStorage,
+        block: suspend (ProductionToolbox) -> T,
+    ): T = productionToolbox(overrides(world, storage)).use { toolbox -> block(toolbox) }
 
     /** The decisions the storage wrote, without the backups it keeps beside them. */
     private fun decisionFiles(storage: AdrStorage): List<String> =

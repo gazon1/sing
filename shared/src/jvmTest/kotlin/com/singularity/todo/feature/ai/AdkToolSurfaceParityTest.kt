@@ -1,20 +1,18 @@
 package com.singularity.todo.feature.ai
 
 import com.singularity.todo.core.adk.AdkToolSet
+import com.singularity.todo.core.adk.productionToolbox
 import com.singularity.todo.core.ai.AppTool
-import com.singularity.todo.core.di.coreLoggingModule
-import com.singularity.todo.core.di.domainModule
-import com.singularity.todo.core.di.jvmPlatformModule
 import com.singularity.todo.core.error.runCatchingCancellable
-import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.ai.McpToolCatalog.byName
+import com.singularity.todo.feature.ai.McpToolCatalog.catalog
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
-import org.koin.dsl.koinApplication
-import java.io.File
-import kotlin.io.path.createTempDirectory
+import org.koin.dsl.module
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -30,6 +28,19 @@ import kotlin.test.assertTrue
  * The DI list is a list of `get<XTool>()` calls, so it cannot be read by a parser and has
  * to be resolved: the graph, and a place for the database to live.
  *
+ * ## What is checked, and what is proved elsewhere
+ *
+ * The names are not enough: a name says nothing about what a tool does. So the wired
+ * tools are checked against the catalogue by *class*, not by name -- the app wires the
+ * implementation the catalogue declares. And the catalogue's classification of every
+ * wired tool is checked here: every tool says how it writes, and every tool that writes
+ * without a proposal says why.
+ *
+ * The behaviour of those classes is proved where it belongs: the proposal-gated tools are
+ * driven through the agent in `AdkToolProposalBoundaryTest`, and the two tools that write
+ * without a proposal are driven in `AdrToolsAdkBoundaryTest`. Nothing here reads a name
+ * and concludes anything about what a tool does.
+ *
  * ## The Android half
  *
  * The Android list is a separate file with a separate graph, and it is checked by
@@ -43,7 +54,7 @@ class AdkToolSurfaceParityTest {
         runTest {
             withWiredTools { tools ->
                 val wired = tools.map { it.name }.sorted()
-                val declared = McpToolCatalog.catalog.map { it.name }.sorted()
+                val declared = catalog.map { it.name }.sorted()
 
                 assertEquals(
                     declared,
@@ -57,6 +68,69 @@ class AdkToolSurfaceParityTest {
                     wired.distinct().size,
                     "two wired tools answer to the same name; the second one wins silently",
                 )
+            }
+        }
+
+    /**
+     * The app wires the implementation the catalogue declares.
+     *
+     * A name is a label: it says nothing about what a tool does. A wiring that answered a
+     * name with another class would keep every name-based check green, so the wiring is
+     * compared with the catalogue by class -- the class is the reference, and the catalogue
+     * holds it.
+     */
+    @Test
+    fun `every wired tool is the implementation the catalogue declares`() =
+        runTest {
+            withWiredTools { tools ->
+                for (tool in tools) {
+                    val entry =
+                        assertNotNull(
+                            byName(tool.name),
+                            "${tool.name} is wired but the catalogue does not declare it",
+                        )
+                    assertEquals(
+                        entry.toolClass,
+                        tool::class,
+                        "the app wires a different implementation of ${tool.name} than the " +
+                            "catalogue declares. The catalogue names the class on purpose: a " +
+                            "name in a string would be a second copy of a fact that could drift.",
+                    )
+                }
+            }
+        }
+
+    /**
+     * Every wired tool says how it writes, and every exception says why.
+     *
+     * The classification is what makes the promise reviewable: the tools that write
+     * without asking are named, and each of them has to say why it sits outside the
+     * pipeline. A tool added without choosing would not compile; a tool re-classified as
+     * an exception without a reason fails here.
+     */
+    @Test
+    fun `every wired tool is classified, and every exception says why`() =
+        runTest {
+            withWiredTools { tools ->
+                for (tool in tools) {
+                    val entry =
+                        assertNotNull(
+                            byName(tool.name),
+                            "${tool.name} is wired but the catalogue does not declare it",
+                        )
+                    if (entry.writeBehavior == WriteBehavior.DIRECT_WRITE_EXCEPTION) {
+                        assertTrue(
+                            !entry.exceptionReason.isNullOrBlank(),
+                            "${tool.name} writes directly and says nothing about why",
+                        )
+                    } else {
+                        assertEquals(
+                            null,
+                            entry.exceptionReason,
+                            "${tool.name} is ${entry.writeBehavior} and still carries an exception reason",
+                        )
+                    }
+                }
             }
         }
 
@@ -98,61 +172,26 @@ class AdkToolSurfaceParityTest {
             }
         }
 
-    @Test
-    fun `the agent cannot decide a proposal`() =
-        runTest {
-            withWiredTools { tools ->
-                val deciding =
-                    tools.map { it.name }.filter { name ->
-                        DECIDING_WORDS.any { word -> name.contains(word) }
-                    }
-
-                assertTrue(
-                    deciding.isEmpty(),
-                    "the agent is given a tool that decides a proposal: $deciding. The agent " +
-                        "proposes; the user decides. A tool that applies, confirms, rejects or " +
-                        "accepts a change would let the agent write to the user's data without them.",
-                )
-            }
-        }
-
     /**
      * The wired list, resolved.
      *
      * The DI list cannot be parsed, so it has to be resolved -- which means the graph,
-     * and a place for the database to live.
+     * and a place for the database to live. The graph is the app's own; the toolbox is
+     * resolved from it the way the app resolves it.
      */
     private suspend fun withWiredTools(block: suspend (List<AppTool>) -> Unit) {
-        val home = createTempDirectory("adk-surface-parity").toFile()
         val previousName = System.getProperty("user.name")
         if (System.getProperty("user.name").isNullOrBlank()) System.setProperty("user.name", "test")
-        val app =
-            koinApplication {
-                modules(
-                    listOf(jvmPlatformModule(File(home, "app")), coreLoggingModule()) +
-                        domainModule(ProfileId.fromString("ai-agent")),
-                )
-            }
+        val toolbox = productionToolbox(module { })
         try {
-            block(app.koin.get())
+            block(toolbox.tools)
         } finally {
-            runCatchingCancellable { app.close() }
+            runCatchingCancellable { toolbox.close() }
             if (previousName != null) {
                 System.setProperty("user.name", previousName)
             } else {
                 System.clearProperty("user.name")
             }
         }
-    }
-
-    private companion object {
-        /**
-         * The words a tool that decides a proposal would carry in its name.
-         *
-         * The check is by name, and it says so: it cannot see what a tool does, only what
-         * it is called. It closes the gap the behavioural tests cannot -- a tool that
-         * applied a proposal would be caught here even if nothing drove it.
-         */
-        val DECIDING_WORDS = listOf("apply", "confirm", "reject", "accept", "decide")
     }
 }

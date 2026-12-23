@@ -84,6 +84,35 @@ class AdkToolSetWiringTest {
             }
         }
 
+    /**
+     * The app wires the implementation the catalogue declares.
+     *
+     * A name is a label: it says nothing about what a tool does. A wiring that answered a
+     * name with another class would keep every name-based check green, so the wiring is
+     * compared with the catalogue by class -- the class is the reference, and the catalogue
+     * holds it.
+     */
+    @Test
+    fun `every wired tool is the implementation the catalogue declares`() =
+        runTest {
+            withWiredTools { tools ->
+                for (tool in tools) {
+                    val entry =
+                        assertNotNull(
+                            McpToolCatalog.byName(tool.name),
+                            "${tool.name} is wired but the catalogue does not declare it",
+                        )
+                    assertEquals(
+                        entry.toolClass,
+                        tool::class,
+                        "the app wires a different implementation of ${tool.name} than the " +
+                            "catalogue declares. The catalogue names the class on purpose: a " +
+                            "name in a string would be a second copy of a fact that could drift.",
+                    )
+                }
+            }
+        }
+
     @Test
     fun `a tool whose switch is off is not in the agent's toolbox`() =
         runTest {

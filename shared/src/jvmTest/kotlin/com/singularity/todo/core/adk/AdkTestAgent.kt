@@ -35,7 +35,17 @@ import kotlinx.coroutines.flow.toList
  * would prove something weaker: it would prove that the tool proposes, not that the
  * agent's path to the tool cannot write.
  */
-internal class ScriptedAdkModel(script: List<LlmResponse>) : Model {
+internal class ScriptedAdkModel(
+    script: List<LlmResponse>,
+    /**
+     * Told about every request, with the number of the request (1 is the first).
+     *
+     * A test that has to change something *between* two requests needs a moment it
+     * can name: the model is asked for the second request only after the first one
+     * was answered, so this hook is the seam between the two.
+     */
+    private val onRequest: (Int) -> Unit = {},
+) : Model {
     override val name: String = "scripted"
 
     private val script = script.toMutableList()
@@ -43,11 +53,23 @@ internal class ScriptedAdkModel(script: List<LlmResponse>) : Model {
     /** The tools every request carried. The request is where the declaration boundary is. */
     val sawTools: MutableSet<String> = mutableSetOf()
 
+    /**
+     * The tools of every request, one entry per request, in the order the requests came.
+     *
+     * A set of all the tools cannot say *when* a tool was offered: a tool that was offered
+     * in the first turn and gone in the second looks exactly like a tool that was never
+     * offered at all. The kill switches are read per request, so what a test wants to know
+     * is what a particular request carried.
+     */
+    val requests: MutableList<Set<String>> = mutableListOf()
+
     override fun generateContent(
         request: LlmRequest,
         stream: Boolean,
     ): Flow<LlmResponse> {
+        requests += request.tools.keys
         sawTools += request.tools.keys
+        onRequest(requests.size)
         val answer = if (script.size > 1) script.removeFirst() else script.first()
         return flowOf(answer)
     }
@@ -71,25 +93,27 @@ internal class AdkAgentRun(
 )
 
 /**
- * Runs the agent the way the app runs it: ADK's own runner, the app's own toolset.
+ * Runs one session of the agent, the way the app runs it.
  *
- * @param tool the tool the model calls.
- * @param args the arguments the model sends.
- * @param flags the kill switches, read when the tools are asked for.
+ * The runner is ADK's own, the toolset is the app's own [AdkToolSet], and every tool is
+ * reached through the app's own [AdkToolBridge]. A test that called a tool directly would
+ * prove something weaker: it would prove that the tool proposes, not that the agent's path
+ * to the tool cannot write.
+ *
+ * @param toolbox the tools the agent is given -- the app's own toolbox, or one tool of it.
+ * @param script what the model answers, one answer per request.
+ * @param flags the kill switches, read every time the tools are asked for. A provider and
+ *   not a map: the switches are read per request, and a test that changes one between two
+ *   turns has to be able to say so.
  */
-internal suspend fun runAdkToolCall(
-    tool: AppTool,
-    args: Map<String, Any?>,
-    flags: Map<String, Boolean> = emptyMap(),
+internal suspend fun runAdkSession(
+    toolbox: List<AppTool>,
+    script: List<LlmResponse>,
+    flags: () -> Map<String, Boolean> = { emptyMap() },
+    onRequest: (Int) -> Unit = {},
 ): AdkAgentRun {
-    val model =
-        ScriptedAdkModel(
-            listOf(
-                toolCall(tool.name, args),
-                LlmResponse(content = Content.fromText(Role.MODEL, "Done.")),
-            ),
-        )
-    val toolSet = AdkToolSet(listOf(tool)) { flags }
+    val model = ScriptedAdkModel(script, onRequest)
+    val toolSet = AdkToolSet(toolbox, flags)
     val agent =
         LlmAgent(
             name = AdkNames.AGENT,
@@ -115,10 +139,41 @@ internal suspend fun runAdkToolCall(
     )
 }
 
-/** The model's answer: a call to one tool. */
+/**
+ * Runs the agent the way the app runs it, with the model asking for one call of one tool.
+ *
+ * @param tool the tool the model calls.
+ * @param args the arguments the model sends.
+ * @param flags the kill switches, read every time the tools are asked for.
+ * @param id the id of the call. Two runs of the same session answer to the same id, so a
+ *   test that runs more than one call names them apart.
+ */
+internal suspend fun runAdkToolCall(
+    tool: AppTool,
+    args: Map<String, Any?>,
+    flags: () -> Map<String, Boolean> = { emptyMap() },
+    id: String = "call-1",
+): AdkAgentRun =
+    runAdkSession(
+        toolbox = listOf(tool),
+        script =
+            listOf(
+                toolCall(tool.name, args, id = id),
+                LlmResponse(content = Content.fromText(Role.MODEL, "Done.")),
+            ),
+        flags = flags,
+    )
+
+/**
+ * The model's answer: a call to one tool.
+ *
+ * @param id the id of the call. Two calls of the same tool in one session are two calls,
+ *   and the id is what tells their answers apart.
+ */
 internal fun toolCall(
     name: String,
     args: Map<String, Any?>,
+    id: String = "call-1",
 ): LlmResponse =
     LlmResponse(
         content =
@@ -128,14 +183,22 @@ internal fun toolCall(
                     listOf(
                         Part(
                             functionCall =
-                                FunctionCall(name = name, args = args, id = "call-1"),
+                                FunctionCall(name = name, args = args, id = id),
                         ),
                     ),
             ),
     )
 
-/** What the run answered to the call of a tool. */
-internal fun List<Event>.answerFor(name: String): FunctionResponse? =
+/**
+ * What the run answered to the call of a tool.
+ *
+ * @param id the id of the call, when the test has to tell two calls of the same tool
+ *   apart. Without it the first answer of that name is the one that is read.
+ */
+internal fun List<Event>.answerFor(
+    name: String,
+    id: String? = null,
+): FunctionResponse? =
     asSequence()
         .flatMap {
             it.content
@@ -143,7 +206,7 @@ internal fun List<Event>.answerFor(name: String): FunctionResponse? =
                 .orEmpty()
                 .asSequence()
         }.mapNotNull { it.functionResponse }
-        .firstOrNull { it.name == name }
+        .firstOrNull { it.name == name && (id == null || it.id == id) }
 
 /** Whether an event carries the call to a tool. */
 internal fun Event.calledTool(name: String): Boolean =
