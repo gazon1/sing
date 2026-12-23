@@ -169,6 +169,7 @@ class PullPhaseProfileTombstoneTest {
             getHandlers = { handlers },
             scope = phaseScope,
             hlcFactory = FakeHlcFactory(),
+            deadLetterDao = FakeSyncDeadLetterDao(),
         )
     }
 

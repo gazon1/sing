@@ -106,7 +106,7 @@ class SyncEnginePushIdentityTest {
                 _deadLetterDao = FakeSyncDeadLetterDao(),
                 writerProvider = { fakeSyncDocumentWriter() },
                 scheduler = FakeSyncWorkScheduler(),
-                retryPolicy = PatchRetryPolicy(),
+                retryPolicy = SyncWorkBudget.patchRetryPolicy,
                 clock = clock,
                 scope = engineScope,
                 crashReporter = NoOpCrashReportingPort(),

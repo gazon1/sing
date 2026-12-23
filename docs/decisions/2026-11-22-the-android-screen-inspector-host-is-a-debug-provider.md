@@ -8,10 +8,8 @@ status: accepted
 ## Context
 
 This is the Android slice of [#3042](https://github.com/gazon1/sing/issues/3042), split out
-as [#3074](https://github.com/gazon1/sing/issues/3074). The desktop host delivered by PR
-
-# 3065 exposes the screen-inspector contract as the tool-server process: the app hands an
-
+as [#3074](https://github.com/gazon1/sing/issues/3074). The desktop host delivered by
+PR #3065 exposes the screen-inspector contract as the tool-server process: the app hands an
 agent a `--mcp-server` process, which builds its own Koin container, and `screen_*` tools
 drive the real `TaskDetailCoordinator.onIntent`. That shape does not transfer, and the
 reasons are specific:

@@ -132,7 +132,7 @@ class PullEventHandlerTest {
     // ─── Payload validation ───────────────────────────────────────────
 
     @Test
-    fun `null data → Unsupported`() =
+    fun `null data → Corrupt`() =
         runTest {
             val h = handler()
             val e =
@@ -148,12 +148,12 @@ class PullEventHandlerTest {
                 )
             val outcome = h.handleEvent(e) { }
 
-            assertIs<ApplyOutcome.Unsupported>(outcome)
+            assertIs<ApplyOutcome.Corrupt>(outcome)
             assertEquals("the event carries no document", outcome.reason)
         }
 
     @Test
-    fun `JsonNull data → Unsupported`() =
+    fun `JsonNull data → Corrupt`() =
         runTest {
             val h = handler()
             val outcome =
@@ -161,12 +161,12 @@ class PullEventHandlerTest {
                     event(SyncEventType.CREATED, data = JsonNull),
                 ) { }
 
-            assertIs<ApplyOutcome.Unsupported>(outcome)
+            assertIs<ApplyOutcome.Corrupt>(outcome)
             assertEquals("the event carries no document", outcome.reason)
         }
 
     @Test
-    fun `non-object data → Unsupported`() =
+    fun `non-object data → Corrupt`() =
         runTest {
             val h = handler()
             val outcome =
@@ -174,20 +174,20 @@ class PullEventHandlerTest {
                     event(SyncEventType.CREATED, data = JsonPrimitive("string")),
                 ) { }
 
-            assertIs<ApplyOutcome.Unsupported>(outcome)
+            assertIs<ApplyOutcome.Corrupt>(outcome)
             assertEquals("the event payload is not a document", outcome.reason)
         }
 
     // ─── applyRemote outcomes ──────────────────────────────────────────
 
     @Test
-    fun `applyRemote SerializationException → Unsupported`() =
+    fun `applyRemote SerializationException → Corrupt`() =
         runTest {
             val h = handler()
             val ex = SerializationException("Unrecognisable format")
             val outcome = h.handleEvent(event(SyncEventType.CREATED)) { throw ex }
 
-            assertIs<ApplyOutcome.Unsupported>(outcome)
+            assertIs<ApplyOutcome.Corrupt>(outcome)
             assertEquals("the event payload does not decode: Unrecognisable format", outcome.reason)
         }
 
@@ -258,7 +258,7 @@ class PullEventHandlerTest {
                     throw ex
                 }
 
-            assertIs<ApplyOutcome.Unsupported>(outcome)
+            assertIs<ApplyOutcome.Corrupt>(outcome)
             val after = tasks.observeAll().first()
             assertEquals(before, after, "local repository must remain untouched")
         }

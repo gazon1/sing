@@ -4,7 +4,9 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
+import kotlin.coroutines.coroutineContext
 
 /**
  * Handles a single pull event: classifies, deserializes, and applies or skips it.
@@ -20,8 +22,8 @@ import kotlinx.serialization.SerializationException
  * - Payload validation (null check, JsonObject cast)
  * - Dispatch to the provided [applyRemote] for CREATED / UPDATED / RESTORED
  * - [SyncDocumentWriter.delete] for DELETED
- * - [SerializationException] → [ApplyOutcome.Unsupported] (the cursor holds; the same
- *   bytes on every delivery cannot be fixed by retry, and nobody will send them again)
+ * - [SerializationException] → [ApplyOutcome.Corrupt] (the cursor holds; the same
+ *   bytes on every delivery cannot be fixed by retry, and the shelf records the payload)
  * - Other throws → [ApplyOutcome.Failed] (cursor stays; retry may help)
  *
  * ## What stays in [SyncBootstrapper]
@@ -100,7 +102,7 @@ internal class PullEventHandler(
                     // without a document is a malformed one. Nobody will send it again, and
                     // this build cannot read it — so the cursor holds rather than consuming
                     // a change that is still only here (#3760).
-                    return ApplyOutcome.Unsupported("the event carries no document")
+                    return ApplyOutcome.Corrupt("the event carries no document")
                 }
                 val obj =
                     data as? kotlinx.serialization.json.JsonObject
@@ -108,9 +110,10 @@ internal class PullEventHandler(
                             log.w {
                                 "Pull event [${event.entityId}][${event.eventType}][lsn=${event.serverLsn}]: data is not JsonObject; the cursor holds here"
                             }
-                            return ApplyOutcome.Unsupported("the event payload is not a document")
+                            return ApplyOutcome.Corrupt("the event payload is not a document")
                         }
-                applyRemote(writer.documentFromRow(event.entityType, event.entityId, obj))
+                val scope = coroutineContext[InboundLifetime]?.requestedScope
+                applyRemote(writer.documentFromRow(event.entityType, event.entityId, obj, scope))
                 log.d { "Pull event [${event.eventType}][lsn=${event.serverLsn}]: applied" }
                 ApplyOutcome.Applied
             }
@@ -127,7 +130,23 @@ internal class PullEventHandler(
                 // is a different operation from `SoftDeletable.restore`, and the two
                 // are kept consistent only by the server putting the right document
                 // in the event.
-                val outcome = deleteDocument(event.entityType, event.entityId)
+                val lifetime = coroutineContext[InboundLifetime]
+                val outcome =
+                    if (lifetime == null) {
+                        deleteDocument(event.entityType, event.entityId)
+                    } else {
+                        val target =
+                            if (event.entityType.isAccountScoped) {
+                                lifetime.requestedScope.accountScope()
+                            } else {
+                                lifetime.requestedScope
+                            }
+                        withContext(
+                            InboundLifetime(lifetime.requestedScope, lifetime.ownerToken, lifetime.profiles, target),
+                        ) {
+                            deleteDocument(event.entityType, event.entityId)
+                        }
+                    }
                 outcome.fold(
                     onSuccess = {
                         log.d { "Pull event [DELETED][lsn=${event.serverLsn}]: deleted" }
@@ -198,7 +217,7 @@ internal class PullEventHandler(
                 "Pull event [${event.entityId}][${event.eventType}][lsn=${event.serverLsn}]: " +
                     "payload does not decode; the cursor holds here"
             }
-            return ApplyOutcome.Unsupported(
+            return ApplyOutcome.Corrupt(
                 "the event payload does not decode: " +
                     (e.message ?: e::class.simpleName.orEmpty()),
             )

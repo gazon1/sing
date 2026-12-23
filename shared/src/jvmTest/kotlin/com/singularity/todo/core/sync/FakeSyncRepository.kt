@@ -88,6 +88,15 @@ open class FakeSyncRepository(private val testScope: TestScope? = null) : SyncRe
         return syncOnceResult.getOrThrow()
     }
 
+    /**
+     * The barrier, answered with the scripted outcome.
+     *
+     * The fake has no cycle to hold still, so the delivery it reports is the one
+     * [syncOnce] would have produced: the same scripted outcome, and the same
+     * record that the delivery was asked for.
+     */
+    override suspend fun <T> withExclusiveCycle(block: suspend (delivery: SyncOutcome) -> T): T = block(syncOnce())
+
     override fun startScheduledSync(interval: kotlin.time.Duration) { /* no-op */ }
 
     override fun stopScheduledSync() { /* no-op */ }

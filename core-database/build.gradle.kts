@@ -19,7 +19,7 @@ kotlin {
     android {
         namespace = "com.singularity.todo.coredatabase"
         compileSdk =
-            libs.versions.sdk.compile
+            libs.versions.sdk.compile.major
                 .get()
                 .toInt()
         minSdk =

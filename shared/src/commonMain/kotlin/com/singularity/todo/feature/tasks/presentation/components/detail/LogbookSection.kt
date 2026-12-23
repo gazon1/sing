@@ -30,7 +30,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.core.ui.components.SectionHeader
 import com.singularity.todo.core.ui.components.sectionTitle
 import com.singularity.todo.core.ui.formatElapsed
@@ -227,6 +229,7 @@ private fun LogbookNoteRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
+        PendingSyncMarker(DocType.Note, note.id.value)
     }
 }
 
@@ -256,6 +259,7 @@ private fun LogbookTimeEntryRow(
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.weight(1f),
         )
+        PendingSyncMarker(DocType.TimeEntry, entry.id.value)
     }
 }
 

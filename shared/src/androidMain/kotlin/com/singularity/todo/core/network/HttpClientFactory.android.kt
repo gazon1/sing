@@ -13,10 +13,11 @@ import io.ktor.client.engine.okhttp.OkHttp
  * on both platforms — including connection pooling, which matters for a background sync
  * that fires every few minutes and should not pay a TLS handshake each time.
  */
-actual fun createHttpClient(): HttpClient =
+actual fun createHttpClient(retry: HttpRetryPolicy): HttpClient =
     HttpClient(OkHttp) {
         // Callers map status codes onto AppError; see the common declaration for why
         // expectSuccess stays off.
         expectSuccess = false
         installSharedTimeouts()
+        if (retry == HttpRetryPolicy.SafeRead) installSafeReadRetry()
     }

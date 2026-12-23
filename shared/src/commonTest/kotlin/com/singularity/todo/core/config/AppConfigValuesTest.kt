@@ -45,4 +45,20 @@ class AppConfigValuesTest {
             "the configuration is read-only: there is one instance of it",
         )
     }
+
+    @Test
+    fun `the sync budget is carried by the entry point and the constants alike`() {
+        assertEquals(
+            AppConfigValues.SYNC_HTTP_REQUEST_TIMEOUT_MILLIS,
+            AppConfigValues.config.sync.httpRequestTimeoutMillis,
+        )
+        assertEquals(
+            AppConfigValues.SYNC_PATCH_MAX_ATTEMPTS,
+            AppConfigValues.config.sync.patchMaxAttempts,
+        )
+        assertEquals(
+            AppConfigValues.SYNC_INBOUND_SHELF_ROWS,
+            AppConfigValues.config.sync.inboundShelfRows,
+        )
+    }
 }

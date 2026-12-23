@@ -53,12 +53,50 @@ data class SyncOutboxEntity(
     @ColumnInfo("claim_token") val claimToken: String? = null,
 )
 
+data class PendingSyncDocumentRow(
+    @ColumnInfo("profile_id") val profileId: String,
+    @ColumnInfo("entity_type") val entityType: String,
+    @ColumnInfo("entity_id") val entityId: String,
+    val rejected: Boolean,
+)
+
+data class PendingSyncSummary(val count: Int, val hasRejected: Boolean)
+
 /**
  * DAO for sync outbox operations.
  */
 @Dao
 @Suppress("TooManyFunctions")
 interface SyncOutboxDao {
+    /**
+     * Read pending documents for the owner in one observable query across queue and shelf.
+     *
+     * The `rejected` flag is the one thing this query has to get right, because it is
+     * the difference between "your change is waiting" and "your change was refused".
+     * Only a **terminal** refusal is one:
+     *
+     * - a queued row is never refused. `last_error` is the record of the last attempt
+     *   ([markFailed] writes it together with the next attempt time), and the row stays
+     *   on the queue to be sent again. The server said it was busy, not no;
+     * - a shelf row whose key carries no `reject:` prefix is a patch whose retry
+     *   budget ran out. It is **returnable** — the next reachable cycle puts it back
+     *   on the queue — so it is waiting, not refused;
+     * - a shelf row filed under [SyncDeadLetterEntity.REJECTED_PREFIX] is the one
+     *   refusal the server made for good. The prefix in this query and the constant
+     *   in the entity must agree, and the DAO contract test pins that agreement by
+     *   building the key with the constant and asking the real database what it is.
+     */
+    @Query(
+        "SELECT profile_id, entity_type, entity_id, MAX(rejected) AS rejected FROM (" +
+            "SELECT profile_id, entity_type, entity_id, 0 AS rejected " +
+            "FROM sync_outbox WHERE owner_id = :ownerId " +
+            "UNION ALL SELECT profile_id, entity_type, entity_id, " +
+            "patch_id LIKE 'reject:%' AS rejected FROM sync_dead_letter " +
+            "WHERE owner_id = :ownerId AND patch_id NOT LIKE 'pull:%') " +
+            "GROUP BY profile_id, entity_type, entity_id",
+    )
+    fun watchPendingDocuments(ownerId: String): Flow<List<PendingSyncDocumentRow>>
+
     /** Watch all pending patches ordered by creation time */
     @Query("SELECT * FROM sync_outbox ORDER BY created_at ASC")
     fun watchPending(): Flow<List<SyncOutboxEntity>>
@@ -201,6 +239,12 @@ interface SyncOutboxDao {
         profileId: String,
     ): Int
 
+    @Query("SELECT * FROM sync_outbox WHERE patch_id = :id")
+    suspend fun getByPatchId(id: String): SyncOutboxEntity?
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertIfAbsent(entity: SyncOutboxEntity): Long
+
     /** Insert a new patch */
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: SyncOutboxEntity)
@@ -291,25 +335,44 @@ interface SyncOutboxDao {
  *
  * The first attempt is retried after [baseDelay], not immediately. Retrying a
  * rejected patch straight away is how one bad row becomes a hot loop.
+ *
+ * The budget is the CALLER's: the constructor takes it, and it has no default
+ * of its own. A default here would be a second declaration of the same
+ * number — one in the persistence layer, one in the application configuration
+ * (`config/app-config/parts/Sync.pkl`) — and the two could disagree about how
+ * long a refused change is worth retrying. The application reads the budget
+ * from its configuration and hands it over.
  */
-open class PatchRetryPolicy(
-    private val baseDelayMs: Long = 30_000L,
-    private val maxDelayMs: Long = 60 * 60 * 1000L,
-    val maxAttempts: Int = 10,
-) {
+open class PatchRetryPolicy(private val baseDelayMs: Long, private val maxDelayMs: Long, val maxAttempts: Int) {
+    init {
+        // The policy is public and open, so its constructor values are an input
+        // somebody can get wrong. An invalid configuration is rejected here rather
+        // than producing a schedule nobody can reason about: a zero base delay is a
+        // hot loop, a cap below the base delay is a schedule that never grows, and
+        // a zero attempt budget shelves the first failure without ever trying.
+        require(baseDelayMs > 0) { "baseDelayMs must be positive, was $baseDelayMs" }
+        require(maxDelayMs > 0) { "maxDelayMs must be positive, was $maxDelayMs" }
+        require(maxDelayMs >= baseDelayMs) {
+            "maxDelayMs ($maxDelayMs) must be at least baseDelayMs ($baseDelayMs)"
+        }
+        require(maxAttempts > 0) { "maxAttempts must be positive, was $maxAttempts" }
+    }
+
     /** Delay before attempt number [attempts] (1-based: the first failure is 1). */
     open fun delayFor(attempts: Int): Long {
         require(attempts >= 1) { "attempts must be at least 1, was $attempts" }
-        val shift = (attempts - 1).coerceAtMost(MAX_SHIFT)
-        val delay = baseDelayMs shl shift
-        return if (delay < 0 || delay > maxDelayMs) maxDelayMs else delay
+        // Doubling with the cap checked *before* the multiply, not after: the old
+        // shift-based arithmetic overflowed into a negative delay, and a negative
+        // delay is shorter than the base — the opposite of what a cap is for.
+        var delay = baseDelayMs
+        var step = 1
+        while (step < attempts && delay < maxDelayMs) {
+            delay = if (delay > maxDelayMs / 2) maxDelayMs else delay * 2
+            step++
+        }
+        return delay
     }
 
     /** Whether a patch that has failed [attempts] times has run out of retries. */
     open fun isExhausted(attempts: Int): Boolean = attempts >= maxAttempts
-
-    private companion object {
-        /** 2^30 ms is about 12 days; beyond that the shift is pointless. */
-        const val MAX_SHIFT = 30
-    }
 }

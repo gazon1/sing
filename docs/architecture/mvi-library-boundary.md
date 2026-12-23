@@ -419,7 +419,7 @@ one unresolvable coordinate is named instead of aborting the resolution.
 ```
 :mvi
   plugins     kotlinMultiplatform, androidMultiplatformLibrary, detekt
-  targets     jvm(); android { compileSdk = libs.versions.sdk.compile, minSdk = libs.versions.sdk.min,
+  targets     jvm(); android { compileSdk = libs.versions.sdk.compile.major, minSdk = libs.versions.sdk.min,
                               jvmTarget = JVM_11 }   with jvmToolchain(21)
   commonMain  api(libs.kotlinx.coroutines.core)
               api(libs.androidx.lifecycle.viewmodel)      ← catalog alias must be added

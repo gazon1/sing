@@ -116,7 +116,7 @@ class SyncEngineTest {
                         monoNow = { clock.now().toEpochMilliseconds() },
                         phases = state.phases,
                         writerProvider = { fakeSyncDocumentWriter() },
-                        retryPolicy = PatchRetryPolicy(),
+                        retryPolicy = SyncWorkBudget.patchRetryPolicy,
                         scope = engineScope,
                     ),
                 pullPhase =
@@ -130,6 +130,7 @@ class SyncEngineTest {
                         getHandlers = { emptyMap() },
                         scope = engineScope,
                         hlcFactory = FakeHlcFactory(),
+                        deadLetterDao = FakeSyncDeadLetterDao(),
                     ),
                 bootstrapper = null,
                 syncAuthBridge = fakeSyncAuthBridge(auth),

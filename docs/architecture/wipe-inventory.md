@@ -114,6 +114,8 @@ emptied by consequence, and none is unresolved.
 | `sync_shadow` | not profile content | The sync engine's record of what the server is known to hold, keyed by (owner, profile). It is the base the planner diffs against, not content. |
 | `sync_outbox` | not profile content | The queue of patches waiting to go to the server. The reset's own repository deletes enqueue there — that is how the server learns the tasks are gone — so clearing the queue after the wipe would discard the patches that make the wipe stick. |
 | `sync_dead_letter` | not profile content | The shelf of patches that could not be delivered. Its own documentation says a change the user made must not be destroyed because the system could not deliver it. |
+| `profile_incarnations` | not profile content | The local lifetime of a profile row, preserved by a content reset and removed with the profile. |
+| `sync_owner_incarnations` | not profile content | The local lifetime of an account’s sync history, rotated only with an account erase. |
 | `calendar_sync_state` | not profile content | The calendar provider's incremental cursor — the sync token, and when the provider was last read. It is the engine's bookkeeping about the outside world; clearing it costs a full re-listing of the provider's calendar and buys no isolation. |
 
 ### 3. Emptied by consequence — the index tables the reset does not delete
@@ -174,6 +176,10 @@ second section of this inventory: `profiles`, `llm_usage`, `remote_configs`,
 `sync_state`, `sync_shadow`, `sync_outbox`, `sync_dead_letter` and
 `calendar_sync_state`. They were not reached before this
 change either, and they are not reached now — for the reasons given there.
+The two incarnation tables introduced later also survive a content reset.
+A profile deletion has a broader transaction that removes the profile row
+and its scoped sync history. See the
+[profile lifetime ADR](../decisions/2026-12-18-profile-erase-ends-sync-history.md).
 
 The four index tables of the third section came later, with the full-text
 search: they are the fourth kind of table, the ones the reset empties without

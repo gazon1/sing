@@ -1,6 +1,8 @@
 package com.singularity.todo.feature.auth
 
 import com.singularity.todo.core.database.AppDatabase
+import com.singularity.todo.core.database.RoomUnitOfWork
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.log.Redaction
 
 /**
@@ -27,20 +29,34 @@ import com.singularity.todo.core.log.Redaction
  * resolves nothing until the move is complete, so a failure part-way leaves the rows
  * where they were rather than showing up as a partially imported account.
  *
- * ## Why this is not atomic, and why that is stated here rather than worked around
+ * ## Why the whole transfer is one transaction
  *
- * The statements are separate; there is no transaction seam in `commonMain` today (the
- * same gap [OwnerScopedEraser] documents). A failure part-way leaves some rows under the
- * old owner and some under the new one. The ordering bounds the damage — a partially
- * moved set is invisible to both owners rather than visible to one — but it does not
- * remove it, and the caller is expected to leave the session local on failure so the
- * user still holds everything they had. See `LocalAccountClaimer`.
+ * The statements are separate, and a transfer is many statements: one per table per
+ * scope pair, then the sync tables, then the ownership. Run without a transaction, a
+ * failure in the middle of them leaves the rows split across two owners — the tasks
+ * under the account and the profiles under the local owner, say — and the local session
+ * that is restored afterwards sees neither: the rows are there, but they are filed
+ * under an owner that no longer resolves them.
+ *
+ * A retry does not repair that state either: the resolver only finds what is still
+ * filed under the old owner, so the half that already moved is never moved again.
+ *
+ * So the whole operation runs inside one [UnitOfWork]. A failure — or a cancellation —
+ * before the commit leaves the database exactly as it was, and the caller's promise to
+ * the user ("your data stays with you") becomes true rather than aspirational. This is
+ * the same seam [OwnerScopedEraser] uses.
  *
  * @param database the Room database. Every update is an exact `(from, to)` equality
  * match on `user_id` — never a pattern.
  * @param log records what moved, by count, with both owners redacted.
+ * @param unitOfWork the transaction the transfer runs in. Injectable so a test can
+ * bind a real one over a real database; production uses [RoomUnitOfWork].
  */
-class OwnerScopedReassigner(private val database: AppDatabase, private val log: (String) -> Unit = {}) {
+class OwnerScopedReassigner(
+    private val database: AppDatabase,
+    private val log: (String) -> Unit = {},
+    private val unitOfWork: UnitOfWork = RoomUnitOfWork(database),
+) {
     /**
      * Re-files every scope in [mapping] onto its counterpart.
      *
@@ -53,6 +69,26 @@ class OwnerScopedReassigner(private val database: AppDatabase, private val log: 
     suspend fun reassign(mapping: OwnerIdMapping): ReassignCounts {
         require(!mapping.isEmpty) { "refusing to reassign an owner with no resolved scope; resolve first" }
 
+        // One transaction around every statement of the transfer: a failure half way
+        // through has to leave the database as it was, not half moved.
+        val counts = unitOfWork.write { moveRows(mapping) }
+
+        // Logged after the commit, so the line cannot claim a transfer that a rollback
+        // undid.
+        log(
+            "Moved local data ${Redaction.redactEmail(mapping.fromOwnerId)} → " +
+                "${Redaction.redactEmail(mapping.toOwnerId)}: $counts",
+        )
+        return counts
+    }
+
+    /**
+     * The statements of the transfer, in the order they have to run in.
+     *
+     * Runs inside the caller's transaction; the counts it returns are the rows that
+     * actually moved.
+     */
+    private suspend fun moveRows(mapping: OwnerIdMapping): ReassignCounts {
         val dao = database.ownerReassignDao()
 
         // ── Data rows, one scope pair at a time ──────────────────────────────────
@@ -90,6 +126,11 @@ class OwnerScopedReassigner(private val database: AppDatabase, private val log: 
         val outbox = dao.reassignOutbox(mapping.fromOwnerId, mapping.toOwnerId)
         val deadLetter = dao.reassignDeadLetter(mapping.fromOwnerId, mapping.toOwnerId)
         val shadows = dao.reassignShadows(mapping.fromOwnerId, mapping.toOwnerId)
+        // A cursor belongs to the server log of its owner. The account's existing
+        // cursor and settings remain authoritative when its local data is claimed.
+        if (mapping.fromOwnerId != mapping.toOwnerId) {
+            database.syncStateDao().deleteForOwner(mapping.fromOwnerId)
+        }
 
         // ── Ownership, last ─────────────────────────────────────────────────────
         // Claim ownerless profiles so the account's export has an owner to scope by.
@@ -114,10 +155,6 @@ class OwnerScopedReassigner(private val database: AppDatabase, private val log: 
                 deadLetter = deadLetter,
                 shadows = shadows,
             )
-        log(
-            "Moved local data ${Redaction.redactEmail(mapping.fromOwnerId)} → " +
-                "${Redaction.redactEmail(mapping.toOwnerId)}: $counts",
-        )
         return counts
     }
 }

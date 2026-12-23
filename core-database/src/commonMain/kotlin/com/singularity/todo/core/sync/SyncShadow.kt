@@ -6,6 +6,7 @@ import androidx.room3.Entity
 import androidx.room3.Insert
 import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
+import androidx.room3.Transaction
 
 /**
  * What the server is known to hold for one entity, per scope.
@@ -72,7 +73,67 @@ data class SyncShadowEntity(
  * never be sent — a silent loss that no counter would show.
  */
 @Dao
-interface SyncShadowDao {
+interface SyncShadowDao : SyncLifetimeQueries {
+    /**
+     * Whether the profile a scope names is still there.
+     *
+     * The profile's row is the truth about a profile's life: the delete removes the
+     * row, and nothing else does. A shadow row written after the delete would be a
+     * row about a profile nobody holds any more — and a shadow is what the next push
+     * diffs against, so an orphan shadow is a patch built against a base that is not
+     * there.
+     *
+     * The guard asks whether the row is there, not whose it is: see
+     * [DEFAULT_PROFILE_ID] for why the owner column cannot answer that question.
+     */
+    @Query("SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)")
+    suspend fun profileRowExists(profileId: String): Boolean
+
+    /**
+     * Records what the server holds for an entity the pull has just applied.
+     *
+     * The liveness check and the write are one transaction: a shadow written after
+     * the profile delete would outlive the profile it describes, and the delete and
+     * the write are two writes to one database, so the database serializes them.
+     *
+     * The in-flight marker is left alone: only the confirmed state moves.
+     *
+     * The account scope is exempt from the liveness check: it names no profile — it
+     * belongs to the account itself — so there is no profile row to ask about. The
+     * profile scopes ask about their row, and the default profile is always alive.
+     *
+     * @return whether the shadow was written.
+     */
+    @Transaction
+    suspend fun confirmPulledEntity(
+        ownerId: String,
+        profileId: String,
+        entityType: String,
+        entityId: String,
+        json: String,
+    ): Boolean {
+        if (!acceptsInbound(SyncScope(ownerId, profileId))) return false
+        if (profileId.isNotEmpty() && profileId != DEFAULT_PROFILE_ID && !profileRowExists(profileId)) {
+            return false
+        }
+        val updated = updateConfirmed(ownerId, profileId, entityType, entityId, json)
+        if (updated == 0) {
+            // No shadow yet: this entity was never pushed by this device, and one is
+            // inserted so the first push diffs against the server's state instead of
+            // an empty base.
+            upsert(
+                SyncShadowEntity(
+                    ownerId = ownerId,
+                    profileId = profileId,
+                    entityType = entityType,
+                    entityId = entityId,
+                    confirmedJson = json,
+                ),
+            )
+        }
+        return true
+    }
+
     @Query(
         "SELECT * FROM sync_shadow WHERE owner_id = :ownerId AND profile_id = :profileId " +
             "AND entity_type = :entityType AND entity_id = :entityId",
