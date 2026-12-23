@@ -78,6 +78,24 @@ The server stores no chat conversations or messages. Existing clients and server
 
 Backup payload v9 continues to carry `chat_conversations` and `chat_messages`. The existing snapshot, ownership, foreign-key, message-order, and interrupted-turn rules remain in force. Backup is explicit and user-controlled; it is not a background sync substitute.
 
+## ADK 2.2.0 assessment
+
+The decision above is not a workaround for a missing feature in ADK 2.1.0. It is an application data-boundary decision and remains valid with the ADK 2.2.0 upgrade delivered by [PR #3891](https://github.com/gazon1/sing/pull/3891) ([ADK Kotlin 2.2.0 release](https://github.com/google/adk-kotlin/releases/tag/v2.2.0)).
+
+ADK 2.2.0 adds useful session/runtime capabilities, but none changes the ownership or transfer contract for the application's transcript:
+
+- **`RunConfig.sessionLoadConfig`** controls which existing session events are loaded for a run (for example, a bounded recent-event window or an `afterTimestamp` cutoff). This is a runtime context-loading policy. It does not make the transcript an application-owned, portable data format, define cross-device identity or append ordering, or provide replication and deletion semantics.
+- **`BufferedSessionService`** wraps a delegate `SessionService` and persists appended events asynchronously, in order, with retry/flush behaviour. It is a buffering/persistence decorator, not a storage backend by itself: durability still depends on the delegate. It does not provide Sync Engine integration, Backup semantics, or a cross-device conflict contract.
+- **There is no ready-made Kotlin `DatabaseSessionService`** in the documented ADK Kotlin session-service implementations. Kotlin documents `InMemorySessionService` and `VertexAiSessionService`; the latter is JVM-only and depends on Google Cloud Agent Runtime, so it is not a shared local Room solution for Android and JVM Desktop. The documented `DatabaseSessionService` support is for Python and Go, not Kotlin.
+
+Therefore, upgrading ADK does not change the distinction between:
+1. the **application transcript**, owned by Sing and stored in Room/Backup; and
+2. the **ADK session**, owned by the runtime and containing execution context, session state, and tool/runtime events.
+
+The application may change how it constructs, loads, buffers, or reconstructs ADK sessions without changing the transcript's cross-device contract. ADK session state and event history remain runtime implementation details and are not synchronized or added to Backup by this decision.
+
+This assessment is based on the [ADK Kotlin 2.2.0 release](https://github.com/google/adk-kotlin/releases/tag/v2.2.0), the [Kotlin `BufferedSessionService` API](https://adk.dev/api-reference/kotlin/google-adk-kotlin-core/com.google.adk.kt.sessions/-buffered-session-service/index.html), the [Kotlin `GetSessionConfig` API](https://adk.dev/api-reference/kotlin/google-adk-kotlin-core/com.google.adk.kt.sessions/-get-session-config/index.html), and the [ADK session-service implementation matrix](https://adk.dev/sessions/session/).
+
 ## Rationale
 
 **The transcript is valuable user content, but that does not make automatic replication the right transport.** ADR `2026-12-06-the-built-in-chat-transcript-is-archive-content.md` established that a transcript must survive an intentional device move. Backup now provides that transfer without making every conversation part of the continuously replicated account dataset.
