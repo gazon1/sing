@@ -52,7 +52,9 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import com.singularity.todo.feature.tags.Tag as AppTag
 
@@ -136,29 +138,18 @@ class AdkToolProposalBoundaryTest {
                 userId = user,
             )
 
-        /** The state of the user's own data, as a snapshot to compare. */
-        suspend fun snapshot(): DataSnapshot =
-            DataSnapshot(
-                tasks =
-                    tasks.tasks.value.values
-                        .map { it.title }
-                        .sorted(),
-                notes =
-                    notes.notes.values
-                        .map { it.title }
-                        .sorted(),
-                projects =
-                    projects
-                        .observeAll()
-                        .first()
-                        .map { it.name }
-                        .sorted(),
-                tags =
-                    tags
-                        .observeAll()
-                        .first()
-                        .map { it.name }
-                        .sorted(),
+        /**
+         * The state of the user's own data, as a snapshot to compare.
+         *
+         * The snapshot holds every row the user owns and every field of it, so a
+         * change of anything — not only of a name — shows up as a difference.
+         */
+        suspend fun snapshot(): UserDataSnapshot =
+            UserDataSnapshot.of(
+                tasks = tasks,
+                notes = notes,
+                projects = projects,
+                tags = tags,
             )
 
         /** The titles of the tasks the user has. */
@@ -190,14 +181,6 @@ class AdkToolProposalBoundaryTest {
                     ),
             )
     }
-
-    /** What the user's data looks like. Two worlds that differ differ here. */
-    private data class DataSnapshot(
-        val tasks: List<String>,
-        val notes: List<String>,
-        val projects: List<String>,
-        val tags: List<String>,
-    )
 
     // ─── The scenarios: every proposal-gated tool, driven through ADK ────────────
 
@@ -300,11 +283,24 @@ class AdkToolProposalBoundaryTest {
             for (scenario in scenarios()) {
                 val before = scenario.world.snapshot()
 
-                val events = runAdkToolCall(scenario.tool, scenario.args).events
+                val run = runAdkToolCall(scenario.tool, scenario.args)
 
                 assertTrue(
-                    events.any { event -> event.calledTool(scenario.tool.name) },
+                    run.events.any { event -> event.calledTool(scenario.tool.name) },
                     "${scenario.tool.name} was never called; the run did not reach the tool",
+                )
+                assertNull(
+                    run.failure,
+                    "the run of ${scenario.tool.name} failed: ${run.failure?.message}",
+                )
+                val answer =
+                    assertNotNull(
+                        run.events.answerFor(scenario.tool.name),
+                        "${scenario.tool.name} was never answered; the tool did not finish",
+                    )
+                assertTrue(
+                    answer.carriesResult(),
+                    "${scenario.tool.name} did not answer with its result: ${answer.response}",
                 )
                 assertEquals(
                     before,
@@ -326,6 +322,55 @@ class AdkToolProposalBoundaryTest {
                     "${scenario.tool.name} decided a change itself. The decision is the user's.",
                 )
             }
+        }
+
+    // ─── The snapshot itself ─────────────────────────────────────────────────────
+
+    /**
+     * The snapshot has to see more than the names.
+     *
+     * A snapshot of names only would stay green while a tool changed the priority of
+     * a task, or its project, or its tags. Here the agent proposes a change of the
+     * priority, the user confirms it, and the snapshot has to notice — the title
+     * stays the same the whole time.
+     */
+    @Test
+    fun `the snapshot notices a change of a field that is not the title`() =
+        runTest {
+            val world = World()
+            world.tasks.seed(world.task)
+            val before = world.snapshot()
+            val tool = UpdateTaskTool(world.proposals, world.tasks, world.currentUser, world.clock)
+
+            val run =
+                runAdkToolCall(
+                    tool,
+                    mapOf("taskId" to world.task.id.value, "priority" to "high"),
+                )
+
+            assertNull(run.failure, "the run of update_task failed: ${run.failure?.message}")
+            assertEquals(
+                before,
+                world.snapshot(),
+                "the tool changed the task before the user was asked",
+            )
+
+            val item = singleItem(world)
+            val result = world.applier().confirm(item, world.user)
+            assertTrue(result.isSuccess, "the confirmation failed: ${result.exceptionOrNull()?.message}")
+
+            val after = world.snapshot()
+            val id = world.task.id.value
+            assertEquals(
+                rowField(before.tasks.getValue(id), "title"),
+                rowField(after.tasks.getValue(id), "title"),
+                "the title changed; this test is about another field",
+            )
+            assertNotEquals(
+                rowField(before.tasks.getValue(id), "priority"),
+                rowField(after.tasks.getValue(id), "priority"),
+                "the snapshot does not see the priority, so a change of it would pass unnoticed",
+            )
         }
 
     // ─── The decision, and only the user's ───────────────────────────────────────
@@ -446,6 +491,7 @@ class AdkToolProposalBoundaryTest {
 
             val run = runAdkToolCall(tool, mapOf("title" to "Buy milk"), flags = mapOf(tool.name to false))
 
+            assertNull(run.failure, "the run failed: ${run.failure?.message}")
             assertFalse(
                 run.model.sawTools.contains(tool.name),
                 "the model was shown ${tool.name}, whose switch is off. A tool that is switched " +
@@ -466,6 +512,7 @@ class AdkToolProposalBoundaryTest {
 
             val run = runAdkToolCall(tool, mapOf("title" to "Buy milk"), flags = mapOf(tool.name to false))
 
+            assertNull(run.failure, "the run failed: ${run.failure?.message}")
             assertEquals(
                 before,
                 world.snapshot(),

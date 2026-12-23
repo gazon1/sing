@@ -53,8 +53,22 @@ internal class ScriptedAdkModel(script: List<LlmResponse>) : Model {
     }
 }
 
-/** What one run of the agent produced. */
-internal class AdkAgentRun(val events: List<Event>, val model: ScriptedAdkModel, val toolsetNames: List<String>)
+/**
+ * What one run of the agent produced.
+ *
+ * @property events the events of the run. A run that failed has none — read
+ *   [failure] to tell a run that failed from a run that said nothing.
+ * @property failure what the run failed with, or null when it did not fail.
+ *   It is kept here rather than swallowed: an empty list of events is what a
+ *   failed run looks like, and a test that reads only the events cannot tell a
+ *   failure from a run that never reached the tool.
+ */
+internal class AdkAgentRun(
+    val events: List<Event>,
+    val model: ScriptedAdkModel,
+    val toolsetNames: List<String>,
+    val failure: Throwable? = null,
+)
 
 /**
  * Runs the agent the way the app runs it: ADK's own runner, the app's own toolset.
@@ -97,6 +111,7 @@ internal suspend fun runAdkToolCall(
         events = events.getOrNull().orEmpty(),
         model = model,
         toolsetNames = toolSet.getTools(null).map { it.name },
+        failure = events.exceptionOrNull(),
     )
 }
 
@@ -135,6 +150,16 @@ internal fun Event.calledTool(name: String): Boolean =
     content
         ?.parts
         ?.any { it.functionCall?.name == name } == true
+
+/**
+ * Whether the answer to a call carries the tool's own result.
+ *
+ * ADK answers a call that ran with the tool's result under `result`, and a call
+ * that failed — or a call to a tool that is not there — with an `error`. A tool
+ * that was called and never finished has neither: there is no answer at all.
+ */
+internal fun FunctionResponse.carriesResult(): Boolean =
+    response.containsKey("result") && !response.containsKey("error")
 
 /** The session the runs belong to. The agent keeps no memory between them. */
 internal const val SESSION_ID = "adk-test-agent"

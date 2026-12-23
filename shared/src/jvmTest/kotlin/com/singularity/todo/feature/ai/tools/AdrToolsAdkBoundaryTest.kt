@@ -1,6 +1,8 @@
 package com.singularity.todo.feature.ai.tools
 
+import com.singularity.todo.core.adk.UserDataSnapshot
 import com.singularity.todo.core.adk.answerFor
+import com.singularity.todo.core.adk.carriesResult
 import com.singularity.todo.core.adk.runAdkToolCall
 import com.singularity.todo.core.platform.HostEnvironmentPort
 import com.singularity.todo.feature.ai.McpToolCatalog
@@ -24,6 +26,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -88,66 +91,113 @@ class AdrToolsAdkBoundaryTest {
     fun `write_adr writes a decision and nothing of the user's data`() =
         runTest {
             val storage = storage()
-            val before = snapshot()
+            try {
+                val before = snapshot()
 
-            val run =
-                runAdkToolCall(
-                    tool =
-                        WriteAdrTool(storage),
-                    args =
-                        mapOf(
-                            "slug" to "2026-01-01-example-decision",
-                            "title" to "Example decision",
-                            "tags" to emptyList<String>(),
-                            "body" to "The body of the decision.",
-                        ),
+                val run =
+                    runAdkToolCall(
+                        tool =
+                            WriteAdrTool(storage),
+                        args =
+                            mapOf(
+                                "slug" to SLUG,
+                                "title" to "Example decision",
+                                "tags" to emptyList<String>(),
+                                "body" to "The body of the decision.",
+                            ),
+                    )
+
+                assertNull(run.failure, "the run of write_adr failed: ${run.failure?.message}")
+                val answer =
+                    assertNotNull(
+                        run.events.answerFor("write_adr"),
+                        "the agent's call to write_adr was not answered",
+                    )
+                assertTrue(
+                    answer.carriesResult(),
+                    "write_adr did not answer with its result: ${answer.response}",
                 )
-
-            assertEquals(before, snapshot(), "write_adr changed the user's data")
-            assertNotNull(run.events.answerFor("write_adr"), "the agent's call to write_adr was not answered")
-            assertTrue(
-                proposals.watchWaitingProposals().first().isEmpty(),
-                "write_adr proposed a change; it is a direct write and does not propose",
-            )
-            val file = storage.filePath("2026-01-01-example-decision")
-            assertTrue(File(file).exists(), "the decision was not written: $file")
-            assertTrue(
-                File(file).readText().contains("The body of the decision."),
-                "the decision file does not carry the body",
-            )
-            cleanUp()
+                assertEquals(before, snapshot(), "write_adr changed the user's data")
+                assertTrue(
+                    proposals.watchWaitingProposals().first().isEmpty(),
+                    "write_adr proposed a change; it is a direct write and does not propose",
+                )
+                val file = File(storage.filePath(SLUG))
+                assertTrue(file.exists(), "the decision was not written: $file")
+                val text = file.readText()
+                assertTrue(
+                    text.contains("title: \"Example decision\""),
+                    "the decision file does not carry the title:\n$text",
+                )
+                assertTrue(
+                    text.contains("status: open"),
+                    "the decision was not born open:\n$text",
+                )
+                assertTrue(
+                    text.contains("The body of the decision."),
+                    "the decision file does not carry the body:\n$text",
+                )
+                assertEquals(
+                    listOf("$SLUG.md"),
+                    decisionFiles(storage),
+                    "write_adr wrote something besides the decision",
+                )
+            } finally {
+                cleanUp()
+            }
         }
 
     @Test
     fun `update_adr changes the status of a decision and nothing of the user's data`() =
         runTest {
             val storage = storage()
-            storage.writeAdr(
-                slug = "2026-01-01-example-decision",
-                title = "Example decision",
-                tags = emptyList(),
-                body = "The body of the decision.",
-            )
-            val before = snapshot()
+            try {
+                storage.writeAdr(
+                    slug = SLUG,
+                    title = "Example decision",
+                    tags = emptyList(),
+                    body = "The body of the decision.",
+                )
+                val file = File(storage.filePath(SLUG))
+                val before = snapshot()
+                val bodyBefore = bodyOf(file.readText())
 
-            runAdkToolCall(
-                tool = UpdateAdrTool(storage),
-                args = mapOf("slug" to "2026-01-01-example-decision", "status" to "accepted"),
-            )
+                val run =
+                    runAdkToolCall(
+                        tool = UpdateAdrTool(storage),
+                        args = mapOf("slug" to SLUG, "status" to "accepted"),
+                    )
 
-            assertEquals(before, snapshot(), "update_adr changed the user's data")
-            assertTrue(
-                proposals.watchWaitingProposals().first().isEmpty(),
-                "update_adr proposed a change; it is a direct write and does not propose",
-            )
-            val file = storage.filePath("2026-01-01-example-decision")
-            val text = File(file).readText()
-            assertTrue(text.contains("status: accepted"), "the status was not changed: $text")
-            assertTrue(
-                text.contains("The body of the decision."),
-                "the body of the decision was changed; a status change never touches it",
-            )
-            cleanUp()
+                assertNull(run.failure, "the run of update_adr failed: ${run.failure?.message}")
+                val answer =
+                    assertNotNull(
+                        run.events.answerFor("update_adr"),
+                        "the agent's call to update_adr was not answered",
+                    )
+                assertTrue(
+                    answer.carriesResult(),
+                    "update_adr did not answer with its result: ${answer.response}",
+                )
+                assertEquals(before, snapshot(), "update_adr changed the user's data")
+                assertTrue(
+                    proposals.watchWaitingProposals().first().isEmpty(),
+                    "update_adr proposed a change; it is a direct write and does not propose",
+                )
+                val text = file.readText()
+                assertTrue(text.contains("status: accepted"), "the status was not changed: $text")
+                assertEquals(
+                    bodyBefore,
+                    bodyOf(text),
+                    "the body of the decision was changed; a status change never touches it",
+                )
+                assertEquals(
+                    listOf("$SLUG.md"),
+                    decisionFiles(storage),
+                    "update_adr wrote a decision of its own",
+                )
+            } finally {
+                cleanUp()
+            }
         }
 
     @Test
@@ -174,24 +224,39 @@ class AdrToolsAdkBoundaryTest {
         )
     }
 
-    /** The state of the user's own data. */
-    private suspend fun snapshot(): List<List<String>> =
-        listOf(
-            tasks.tasks.value.values
-                .map { it.title }
-                .sorted(),
-            notes.notes.values
-                .map { it.title }
-                .sorted(),
-            projects
-                .observeAll()
-                .first()
-                .map { it.name }
-                .sorted(),
-            tags
-                .observeAll()
-                .first()
-                .map { it.name }
-                .sorted(),
+    /**
+     * The state of the user's own data.
+     *
+     * Every row the user owns, every field of it — not only the names, which a
+     * change of anything else would leave alone.
+     */
+    private suspend fun snapshot(): UserDataSnapshot =
+        UserDataSnapshot.of(
+            tasks = tasks,
+            notes = notes,
+            projects = projects,
+            tags = tags,
         )
+
+    /** The decisions the storage wrote, without the backups it keeps beside them. */
+    private fun decisionFiles(storage: AdrStorage): List<String> =
+        File(storage.decisionsDir())
+            .listFiles()
+            .orEmpty()
+            .map { it.name }
+            .filter { !it.contains(".bak.") }
+            .sorted()
+
+    /** The body of an ADR: everything after the frontmatter, as it was written. */
+    private fun bodyOf(text: String): String {
+        val lines = text.lines()
+        val fences = lines.withIndex().filter { it.value.trim() == "---" }.map { it.index }
+        require(fences.size >= 2) { "the ADR has no frontmatter: $text" }
+        return lines.subList(fences[1] + 1, lines.size).joinToString("\n")
+    }
+
+    private companion object {
+        /** The slug both tools act on. */
+        const val SLUG = "2026-01-01-example-decision"
+    }
 }
