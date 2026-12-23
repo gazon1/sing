@@ -455,6 +455,22 @@ kotlin {
         // Enables Robolectric tests in src/androidHostTest/ (runs on JVM, no emulator).
         // See docs/decisions/2026-09-28-androidApp-smoke-tests-enabled.md
         withHostTest {}
+        // The device-test APK is assembled from this module's own dependencies, and
+        // ADK's Google API/auth JARs each carry a classpath index. The APK holds dexed
+        // classes, so the Java JAR indexes are unnecessary -- and they collide on merge,
+        // which fails the packaging of the device-test APK:
+        //
+        //     3 files found with path 'META-INF/INDEX.LIST' from inputs
+        //
+        // The application excludes the very same file for the very same reason
+        // (`androidApp`).
+        packaging {
+            resources {
+                excludes += "/META-INF/{AL2.0,LGPL2.1}"
+                excludes += "/META-INF/INDEX.LIST"
+                merges += "/META-INF/DEPENDENCIES"
+            }
+        }
     }
 
     // The device-test source set cannot resolve its own classpath.
@@ -492,6 +508,20 @@ kotlin {
     // "Unresolved reference 'Test'".
     configurations.matching { it.name.startsWith("androidDeviceTest") }.configureEach {
         exclude(group = "org.jetbrains.kotlin", module = "kotlin-test-junit5")
+    }
+
+    // The JUnit 5 engine and its platform have no place in an instrumentation APK:
+    // the device lane runs on the AndroidJUnitRunner, and Jupiter's jars only get
+    // there because `commonTest` declares them for the JVM lane. They are not merely
+    // useless there -- each of them carries a `META-INF/LICENSE.md`, and the packaging
+    // of the device-test APK fails on the collision.
+    //
+    // The exclusion is scoped to the *runtime* classpath on purpose: the shared
+    // scenario class annotates itself with Jupiter's `@Tag`, so the annotations have
+    // to be on the compile classpath even though nothing reads them on the phone.
+    configurations.matching { it.name == "androidDeviceTestRuntimeClasspath" }.configureEach {
+        exclude(group = "org.junit.jupiter")
+        exclude(group = "org.junit.platform")
     }
 
     sourceSets {
@@ -553,6 +583,21 @@ kotlin {
         // The ADK wire tests use the JDK loopback HTTP server. Run the same suite
         // against both the JVM and the Android host compilation of the adapter.
         getByName("androidHostTest").kotlin.srcDir("src/jvmTest/kotlin/com/singularity/todo/core/adk")
+
+        // The graph prototype's scenarios, on the phone. The graph lives in
+        // `jvmAndroidMain`, so the phone's device-test compilation cannot see a copy of it
+        // in `commonTest` -- and the scenarios are the same ones the JVM lane runs, so they
+        // are shared the way the ADK wire tests are shared: the same sources, compiled
+        // into the lane that runs them.
+        //
+        // The JVM lane's own test class is left out of the phone's compilation: it names
+        // its methods in sentences, and a dex file cannot hold a method name with spaces
+        // in it. The claims it checks live in `AdkGraphPrototypeScenarios`, whose names are
+        // dex-safe, and it is that class the phone runs.
+        getByName("androidDeviceTest").kotlin.apply {
+            srcDir("src/jvmTest/kotlin/com/singularity/todo/core/adk/graph")
+            exclude("**/AdkGraphPrototypeTest.kt")
+        }
 
         commonMain.dependencies {
             // The MVI runtime (#3270): `MviViewModel`, `EventBus`, the intent/event markers
@@ -1935,6 +1980,15 @@ dependencies {
     add("androidHostTestImplementation", libs.robolectric)
     add("androidHostTestImplementation", libs.androidx.test.core)
     add("androidHostTestImplementation", libs.androidx.testExt.junit)
+
+    // The device lane of the same graph: the phone runs the scenarios under the
+    // AndroidJUnitRunner, so the runner has to be on the device-test classpath. The
+    // artifact is the one the catalogue already pins -- no new version enters the tree.
+    add("androidDeviceTestImplementation", libs.androidx.testExt.junit)
+    // The runner itself: the manifest names `androidx.test.runner.AndroidJUnitRunner`,
+    // and without the artifact the phone answers "Didn't find class
+    // androidx.test.runner.AndroidJUnitRunner" and the lane runs nothing.
+    add("androidDeviceTestImplementation", libs.androidx.test.runner)
     // sqlite-bundled-jvm explicitly (not transitively from androidMain), so that
     // the linux_x64 native ends up in androidHostTestRuntimeOnly for extraction below.
     // Robolectric on Linux x86_64 needs this instead of sqlite-bundled-android.
@@ -2048,6 +2102,12 @@ afterEvaluate {
             // Android list is a file of its own, so a tool wired here and forgotten on
             // the JVM was invisible to every gate.
             "com/singularity/todo/core/adk/AdkToolSetWiringTest.class",
+            // The graph prototype on the Android artifact. The spike's scenarios
+            // live in the JVM lane (`AdkGraphPrototypeTest`), and the Android build
+            // of the very same code was only ever compiled -- a graph can compile for
+            // Android and still fail to run there. This class runs the scenarios
+            // again under Robolectric, on the Android runtime.
+            "com/singularity/todo/core/adk/graph/AdkGraphPrototypeAndroidTest.class",
             "com/singularity/todo/mcp/ToolSurfaceWiringTest.class",
             "com/singularity/todo/core/di/AndroidGraphResolutionTest.class",
             "com/singularity/todo/core/notifications/AndroidNotifierTest.class",
@@ -2143,6 +2203,13 @@ detekt {
         // anywhere inside the call — including one written inside a comment — and would
         // then read a truncated list and report this source set as unscanned.
         "src/androidHostTest/kotlin",
+        // `androidDeviceTest` holds the graph prototype's scenarios on the phone: the
+        // same claims the JVM lane checks, run under the AndroidJUnitRunner on a real
+        // device. A source set that exists but is not scanned is worse than one that
+        // does not exist: detekt reports nothing about a path it was never given, so a
+        // defect in it would be invisible rather than absent.
+        // `DetektSourceSetsAreAllScannedTest` keeps the list honest.
+        "src/androidDeviceTest/kotlin",
     )
 }
 
@@ -2375,4 +2442,28 @@ val verifyToolSurface =
 // Retro: stale shared-jvm.jar dependency — ensure test compile sees main classes/jar.
 tasks.named("compileTestKotlinJvm") {
     dependsOn("jvmJar")
+}
+
+// The device-test compilation carries no `commonTest` sources.
+//
+// The device-test source set depends on `commonTest` by default, and the common tests
+// name their methods in sentences -- `a note whose offsets moved resolves to the quote's
+// new position`. A dex file cannot hold a method name with spaces in it, at any dex
+// version, so the packaging of the device-test APK fails on the first common test it
+// reaches. The device lane needs one class -- the graph's own scenarios -- so the common
+// sources are kept out of the compilation that feeds the APK. Their *dependencies* stay:
+// the lane resolves them, it does not compile them.
+//
+// The plugin gives the compile task its own source when the task is realized, and that
+// happens after every `afterEvaluate` block has run. The assignment therefore lives in
+// `taskGraph.whenReady` -- the last moment at which the task's inputs can still be
+// replaced.
+gradle.taskGraph.whenReady {
+    val androidTarget = kotlin.targets.getByName("android")
+    val deviceTestCompilation = androidTarget.compilations.getByName("deviceTest")
+    val deviceTestSourceSet = kotlin.sourceSets.getByName("androidDeviceTest")
+    val compileTool =
+        deviceTestCompilation.compileTaskProvider.get()
+            as? org.jetbrains.kotlin.gradle.tasks.AbstractKotlinCompileTool<*>
+    compileTool?.setSource(deviceTestSourceSet.kotlin)
 }
