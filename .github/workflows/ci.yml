@@ -123,6 +123,8 @@ jobs:
               - 'config/**'
               - '.github/**'
               - '.githooks/**'
+              - 'gw'
+              - 'gradlew'
               # The migration corpus is an input of the gates that read it:
               # the allowlist gate reads the table the migrations create out
               # of it, and the seed beside it says what the table holds. A
@@ -163,6 +165,7 @@ jobs:
             # file. This filter is what puts the toolchain lane to work.
             build:
               - 'gradle/**'
+              - 'gradlew'
               - 'gradle.properties'
               - 'build.gradle.kts'
               - 'settings.gradle.kts'
@@ -374,7 +377,8 @@ jobs:
     # run the whole gate tree. There is no catch-all `all` filter: it made every
     # change select this lane and left the filters as decoration.
     #
-    # The corpus is `scripts/**`, `config/**`, `.github/**`, `.githooks/**`. The
+    # The corpus is `scripts/**`, `config/**`, `.github/**`, `.githooks/**`, and
+    # the local Gradle launchers. The
     # checks below read the configuration as well as the scripts, and the
     # tooling's own tests read the same files — so a change to the configuration
     # has to reach this lane, and the `scripts` filter does not cover it.
@@ -468,6 +472,7 @@ jobs:
       - name: the tooling's own tests
         env:
           RENOVATE_IMAGE: docker.io/renovate/renovate:43.288.0
+          GRADLE_HEAVY_CONTRACT: "1"
         run: python3 -m unittest discover -s scripts/tests
 
       # Node exists for exactly one command: the OpenSpec validator, which
@@ -798,6 +803,11 @@ jobs:
       # and not in a run that never reuses an entry.
       - name: The configuration cache carries the model
         run: python3 scripts/verify-source-roots-configuration-cache.py ./gradlew
+
+      # The fixture also drives a real Test task across population/tag changes
+      # to prove the run-manifest inputs invalidate UP-TO-DATE.
+      - name: Shared local Gradle cache and run-manifest contracts
+        run: GRADLE_CACHE_CONTRACT=1 python3 -m unittest discover -s scripts/tests -p 'test_gradle_cache_contract.py' -v
 
       # The collector against the FIXTURES - the source set shapes this build
       # does not have.
@@ -1328,8 +1338,8 @@ jobs:
       # the comment, and the comment was what the job was supposed to be doing.
       #
       # The exclusion that matters is in the build, not in the step: the root
-      # build.gradle.kts marks every Test task `outputs.cacheIf { false }`, so a
-      # test task is never served FROM-CACHED and the test-counts gate always
+      # build.gradle.kts disables caching for every Test task, so a
+      # test task is never served FROM-CACHE and the test-counts gate always
       # measures a real run. Everything else -- the Kotlin compilation of shared,
       # desktopApp and androidApp, the jar, the analysis -- is cacheable and is
       # reused between runs of the same commit. That is where the job's half hour
@@ -1346,9 +1356,9 @@ jobs:
       # records the measurement that says the flag costs nothing measurable).
       # The CLI flag overrides the property; determinism is worth the lost
       # cross-project parallelism.
-      # The Gradle log is captured so check-test-runs.py can exempt UP-TO-DATE tasks
-      # from the freshness check (a second consecutive run would otherwise falsely flag
-      # a legitimately cached task as stale).
+      # The Gradle log is captured so check-test-runs.py can distinguish local
+      # UP-TO-DATE reports from forbidden test Build Cache restoration. The
+      # requested freshness window still applies to the retained reports.
       # Test properties are passed as -D on the Gradle command line, NOT via
       # GRADLE_OPTS: that reaches the Gradle client JVM only, and worked before
       # solely because --no-daemon ran the build inside it. desktopApp's harness
@@ -1376,7 +1386,7 @@ jobs:
       # were invisible because nothing that read them could fail.
       #
       # `check-test-runs.py --gradle-log build.log` did not catch it either: it reads
-      # the log to exempt UP-TO-DATE tasks from its freshness floor, and a failed task
+      # the log for evidence outcomes, and a failed task
       # has run and produced XML just as a passing one has.
       #
       # The log is still written, because two steps below read it. The exit status is
@@ -1609,10 +1619,8 @@ jobs:
       # Three separate invocations, not one comma-separated list: each one names
       # its own targets, and a merged list would make the report say which
       # population ran, which is the question the three answers differ on.
-      # --gradle-log build.log: exempts any source set whose test task went UP-TO-DATE
-      # or FROM-CACHED from the freshness check. A test task is never FROM-CACHED
-      # (the root build file says so), but it can be UP-TO-DATE in a local run, and
-      # the exemption is what keeps that from being reported as staleness.
+      # --gradle-log build.log: distinguishes locally UP-TO-DATE test tasks from
+      # FROM-CACHE restorations. The latter fail the evidence gate.
       # Every invocation's exit code is kept and every target is measured,
       # because the two verdicts are different investigations (check-test-runs.py
       # documents them): exit 3 = "no report at all", so no floor was compared and

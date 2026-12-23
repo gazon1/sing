@@ -125,9 +125,182 @@ class TestBaselineParsing(unittest.TestCase):
 class TestFreshness(unittest.TestCase):
     """A floor satisfied by yesterday's XML is not evidence about today."""
 
+    def test_restored_custom_test_task_is_identified_by_its_manifest(self):
+        saved = ctr.ROOT
+        with tempfile.TemporaryDirectory() as temporary:
+            ctr.ROOT = pathlib.Path(temporary)
+            try:
+                reports = ctr.ROOT / "tools/example/build/test-results/integrationTest"
+                write_suite(reports, "Integration", tests=5)
+                (reports / "run-manifest.properties").write_text(
+                    f"task=integrationTest\nfinishedAt={int(time.time() * 1000)}\n"
+                )
+                log = ctr.ROOT / "build.log"
+                log.write_text(
+                    "> Task :tools:example:compileIntegrationTest FROM-CACHE\n"
+                    "> Task :tools:example:integrationTest FROM-CACHE\n"
+                )
+                self.assertEqual(
+                    {"tools:example:integrationTest"},
+                    ctr.parse_gradle_log_outcomes(log)["FROM-CACHE"],
+                )
+            finally:
+                ctr.ROOT = saved
+
+    def test_restored_custom_named_test_task_without_manifest_is_reported(self):
+        saved = ctr.ROOT
+        with tempfile.TemporaryDirectory() as temporary:
+            ctr.ROOT = pathlib.Path(temporary)
+            try:
+                log = ctr.ROOT / "build.log"
+                log.write_text(
+                    "> Task :tools:example:compileIntegrationTest FROM-CACHE\n"
+                    "> Task :tools:example:integrationTest FROM-CACHE\n"
+                )
+                self.assertEqual(
+                    {"tools:example:integrationTest"},
+                    ctr.parse_gradle_log_outcomes(log)["FROM-CACHE"],
+                )
+            finally:
+                ctr.ROOT = saved
+
+    def test_restored_unconventional_test_task_name_is_reported_when_manifest_exists(self):
+        saved = ctr.ROOT
+        with tempfile.TemporaryDirectory() as temporary:
+            ctr.ROOT = pathlib.Path(temporary)
+            try:
+                reports = ctr.ROOT / "tools/example/build/test-results/verificationSuite"
+                write_suite(reports, "Verification", tests=2)
+                (reports / "run-manifest.properties").write_text(
+                    f"task=verificationSuite\nfinishedAt={int(time.time() * 1000)}\n"
+                )
+                log = ctr.ROOT / "build.log"
+                log.write_text("> Task :tools:example:verificationSuite FROM-CACHE\n")
+                self.assertEqual(
+                    {"tools:example:verificationSuite"},
+                    ctr.parse_gradle_log_outcomes(log)["FROM-CACHE"],
+                )
+            finally:
+                ctr.ROOT = saved
+
+    def test_restored_compile_task_is_never_treated_as_test_evidence(self):
+        saved = ctr.ROOT
+        with tempfile.TemporaryDirectory() as temporary:
+            ctr.ROOT = pathlib.Path(temporary)
+            try:
+                log = ctr.ROOT / "build.log"
+                log.write_text(
+                    "> Task :tools:example:compileIntegrationTest FROM-CACHE\n"
+                    "> Task :shared:compileTestKotlinJvm FROM-CACHE\n"
+                )
+                self.assertEqual(set(), ctr.parse_gradle_log_outcomes(log)["FROM-CACHE"])
+            finally:
+                ctr.ROOT = saved
+
+    def test_generated_cache_hit_is_not_test_evidence_but_compiler_suite_is(self):
+        saved = ctr.ROOT
+        with tempfile.TemporaryDirectory() as temporary:
+            ctr.ROOT = pathlib.Path(temporary)
+            try:
+                log = ctr.ROOT / "build.log"
+                log.write_text(
+                    "> Task :tools:example:generateIntegrationTest FROM-CACHE\n"
+                    "> Task :tools:example:compilerTest FROM-CACHE\n"
+                )
+                self.assertEqual(
+                    {"tools:example:compilerTest"},
+                    ctr.parse_gradle_log_outcomes(log)["FROM-CACHE"],
+                )
+            finally:
+                ctr.ROOT = saved
+
+    def test_agp_pre_compile_unit_test_variant_is_not_restored_evidence(self):
+        """Regression from CI run 50807673341 (PR #3843).
+
+        AGP names the unit-test pre-compile task
+        `javaPreCompile<Variant>UnitTest`. It is a compile task and is
+        legitimately restored FROM-CACHE, but its name ends in the
+        `...UnitTest` component suffix. The old start-anchored `compile*`
+        lookahead missed the mid-name `PreCompile` verb, so the gate reported a
+        benign compilation cache hit as restored test evidence and failed both
+        count-check invocations (jvm/desktop and android-host) in the JVM tests
+        job. A real restored test task in the same log must still be reported,
+        so the fix does not simply silence every FROM-CACHE line.
+        """
+        saved = ctr.ROOT
+        with tempfile.TemporaryDirectory() as temporary:
+            ctr.ROOT = pathlib.Path(temporary)
+            try:
+                log = ctr.ROOT / "build.log"
+                log.write_text(
+                    "> Task :androidApp:javaPreCompileDebugUnitTest FROM-CACHE\n"
+                    "> Task :tools:example:integrationTest FROM-CACHE\n"
+                )
+                self.assertEqual(
+                    {"tools:example:integrationTest"},
+                    ctr.parse_gradle_log_outcomes(log)["FROM-CACHE"],
+                )
+            finally:
+                ctr.ROOT = saved
+
+    def test_restored_reports_cannot_satisfy_fresh_execution_evidence(self):
+        saved = (ctr.ROOT, ctr.BASELINE, ctr.SOURCE_SETS, ctr.EXPECTED_CLASS_SOURCES, sys.argv)
+        with tempfile.TemporaryDirectory() as temporary:
+            tmp = pathlib.Path(temporary)
+            ctr.ROOT = tmp
+            ctr.BASELINE = tmp / "baseline.txt"
+            ctr.SOURCE_SETS = {"shared:jvmTest": "results/jvmTest"}
+            ctr.EXPECTED_CLASS_SOURCES = {}
+            try:
+                write_suite(tmp / "results/jvmTest", "A", tests=50)
+                ctr.BASELINE.write_text("shared:jvmTest 50 0\n", encoding="utf-8")
+                log = tmp / "build.log"
+                sys.argv = ["check-test-runs.py", "--quiet", "--require", "shared:jvmTest",
+                            "--since", str(time.time() - 10), "--gradle-log", str(log)]
+                # Even restored XML with a fresh mtime and a sufficient count
+                # is not evidence of execution. An unrelated compile cache hit is fine.
+                log.write_text("> Task :shared:compileKotlinJvm FROM-CACHE\n> Task :shared:jvmTest\n")
+                self.assertEqual(0, ctr.main())
+                log.write_text("> Task :shared:jvmTest FROM-CACHE\n")
+                self.assertEqual(1, ctr.main())
+                log.write_text("> Task :mvi-consumer:testAndroidHostTest FROM-CACHE\n")
+                self.assertEqual(1, ctr.main())
+
+                # A local UP-TO-DATE report may satisfy a tolerant window.
+                # It cannot satisfy a stricter window as fresh execution.
+                manifest = tmp / "results/jvmTest/run-manifest.properties"
+                manifest.write_text(f"finishedAt={int((time.time() - 120) * 1000)}\n")
+                log.write_text("> Task :shared:jvmTest UP-TO-DATE\n")
+                self.assertEqual(1, ctr.main())  # strict --since, old report present
+                sys.argv[4:6] = ["--max-age", "3600"]
+                self.assertEqual(0, ctr.main())
+                sys.argv[5] = "60"
+                self.assertEqual(1, ctr.main())
+                log.unlink()
+                self.assertEqual(2, ctr.main())
+            finally:
+                ctr.ROOT, ctr.BASELINE, ctr.SOURCE_SETS, ctr.EXPECTED_CLASS_SOURCES, sys.argv = saved
+
     def test_newest_report_is_none_when_absent(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertIsNone(ctr.newest_report(pathlib.Path(tmp)))
+
+    def test_fresh_xml_mtime_cannot_replace_old_manifest_finish_time(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = pathlib.Path(tmp)
+            now = time.time()
+            write_suite(directory, "A", tests=10)
+            manifest = directory / "run-manifest.properties"
+            manifest.write_text(f"finishedAt={int((now - 7200) * 1000)}\n")
+            self.assertIsNone(ctr.count(directory, since=now - 3600))
+            self.assertEqual(ctr.count(directory, since=now - 10800), (1, 10, 0))
+            manifest.write_text("finishedAt=invalid\n")
+            self.assertIsNone(ctr.count(directory, since=now - 3600))
+            old = now - 7200
+            for xml in directory.glob("*.xml"):
+                os.utime(xml, (old, old))
+            manifest.write_text(f"finishedAt={int(now * 1000)}\n")
+            self.assertIsNone(ctr.count(directory, since=now - 3600))
 
     def test_count_ignores_results_older_than_since(self):
         with tempfile.TemporaryDirectory() as tmp:

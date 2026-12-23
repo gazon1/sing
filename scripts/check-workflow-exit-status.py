@@ -34,8 +34,8 @@ Two things made it look otherwise:
 * the step's name is `Gradle (tests)`, and its comment block
   reasons at length about how each Gradle flag affects the verdicts;
 * `check-test-runs.py --gradle-log build.log` reads the log on the very next steps, so
-  the step reads as instrumented. It reads the log to exempt `UP-TO-DATE` tasks from
-  its freshness floor; a **failed** task has run and written its XML exactly as a
+  the step reads as instrumented. It reads the log to establish evidence outcomes.
+  A **failed** task has run and written its XML exactly as a
   passing one has, so it read nothing that could have contradicted the green checkmark.
 
 ## What this gate checks

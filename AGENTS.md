@@ -239,7 +239,7 @@ Issue tracker — `docs/agents/issue-tracker.md`; доменные доки — 
 
 ## Build/test/lint discipline (heavy)
 
-Run tests, type checks, linters and builds through the project's tasks (`just ...`), or as `heavy -- <command>` when there is no task. `heavy` is a machine-wide counting semaphore for heavy commands (installed via `mise` from `mise.toml`). `./gw` self-wraps through `heavy` when present and not in `CI` (with `HEAVY_HELD`/`GW_HEAVY_WRAPPED` guards to avoid recursion). CI needs the binary present (it runs commands at once when `CI` is set, but `heavy` must be installed). In git hooks use `heavy --timeout 300 --on-timeout run -- ...` so busy machines slow hooks down but never fail them; wrappers fall back to running directly if `heavy` is missing.
+Run tests, type checks, linters and builds through the project's tasks (`just ...`). For Gradle use `./gw`: every local invocation acquires a slot in the same per-user `singularity-gradle` pool, even with different `TMPDIR` values. The POSIX `./gradlew` delegates here locally. Missing `heavy` fails with setup instructions; use `GW_SKIP_HEAVY=1 ./gw ...` only for deliberate isolated diagnostics. `./gw --heavy-status` (or `just gradle::status`) shows the pool. CI uses its own workflow concurrency. For other heavy commands use `heavy -- <command>`; git hooks may use `heavy --timeout 300 --on-timeout run -- ...` for non-Gradle lint. Never use that hook timeout mode for a Gradle build.
 
 ## Easement (architecture quality gate)
 

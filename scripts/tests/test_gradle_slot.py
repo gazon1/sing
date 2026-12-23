@@ -413,6 +413,7 @@ class StatusTest(unittest.TestCase):
     def test_the_status_names_every_slot(self):
         result = self._status()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("LEGACY pool", result.stderr)
         for index in (1, 2, 3):
             self.assertIn(f"slot-{index}: free", result.stdout)
         self.assertIn("gradle-slot: 0 of 3 slots held", result.stdout)
@@ -424,6 +425,20 @@ class StatusTest(unittest.TestCase):
         self.assertIn("Gradle daemons:", result.stdout)
         self.assertIn("Kotlin daemons:", result.stdout)
         self.assertIn("JVM RSS:", result.stdout)
+
+    def test_jvm_status_does_not_open_the_legacy_pool(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            slots = pathlib.Path(tmp) / "unused-pool"
+            env = pool_env()
+            env["SINGULARITY_GRADLE_SLOTS_DIR"] = str(slots)
+            result = subprocess.run(
+                [sys.executable, str(SCRIPT), "--jvm-status"], env=env,
+                capture_output=True, text=True, check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("JVM RSS:", result.stdout)
+            self.assertNotIn("slots held", result.stdout)
+            self.assertFalse(slots.exists())
 
 
 class ThresholdTest(unittest.TestCase):

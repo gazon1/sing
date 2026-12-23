@@ -141,7 +141,7 @@ def gradle_compile(tasks: list[str], quiet: bool) -> bool:
     Run Gradle compile tasks.
     Returns True if all succeeded (exit 0), False otherwise.
     """
-    cmd = ["./gradlew"] + tasks + ["--no-configuration-cache", "--no-daemon"]
+    cmd = ["./gw"] + tasks + ["--no-configuration-cache", "--no-daemon"]
     if quiet:
         cmd.append("--quiet")
 

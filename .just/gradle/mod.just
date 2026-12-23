@@ -24,9 +24,10 @@ stop-all dry_run="":
     fi
 
 [group('gradle')]
-[doc('Show build-slot occupancy, daemon count and JVM RSS')]
+[doc('Show authoritative Gradle heavy-pool occupancy, daemon count and JVM RSS')]
 [working-directory(justfile_directory())]
 status:
     #!/bin/bash
     set -euo pipefail
-    ./scripts/gradle-slot.py --status
+    ./gw --heavy-status
+    ./scripts/gradle-slot.py --jvm-status

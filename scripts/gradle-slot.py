@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""gradle-slot.py — run a command while holding one of N machine slots.
+"""Legacy gradle-slot.py — superseded by heavy; retained for historical diagnostics.
 
 WHY
 
@@ -301,6 +301,14 @@ def daemon_report(proc_root: pathlib.Path) -> tuple[int, int, int]:
     return gradle, kotlin, rss_kb // 1024
 
 
+def print_daemon_report(proc_root: pathlib.Path) -> None:
+    """Print process memory independently of either slot pool."""
+    gradle, kotlin, rss = daemon_report(proc_root)
+    print(f"  Gradle daemons:  {gradle}")
+    print(f"  Kotlin daemons:  {kotlin}")
+    print(f"  JVM RSS:         {rss} MiB")
+
+
 def run_child(argv: list[str], env: dict[str, str]) -> int:
     """Run the command the slot was taken for, and report its exit code.
 
@@ -370,10 +378,7 @@ def report_status(
         print(f"  free memory:    {'' if available is None else available} GiB "
               f"(a build needs {needed} GiB)")
 
-    gradle, kotlin, rss = daemon_report(proc_root)
-    print(f"  Gradle daemons:  {gradle}")
-    print(f"  Kotlin daemons:  {kotlin}")
-    print(f"  JVM RSS:         {rss} MiB")
+    print_daemon_report(proc_root)
     return 0
 
 
@@ -562,6 +567,11 @@ def main(argv: list[str] | None = None) -> int:
         for a free slot timed out.
     """
     args = list(sys.argv[1:] if argv is None else argv)
+    if args == ["--jvm-status"]:
+        print_daemon_report(DEFAULT_PROC_ROOT)
+        return 0
+    print("gradle-slot: LEGACY pool, not the Gradle execution semaphore; use ./gw --heavy-status",
+          file=sys.stderr)
     env = dict(os.environ)
     root = pathlib.Path(__file__).resolve().parent.parent
     slots_dir = slots_dir_of(env)

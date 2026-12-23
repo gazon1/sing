@@ -16,6 +16,26 @@ The root `build.gradle.kts` is one file with one shared block, plus whatever eac
 module adds. A change that affects every module belongs in the shared block; a
 change that affects one module belongs in that module's file.
 
+## Local Gradle concurrency and cache contracts
+
+`./gw` uses a single per-user `heavy` 0.1.2 pool for local Gradle commands.
+The fixed directory `/tmp/singularity-heavy-<uid>` keeps worktrees in the same
+pool even with different `TMPDIR` values. `just gradle::status` or
+`./gw --heavy-status` shows occupancy. Missing heavy fails with setup
+instructions (`mise install` or `just setup`). `GW_SKIP_HEAVY=1` is reserved
+for deliberate isolated diagnostics. CI uses its workflow concurrency.
+The POSIX `gradlew` delegates locally to `gw`. Keep the delegation patch
+when upgrading the generated wrapper.
+
+All root-build `Test` tasks require execution evidence and are excluded from
+Build Cache restoration. Gradle may reuse compilation outputs and local
+up-to-date results. The real shared cache contract is tested using temporary
+homes and the pinned wrapper; the same fixture executes a real `Test` task to
+prove `test.population` and `test.tags` invalidate `UP-TO-DATE` and refresh the
+run manifest. The cache and semaphore inventories, measurements and focused
+fixture commands are in
+[One local Gradle slot pool and fresh test evidence](../decisions/2026-12-21-gradle-slots-and-test-evidence.md).
+
 ## A conflict in a build script
 
 A rebase or a merge can conflict in `build.gradle.kts`, and the conflict is

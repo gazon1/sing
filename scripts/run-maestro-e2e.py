@@ -31,7 +31,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPTS_SRC = ROOT / "scripts" / "src"
-GRADLEW = ROOT / "gradlew"
 
 # `scripts/src` on sys.path so `emulator.maestro._flow` resolves. The suite
 # selection lives there rather than here, so the runner and the CLI cannot
