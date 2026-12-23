@@ -24,7 +24,7 @@ The exact upstream 2.2.0 implementation and tests establish:
 
 - `RunConfig.sessionLoadConfig: GetSessionConfig?` is passed by `AbstractRunner.getOrCreateSession` to `SessionService.getSession`.
 - `GetSessionConfig` supports `numRecentEvents` and `afterTimestamp`; when both are set, both filters apply. A negative `numRecentEvents` is rejected; zero deliberately returns an empty event list.
-- `InMemorySessionService.getSession` creates a detached session copy containing the selected events. It does not truncate the canonical stored session.
+- `InMemorySessionService.getSession` creates a detached session copy containing the selected events. `Session.detachedCopy` copies the state and event list but shares the individual `Event` objects; it does not truncate the canonical stored session. Code must not mutate previously stored event objects through a filtered view.
 - Events produced during the run are appended through `SessionService.appendEvent`. A custom service that returns a detached view must therefore persist each final event to the canonical session as well as update the run's view. Returning a filtered copy without implementing that lifecycle would lose new history.
 - ADK documents that the selected window must contain the whole in-progress invocation, the latest compaction event and any active rewind target. Compaction and `Context.addSessionToMemory` see only the loaded events. A non-null config bypasses `BufferedSessionService`'s read cache.
 
@@ -47,8 +47,8 @@ A static event count also cannot guarantee a whole invocation: one turn can prod
 Change `AdkSessionService` so that:
 
 - `getSession(key, null)` preserves current identity behavior unless tests prove a safe compatible alternative is needed.
-- `getSession(key, config)` returns a detached `Session` with a filtered event list and an independent mutable state container. It must not mutate the canonical event list, canonical state or last-update timestamp.
-- Override `appendEvent` for detached views. Preserve ADK's lifecycle exactly: partial events are ignored; `temp:` state is visible to the current invocation but is not persisted; non-temp state deltas are applied once; the final event is appended once to the canonical full history and once to the current run view; timestamps and ordering remain consistent.
+- `getSession(key, config)` returns a detached `Session` with a filtered event list and an independent mutable state container. ADK's `Session.detachedCopy` shares the individual `Event` instances, so the service must treat existing events as immutable; it must not mutate the canonical event list, canonical state or last-update timestamp.
+- Override `appendEvent` for detached views. Preserve ADK's lifecycle exactly: partial events are ignored; `temp:` state is visible to the current invocation but is removed from the event before canonical persistence; non-temp state deltas are applied once per state container; the final event is appended once to the canonical full history and once to the current run view; timestamps and ordering remain consistent. Do not mutate any already-stored Event object.
 - Serialize canonical append/state updates under the service mutex. Do not append the same event twice or lose it when a run fails/cancels after earlier events have been persisted.
 - Keep ownership/deletion checks and existing seed-once behavior intact.
 - Do not change the Room transcript schema or make it pretend to contain ADK tool events.
