@@ -208,6 +208,13 @@ def publish(generated: Path) -> list[str]:
     replaced, so a rollback does not depend on there being room to write
     the old content again: a filesystem that is full can still undo.
 
+    Every way out of the second phase restores what it touched, not only
+    the ways that end in an `OSError`: an interruption of the process
+    (`Ctrl-C`, a signal) is the interruption that leaves a repository with
+    half of one workflow set and half of another if nobody undoes it. The
+    exception that interrupted the publication is raised again after the
+    rollback, so the caller sees the interruption and not a success.
+
     The filesystem offers no operation that moves a set of files at once, so
     this is not an atomic publication: it is a publication that restores
     what it can when it fails. A reader that looks at the directory in the
@@ -258,9 +265,12 @@ def publish(generated: Path) -> list[str]:
         for path in removals:
             backup_dir = backup_directory(backup_dir)
             backup = backup_dir / f"{len(backups)}.yml.bak"
-            os.replace(path, backup)
             backups.append(backup)
+            # The intent is recorded before the move, not after it: an
+            # interruption between the two would leave a file that was
+            # moved away without a single note about where it went.
             undo.append(("restore", path, backup))
+            os.replace(path, backup)
         for temporary, destination in staged:
             if destination.exists():
                 backup_dir = backup_directory(backup_dir)
@@ -286,6 +296,21 @@ def publish(generated: Path) -> list[str]:
                 f"{', '.join(str(backup) for backup in kept)}"
             ) from error
         raise GeneratorError(f"The publication failed and was rolled back: {error}") from error
+    except BaseException as error:
+        # An interruption is not an `OSError`, and it must not leave a
+        # half-published repository behind either. The rollback runs, and
+        # the interruption is raised again afterwards: a publication that
+        # was undone is not a publication that happened.
+        failures = restore(undo)
+        kept = {backup for _, backup, _ in failures if backup is not None}
+        if failures:
+            raise GeneratorError(
+                f"The publication was interrupted and could not be restored completely: {error}. "
+                f"Still published: {', '.join(str(path) for path, _, _ in failures)}. "
+                f"The original content is kept at: "
+                f"{', '.join(str(backup) for backup in kept)}"
+            ) from error
+        raise
     finally:
         # --- the temporaries of this run never outlive it. Only the files
         # this run created are removed: a file that belongs to another run
@@ -377,12 +402,7 @@ def restore(undo: list[tuple]) -> list[tuple[Path, Path | None, OSError]]:
         kind, path, argument = entry
         try:
             if kind == "restore":
-                os.replace(argument, path)
-                if argument.exists():
-                    # The backup and the file were the same inode, so the
-                    # move was a no-op: the file already holds the original
-                    # content, and the backup is a duplicate of it.
-                    argument.unlink(missing_ok=True)
+                restore_file(path, argument)
             elif kind == "remove":
                 path.unlink(missing_ok=True)
             else:
@@ -390,6 +410,30 @@ def restore(undo: list[tuple]) -> list[tuple[Path, Path | None, OSError]]:
         except OSError as error:
             failures.append((path, argument if kind == "restore" else None, error))
     return failures
+
+
+def restore_file(path: Path, backup: Path | None) -> None:
+    """Put the original content of `path` back from `backup`.
+
+    The undo journal records the intent before the destructive move, so a
+    backup that is not there means the move never happened: the original
+    content is still at `path`, and there is nothing to put back. A backup
+    that is there holds the original content, and it becomes the file
+    again — the backup and the file were often the same inode, in which
+    case the move is a no-op and the backup is a duplicate of it.
+    """
+    if backup is None:
+        return
+    if not backup.exists():
+        if path.exists():
+            return
+        raise FileNotFoundError(f"{path} is gone and its backup was never made")
+    os.replace(backup, path)
+    if backup.exists():
+        # The backup and the file were the same inode, so the move was a
+        # no-op: the file already holds the original content, and the
+        # backup is a duplicate of it.
+        backup.unlink(missing_ok=True)
 
 
 def check(generated: Path) -> int:
@@ -498,6 +542,14 @@ def main(argv: list[str]) -> int:
     except GeneratorError as error:
         print(f"error: {error}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        # The publication undoes itself before it lets the interruption
+        # through, so the committed workflows are the ones the run found.
+        print(
+            "error: interrupted. The committed workflows were left as they were.",
+            file=sys.stderr,
+        )
+        return 130
 
     if written:
         for name in written:

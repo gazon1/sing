@@ -407,5 +407,215 @@ class PublicationFailureTest(unittest.TestCase):
         self.assertIn("could not be deleted", stderr.getvalue())
 
 
+class PublicationInterruptionTest(unittest.TestCase):
+    """What an interruption of the publication leaves behind.
+
+    An interruption is not a failure of the filesystem: it is the process
+    being stopped while it is in the middle of moving the files. It has to
+    undo what it did just as a failure does, and it has to raise the
+    interruption again afterwards — a publication that was undone did not
+    happen, and a caller that is told it did is told a lie.
+    """
+
+    def setUp(self) -> None:
+        self.module = load_generator()
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = pathlib.Path(self.temporary.name)
+        self.workflows = self.root / "workflows"
+        self.workflows.mkdir()
+        self.generated = self.root / "generated"
+        self.generated.mkdir()
+        self.previous = self.module.WORKFLOWS_DIR
+        self.module.WORKFLOWS_DIR = self.workflows
+        self.addCleanup(self._restore)
+
+    def _restore(self) -> None:
+        self.module.WORKFLOWS_DIR = self.previous
+
+    def write_generated(self, name: str, payload: str) -> None:
+        (self.generated / name).write_text(payload, encoding="utf-8")
+
+    def write_committed(self, name: str, payload: str, mode: int = 0o644) -> None:
+        path = self.workflows / name
+        path.write_text(payload, encoding="utf-8")
+        path.chmod(mode)
+
+    def interrupting_replace(self, interrupt_at: int):
+        """A move that stops the process at the given move.
+
+        The move that is interrupted does not happen; the ones before it
+        did. The count is over every move of the publication, so the test
+        can say "the second file" and mean it.
+        """
+        real = os.replace
+        calls = {"count": 0}
+
+        def replace(source, destination, *args, **kwargs):
+            calls["count"] += 1
+            if calls["count"] == interrupt_at:
+                raise KeyboardInterrupt
+            return real(source, destination, *args, **kwargs)
+
+        return replace
+
+    def interrupting_rollback(self, broken: str, interrupt_at: int):
+        """A move that interrupts the publication and breaks the rollback."""
+        real = os.replace
+        calls = {"count": 0}
+
+        def replace(source, destination, *args, **kwargs):
+            calls["count"] += 1
+            if calls["count"] == interrupt_at:
+                raise KeyboardInterrupt
+            if str(source).endswith(".yml.bak") and str(destination).endswith(broken):
+                raise OSError(28, "No space left on device")
+            return real(source, destination, *args, **kwargs)
+
+        return replace
+
+    def test_an_interruption_restores_the_workflows_it_had_moved(self) -> None:
+        """The file that was already published goes back to what it was."""
+        self.write_generated("a.yml", workflow("a"))
+        self.write_generated("b.yml", workflow("b"))
+        old_a = workflow("old-a")
+        old_b = workflow("old-b")
+        self.write_committed("a.yml", old_a)
+        self.write_committed("b.yml", old_b)
+
+        with mock.patch.object(os, "replace", self.interrupting_replace(2)):
+            with self.assertRaises(KeyboardInterrupt):
+                self.module.publish(self.generated)
+
+        self.assertEqual(old_a, (self.workflows / "a.yml").read_text(encoding="utf-8"))
+        self.assertEqual(old_b, (self.workflows / "b.yml").read_text(encoding="utf-8"))
+
+    def test_an_interruption_raises_the_interruption_again(self) -> None:
+        """A publication that was undone did not happen."""
+        self.write_generated("a.yml", workflow("a"))
+        self.write_generated("b.yml", workflow("b"))
+        self.write_committed("a.yml", workflow("old-a"))
+
+        with mock.patch.object(os, "replace", self.interrupting_replace(2)):
+            with self.assertRaises(KeyboardInterrupt):
+                self.module.publish(self.generated)
+
+    def test_an_interruption_keeps_the_permissions_of_the_restored_file(self) -> None:
+        """The restored file is the file that was there, permissions included."""
+        self.write_generated("a.yml", workflow("a"))
+        self.write_generated("b.yml", workflow("b"))
+        self.write_committed("a.yml", workflow("old-a"), mode=0o640)
+
+        with mock.patch.object(os, "replace", self.interrupting_replace(2)):
+            with self.assertRaises(KeyboardInterrupt):
+                self.module.publish(self.generated)
+
+        self.assertEqual(0o640, (self.workflows / "a.yml").stat().st_mode & 0o777)
+
+    def test_an_interruption_removes_a_file_it_had_created(self) -> None:
+        """A workflow that did not exist before the publication does not exist after."""
+        self.write_generated("a.yml", workflow("a"))
+        self.write_generated("b.yml", workflow("b"))
+
+        with mock.patch.object(os, "replace", self.interrupting_replace(1)):
+            with self.assertRaises(KeyboardInterrupt):
+                self.module.publish(self.generated)
+
+        self.assertFalse((self.workflows / "a.yml").exists())
+        self.assertFalse((self.workflows / "b.yml").exists())
+
+    def test_an_interruption_puts_a_removed_workflow_back(self) -> None:
+        """A workflow that is no longer declared comes back after an interruption."""
+        self.write_generated("a.yml", workflow("a"))
+        old = workflow("old")
+        self.write_committed("old.yml", old)
+        self.write_committed("a.yml", workflow("old-a"))
+
+        # The first move is the removal of the stale workflow, the second is
+        # the publication of the new one.
+        with mock.patch.object(os, "replace", self.interrupting_replace(2)):
+            with self.assertRaises(KeyboardInterrupt):
+                self.module.publish(self.generated)
+
+        self.assertEqual(old, (self.workflows / "old.yml").read_text(encoding="utf-8"))
+        self.assertEqual(workflow("old-a"), (self.workflows / "a.yml").read_text(encoding="utf-8"))
+
+    def test_an_interruption_while_removing_a_workflow_puts_it_back(self) -> None:
+        """The stale workflows that were already moved away come back."""
+        self.write_generated("a.yml", workflow("a"))
+        old_one = workflow("old-one")
+        old_two = workflow("old-two")
+        self.write_committed("old-one.yml", old_one)
+        self.write_committed("old-two.yml", old_two)
+
+        # The first move takes the first stale workflow away, the second one
+        # is interrupted before it happens.
+        with mock.patch.object(os, "replace", self.interrupting_replace(2)):
+            with self.assertRaises(KeyboardInterrupt):
+                self.module.publish(self.generated)
+
+        self.assertEqual(old_one, (self.workflows / "old-one.yml").read_text(encoding="utf-8"))
+        self.assertEqual(old_two, (self.workflows / "old-two.yml").read_text(encoding="utf-8"))
+
+    def test_an_interruption_leaves_no_temporary_file(self) -> None:
+        """The temporaries of the interrupted run are cleaned up."""
+        self.write_generated("a.yml", workflow("a"))
+        self.write_generated("b.yml", workflow("b"))
+
+        with mock.patch.object(os, "replace", self.interrupting_replace(2)):
+            with self.assertRaises(KeyboardInterrupt):
+                self.module.publish(self.generated)
+
+        self.assertEqual([], sorted(self.workflows.glob("*.yml.tmp")))
+
+    def test_an_interruption_leaves_no_backup(self) -> None:
+        """The backups of a publication that was undone are gone with it."""
+        self.write_generated("a.yml", workflow("a"))
+        self.write_generated("b.yml", workflow("b"))
+        self.write_committed("a.yml", workflow("old-a"))
+        self.write_committed("b.yml", workflow("old-b"))
+
+        with mock.patch.object(os, "replace", self.interrupting_replace(2)):
+            with self.assertRaises(KeyboardInterrupt):
+                self.module.publish(self.generated)
+
+        self.assertEqual([], sorted(self.workflows.glob("*.yml.bak")))
+        self.assertEqual([], sorted(self.workflows.glob(".pkl-backup-*")))
+
+    def test_an_interruption_keeps_the_original_content_it_could_not_restore(self) -> None:
+        """A rollback that cannot restore a file says where the original is."""
+        self.write_generated("a.yml", workflow("a"))
+        self.write_generated("b.yml", workflow("b"))
+        old_a = workflow("old-a")
+        self.write_committed("a.yml", old_a)
+        self.write_committed("b.yml", workflow("old-b"))
+
+        with mock.patch.object(os, "replace", self.interrupting_rollback("a.yml", 2)):
+            with self.assertRaises(self.module.GeneratorError) as caught:
+                self.module.publish(self.generated)
+
+        message = str(caught.exception)
+        self.assertIn("could not be restored completely", message)
+        kept = sorted(self.workflows.glob(".pkl-backup-*/*.yml.bak"))
+        self.assertEqual(1, len(kept))
+        self.assertEqual(old_a, kept[0].read_text(encoding="utf-8"))
+        self.assertIn(str(kept[0]), message)
+
+    def test_the_generator_can_run_again_after_an_interruption(self) -> None:
+        """An interrupted publication leaves nothing behind to clean up by hand."""
+        self.write_generated("a.yml", workflow("a"))
+        self.write_generated("b.yml", workflow("b"))
+        self.write_committed("a.yml", workflow("old-a"))
+
+        with mock.patch.object(os, "replace", self.interrupting_replace(2)):
+            with self.assertRaises(KeyboardInterrupt):
+                self.module.publish(self.generated)
+
+        written = self.module.publish(self.generated)
+        self.assertEqual(["a.yml", "b.yml"], written)
+        self.assertEqual(workflow("a"), (self.workflows / "a.yml").read_text(encoding="utf-8"))
+        self.assertEqual(workflow("b"), (self.workflows / "b.yml").read_text(encoding="utf-8"))
+
+
 if __name__ == "__main__":
     unittest.main()

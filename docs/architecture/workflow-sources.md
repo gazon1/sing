@@ -51,6 +51,18 @@ and only then replaces the committed files. A failed evaluation leaves the
 committed workflows exactly as they were: there is no half-published state,
 because nothing is published until everything is produced.
 
+The replacement of the committed files is **not atomic**: the filesystem has
+no operation that moves a set of files at once, and a reader that looks at
+the directory in the middle of a publication may see a mixture of the old and
+the new workflows. What the publication does guarantee is the way back. The
+original content of every file it touches stays on the disk while the file
+is replaced, and a publication that fails — or that is interrupted, by a
+`Ctrl-C` or by a signal — puts the files it has already moved back the way
+they were. The interruption is raised again after the rollback, so a caller
+is never told that a publication happened when it was undone. A rollback that
+cannot put a file back says so and names the backup that still holds the
+original content, because that backup is then the only copy of it.
+
 `just workflows-check` is the same evaluation with the writing removed. It
 is what CI runs, and it never fixes the tree: a CI job that rewrites the
 checkout teaches nobody to run the generator.
