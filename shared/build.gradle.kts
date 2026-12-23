@@ -409,8 +409,9 @@ kotlin {
     // The one JDK every target is compiled with and every consumer runs on —
     // the same 21 gradle-daemon-jvm.properties pins the daemon to. Makes the
     // choice explicit instead of inherited from whichever JDK launched Gradle
-    // (the launcher on this host is 25); android's explicit `jvmTarget = 11`
-    // below keeps its bytecode level untouched (#413).
+    // (the launcher on this host is 25); android's explicit `jvmTarget = 17`
+    // below keeps its bytecode level under ADK's, which ships Java 17 bytecode
+    // (ADR 2026-12-23-typed-adk-graph-workflows.md).
     jvmToolchain(21)
 
     jvm {
@@ -436,7 +437,7 @@ kotlin {
                 .toInt()
 
         compilerOptions {
-            jvmTarget = JvmTarget.JVM_11
+            jvmTarget = JvmTarget.JVM_17
             freeCompilerArgs.add("-Xskip-metadata-version-check")
             freeCompilerArgs.add("-Xbinary=allow-kotlin-metadata-version-mismatch=true")
             freeCompilerArgs.add("-Xopt-in=kotlin.time.ExperimentalTime")
