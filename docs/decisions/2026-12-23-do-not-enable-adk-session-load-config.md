@@ -1,124 +1,185 @@
 ---
-title: 'Keep ADK sessionLoadConfig disabled until Sing proves a safe context policy'
+title: 'Keep ADK''s sessionLoadConfig disabled: a window is not a context policy'
 date: 2026-12-23
-status: proposed
-tags: [ai, adk, sessions, context]
-issue: '#3902'
+status: accepted
+tags: [ai, adk, sessions, memory, context]
+issue: '#3902, #3911, #3912, #3913'
 ---
 
-# Keep ADK sessionLoadConfig disabled until Sing proves a safe context policy
+# Keep ADK's sessionLoadConfig disabled: a window is not a context policy
 
-## Updated context
+## Context
 
-Sing has upgraded to Google ADK Kotlin 2.2.0 in merged PR #3891. The earlier objection that the API was unavailable on the pinned dependency is obsolete.
+ADK Kotlin 2.2.0 (merged in [#3891](https://github.com/gazon1/sing/pull/3891)) can load a
+session through a `GetSessionConfig`: the last N events, or only the events at or after a moment
+in time. Sing's `AdkSessionService` ignored that config and always handed the runtime the whole
+session, so the feature was unavailable - not because the API was missing, but because the
+service did not implement it.
 
-The current implementation remains unchanged:
+The question [#3902](https://github.com/gazon1/sing/issues/3902) asked was whether that filter
+could bound what the model sees without losing history or breaking the events that matter. The
+upgrade made the API available; it did not make a bound safe.
 
-- `AdkTextGen.runTurn` creates `RunConfig` with SSE and `maxLlmCalls`, but leaves `sessionLoadConfig` null.
-- `AdkSessionService.getSession(key, config)` ignores `config` and returns the canonical mutable `Session`.
-- The canonical ADK event history is retained in the process. Room stores a separate text transcript and cannot reconstruct live tool-call / function-response events after a process restart.
-
-## Verified ADK Kotlin 2.2.0 contract
+### The verified ADK 2.2.0 contract
 
 The exact upstream 2.2.0 implementation and tests establish:
 
-- `RunConfig.sessionLoadConfig: GetSessionConfig?` is passed by `AbstractRunner.getOrCreateSession` to `SessionService.getSession`.
-- `GetSessionConfig` supports `numRecentEvents` and `afterTimestamp`; when both are set, both filters apply. A negative `numRecentEvents` is rejected; zero deliberately returns an empty event list.
-- `InMemorySessionService.getSession` creates a detached session copy containing the selected events. `Session.detachedCopy` copies the state and event list but shares the individual `Event` objects; it does not truncate the canonical stored session. Code must not mutate previously stored event objects through a filtered view.
-- Events produced during the run are appended through `SessionService.appendEvent`. A custom service that returns a detached view must therefore persist each final event to the canonical session as well as update the run's view. Returning a filtered copy without implementing that lifecycle would lose new history.
-- ADK documents that the selected window must contain the whole in-progress invocation, the latest compaction event and any active rewind target. Compaction and `Context.addSessionToMemory` see only the loaded events. A non-null config bypasses `BufferedSessionService`'s read cache.
+- `RunConfig.sessionLoadConfig: GetSessionConfig?` is passed by `AbstractRunner.getOrCreateSession`
+  to `SessionService.getSession`.
+- `GetSessionConfig` supports `numRecentEvents` and `afterTimestamp`; when both are set, both
+  filters apply. A negative `numRecentEvents` is rejected; zero deliberately returns an empty
+  event list.
+- `InMemorySessionService.getSession` creates a detached session copy containing the selected
+  events. `Session.detachedCopy` copies the state and the event list but shares the individual
+  `Event` objects; it does not truncate the canonical stored session. Code must not mutate
+  previously stored event objects through a filtered view.
+- Events produced during the run are appended through `SessionService.appendEvent`. A custom
+  service that returns a detached view must therefore persist each final event to the canonical
+  session as well as update the run's view. Returning a filtered copy without implementing that
+  lifecycle would lose new history.
+- ADK documents that the selected window must contain the whole in-progress invocation, the
+  latest compaction event and any active rewind target. Compaction and `Context.addSessionToMemory`
+  see only the loaded events. A non-null config bypasses `BufferedSessionService`'s read cache.
 
-This is an event selection boundary, not a token budget, summarizer, relevance selector or retained-memory limit. Event sizes vary substantially.
+This is an event selection boundary, not a token budget, summarizer, relevance selector or
+retained-memory limit. Event sizes vary substantially.
 
-## Current Sing-specific conclusion
+### What was known before any measurement
 
-**NO-GO for enabling a fixed recent-event limit in production today. GO for a bounded implementation experiment and correctness/measurement work.**
+- A filtered view is a *view*. The canonical history stays whole, so the window shrinks the
+  prompt and nothing else - it is not a memory mechanism, and it costs a copy on every run.
+- An event count cannot preserve an arbitrary older correction. The thing the user said four
+  turns ago is simply not in the window, and no fixed number of events changes that.
+- A static event count also cannot guarantee a whole invocation: one turn can produce several
+  tool calls and results, and the app's four tool-round limit does not bound the number or the
+  size of the tool events within a round. A window must not silently split a tool call from its
+  response.
 
-The dependency upgrade removes the API-availability blocker and upstream provides a working detached-copy pattern. It does not establish a safe value for Sing.
+## Idea
 
-A detached view can bound the history exposed to the model, but the canonical event list remains in memory. It therefore does not reduce retained session memory. It adds a per-run event-list copy and can reduce prompt size / model latency, but may discard older user corrections and relevant tool results. Sing currently does not configure ADK event compaction in its `InMemoryRunner`, so there is no established summary event that preserves older conversational facts.
+1. Enable a fixed window in production now - 64 events, say - and let the prompt shrink.
+2. Implement the detached-view adapter, prove its semantics with service and runner tests,
+   measure the candidate windows, and decide the rollout afterwards.
+3. Keep the full history forever, and never bound the prompt.
 
-A static event count also cannot guarantee a whole invocation: one turn can produce multiple tool calls and results, and the app's four tool-round limit does not bound the number or byte size of tool events within a round. The implementation must not silently split a tool-call / function-response relationship.
+## Decision
 
-## Replanned work
+Option 2, with the rollout answer **NO-GO**.
 
-### 1. Implement a correct detached load view in Sing's custom service
+The adapter is implemented and proved: `AdkSessionService` returns a detached view for a
+non-null config - the selected events, a state of its own - and every event that ends a run is
+written to the view *and* to the canonical history, exactly once each, for as long as that
+history is still the history of the conversation. `RunConfig.sessionLoadConfig` stays unset in
+production.
 
-Change `AdkSessionService` so that:
+The measurements say why. A window of 32, 64 or 128 events does what it says - the prompt
+shrinks by the size of the events it drops - and it costs a copy of the state and the filtered
+list on every run. The canonical history is the same size with or without a window, so the
+memory is untouched: the saving is in the prompt only.
 
-- `getSession(key, null)` preserves current identity behavior unless tests prove a safe compatible alternative is needed.
-- `getSession(key, config)` returns a detached `Session` with a filtered event list and an independent mutable state container. ADK's `Session.detachedCopy` shares the individual `Event` instances, so the service must treat existing events as immutable; it must not mutate the canonical event list, canonical state or last-update timestamp.
-- Override `appendEvent` for detached views. Preserve ADK's lifecycle exactly: partial events are ignored; `temp:` state is visible to the current invocation but is removed from the event before canonical persistence; non-temp state deltas are applied once per state container; the final event is appended once to the canonical full history and once to the current run view; timestamps and ordering remain consistent. Do not mutate any already-stored Event object.
-- Serialize canonical append/state updates under the service mutex. Do not append the same event twice or lose it when a run fails/cancels after earlier events have been persisted.
-- Keep ownership/deletion checks and existing seed-once behavior intact.
-- Do not change the Room transcript schema or make it pretend to contain ADK tool events.
+On the long fixture of the benchmark (200 turns, 480 events) the prompt falls from 151 KB
+(about 37.7K tokens) to 8.8 KB (about 2.2K tokens) with a window of 32, while the canonical
+history stays at 480 events and 151 KB. The copy itself is cheap - microseconds per run, next
+to the milliseconds the prompt takes to build. The prompt is the saving; the memory is not.
 
-### 2. Add service-level contract tests
+And the semantics are the reason to wait. A window of events cannot keep an older correction,
+and Sing's runtime configures no compaction, so nothing summarises the events that fall out of
+the window: they are simply not there. The current turn survives the window - the invocation is
+appended to the view as it happens, so a tool call and its answer stay together - but the
+conversation before it does not, and neither does an older tool pair.
 
-Cover:
+### What the tests prove, and what they do not
 
-- Null config retains the existing full-history behavior.
-- `numRecentEvents` and `afterTimestamp`, including their composition and zero.
-- A filtered read is detached: mutating its events/state does not mutate the canonical session.
-- Events appended during a filtered run are visible in that run and are retained exactly once in the canonical full history; the next unfiltered read sees the full ordered history.
-- State deltas, `temp:` keys, `State.REMOVED`, partial events and `lastUpdateTime` follow ADK's append contract.
-- Two sequential filtered turns do not lose events from the first turn.
-- Concurrent appends are serialized and do not overwrite canonical history.
-- Deleting a conversation while a filtered view exists cannot resurrect its session.
+Four things are easy to confuse here, and the tests keep them apart:
 
-### 3. Add runner-level semantic tests using a recording model
+- **The canonical history stays whole.** Every event that ends a run is written to the canonical
+  history exactly once, in order, and the history of a filtered run equals the history of an
+  unfiltered one. A window changes what the model sees, never what the conversation holds.
+- **The current invocation stays whole.** The events of the invocation being run are appended to
+  the view as they happen, so a tool call and its answer are both in the request that answers the
+  call, even in a window of one event. That is a property of *how the run writes*, not of the
+  window.
+- **An earlier tool pair need not survive.** A window counts events, and the count can end between
+  the two halves of a pair that was completed before the run. The test says so explicitly: with a
+  window of four over six events, the call is out of the window while its answer is in it, and
+  ADK 2.2.0 then hands the model that answer as plain context text rather than as a response. The
+  pair is not a pair any more. The adapter is not at fault - it applies the filters ADK applies -
+  but the guarantee "a tool call and its answer stay together" holds for the current invocation
+  and **not** for arbitrary historical pairs.
+- **An old correction does not survive.** A window of two events cannot keep what the user said
+  four events ago, and no window size fixes that.
 
-Use the real ADK 2.2.0 `InMemoryRunner` and a deterministic `DummyModel`/recording model; do not use a live provider.
+The consequence is the point of this decision: **counting events is not a context policy.** It
+bounds the prompt, and it bounds it by cutting the conversation at an arbitrary place. A safe bound
+needs a policy about what is compacted, into what, and what the model is told about the summary.
+That is a separate decision, and it is not made here.
 
-Prove:
+## Rationale
 
-- The model receives only the configured loaded events plus the current user message.
-- The canonical store retains all prior events after the filtered run.
-- A tool call and its matching function response are never split by the production candidate window. Include multi-tool and multi-round turns.
-- An earlier user correction is either still present in model-visible context or the policy explicitly declares that it is not guaranteed. A passing recent-N fixture must not be presented as proof that arbitrary old corrections survive.
-- The whole current invocation, compaction event and active rewind target are included whenever those ADK features are used. If Sing does not enable compaction/rewind, document that fact and keep their compatibility tests at the adapter boundary.
-- A failure or cancellation does not fabricate a completed turn and does not drop already appended canonical events.
+The upgrade was the trigger, not the argument. What the research showed is that the feature is
+available and *not yet safe*: a filter is a mechanism, and a mechanism is not a policy.
 
-### 4. Measure the actual trade-off before selecting a bound
+The service and runner tests are what turned that into a decision. They show that the adapter
+applies the filters the way ADK's own `InMemorySessionService` applies them - the last N events
+first, then the inclusive timestamp - and that a filtered load is a detached view of the stored
+session. They also show that the canonical history survives a filtered run whole and without
+duplicates, and they show the limits: a correction from outside the window does not reach the
+model, and no window size fixes that; and a window can end between the two halves of a tool pair
+that was completed before the run, so the answer of that pair arrives as text rather than as a
+response.
 
-Compare full history with candidate windows (for example 32 / 64 / 128 events; candidates only, not a preselected production value) on reproducible short, medium and long synthetic conversations containing variable-size text and tool payloads.
+The benchmark was kept separate from the semantics on purpose. It measures the adapter under a
+known synthetic shape: how much prompt a window saves, what the copy costs, and how much memory
+is retained. Those numbers justify the *cost* of a window; they say nothing about the quality of
+an answer, and the report says so where it publishes them.
 
-Record separately:
+The work that the decision rests on:
 
-- number of events loaded;
-- serialized/model-input bytes or token estimate seen by the recording model;
-- `getSession` latency and allocation/copy cost;
-- end-to-end local runner overhead with a deterministic model;
-- retained canonical event count and memory, which should remain unchanged.
-
-Do not claim memory savings. Do not use a synthetic benchmark as evidence of model answer quality. Add explicit correction and tool-pair counterexamples to the report.
-
-### 5. Make a separate rollout decision
-
-Keep `RunConfig.sessionLoadConfig = null` in production until steps 1–4 are complete and the measured context-size/latency benefit justifies the correctness trade-off.
-
-If no event-count candidate can preserve the required semantics, close the implementation path as NO-GO and keep full history. A future solution would need an explicit memory/compaction strategy that preserves corrections and tool semantics; do not invent a magic event count.
-
-## Acceptance criteria
-
-- [x] ADK Kotlin 2.2.0 is merged in #3891 and the exact public API / runner call path is verified.
-- [ ] Sing's custom service implements detached filtered views with a correct canonical append lifecycle.
-- [ ] Service-level tests prove filtered-view isolation, append/state semantics and canonical history retention.
-- [ ] Runner-level tests prove model-visible selection, tool-call/result integrity and correction behavior.
-- [ ] Candidate windows are measured on variable-size representative fixtures; retained memory is reported separately.
-- [ ] A production GO/NO-GO decision and any justified bound are recorded.
-- [x] No production truncation is enabled before the above evidence exists.
-
-## Sources inspected
-
-- ADK Kotlin 2.2.0: `RunConfig.kt`, `AbstractRunner.kt`, `GetSessionConfig.kt`, `SessionService.kt`, `InMemorySessionService.kt`, `InMemoryRunnerTest.kt`, `InMemorySessionServiceTest.kt`.
-- Sing: `AdkSessionService.kt`, `AdkSessionServiceTest.kt`, `AdkTextGen.kt`, `AdkRuntimeTest.kt`.
-- Upgrade: [PR #3891](https://github.com/gazon1/sing/pull/3891).
+- the adapter and its service contract - `AdkSessionServiceViewTest`;
+- the runner semantics - `AdkFilteredSessionRunnerTest`, a real `InMemoryRunner` with a
+  recording model and a real tool;
+- the measurement - the `:shared:adkSessionLoadingPerf` harness and its report.
 
 ## Consequences
 
-- ADK 2.2.0 is already the project dependency; this issue does not request another upgrade.
-- The current production behavior remains full ADK event history.
-- The first implementation milestone is a correct filtered-view adapter, not enabling a bound.
-- No Room migration or transcript rewrite is in scope.
-- Android and JVM Desktop must both compile and pass the relevant tests. No iOS work is in scope.
+- `AdkSessionService` supports `GetSessionConfig`: a non-null config returns a detached view,
+  a null config returns the canonical session, as before.
+- A run that loaded a view writes every final event to the view and to the canonical history,
+  exactly once each. The canonical history of a filtered run equals the history of an unfiltered
+  one.
+- `temp:` state reaches the run and nobody else; the rest of the delta reaches both the view and
+  the canonical state, once each.
+- A partial event is not history, in a view as in the canonical session.
+- A view belongs to the session it was cut from. A view of a deleted conversation cannot write
+  into the conversation that took its name: the event stays in the view and goes nowhere else,
+  and the link between the two is dropped with the deleted session.
+- The current invocation stays whole; an earlier tool pair need not. Counting events is not a
+  context policy, and no number of events turns it into one.
+- A window narrows what a run sees, not what a session holds: a session that does not exist yet is
+  created fresh, and a fresh session has no history to narrow.
+- ADK asks a window to hold the whole in-progress invocation, the latest compaction event and any
+  active rewind target. Sing's runtime configures neither compaction nor rewind - ADK 2.2.0's
+  `InMemoryRunner` has no such knobs, and the app sets none - so those boundaries do not exist
+  today. The day one of them is enabled, a window must carry it, and that is a change to the
+  adapter rather than a larger number.
+- **Production keeps `RunConfig.sessionLoadConfig` unset.** No event count is a production
+  default, and the adapter is not wired into the chat path.
+- A window is a bound on the prompt, never on the memory. Any future claim of a memory saving
+  from a session window is false by construction.
+- The next step, if one is taken, is a compaction policy - what is summarised, and how the model
+  is told about the summary - and not a larger window.
+
+## Links
+
+- Issue: [#3902](https://github.com/gazon1/sing/issues/3902) - the research, and its three
+  implementation issues ([#3911](https://github.com/gazon1/sing/issues/3911),
+  [#3912](https://github.com/gazon1/sing/issues/3912),
+  [#3913](https://github.com/gazon1/sing/issues/3913)).
+- The research PR that established the contract above:
+  [#3907](https://github.com/gazon1/sing/pull/3907).
+- `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/AdkSessionService.kt`
+- `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/AdkSessionServiceViewTest.kt`
+- `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/AdkFilteredSessionRunnerTest.kt`
+- `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/performance/AdkSessionLoadingPerformanceHarness.kt`
+- `docs/architecture/adk-session-loading-performance.md`
+- Related decision: `docs/decisions/2026-12-18-the-conversation-memory-is-adks-session.md`

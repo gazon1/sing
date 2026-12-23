@@ -1159,6 +1159,29 @@ val ftsOrderingPerf =
         )
     }
 
+// The ADK session loading, measured on synthetic conversations.
+//
+// Same shape as the harnesses above: a program, not a test. The numbers are
+// the point, and a test that measured them would fail on a busy machine for a
+// reason that has nothing to do with the claim.
+//
+//   ./gw :shared:adkSessionLoadingPerf
+val adkSessionLoadingPerf =
+    tasks.register<JavaExec>("adkSessionLoadingPerf") {
+        description = "Measures what a narrow ADK session costs, and what it saves."
+        group = "verification"
+        val jvmTestSources = sourceSets.getByName("jvmTest")
+        classpath = jvmTestSources.runtimeClasspath
+        mainClass.set("com.singularity.todo.core.adk.performance.AdkSessionLoadingPerformanceHarnessKt")
+        maxHeapSize = testTaskHeap
+        outputs.upToDateWhen { false }
+        args(
+            "--output=${layout.buildDirectory.get().asFile.resolve("perf/adk-session-loading.md").absolutePath}",
+            "--iterations=$perfIterations",
+            "--warmup=$perfWarmup",
+        )
+    }
+
 // JUnit Platform (Jupiter) — enables @Tag, @Nested, @ParameterizedTest, @TempDir, @AutoClose
 tasks.withType<Test>().configureEach {
     // JUnit matches tags per class, so an over-narrow -Ptest.tags selection can discover
