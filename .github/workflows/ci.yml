@@ -604,6 +604,8 @@ jobs:
           :mvi-consumer:testAndroidHostTest \
           :spike:protobuf:jvmTest \
           :spike:protobuf:testAndroidHostTest \
+          :sync-proto:jvmTest \
+          :sync-proto:testAndroidHostTest \
           :tools:unwritten-properties:test \
           -Ptest.population="$TEST_POPULATION" \
           -Pcoverage.enabled=false \
