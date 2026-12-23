@@ -178,6 +178,17 @@ class TestProject(
             }
 
             repositories {
+                // The Google mirror of Central, before Central itself. The CI
+                // runners lost access to repo.maven.apache.org (see the root
+                // settings.gradle.kts); this generated project resolves its
+                // Kotlin compiler-plugin classpath (kotlin-scripting-*) and
+                // standard library here, and a cold CI cache has no other source
+                // for them. The plugins are injected by TestKit and need no
+                // repository — only the artifacts the compilation resolves do.
+                maven {
+                    name = "MavenCentralGoogleMirror"
+                    url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
+                }
                 mavenCentral()
             }
 
