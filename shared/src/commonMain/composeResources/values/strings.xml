@@ -864,5 +864,6 @@
     <string name="devices_delete_scope_hint">Removing a device deletes only its entry in this device list. Tasks, notes, profiles, attachments and sync history are not deleted; this is not a sign-out from the account and does not revoke the authorization session of the device. A device that keeps syncing while still signed in can appear again on its next heartbeat.</string>
     <string name="devices_delete_body">Remove %1$s from the device list of this account? Only the registry entry is deleted; tasks, notes, profiles, attachments and sync history stay intact. This is not a sign-out from the account and does not revoke the authorization session of the device.</string>
     <string name="devices_delete_confirm">Remove</string>
+    <string name="pending_sync_marker">Waiting to sync</string>
 </resources>
 

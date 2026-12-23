@@ -2,13 +2,18 @@
 
 package com.singularity.todo.feature.auth
 
+import androidx.sqlite.execSQL
 import com.singularity.todo.core.auth.AuthRepository
 import com.singularity.todo.core.auth.Session
+import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.NoteEntity
 import com.singularity.todo.core.database.ProfileEntity
 import com.singularity.todo.core.database.TaskEntity
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.test.fakes.FakeAppDatabase
+import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.toList
@@ -17,7 +22,132 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
+
+@Tag("slow")
+@Tag("slow:data")
+class LocalAccountClaimerRealDatabaseTest {
+    @Test
+    fun `claim removes local sync state and preserves the authenticated account state`() =
+        runTest {
+            DatabaseTestFixture.onDisk().use { fixture ->
+                val db = fixture.database()
+                val local = UserId("local:dev-0")
+                val accountState = SyncStateEntity("acct-1", "default", lastLsn = 99, autoSyncEnabled = false)
+                db.syncStateDao().insertIfAbsent(accountState)
+                val profiles = listOf("", "default", "deleted-profile")
+                profiles.forEach { db.syncStateDao().insertIfAbsent(SyncStateEntity(local.value, it, lastLsn = 42)) }
+                val claimer =
+                    LocalAccountClaimer(
+                        authRepository = ScriptedAuth(local),
+                        resolver = OwnerRowIdResolver(db),
+                        reassigner = OwnerScopedReassigner(db),
+                        eraser = OwnerScopedEraser(db),
+                        calculator = OwnerCountsCalculator(db),
+                    )
+
+                val steps =
+                    claimer
+                        .claim(
+                            "alice@example.com",
+                            "password123",
+                            LocalDataDisposition.Keep(ReassignCounts(), LocalDataSummary(0, 0)),
+                        ).toList()
+
+                assertIs<ClaimStep.Done>(steps.last())
+                db.close()
+                val reopened = fixture.reopen()
+                profiles.forEach { assertNull(reopened.syncStateDao().get(local.value, it)) }
+                assertEquals(accountState, reopened.syncStateDao().get(accountState.ownerId, accountState.profileId))
+            }
+        }
+
+    @Test
+    fun `a claim whose transfer fails leaves the rows with the local owner`() =
+        runTest {
+            DatabaseTestFixture.onDisk().use { fixture ->
+                val db = fixture.database()
+                val local = UserId("local:dev-0")
+                db.profileDao().upsert(
+                    ProfileEntity(
+                        id = "prof-b",
+                        name = "Work",
+                        emoji = "",
+                        colorIdx = 0,
+                        isDefault = false,
+                        createdAt = 0L,
+                        updatedAt = 0L,
+                        userId = local.value,
+                    ),
+                )
+                db.taskDao().upsert(
+                    TaskEntity(
+                        id = "t1",
+                        title = "a task",
+                        description = null,
+                        projectId = null,
+                        dueDate = null,
+                        dueTime = null,
+                        startDate = null,
+                        startTime = null,
+                        endDate = null,
+                        endTime = null,
+                        archivedAt = null,
+                        accentColor = null,
+                        emoji = null,
+                        completedAt = null,
+                        createdAt = 0L,
+                        updatedAt = 0L,
+                        userId = local.value,
+                    ),
+                )
+                db.noteDao().upsert(
+                    NoteEntity(
+                        id = "n1",
+                        userId = local.value,
+                        bodyMarkdown = "a note",
+                        bodyHtml = null,
+                        parentNoteId = null,
+                        createdAt = 0L,
+                        updatedAt = 0L,
+                        deletedAt = null,
+                        archivedAt = null,
+                    ),
+                )
+                // The second table of the transfer refuses to move, so the transfer
+                // fails half way through.
+                fixture.connect().use { connection ->
+                    connection.execSQL(
+                        "CREATE TRIGGER fail_claim_notes BEFORE UPDATE ON notes " +
+                            "BEGIN SELECT RAISE(ABORT, 'transfer failed'); END",
+                    )
+                }
+                val repository = ScriptedAuth(local)
+                val claimer =
+                    LocalAccountClaimer(
+                        authRepository = repository,
+                        resolver = OwnerRowIdResolver(db),
+                        reassigner = OwnerScopedReassigner(db),
+                        eraser = OwnerScopedEraser(db),
+                        calculator = OwnerCountsCalculator(db),
+                    )
+
+                val steps =
+                    claimer
+                        .claim(
+                            "alice@example.com",
+                            "password123",
+                            LocalDataDisposition.Keep(ReassignCounts(), LocalDataSummary(0, 0)),
+                        ).toList()
+
+                assertIs<ClaimStep.Refused>(steps.last())
+                assertIs<Session.Anonymous>(repository.currentSession.value, "the device kept its local session")
+                assertEquals(local.value, db.taskDao().getById("t1")?.userId, "the task stayed with its owner")
+                assertEquals(local.value, db.profileDao().getById("prof-b")?.userId, "and so did the profile")
+            }
+        }
+}
 
 /**
  * The offline → account path, driven through a repository that can be told to refuse.
@@ -33,6 +163,31 @@ import kotlin.test.assertTrue
 @Tag("fast")
 class LocalAccountClaimerTest {
     private val local = UserId.fromString("local:dev-0")
+
+    @Test
+    fun `keeping the data removes cursors belonging to the old local owner`() =
+        runTest {
+            val db = FakeAppDatabase()
+            val state = db.syncStateDao()
+            val profiles = listOf("", "default", "prof-b")
+            profiles.forEach { profileId ->
+                state.insertIfAbsent(SyncStateEntity(local.value, profileId, lastLsn = 42))
+            }
+            val accountState = SyncStateEntity("acct-1", "default", lastLsn = 17)
+            state.insertIfAbsent(accountState)
+
+            val steps =
+                claimer(ScriptedAuth(local), db)
+                    .claim(
+                        "alice@example.com",
+                        "password123",
+                        LocalDataDisposition.Keep(ReassignCounts(), LocalDataSummary(0, 0)),
+                    ).toList()
+
+            assertIs<ClaimStep.Done>(steps.last())
+            profiles.forEach { profileId -> assertNull(state.get(local.value, profileId)) }
+            assertEquals(accountState, state.get("acct-1", "default"))
+        }
 
     @Test
     fun `keeping the data moves the rows and leaves the account signed in`() =
@@ -276,8 +431,8 @@ class LocalAccountClaimerTest {
     ) = LocalAccountClaimer(
         authRepository = repository,
         resolver = OwnerRowIdResolver(db),
-        reassigner = OwnerScopedReassigner(db),
-        eraser = OwnerScopedEraser(db),
+        reassigner = OwnerScopedReassigner(db, unitOfWork = FakeUnitOfWork()),
+        eraser = OwnerScopedEraser(db, unitOfWork = FakeUnitOfWork()),
         calculator = OwnerCountsCalculator(db),
     )
 

@@ -22,7 +22,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.model.ProjectTreeNode
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeUiState
@@ -179,5 +181,6 @@ private fun ProjectTreeRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f).padding(start = 8.dp),
         )
+        PendingSyncMarker(DocType.Project, node.id.value)
     }
 }

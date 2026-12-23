@@ -3,7 +3,15 @@ package com.singularity.todo.feature.flows.projects
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.performClick
+import com.singularity.todo.core.sync.DocType
+import com.singularity.todo.core.sync.PendingSyncDocumentKey
+import com.singularity.todo.core.sync.PendingSyncSnapshot
+import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
+import com.singularity.todo.test.fakes.FakeSyncRepository
+import com.singularity.todo.test.helpers.assertContentDescriptionNotDisplayed
+import com.singularity.todo.test.helpers.assertContentDescriptionReachable
 import com.singularity.todo.test.helpers.assertNodeDisplayed
 import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.assertTextDisplayed
@@ -14,8 +22,10 @@ import com.singularity.todo.test.helpers.clickText
 import com.singularity.todo.test.helpers.openAllProjects
 import com.singularity.todo.test.helpers.runDesktopAppTest
 import com.singularity.todo.test.helpers.typeIntoTag
+import kotlinx.coroutines.flow.first
 import org.junit.jupiter.api.DisplayName
 import org.junit.jupiter.api.Tag
+import org.koin.dsl.module
 import kotlin.test.Test
 
 /**
@@ -35,6 +45,29 @@ import kotlin.test.Test
 @Tag("slow")
 @Tag("slow:compose")
 class ProjectsFlowTest {
+    @Test
+    fun a_pending_project_is_marked_in_its_list_until_it_is_synced() {
+        val sync = FakeSyncRepository()
+        runDesktopAppTest(overrides = module { single<SyncRepository> { sync } }) { koin ->
+            openAllProjects()
+            clickTag(TestTags.PROJECTS_CREATE_BUTTON)
+            typeIntoTag(TestTags.PROJECT_EDITOR_NAME_INPUT, "Waiting project")
+            clickTag(TestTags.PROJECT_EDITOR_SAVE)
+            assertTagDisplayed(TestTags.projectCard("Waiting project"))
+            val project =
+                koin
+                    .get<ProjectsRepository>()
+                    .observeAll()
+                    .first()
+                    .single { it.name == "Waiting project" }
+            val key = PendingSyncDocumentKey(DocType.Project.key, project.id.value)
+            sync.setPendingSync(PendingSyncSnapshot(setOf(key), hasPending = true))
+            assertContentDescriptionReachable("Waiting to sync")
+            sync.setPendingSync(PendingSyncSnapshot())
+            assertContentDescriptionNotDisplayed("Waiting to sync")
+        }
+    }
+
     /**
      * The owner of `NEGATIVE-03`.
      *

@@ -17,7 +17,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.sp
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskMarking
@@ -84,6 +86,7 @@ fun TaskRowContent(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f),
                 )
+                PendingSyncMarker(DocType.Task, task.id.value)
             }
 
             // One fact, several sources: the meta row is drawn when there is something

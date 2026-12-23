@@ -10,6 +10,7 @@ import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.profile.ProfileDocument
 import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
+import com.singularity.todo.feature.profile.scopedUserIdFor
 import com.singularity.todo.feature.projects.domain.model.INHERITED_TAG_GROUP_IDS_WIRE_NAME
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectDocument
@@ -112,10 +113,19 @@ internal class SyncDocumentWriter(
         type: DocType,
         entityId: String,
         row: JsonObject,
+        scope: SyncScope? = null,
     ): JsonObject {
         val completed = LinkedHashMap(row)
         completed.putIfAbsent(ID_WIRE_NAME, JsonPrimitive(entityId))
-        completed.putIfAbsent(OWNER_WIRE_NAME, JsonPrimitive(ownerOf(type).value))
+        val owner =
+            scope?.let {
+                if (type.isAccountScoped) {
+                    UserId(it.ownerId)
+                } else {
+                    scopedUserIdFor(ProfileId.fromString(it.profileId), UserId(it.ownerId))
+                }
+            } ?: ownerOf(type)
+        completed.putIfAbsent(OWNER_WIRE_NAME, JsonPrimitive(owner.value))
         return JsonObject(completed)
     }
 
@@ -190,7 +200,7 @@ internal class SyncDocumentWriter(
             }
 
             DocType.TimeEntry -> {
-                timeTrackingRepo.upsert(timeEntryDocument(document))
+                timeTrackingRepo.upsert(timeEntryDocument(document)).getOrThrow()
             }
 
             DocType.Profile -> {

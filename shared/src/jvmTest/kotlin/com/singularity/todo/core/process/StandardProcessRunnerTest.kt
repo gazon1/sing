@@ -204,6 +204,11 @@ class StandardProcessRunnerTest {
     private fun waitingCommand(pidFile: Path): List<String> =
         listOf("sh", "-c", "echo \$\$ > \"\$1\"; printf ready; exec sleep 300", "sh", pidFile.toString())
 
+    // The PID is written by a PROCESS this JVM started, so there is no virtual
+    // clock to advance: the only way to see the file is to look again. The
+    // sleep is the poll interval, not a wait for a condition — 10 ms of a
+    // 30 s budget, and the loop stops the moment the file is there.
+    @Suppress("ThreadSleepInTest")
     private fun awaitPid(pidFile: Path): Long {
         val deadline = System.nanoTime() + TIMEOUT.toNanos()
         while (System.nanoTime() < deadline) {

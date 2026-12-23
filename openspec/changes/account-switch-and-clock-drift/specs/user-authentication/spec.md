@@ -141,6 +141,15 @@ that cannot complete SHALL leave both accounts exactly as they were.
 - The departing account has no queued changes
 - Its local data is still removed, and the switch completes without waiting
 
+#### Scenario: A cycle queued before the switch does not run between the delivery and the erase
+
+- A sync cycle was already running when the switch began, and a further cycle was
+  queued behind it
+- The switch waits for the running cycle, and the queued cycle is served by the
+  switch's own final cycle rather than by a cycle of its own
+- No cycle runs between that final delivery and the erase, so the departing
+  account's erased documents do not come back
+
 ---
 
 ### Requirement: REQ-UA-018

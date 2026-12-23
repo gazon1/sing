@@ -24,7 +24,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.displaySnippet
 import com.singularity.todo.feature.notes.displayTitle
@@ -113,6 +115,7 @@ internal fun NoteCardContent(
                     )
                 }
             }
+            PendingSyncMarker(DocType.Note, note.id.value)
             // Trailing: word count
             Column(horizontalAlignment = Alignment.End) {
                 if (note.wordCount > 0) {
@@ -179,6 +182,7 @@ fun NoteCard(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             body()
+            PendingSyncMarker(DocType.Note, note.id.value)
             trailing()
         }
     }

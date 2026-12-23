@@ -33,7 +33,7 @@ kotlin {
     android {
         namespace = "com.singularity.todo.spike.protobuf"
         compileSdk =
-            libs.versions.sdk.compile
+            libs.versions.sdk.compile.major
                 .get()
                 .toInt()
         minSdk =
