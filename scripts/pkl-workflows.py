@@ -220,6 +220,12 @@ def publish(generated: Path) -> list[str]:
     what it can when it fails. A reader that looks at the directory in the
     middle of a publication may see a mixture of the old and the new
     workflows.
+
+    The rollback can be interrupted too, and then it does not restore what
+    it did not reach. The backups of the files it did not restore are the
+    only copy of the originals that is left, so they stay where they are
+    and the report names them: the backups are deleted only when the
+    rollback is known to have put everything back.
     """
     WORKFLOWS_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -229,6 +235,11 @@ def publish(generated: Path) -> list[str]:
     temporaries: list[Path] = []
     backups: list[Path] = []
     kept: set[Path] = set()
+    # The backup directory is deleted only when the rollback is known to
+    # have put everything back. A rollback that was stopped leaves the
+    # backups of the files it did not restore, and they are the only copy
+    # of the originals that is left.
+    rollback_complete = True
     undo: list[tuple] = []
     leftovers: list[Path] = []
     backup_dir: Path | None = None
@@ -284,16 +295,19 @@ def publish(generated: Path) -> list[str]:
             undo.append(("chmod", destination, mode))
             os.chmod(destination, 0o644)
     except OSError as error:
-        failures = restore(undo)
+        failures, interruption = restore(undo)
         # A backup whose restore failed is the only copy of the original
         # content left, so it stays where it is and the message says so.
-        kept = {backup for _, backup, _ in failures if backup is not None}
-        if failures:
+        kept = kept_backups(undo, failures)
+        if failures or interruption is not None:
+            rollback_complete = False
             raise GeneratorError(
                 f"The publication failed and could not be restored completely: {error}. "
-                f"Still published: {', '.join(str(path) for path, _, _ in failures)}. "
+                f"{interruption_report(interruption)}"
+                f"Still published: "
+                f"{', '.join(str(path) for path in still_published(undo, failures))}. "
                 f"The original content is kept at: "
-                f"{', '.join(str(backup) for backup in kept)}"
+                f"{', '.join(str(backup) for backup in sorted(kept))}"
             ) from error
         raise GeneratorError(f"The publication failed and was rolled back: {error}") from error
     except BaseException as error:
@@ -301,14 +315,21 @@ def publish(generated: Path) -> list[str]:
         # half-published repository behind either. The rollback runs, and
         # the interruption is raised again afterwards: a publication that
         # was undone is not a publication that happened.
-        failures = restore(undo)
-        kept = {backup for _, backup, _ in failures if backup is not None}
-        if failures:
+        failures, interruption = restore(undo)
+        kept = kept_backups(undo, failures)
+        if failures or interruption is not None:
+            # The rollback was stopped before it put everything back. The
+            # backups that are left are the only copy of the originals
+            # that were not restored, so they stay where they are and the
+            # message says where they are.
+            rollback_complete = False
             raise GeneratorError(
                 f"The publication was interrupted and could not be restored completely: {error}. "
-                f"Still published: {', '.join(str(path) for path, _, _ in failures)}. "
+                f"{interruption_report(interruption)}"
+                f"Still published: "
+                f"{', '.join(str(path) for path in still_published(undo, failures))}. "
                 f"The original content is kept at: "
-                f"{', '.join(str(backup) for backup in kept)}"
+                f"{', '.join(str(backup) for backup in sorted(kept))}"
             ) from error
         raise
     finally:
@@ -318,7 +339,7 @@ def publish(generated: Path) -> list[str]:
         for temporary in temporaries:
             if not remove_quietly(temporary):
                 leftovers.append(temporary)
-        if backup_dir is not None and not kept:
+        if backup_dir is not None and rollback_complete and not kept:
             # The backups that were restored are gone with the directory.
             # The ones that could not be restored are the only copy of the
             # original content, so their directory stays.
@@ -385,7 +406,7 @@ def remove_quietly_directory(path: Path) -> bool:
     return not path.exists()
 
 
-def restore(undo: list[tuple]) -> list[tuple[Path, Path | None, OSError]]:
+def restore(undo: list[tuple]) -> tuple[list[tuple[Path, Path | None, OSError]], BaseException | None]:
     """Put the files a failed publication touched back the way they were.
 
     Every entry of `undo` is one of:
@@ -395,9 +416,19 @@ def restore(undo: list[tuple]) -> list[tuple[Path, Path | None, OSError]]:
         ("chmod", path, mode)      — only the permissions changed
 
     The files that cannot be restored are returned: a rollback that failed
-    is a fact the caller has to report, not one to swallow.
+    is a fact the caller has to report, not one to swallow. The second
+    value is the interruption that stopped the rollback, if there was one.
+
+    A rollback can be interrupted too, and an interruption is not a
+    failure of the filesystem: it is the process being stopped in the
+    middle of putting the files back. The rollback stops there, the files
+    that were not restored keep their backups, and the caller is told that
+    the rollback did not finish — a rollback that was interrupted has not
+    restored anything it did not reach, and saying otherwise would be a
+    lie about the state of the repository.
     """
     failures: list[tuple[Path, Path | None, OSError]] = []
+    interruption: BaseException | None = None
     for entry in reversed(undo):
         kind, path, argument = entry
         try:
@@ -409,7 +440,75 @@ def restore(undo: list[tuple]) -> list[tuple[Path, Path | None, OSError]]:
                 os.chmod(path, argument)
         except OSError as error:
             failures.append((path, argument if kind == "restore" else None, error))
-    return failures
+        except BaseException as error:
+            # The rollback was interrupted. Whether the interrupted
+            # operation happened before the process was stopped is not
+            # known here: the filesystem may have done it already. The
+            # state of the disk is the only truth there is, so the disk is
+            # what is asked.
+            if not is_restored(kind, path, argument):
+                failures.append((path, argument if kind == "restore" else None, error))
+            interruption = error
+            break
+    return failures, interruption
+
+
+def is_restored(kind: str, path: Path, argument) -> bool:
+    """Whether the undo journal entry is undone, as the disk reports it.
+
+    An operation that was interrupted may have happened anyway: a process
+    that is stopped while the system call is running may find the call
+    finished. The file and the backup are the evidence — the original
+    content is back when the backup is gone and the file is there, and a
+    file that was never there is gone when it is not there any more.
+    """
+    if kind == "restore":
+        if argument is None:
+            return True
+        return not argument.exists() and path.exists()
+    if kind == "remove":
+        return not path.exists()
+    return path.exists() and path.stat().st_mode & 0o777 == argument
+
+
+def kept_backups(undo: list[tuple], failures: list[tuple]) -> set[Path]:
+    """The backups that still hold an original content after a rollback.
+
+    A backup that is gone was used: the original content is back at its
+    place. A backup that is still there holds content that may be nowhere
+    else, so it is not to be deleted.
+    """
+    kept = {argument for kind, _, argument in undo if kind == "restore" and argument is not None}
+    kept = {backup for backup in kept if backup.exists()}
+    kept |= {backup for _, backup, _ in failures if backup is not None}
+    return kept
+
+
+def still_published(undo: list[tuple], failures: list[tuple]) -> list[Path]:
+    """The workflows that still hold the published content.
+
+    A file whose original content was not put back holds the new content,
+    unless the publication never reached it: a file that still holds the
+    content of its backup was not published at all. A file that did not
+    exist before the publication and is still there was published and not
+    taken back.
+    """
+    paths = {path for path, _, _ in failures}
+    for kind, path, argument in undo:
+        if kind == "remove":
+            if path.exists():
+                paths.add(path)
+        elif kind == "restore" and argument is not None and argument.exists():
+            if not (path.exists() and path.read_bytes() == argument.read_bytes()):
+                paths.add(path)
+    return sorted(paths)
+
+
+def interruption_report(interruption: BaseException | None) -> str:
+    """What to say about a rollback that was interrupted itself."""
+    if interruption is None:
+        return ""
+    return f"The rollback was interrupted as well: {interruption}. "
 
 
 def restore_file(path: Path, backup: Path | None) -> None:

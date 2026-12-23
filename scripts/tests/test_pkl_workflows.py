@@ -616,6 +616,113 @@ class PublicationInterruptionTest(unittest.TestCase):
         self.assertEqual(workflow("a"), (self.workflows / "a.yml").read_text(encoding="utf-8"))
         self.assertEqual(workflow("b"), (self.workflows / "b.yml").read_text(encoding="utf-8"))
 
+    def interrupting_moves(self, points: dict[int, bool]):
+        """A move that interrupts the process at the given moves.
+
+        The key of `points` is the number of the move, counted over every
+        move of the run, and the value says whether the interruption
+        comes before the move or after it. An interruption that comes
+        after a move is a move the filesystem did while the process was
+        being stopped: the state of the disk is the only truth about it.
+        """
+        real = os.replace
+        calls = {"count": 0}
+
+        def replace(source, destination, *args, **kwargs):
+            calls["count"] += 1
+            after = points.get(calls["count"])
+            if after is not None:
+                if not after:
+                    raise KeyboardInterrupt
+                real(source, destination, *args, **kwargs)
+                raise KeyboardInterrupt
+            return real(source, destination, *args, **kwargs)
+
+        return replace
+
+    def test_an_interrupted_rollback_keeps_the_originals_it_did_not_restore(self) -> None:
+        """A rollback that is stopped does not lose the originals it missed.
+
+        The publication is interrupted after it replaced the first
+        workflow, and the rollback is interrupted before it puts that
+        workflow back. The original content of that workflow is in the
+        backup of the run, and it has to stay there: the backup directory
+        is the only place it is left.
+        """
+        self.write_generated("a.yml", workflow("new-a"))
+        self.write_generated("b.yml", workflow("new-b"))
+        old_a = workflow("old-a")
+        old_b = workflow("old-b")
+        self.write_committed("a.yml", old_a)
+        self.write_committed("b.yml", old_b)
+
+        # The first move publishes `a.yml`, the second one is interrupted,
+        # and the third and fourth moves are the rollback: the restore of
+        # `b.yml` happens, the restore of `a.yml` is interrupted.
+        with mock.patch.object(os, "replace", self.interrupting_moves({2: False, 4: False})):
+            with self.assertRaises(self.module.GeneratorError) as caught:
+                self.module.publish(self.generated)
+
+        message = str(caught.exception)
+        self.assertIn("could not be restored completely", message)
+        self.assertIn("The rollback was interrupted as well", message)
+        self.assertNotIn("rolled back", message)
+
+        # The workflow that was restored before the interruption keeps the
+        # content it was given back.
+        self.assertEqual(old_b, (self.workflows / "b.yml").read_text(encoding="utf-8"))
+
+        # The original of the workflow that was not restored is in the
+        # backup of the run, and the backup is still there.
+        kept = sorted(self.workflows.glob(".pkl-backup-*/*.yml.bak"))
+        self.assertEqual(1, len(kept))
+        self.assertEqual(old_a, kept[0].read_text(encoding="utf-8"))
+        self.assertIn(str(kept[0]), message)
+
+    def test_an_interruption_after_the_restore_happened_keeps_the_file_restored(self) -> None:
+        """An operation that happened before the interruption is not undone again.
+
+        The rollback was stopped while it was putting `b.yml` back, and it
+        did put it back before it was stopped. The file keeps the original
+        content, and the originals the rollback did not reach stay in the
+        backup of the run.
+        """
+        self.write_generated("a.yml", workflow("new-a"))
+        self.write_generated("b.yml", workflow("new-b"))
+        self.write_generated("c.yml", workflow("new-c"))
+        self.write_generated("d.yml", workflow("new-d"))
+        old_a = workflow("old-a")
+        old_b = workflow("old-b")
+        old_c = workflow("old-c")
+        old_d = workflow("old-d")
+        self.write_committed("a.yml", old_a)
+        self.write_committed("b.yml", old_b)
+        self.write_committed("c.yml", old_c)
+        self.write_committed("d.yml", old_d)
+
+        # The first two moves publish `a.yml` and `b.yml`, the third one is
+        # interrupted, the fourth one restores `c.yml`, and the fifth one
+        # restores `b.yml` — and is interrupted after it did.
+        with mock.patch.object(os, "replace", self.interrupting_moves({3: False, 5: True})):
+            with self.assertRaises(self.module.GeneratorError) as caught:
+                self.module.publish(self.generated)
+
+        message = str(caught.exception)
+        self.assertIn("could not be restored completely", message)
+        self.assertIn("The rollback was interrupted as well", message)
+
+        # The restore that happened before the interruption stands.
+        self.assertEqual(old_b, (self.workflows / "b.yml").read_text(encoding="utf-8"))
+        self.assertEqual(old_c, (self.workflows / "c.yml").read_text(encoding="utf-8"))
+
+        # The workflow the rollback did not reach is still published, and
+        # its original is in the backup of the run.
+        self.assertEqual(workflow("new-a"), (self.workflows / "a.yml").read_text(encoding="utf-8"))
+        kept = sorted(self.workflows.glob(".pkl-backup-*/*.yml.bak"))
+        self.assertEqual(1, len(kept))
+        self.assertEqual(old_a, kept[0].read_text(encoding="utf-8"))
+        self.assertIn(str(kept[0]), message)
+
 
 if __name__ == "__main__":
     unittest.main()

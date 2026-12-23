@@ -63,6 +63,12 @@ is never told that a publication happened when it was undone. A rollback that
 cannot put a file back says so and names the backup that still holds the
 original content, because that backup is then the only copy of it.
 
+The rollback can be interrupted too. It then stops where it was stopped,
+says that it did not finish, and keeps the backups of the files it did not
+restore: those backups are the only copy of the originals that is left, so
+the report names their exact paths and the backup directory stays where it
+is until the publication is run again.
+
 `just workflows-check` is the same evaluation with the writing removed. It
 is what CI runs, and it never fixes the tree: a CI job that rewrites the
 checkout teaches nobody to run the generator.
