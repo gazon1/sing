@@ -196,10 +196,13 @@ val testAuthBypass: Boolean? =
 android {
     namespace = "com.singularity.todo"
     compileSdk =
-        libs.versions.sdk.compile
+        libs.versions.sdk.compile.major
             .get()
             .toInt()
-    compileSdkMinor = 1
+    compileSdkMinor =
+        libs.versions.sdk.compile.minor
+            .get()
+            .toInt()
 
     defaultConfig {
         applicationId = "com.singularity.todo"

@@ -18,7 +18,7 @@ plugins {
 android {
     namespace = "com.singularity.todo.fixtures.sourceroots.android"
     compileSdk =
-        libs.versions.sdk.compile
+        libs.versions.sdk.compile.major
             .get()
             .toInt()
 
