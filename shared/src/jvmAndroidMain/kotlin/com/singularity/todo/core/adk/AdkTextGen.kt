@@ -218,11 +218,11 @@ internal class AdkTextGen(
                         model =
                             AdkRetryingModel(
                                 name = model.model,
-                                model = { onAttempt ->
-                                    diagnostics.noteAttemptStarted()
-                                    provider.model(model, config, onAttempt)
-                                },
+                                model = { onAttempt -> provider.model(model, config, onAttempt) },
                             ) { attempt, total ->
+                                // The transport says the attempt was retried: the diagnostics
+                                // count the retries that really happened, not the calls.
+                                diagnostics.noteRetry()
                                 retries.trySend(AgentEvent.Retry(attempt, total))
                             },
                         instruction = Instruction(systemPrompt),

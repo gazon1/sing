@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import com.google.adk.kt.agents.CallbackContext
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * A safe, allowlisted record of one failed agent turn.
@@ -27,6 +28,13 @@ internal data class AgentErrorDiagnostic(
  * ADK may surface the same failure through [AdkAgentErrorPlugin] and the turn's
  * normal exception path. This recorder emits exactly one record per turn and ignores
  * cancellation, which is control flow rather than an agent failure.
+ *
+ * The record's retry count is the number of retries the transport actually made: it is
+ * told by [AdkRetryingModel], which hears every retry from ADK's own retry callback. The
+ * first attempt is not a retry, and a model call that was never retried is not one either.
+ *
+ * The record is best-effort observability: a sink that fails does not change what the
+ * caller of the turn sees.
  */
 internal class AgentTurnDiagnostics(
     private val providerId: String,
@@ -35,9 +43,7 @@ internal class AgentTurnDiagnostics(
 ) {
     private val emitted = AtomicBoolean(false)
 
-    private val attemptsStarted =
-        java.util.concurrent.atomic
-            .AtomicInteger(0)
+    private val retries = AtomicInteger(0)
 
     @Volatile
     private var callbackAgentName: String? = null
@@ -45,9 +51,9 @@ internal class AgentTurnDiagnostics(
     @Volatile
     private var correlationId: String? = null
 
-    /** Records that the transport started one model attempt. */
-    fun noteAttemptStarted() {
-        attemptsStarted.incrementAndGet()
+    /** Records one actual transport retry: the initial attempt is not a retry. */
+    fun noteRetry() {
+        retries.incrementAndGet()
     }
 
     /** Records safe context from ADK's agent-error callback, then emits once. */
@@ -74,16 +80,24 @@ internal class AgentTurnDiagnostics(
     ) {
         if (!emitted.compareAndSet(false, true)) return
         val failure = error.toLlmFailure()
-        sink(
+        val record =
             AgentErrorDiagnostic(
                 category = failure.kind.name,
                 providerId = providerId,
                 httpStatus = failure.status,
                 agentName = agentNameOverride ?: callbackAgentName ?: agentName,
                 correlationId = correlationId,
-                retryCount = (attemptsStarted.get() - 1).coerceAtLeast(0),
-            ),
-        )
+                retryCount = retries.get(),
+            )
+        try {
+            sink(record)
+        } catch (cancellation: CancellationException) {
+            // A cancellation is control flow, not a broken sink: it is not swallowed.
+            throw cancellation
+        } catch (_: Exception) {
+            // Best-effort observability: a sink that fails must not replace the original
+            // agent failure, nor turn a finished turn into a failed one.
+        }
     }
 
     internal companion object {
