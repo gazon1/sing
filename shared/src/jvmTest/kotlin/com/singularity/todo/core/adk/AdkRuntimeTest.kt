@@ -151,6 +151,7 @@ class AdkRuntimeTest {
         settings: FakeSettingsRepository,
         sessions: AdkSessionService = AdkSessionService(),
         storage: SecureStoragePort = secure,
+        agentErrorSink: (AgentErrorDiagnostic) -> Unit = AgentTurnDiagnostics.defaultSink,
     ): AdkTextGen =
         AdkTextGen(
             modelCatalog = catalog,
@@ -159,6 +160,7 @@ class AdkRuntimeTest {
             remoteConfigPort = remoteConfig,
             sessions = sessions,
             allTools = tools,
+            agentErrorSink = agentErrorSink,
         )
 
     /**
@@ -209,7 +211,11 @@ class AdkRuntimeTest {
             endpoint.streamText("I have echoed it.")
 
             val events =
-                overTheWire { textGen(tools = listOf(tool), settings = settings).streamChat("Echo hi").toList() }
+                overTheWire {
+                    textGen(tools = listOf(tool), settings = settings)
+                        .streamChat("Echo hi")
+                        .toList()
+                }
 
             assertEquals(listOf("hi"), tool.calls, "the tool was not called with the arguments the model sent")
             assertEquals(
@@ -240,7 +246,11 @@ class AdkRuntimeTest {
             endpoint.streamText("Done.")
 
             val events =
-                overTheWire { textGen(tools = listOf(tool), settings = settings).streamChat("Echo hi").toList() }
+                overTheWire {
+                    textGen(tools = listOf(tool), settings = settings)
+                        .streamChat("Echo hi")
+                        .toList()
+                }
 
             val ids = events.filterIsInstance<AgentEvent.ToolCallUpdated>().map { it.id }.distinct()
             assertEquals(listOf("call-42"), ids, "the id of the tool call did not survive")
@@ -258,6 +268,110 @@ class AdkRuntimeTest {
                 }
 
             assertEquals(LlmFailure.Kind.UNAUTHORIZED, failure.kind)
+        }
+
+    @Test
+    fun `an agent failure records one safe diagnostic`() =
+        runTest {
+            val settings = settings()
+            val secret = "sk-test"
+            val prompt = "PROMPT_MUST_NOT_LEAK"
+            val modelOutput = "MODEL_OUTPUT_MUST_NOT_LEAK"
+            val toolPayload = "TOOL_PAYLOAD_MUST_NOT_LEAK"
+            val diagnostics = mutableListOf<AgentErrorDiagnostic>()
+            endpoint.answer("""{"error":{"message":"$modelOutput $secret $prompt $toolPayload"}}""", status = 401)
+
+            val failure =
+                assertFailsWith<LlmFailure> {
+                    overTheWire {
+                        textGen(settings = settings, agentErrorSink = diagnostics::add).streamChat(prompt).toList()
+                    }
+                }
+
+            assertEquals(LlmFailure.Kind.UNAUTHORIZED, failure.kind)
+            assertEquals(401, failure.status)
+            assertEquals("The model endpoint refused the request.", failure.message)
+            assertEquals(1, diagnostics.size, "agent failure was recorded more than once: $diagnostics")
+            val record = diagnostics.single()
+            assertEquals("UNAUTHORIZED", record.category)
+            assertEquals("openai", record.providerId)
+            assertEquals(401, record.httpStatus)
+            assertEquals(AdkNames.AGENT, record.agentName)
+            assertEquals(0, record.retryCount)
+            // ADK 2.2.0 provides invocationId via Plugin.onAgentError; it's an allowlisted correlation id.
+            assertTrue(record.correlationId == null || record.correlationId.isNotBlank())
+            assertFalse(record.toString().contains(secret))
+            assertFalse(record.toString().contains(prompt))
+            assertFalse(record.toString().contains(modelOutput))
+            assertFalse(record.toString().contains(toolPayload))
+            assertFalse(record.toString().contains("Authorization"))
+        }
+
+    @Test
+    fun `a failed turn still maps the original failure after plugin diagnostics`() =
+        runTest {
+            val settings = settings()
+            val diagnostics = mutableListOf<AgentErrorDiagnostic>()
+            endpoint.answer("""{"error":{"message":"bad request"}}""", status = 400)
+
+            val failure =
+                assertFailsWith<LlmFailure> {
+                    overTheWire {
+                        textGen(settings = settings, agentErrorSink = diagnostics::add).streamChat("Hi").toList()
+                    }
+                }
+
+            assertEquals(LlmFailure.Kind.INVALID_REQUEST, failure.kind)
+            assertEquals(400, failure.status)
+            assertEquals(1, diagnostics.size)
+            assertEquals("INVALID_REQUEST", diagnostics.single().category)
+        }
+
+    @Test
+    fun `tool and round bound failures are recorded once with safe metadata`() =
+        runTest {
+            val settings = settings()
+            val tool = FailingTool()
+            val diagnostics = mutableListOf<AgentErrorDiagnostic>()
+            endpoint.stream(endpoint.toolChunk(id = "call-1", name = tool.name, arguments = """{"text":"hi"}"""))
+            endpoint.streamText("I could not do that.")
+
+            val events =
+                overTheWire {
+                    textGen(tools = listOf(tool), settings = settings, agentErrorSink = diagnostics::add)
+                        .streamChat("Echo hi")
+                        .toList()
+                }
+
+            assertEquals(1, events.count { it is AgentEvent.TurnCompleted })
+            assertTrue(diagnostics.isEmpty(), "tool failures are handled by the tool error handler: $diagnostics")
+
+            val roundDiagnostics = mutableListOf<AgentErrorDiagnostic>()
+            val loopingTool = RecordingTool()
+            repeat(4) { round ->
+                endpoint.stream(
+                    endpoint.toolChunk(id = "call-$round", name = loopingTool.name, arguments = """{"text":"hi"}"""),
+                )
+            }
+            endpoint.stream(endpoint.toolChunk(id = "call-4", name = loopingTool.name, arguments = """{"text":"hi"}"""))
+
+            val roundFailure =
+                assertFailsWith<LlmFailure> {
+                    overTheWire {
+                        textGen(
+                            tools = listOf(loopingTool),
+                            settings = settings,
+                            agentErrorSink = roundDiagnostics::add,
+                        ).streamChat("Echo hi").toList()
+                    }
+                }
+
+            assertEquals(LlmFailure.Kind.PROVIDER, roundFailure.kind)
+            assertEquals(1, roundDiagnostics.size)
+            assertEquals("PROVIDER", roundDiagnostics.single().category)
+            assertNull(roundDiagnostics.single().httpStatus)
+            assertFalse(roundDiagnostics.single().toString().contains("call-4"))
+            assertFalse(roundDiagnostics.single().toString().contains("The closing model response requested a tool"))
         }
 
     @Nested
@@ -335,6 +449,7 @@ class AdkRuntimeTest {
                 val started = CompletableDeferred<Unit>()
                 val operation = CompletableDeferred<String>()
                 val cancelled = CompletableDeferred<Unit>()
+                val diagnostics = mutableListOf<AgentErrorDiagnostic>()
                 val tool =
                     RecordingTool {
                         started.complete(Unit)
@@ -351,7 +466,11 @@ class AdkRuntimeTest {
                 val events = mutableListOf<AgentEvent>()
                 val job =
                     launch {
-                        overTheWire { textGen(listOf(tool), settings).streamChat("Echo hi").collect { events += it } }
+                        overTheWire {
+                            textGen(listOf(tool), settings, agentErrorSink = diagnostics::add)
+                                .streamChat("Echo hi")
+                                .collect { events += it }
+                        }
                     }
 
                 overTheWire { withTimeout(10_000) { started.await() } }
@@ -360,6 +479,7 @@ class AdkRuntimeTest {
                 assertTrue(job.isCancelled)
                 assertTrue(cancelled.isCompleted)
                 assertCancelledToolTurn(tool, events)
+                assertTrue(diagnostics.isEmpty(), "cancellation must not be recorded as an agent error: $diagnostics")
             }
 
         @Test
@@ -434,6 +554,7 @@ class AdkRuntimeTest {
         private suspend fun assertToolOperationCancellation(await: suspend (CompletableDeferred<String>) -> String) {
             val started = CompletableDeferred<Unit>()
             val operation = CompletableDeferred<String>()
+            val diagnostics = mutableListOf<AgentErrorDiagnostic>()
             val tool =
                 RecordingTool {
                     started.complete(Unit)
@@ -448,7 +569,9 @@ class AdkRuntimeTest {
                 coroutineScope {
                     val job =
                         launch {
-                            textGen(listOf(tool), settings).streamChat("Echo hi").collect { events += it }
+                            textGen(listOf(tool), settings, agentErrorSink = diagnostics::add)
+                                .streamChat("Echo hi")
+                                .collect { events += it }
                         }
                     job.invokeOnCompletion { cause.complete(it) }
                     withTimeout(10_000) { started.await() }
@@ -462,6 +585,7 @@ class AdkRuntimeTest {
                 }
             }
             assertCancelledToolTurn(tool, events)
+            assertTrue(diagnostics.isEmpty(), "cancellation must not be recorded as an agent error: $diagnostics")
         }
 
         private fun assertCancelledToolTurn(
@@ -587,7 +711,11 @@ class AdkRuntimeTest {
             endpoint.streamText("I could not do that.")
 
             val events =
-                overTheWire { textGen(tools = listOf(tool), settings = settings).streamChat("Echo hi").toList() }
+                overTheWire {
+                    textGen(tools = listOf(tool), settings = settings)
+                        .streamChat("Echo hi")
+                        .toList()
+                }
 
             val updates = events.filterIsInstance<AgentEvent.ToolCallUpdated>()
             assertEquals(ToolCallStatus.FAILED, updates.last().status, "the failed call was not marked as failed")

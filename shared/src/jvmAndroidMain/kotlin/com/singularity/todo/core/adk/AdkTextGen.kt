@@ -72,6 +72,7 @@ internal class AdkTextGen(
     allTools: List<AppTool>,
     toolCallRecorder: ToolCallRecorder? = null,
     private val conversationOwner: suspend () -> String = { AdkNames.USER },
+    private val agentErrorSink: (AgentErrorDiagnostic) -> Unit = AgentTurnDiagnostics.defaultSink,
 ) : TextGenPort {
     /**
      * The tools the agent may call, each wrapped so that its use is recorded.
@@ -204,6 +205,11 @@ internal class AdkTextGen(
             // The retries the reader is told about. The channel is closed when the run is over,
             // so the flow of the retries ends with the run and not after it.
             val retries = Channel<AgentEvent>(Channel.UNLIMITED)
+            val diagnostics =
+                AgentTurnDiagnostics(
+                    providerId = config.provider.id,
+                    sink = agentErrorSink,
+                )
             try {
                 val roundBound = RoundBound(MAX_ROUNDS)
                 val agent =
@@ -212,7 +218,10 @@ internal class AdkTextGen(
                         model =
                             AdkRetryingModel(
                                 name = model.model,
-                                model = { onAttempt -> provider.model(model, config, onAttempt) },
+                                model = { onAttempt ->
+                                    diagnostics.noteAttemptStarted()
+                                    provider.model(model, config, onAttempt)
+                                },
                             ) { attempt, total ->
                                 retries.trySend(AgentEvent.Retry(attempt, total))
                             },
@@ -240,6 +249,7 @@ internal class AdkTextGen(
                         // The conversation the turn belongs to: the runtime remembers it by name,
                         // and restores it from the app's transcript where its memory is empty.
                         sessionService = runSessions,
+                        plugins = listOf(AdkAgentErrorPlugin(diagnostics)),
                     )
                 val bridge = AdkEventBridge()
 
@@ -291,7 +301,9 @@ internal class AdkTextGen(
             } catch (failure: Exception) {
                 // The transport's own failure, in the app's terms. The turn ends without the
                 // completion event, which is what tells the reader that it did not finish.
-                throw failure.toLlmFailure()
+                val mapped = failure.toLlmFailure()
+                diagnostics.reportFailure(mapped)
+                throw mapped
             } finally {
                 retries.cancel()
             }

@@ -33,7 +33,7 @@ internal class AdkRetryingModel(
             delegate.generateContent(request, stream).collect { emit(it) }
         }
 
-    private companion object {
+    internal companion object {
         /** ADK 2.1.0's Chat Completions transport allows two retries per model call. */
         const val MAX_RETRIES = 2
     }
