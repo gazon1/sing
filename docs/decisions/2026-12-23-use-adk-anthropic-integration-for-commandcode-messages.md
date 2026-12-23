@@ -30,6 +30,8 @@ The current official CommandCode Provider API documentation says:
 - Streaming is supported. Terminal streaming usage is emitted as `message_delta` usage on Messages.
 - The Messages API uses Anthropic request/response and SSE shapes, not Chat Completions shapes.
 
+No authenticated request was made with a user CommandCode API key, so the account's entitlements and its live per-model catalogue were not independently probed. The documented route/model matrix is verified; account-specific access remains an implementation-time check.
+
 Do not infer Messages support from a model ID prefix or a hand-maintained list. Catalogue metadata is the contract.
 
 ## Exact maintained ADK support (pinned 2.1.0)
@@ -70,7 +72,7 @@ Therefore the decision is **GO for the maintained ADK integration as the only ac
 | Usage | OpenAI usage metadata | Anthropic input/output usage, terminal `message_delta` |
 | Errors | OpenAI error envelope | Anthropic `type: error` envelope and typed SDK exceptions |
 | Cancellation | Existing ADK Ktor streaming path | ADK integration closes the SDK stream when collection is cancelled; the upstream source explicitly notes that cancellation of a non-streaming future does not cancel its underlying HTTP request |
-| Retries | ADK Chat Completions transport owns two retries and exposes per-attempt headers for the app's retry notice | Anthropic Java SDK defaults to two retries for connection/timeouts, 408, 409, 429 and 5xx; its client can set `maxRetries`. Do not add a second retry loop. Use a supported SDK interceptor if attempt visibility is needed; otherwise do not fabricate retry events. |
+| Retries | ADK Chat Completions transport owns two retries and exposes per-attempt headers for the app's retry notice | Anthropic Java SDK defaults to two retries for connection/timeouts, 408, 409, 429 and 5xx; its client can set `maxRetries`. The SDK's public `Interceptor` is applied to every request including retries, so it can expose actual attempts. Do not add a second retry loop. |
 
 Sing uses streaming for chat turns, so the streaming cancellation path is the relevant normal path. Unary cancellation behavior must nevertheless be documented and tested if a non-streaming caller is introduced.
 
@@ -87,7 +89,7 @@ The current `AdkProvider.model` adds only Authorization and does not send this h
 3. Prefer Chat Completions whenever the selected model advertises `/chat/completions`; use Messages only when it advertises `/messages` and does not advertise Chat Completions. Missing or malformed metadata for CommandCode fails closed.
 4. Build the Anthropic SDK client from the active profile's key, not environment credentials. Configure the CommandCode base URL exactly as above and attach the stable session header.
 5. Keep the current runner, tools, round bounds, transcript, usage accounting, `TextGenPort` and `AgentEvent` contracts.
-6. Explicitly configure the Anthropic SDK retry budget. Do not multiply its retries with an outer loop. The implementation issue must test exact attempts and decide whether a supported interceptor can feed the existing retry notice.
+6. Explicitly configure the Anthropic SDK retry budget. Use its public `Interceptor` (applied to retries too) to count actual attempts and bridge retry notices; do not add an outer retry loop or fabricate retry events.
 7. Prove Android compatibility before adding the dependency to a source set shared by Android and Desktop.
 
 The bounded implementation task is tracked in [#3906](https://github.com/gazon1/sing/issues/3906). The current research change does not alter runtime code or dependencies.
@@ -97,13 +99,14 @@ The bounded implementation task is tracked in [#3906](https://github.com/gazon1/
 - Messages-only CommandCode models become implementable through the maintained ADK model integration; no protocol implementation is owned by Sing.
 - No model-name heuristic or parallel provider registry is introduced.
 - Android compatibility remains an explicit unverified gate until #3906 runs the Android build and runtime smoke test.
+- Account-specific model entitlements remain to be checked against the authenticated live catalogue during implementation.
 - The required CommandCode session-affinity header is tracked separately in #3905.
 - No dependencies or production routing change in this ADR-only change.
 
 ## Upstream evidence
 
 - ADK Kotlin 2.1.0 source: `integrations/anthropic/build.gradle.kts`, `integrations/anthropic/src/jvmMain/kotlin/com/google/adk/kt/models/anthropic/Claude.kt`, and `integrations/anthropic/src/jvmTest/kotlin/com/google/adk/kt/models/anthropic/ClaudeTest.kt`.
-- Anthropic Java SDK 2.65.0: `AnthropicOkHttpClient.Builder.baseUrl`, `apiKey`, `putHeader`, `maxRetries`, and `addInterceptor`.
+- Anthropic Java SDK 2.65.0: `AnthropicOkHttpClient.Builder.baseUrl`, `apiKey`, `putHeader`, `maxRetries`, and `addInterceptor`; `ClientOptions` documents that interceptors wrap every request, including retries.
 - Official CommandCode Provider API: https://commandcode.ai/docs/provider
 
 ## Links
