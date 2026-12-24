@@ -87,12 +87,11 @@ class PrimaryInputFocusPolicyTest {
             // same first keystroke — a search field and a quick-add row. Neither
             // wins by default: the person who opened the list came to read it.
             //
-            // The idle comes before the assertions: a focus request is applied a
-            // frame after the field appears, and a negative assertion that runs
-            // before that frame would pass on a screen that *does* take the
-            // focus. Both fields are checked — the screen has two of them, and
-            // one of them taking the focus is one of them taking the focus.
-            waitForIdle()
+            // Both fields are checked — the screen has two of them, and one of
+            // them taking the focus is one of them taking the focus. The
+            // negative assertion settles the composition before it reads, so
+            // it is read after the screen had its chance to take the focus and
+            // not before.
             assertTagNotFocused(TestTags.NOTES_SEARCH_INPUT)
             assertTagNotFocused(TestTags.NOTES_QUICK_ADD_INPUT)
 
