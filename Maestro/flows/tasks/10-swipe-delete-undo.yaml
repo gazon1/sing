@@ -23,16 +23,21 @@ tags:
 # The gesture is addressed to the row (`from`), so the flow does not name a
 # pixel on one particular screen.
 #
-# The gesture travels most of the row's width: it starts at the row and ends at
-# the screen edge, which is past the threshold the row dismisses at. It stays on
+# The gesture travels 40% of the screen width: Maestro's LEFT swipe starts at
+# the centre of the addressed element and ends at 10% of the width, and the row
+# is full width, so the drag covers two fifths of the screen. The row dismisses
+# at a quarter of its width, so the gesture crosses the threshold by DISTANCE,
+# not by speed: a host that stretches the gesture cannot swallow it. It stays on
 # the row's line, so the drag does not turn into a scroll of the list.
 #
-# The gesture is a flick, not a drag: it is given a short duration on purpose.
-# A slow drag that reaches the screen edge is taken over by the system
-# back-gesture inset (the last ~24 dp), and the row then snaps back undismissed
-# — the flow used to fail exactly there, on a host slow enough to stretch the
-# 500 ms gesture past a second. A short flick is claimed by the app before the
-# finger ever reaches that inset, so the row dismisses.
+# The gesture is given a short duration on purpose, so a loaded host still
+# delivers it as a flick. The threshold used to be two fifths of the width —
+# exactly the distance this gesture travels — so the row dismissed only when
+# the host delivered the gesture fast enough to fling it past the threshold.
+# On the CI runner the 150 ms gesture took 1287 ms, the row snapped back, and
+# the flow failed (cause #869, a regression guard). Measured on the API 36
+# emulator (2026-12-24): a 150 ms swipe dismisses the row and a 1500 ms swipe
+# does not, at the old threshold; at the new one both dismiss the row.
 #
 # The swipe is wrapped in a retry. A loaded host stretches the gesture, and then
 # the gesture is sometimes swallowed whole — the row does not move at all. That
