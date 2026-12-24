@@ -131,6 +131,12 @@ override stays in that component.**
   the cursor and keeps the focus where the person is typing — the key is the
   editor's own action, not a traversal. The editor does not apply the modifier,
   and a test proves the character still lands in the document there.
+- The override does not trap the traversal at the ends of the form. Measured on
+  the desktop app: the title hands the key forwards to the description and
+  backwards to the screen's own back button, and the description — the last
+  field of the form — is left to the editor's own meaning of the key, which
+  Shift+Tab walks out of. Neither direction writes a tab character into the
+  title.
 - Nothing intercepts Tab globally. There is no window-level key handler, no
   focus registry, and no traversal engine of our own.
 
@@ -138,7 +144,7 @@ override stays in that component.**
 
 | Workflow | Default order | Overridden? |
 |---|---|---|
-| Task capture form | title → description (rich editor) | **Yes — on the title only.** The title is one logical line drawn over three, and a multiline field swallows the key. |
+| Task capture form | title → description (rich editor); backwards out of the title the walk reaches the screen's own back button | **Yes — on the title only.** The title is one logical line drawn over three, and a multiline field swallows the key. |
 | Rich text editor | the key stays in the editor and writes a tab character into the document | **No.** The meaning is the editor's; Shift+Tab still walks the focus out. |
 | Search | field → "Word" → "Contains" → save chip → out of the window | **No.** The default is the order the screen is drawn in. |
 | Notes list | shell chrome → sort → filter chips → search field → quick add | **No.** |
