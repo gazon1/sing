@@ -218,27 +218,13 @@ internal class AdkTextGen(
             try {
                 val roundBound = RoundBound(MAX_ROUNDS)
                 val agent =
-                    LlmAgent(
-                        name = AdkNames.AGENT,
-                        model =
-                            AdkRetryingModel(
-                                name = model.model,
-                                model = { onAttempt -> provider.model(model, config, onAttempt) },
-                            ) { attempt, total ->
-                                // The transport says the attempt was retried: the diagnostics
-                                // count the retries that really happened, not the calls.
-                                diagnostics.noteRetry()
-                                retries.trySend(AgentEvent.Retry(attempt, total))
-                            },
-                        instruction = Instruction(systemPrompt),
-                        // The catalogue and the rights over it are ADK's: a tool that is switched
-                        // off is not offered to the model at all.
-                        toolsets = listOf(toolSet),
-                        maxSteps = MAX_ROUNDS + 1,
-                        beforeModelCallbacks = listOf(roundBound),
-                        afterModelCallbacks = listOf(roundBound),
-                        // What a failed tool call looks like to the model is ADK's callback.
-                        onToolErrorCallbacks = listOf(AdkToolErrorHandler()),
+                    buildAgent(
+                        model = model,
+                        systemPrompt = systemPrompt,
+                        config = config,
+                        retries = retries,
+                        diagnostics = diagnostics,
+                        roundBound = roundBound,
                     )
 
                 val sessionId = session?.id ?: UUID.randomUUID().toString()
@@ -328,6 +314,45 @@ internal class AdkTextGen(
             // The run finished: the turn finished. A run that was cancelled never gets here.
             emit(AgentEvent.TurnCompleted)
         }
+
+    /**
+     * The agent of one turn: the model, the tools and the bound.
+     *
+     * The agent is built per turn, because what the turn may do belongs to the turn and not
+     * to the agent: the tools are the tools of this call, and the model is the model of this
+     * provider. The retries the transport reports are told to the reader through the channel
+     * the turn owns.
+     */
+    private fun buildAgent(
+        model: ModelId,
+        systemPrompt: String,
+        config: OpenAiConfig,
+        retries: Channel<AgentEvent>,
+        diagnostics: AgentTurnDiagnostics,
+        roundBound: RoundBound,
+    ): LlmAgent =
+        LlmAgent(
+            name = AdkNames.AGENT,
+            model =
+                AdkRetryingModel(
+                    name = model.model,
+                    model = { onAttempt -> provider.model(model, config, onAttempt) },
+                ) { attempt, total ->
+                    // The transport says the attempt was retried: the diagnostics
+                    // count the retries that really happened, not the calls.
+                    diagnostics.noteRetry()
+                    retries.trySend(AgentEvent.Retry(attempt, total))
+                },
+            instruction = Instruction(systemPrompt),
+            // The catalogue and the rights over it are ADK's: a tool that is switched
+            // off is not offered to the model at all.
+            toolsets = listOf(toolSet),
+            maxSteps = MAX_ROUNDS + 1,
+            beforeModelCallbacks = listOf(roundBound),
+            afterModelCallbacks = listOf(roundBound),
+            // What a failed tool call looks like to the model is ADK's callback.
+            onToolErrorCallbacks = listOf(AdkToolErrorHandler()),
+        )
 
     /**
      * The tools that are switched off, said once each.
