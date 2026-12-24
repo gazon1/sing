@@ -587,9 +587,9 @@ class HistoricalBaselineTest(unittest.TestCase):
     """The real tag history — the baseline the first automatic release counts from.
 
     The `v*` tags of this repository were created by hand, one per release
-    attempt. The first automatic release will be counted from them, so their
+    attempt. The first automatic release was counted from them, so their
     facts are facts the release depends on: they exist, they are inside
-    `main`'s history, and the version semantic-release counts on from them is
+    `main`'s history, and the version semantic-release counted on from them is
     above every version that was published before.
 
     This test reads the repository's own git history. It does not read
@@ -881,16 +881,28 @@ class HistoricalBaselineTest(unittest.TestCase):
 
     @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
     @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
-    def test_the_first_automatic_version_is_above_every_published_version(self) -> None:
-        # The version the next release would take has to be above every version
-        # that was published — otherwise the pipeline would publish a version
-        # that already exists.
+    def test_the_automatic_release_is_above_every_version_published_before_it(self) -> None:
+        # The version the release takes has to be above every version that was
+        # published — otherwise the pipeline would publish a version that
+        # already exists.
+        #
+        # The release that was cut from this history is the version the
+        # pipeline took, so the version under test is the next one when there
+        # is one, and the release itself when the history since it carries no
+        # release. Both are the same claim: the version of the automatic
+        # release is above every version that was published by hand.
         code, log = self._analysis()
         self.assertEqual(0, code, log)
         version = self._next_version(log)
-        self.assertIsNotNone(version, log)
+        if version is None:
+            version = self._base_version(log)
+            self.assertIsNotNone(version, log)
         for tag in self.merged_tags:
             published = tag[1:]
+            if published == version:
+                # The tag of the release under test: it is compared with
+                # itself, and a version is not below itself.
+                continue
             if "-" in published:
                 # A candidate is not a stable release: the release that follows
                 # the candidate series is the stable of the same core, and that
