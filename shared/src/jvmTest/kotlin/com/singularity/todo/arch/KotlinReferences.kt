@@ -71,16 +71,26 @@ internal object KotlinReferences {
                 }
 
         val qualified = LinkedHashSet<String>()
+        // A name inside an import directive is not a use of it — the directive
+        // itself is the use, and it is collected as an import below. Reading the
+        // directive's own path as a qualified name would report it twice: once
+        // as the import, once as a name written in full.
+        val importDirectives = file.collectDescendantsOfType<KtImportDirective>()
+        val inImport = { node: KtElement ->
+            importDirectives.any { directive ->
+                node.textRange.startOffset in directive.textRange
+            }
+        }
         // A type written in full: `val state: com.example.Type`.
         file
             .collectDescendantsOfType<KtUserType>()
-            .filterNot { inPackage(it) }
+            .filterNot { inPackage(it) || inImport(it) }
             .forEach { qualified += normalise(it.text) }
         // A name written in full: `com.example.Type()` — the qualified expression
         // the compiler reads it as, whatever the line breaks are.
         file
             .collectDescendantsOfType<KtDotQualifiedExpression>()
-            .filterNot { inPackage(it) }
+            .filterNot { inPackage(it) || inImport(it) }
             .forEach { qualified += normalise(it.text) }
 
         val identifiers = mutableSetOf<String>()
@@ -94,6 +104,11 @@ internal object KotlinReferences {
         }
 
         return References(
+            packageName =
+                file.packageDirective
+                    ?.fqName
+                    ?.asString()
+                    .orEmpty(),
             imports = imports,
             qualifiedNames = qualified.toList(),
             identifiers = identifiers,
@@ -126,6 +141,7 @@ internal object KotlinReferences {
  * @param identifiers the identifiers the file declares or refers to.
  */
 internal data class References(
+    val packageName: String,
     val imports: List<String>,
     val qualifiedNames: List<String>,
     val identifiers: Set<String>,

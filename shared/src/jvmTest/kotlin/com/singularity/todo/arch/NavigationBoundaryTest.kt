@@ -1,7 +1,8 @@
 package com.singularity.todo.arch
 
-import com.lemonappdev.konsist.api.declaration.KoFileDeclaration
+import com.lemonappdev.konsist.api.Konsist
 import org.junit.jupiter.api.Tag
+import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -41,26 +42,25 @@ import kotlin.test.assertTrue
  * A graph is not a screen: it *is* navigation infrastructure, and a rule that
  * prohibited it would prohibit the architecture instead of protecting it.
  *
- * ## How the sources are read
+ * ## How a use is found
  *
- * With [CommonMainKonsistScope] — the project's existing Konsist scope over every
- * production module — so an import in a comment is not an import.
+ * By the *use*, not by the import. A file can name the Navigation 3 runtime in
+ * full — `androidx.navigation3.runtime.NavBackStack<NavKey>` — and need no import
+ * at all; an import can hide behind an alias — `import …NavBackStack as Stack` —
+ * and the alias changes nothing about what the file reaches for. A gate that
+ * watched the import list would see neither, and the boundary would be a
+ * convention with a test on top of it.
+ *
+ * So the rule reads the syntax tree ([KotlinReferences]): the imports, the names
+ * written in full, and the package the file declares. A comment is not a use,
+ * and a string is not a use — the parser knows the difference, and a scanner
+ * that removed comments with a regular expression would not.
  */
 @Tag("fast")
 class NavigationBoundaryTest {
-    private val scope = CommonMainKonsistScope.scope
-
     @Test
     fun `feature UI does not depend on the Navigation 3 runtime`() {
-        val offenders =
-            violations(
-                scope.files.map { file ->
-                    Source(
-                        path = file.packagePath(),
-                        imports = file.imports.map { it.name },
-                    )
-                },
-            )
+        val offenders = violations(ProductionSources.all())
 
         assertTrue(
             offenders.isEmpty(),
@@ -73,24 +73,26 @@ class NavigationBoundaryTest {
     }
 
     /**
-     * A rule that cannot fire proves nothing — this is the control for the rule above.
+     * The rule has to fire on a plain import.
      *
-     * The deliberately wrong source below is exactly what the issue names: a feature
-     * screen that constructs a `NavBackStack` and reaches for `Nav3State`. It has to be
-     * refused, or the check above passes for the wrong reason.
+     * The obvious door: the type is imported by name and used by name.
      */
     @Test
-    fun `the rule refuses a raw back stack in a feature screen`() {
+    fun `the rule refuses an imported Navigation 3 type in a feature screen`() {
         val offenders =
             violations(
                 listOf(
-                    Source(
+                    source(
                         path = "feature/tasks/presentation/screen/HypotheticalScreen.kt",
-                        imports =
-                            listOf(
-                                "androidx.navigation3.runtime.NavBackStack",
-                                "com.singularity.todo.feature.nav.Nav3State",
-                            ),
+                        text =
+                            """
+                            package com.singularity.todo.feature.tasks.presentation.screen
+
+                            import androidx.navigation3.runtime.NavBackStack
+                            import androidx.navigation3.runtime.NavKey
+
+                            fun navigate(stack: NavBackStack<NavKey>) = stack
+                            """.trimIndent(),
                     ),
                 ),
             )
@@ -98,12 +100,110 @@ class NavigationBoundaryTest {
         assertEquals(
             2,
             offenders.size,
-            "the rule must refuse both the raw stack and the raw state — " +
+            "the rule must refuse the imported stack and the imported key — " +
                 "otherwise the check over the real tree passes for the wrong reason: $offenders",
         )
+    }
+
+    /**
+     * The door the import list cannot see: the name written in full.
+     *
+     * No import, no alias — a type named in full is a use, and the import list
+     * says nothing about it. This is the bypass the rule has to close.
+     */
+    @Test
+    fun `the rule refuses a fully qualified Navigation 3 reference without an import`() {
+        val offenders =
+            violations(
+                listOf(
+                    source(
+                        path = "feature/tasks/presentation/screen/HypotheticalScreen.kt",
+                        text =
+                            """
+                            package com.singularity.todo.feature.tasks.presentation.screen
+
+                            fun navigate(stack: androidx.navigation3.runtime.NavBackStack<Any>) = stack
+                            """.trimIndent(),
+                    ),
+                ),
+            )
+
+        assertEquals(
+            1,
+            offenders.size,
+            "a fully qualified reference is a use — the rule must refuse it without " +
+                "an import to point at: $offenders",
+        )
         assertTrue(
-            offenders.any { it.contains("NavBackStack") } && offenders.any { it.contains("Nav3State") },
-            "the refusals must name the offending import: $offenders",
+            offenders.single().contains("androidx.navigation3.runtime.NavBackStack"),
+            "the refusal must name the offending type: $offenders",
+        )
+    }
+
+    /**
+     * The door the import list sees but misreads: the alias.
+     *
+     * An aliased import is an import, and the alias changes nothing about what
+     * the file reaches for.
+     */
+    @Test
+    fun `the rule refuses an aliased import of a forbidden type`() {
+        val offenders =
+            violations(
+                listOf(
+                    source(
+                        path = "feature/tasks/presentation/screen/HypotheticalScreen.kt",
+                        text =
+                            """
+                            package com.singularity.todo.feature.tasks.presentation.screen
+
+                            import androidx.navigation3.runtime.NavBackStack as Stack
+
+                            fun navigate(stack: Stack<Any>) = stack
+                            """.trimIndent(),
+                    ),
+                ),
+            )
+
+        assertEquals(
+            1,
+            offenders.size,
+            "an alias hides the name, not the dependency — the rule must refuse it: $offenders",
+        )
+    }
+
+    /**
+     * The app's own stack-mutating types, named in full.
+     *
+     * The forbidden list is a list of exact names, and a name written in full is
+     * a use of one of them — whether it is read or called.
+     */
+    @Test
+    fun `the rule refuses a fully qualified use of an app level navigation type`() {
+        val offenders =
+            violations(
+                listOf(
+                    source(
+                        path = "feature/tasks/presentation/screen/HypotheticalScreen.kt",
+                        text =
+                            """
+                            package com.singularity.todo.feature.tasks.presentation.screen
+
+                            fun read(): Any = com.singularity.todo.feature.nav.Nav3State
+                            """.trimIndent(),
+                    ),
+                ),
+            )
+
+        assertEquals(
+            1,
+            offenders.size,
+            "the app's own navigation types are forbidden in feature UI however they " +
+                "are named: $offenders",
+        )
+        assertTrue(
+            offenders.single().contains("com.singularity.todo.feature.nav.Nav3State"),
+            "the refusal must name the offending type: $offenders",
         )
     }
 
@@ -118,28 +218,53 @@ class NavigationBoundaryTest {
             violations(
                 listOf(
                     // Intra-feature: a screen uses its own typed navigator.
-                    Source(
+                    source(
                         path = "feature/tasks/presentation/screen/HypotheticalScreen.kt",
-                        imports = listOf("com.singularity.todo.feature.tasks.presentation.nav.TasksNavigator"),
+                        text =
+                            """
+                            package com.singularity.todo.feature.tasks.presentation.screen
+
+                            import com.singularity.todo.feature.tasks.presentation.nav.TasksNavigator
+
+                            fun open(navigator: TasksNavigator) = navigator.openDetail(1L)
+                            """.trimIndent(),
                     ),
                     // Cross-feature: a screen uses the app-level callback.
-                    Source(
+                    source(
                         path = "feature/tasks/presentation/screen/HypotheticalScreen.kt",
-                        imports = listOf("com.singularity.todo.feature.nav.LocalAppNavigator"),
+                        text =
+                            """
+                            package com.singularity.todo.feature.tasks.presentation.screen
+
+                            import com.singularity.todo.feature.nav.LocalAppNavigator
+
+                            fun open(navigator: LocalAppNavigator) = navigator.navigate(1L)
+                            """.trimIndent(),
                     ),
                     // The graph itself: the typed navigator owns the stack it navigates.
-                    Source(
+                    source(
                         path = "feature/tasks/presentation/nav/TasksNavigator.kt",
-                        imports = listOf("androidx.navigation3.runtime.NavBackStack"),
+                        text =
+                            """
+                            package com.singularity.todo.feature.tasks.presentation.nav
+
+                            import androidx.navigation3.runtime.NavBackStack
+
+                            fun navigate(stack: NavBackStack<Any>) = stack
+                            """.trimIndent(),
                     ),
                     // The navigation infrastructure: the state and the stacks it owns.
-                    Source(
+                    source(
                         path = "feature/nav/Nav3State.kt",
-                        imports =
-                            listOf(
-                                "androidx.navigation3.runtime.NavBackStack",
-                                "com.singularity.todo.feature.nav.Nav3State",
-                            ),
+                        text =
+                            """
+                            package com.singularity.todo.feature.nav
+
+                            import androidx.navigation3.runtime.NavBackStack
+                            import com.singularity.todo.feature.nav.Nav3State
+
+                            fun navigate(stack: NavBackStack<Any>): Nav3State = Nav3State()
+                            """.trimIndent(),
                     ),
                 ),
             )
@@ -152,6 +277,44 @@ class NavigationBoundaryTest {
     }
 
     /**
+     * The rule over real files, not only over snippets.
+     *
+     * The fixtures are files on disk that never compile — they exist to be
+     * wrong — and they are read by the same reading the production scan uses.
+     * A rule that only fires on a snippet it built itself proves nothing about
+     * the tree.
+     */
+    @Test
+    fun `the rule refuses the real files that reach the navigation infrastructure`() {
+        val offenders = violations(fixtureSources())
+
+        listOf(
+            "FullyQualifiedNavBackStackFixture",
+            "AliasedNavBackStackFixture",
+            "ImportedNavBackStackFixture",
+            "FullyQualifiedNav3StateFixture",
+        ).forEach { fixture ->
+            assertTrue(
+                offenders.any { offender -> offender.contains(fixture) },
+                "the fixture `$fixture was not caught — the rule reads real files, and " +
+                    "the file is the one that breaks the rule: $offenders",
+            )
+        }
+
+        listOf(
+            "LocalAppNavigatorFixture",
+            "TypedFeatureNavigatorFixture",
+            "NavigationInfrastructureFixture",
+            "FeatureGraphFixture",
+        ).forEach { fixture ->
+            assertTrue(
+                offenders.none { offender -> offender.contains(fixture) },
+                "the fixture `$fixture was refused — it is one of the sanctioned paths: $offenders",
+            )
+        }
+    }
+
+    /**
      * The scan has to read the tree it claims to guard.
      *
      * A check over zero files reports green exactly like a check over all of them —
@@ -161,7 +324,7 @@ class NavigationBoundaryTest {
     @Test
     fun `the scan reads the feature tree`() {
         val featureFiles =
-            scope.files.filter { file -> file.packagePath().startsWith("feature/") }
+            ProductionSources.all().filter { source -> source.packageName.startsWith(FEATURE_ROOT) }
 
         assertTrue(
             featureFiles.isNotEmpty(),
@@ -171,7 +334,7 @@ class NavigationBoundaryTest {
 
         val sanctioned =
             featureFiles
-                .flatMap { file -> file.imports.map { it.name } }
+                .flatMap { source -> source.references.imports }
                 .filter { name ->
                     name == "com.singularity.todo.feature.nav.LocalAppNavigator" ||
                         name.endsWith(".presentation.nav.LocalTasksNavigator") ||
@@ -187,79 +350,138 @@ class NavigationBoundaryTest {
         )
     }
 
-    /** A source file, reduced to what the rule reads. */
-    private data class Source(val path: String, val imports: List<String>)
-
-    /**
-     * The refusals among [sources]: `path: import — why`.
-     *
-     * A pure function over (path, imports) so the rule can be exercised on a
-     * deliberately wrong source — the control the test above needs.
-     */
-    private fun violations(sources: List<Source>): List<String> =
+    /** The refusals among [sources]: `path: name — why`. */
+    private fun violations(sources: List<ProductionSource>): List<String> =
         sources
-            .filter { source -> isFeatureUi(source.path) }
+            .filter { source -> isFeatureUi(source.packageName) }
             .flatMap { source ->
-                source.imports.mapNotNull { name ->
-                    val why = whyForbidden(name) ?: return@mapNotNull null
-                    "${source.path}: $name — $why"
+                forbidden(source).map { name ->
+                    "${source.path}: $name — ${why(name)}"
                 }
             }
+
+    /**
+     * The names in [source] the boundary refuses.
+     *
+     * Two doors, and a use is a use through either of them: the import list,
+     * and the names the code writes in full. The alias is not a third door — an
+     * aliased import is an import, and the import list already carries the path
+     * the alias hides.
+     */
+    private fun forbidden(source: ProductionSource): List<String> {
+        val references = source.references
+        val imported = references.imports.filter { path -> isForbidden(path) }
+        val qualified = references.qualifiedNames.filter { name -> isForbidden(name) }
+
+        // The syntax tree names a qualified type twice: once as the whole path
+        // (`androidx.navigation3.runtime.NavBackStack`) and once as the package
+        // the path is built on (`androidx.navigation3.runtime`). The package is
+        // not a second offence — it is the beginning of the first one — so among
+        // the names written in full, a name that another name continues is
+        // dropped. The imports are not pruned this way: two different imported
+        // types of the same package are two offences, not one.
+        val pruned =
+            qualified.filter { name ->
+                qualified.none { other -> other != name && other.startsWith("$name.") }
+            }
+
+        return (imported + pruned).distinct()
+    }
+
+    /**
+     * Is this name forbidden?
+     *
+     * A name written in full may carry more than the forbidden name —
+     * `…Nav3State.foo()` is a use of `Nav3State` — so the rule matches the name
+     * and the names below it, on the segment boundary. The app's own types are
+     * matched exactly: `Nav3State` is a prefix of `Nav3StateFactory`, and a
+     * prefix rule would refuse the factory too — the kind of rule that looks
+     * thorough and is wrong.
+     */
+    private fun isForbidden(name: String): Boolean {
+        if (name == NAV3_ROOT || name.startsWith("$NAV3_ROOT.")) return true
+
+        return FORBIDDEN_APP_TYPES.any { forbidden ->
+            name == forbidden || name.startsWith("$forbidden.")
+        }
+    }
 
     /**
      * Is this package feature *UI* — a screen, a content block, a host?
      *
      * The navigation infrastructure is not UI, however it is filed:
-     * The `feature/nav` package is the app's navigation core, and the
+     * the `feature/nav` package is the app's navigation core, and the
      * `feature/<feature>/presentation/nav` package of a feature is that feature's
      * own graph and typed navigator — the two places that are *supposed* to hold a
      * back stack.
      */
-    private fun isFeatureUi(path: String): Boolean {
-        if (!path.startsWith("feature/")) return false
-        if (path == "feature/nav" || path.startsWith("feature/nav/")) return false
-        return !isFeatureNavPackage(path)
+    private fun isFeatureUi(packageName: String): Boolean {
+        if (!packageName.startsWith(FEATURE_ROOT)) return false
+        if (packageName == FEATURE_NAV || packageName.startsWith("$FEATURE_NAV.")) return false
+
+        return !isFeatureNavPackage(packageName)
     }
 
     /**
      * Is this the navigation package of a feature?
      *
-     * The shape of the path, not a list of the features that exist today: a feature
-     * that grows a nav package gets the exemption without a list here having to know
-     * about it, and a package that is not navigation infrastructure cannot claim the
-     * exemption by being named in a list.
+     * The shape of the package, not a list of the features that exist today: a
+     * feature that grows a nav package gets the exemption without a list here
+     * having to know about it, and a package that is not navigation infrastructure
+     * cannot claim the exemption by being named in a list.
      */
-    private fun isFeatureNavPackage(path: String): Boolean =
-        path.endsWith("/presentation/nav") || path.contains("/presentation/nav/")
+    private fun isFeatureNavPackage(packageName: String): Boolean =
+        packageName.endsWith(".presentation.nav") || packageName.contains(".presentation.nav.")
 
-    /** Why the import is refused, or null when it is allowed. */
-    private fun whyForbidden(name: String): String? =
-        when {
-            name.startsWith(NAV3_RUNTIME) -> {
-                "the Navigation 3 runtime belongs to the graph and the shell; a screen " +
-                    "navigates through its feature navigator or `LocalAppNavigator`"
-            }
-
-            name in FORBIDDEN_APP_TYPES -> {
-                "the app's stack-mutating navigation infrastructure; a screen navigates " +
-                    "through its feature navigator or `LocalAppNavigator`"
-            }
-
-            else -> {
-                null
-            }
+    /** Why the name is refused. */
+    private fun why(name: String): String =
+        if (name == NAV3_ROOT || name.startsWith("$NAV3_ROOT.")) {
+            "the Navigation 3 runtime belongs to the graph and the shell; a screen " +
+                "navigates through its feature navigator or `LocalAppNavigator`"
+        } else {
+            "the app's stack-mutating navigation infrastructure; a screen navigates " +
+                "through its feature navigator or `LocalAppNavigator`"
         }
 
-    /** The package path of a file, e.g. `feature/tasks/presentation/nav`. */
-    private fun KoFileDeclaration.packagePath(): String =
-        CommonMainKonsistScope
-            .sourcePath(path)
-            .substringBeforeLast('/', "")
-            .removePrefix("com/singularity/todo/")
+    /** A source, given as the path it is reported under and the code it holds. */
+    private fun source(
+        path: String,
+        text: String,
+    ): ProductionSource = ProductionSource(path = path, text = text)
+
+    /**
+     * The fixture files, read the way the production scan reads its files.
+     *
+     * They live outside the Kotlin source path — they exist to be wrong — so
+     * they are read from the fixtures root the build declares.
+     */
+    private fun fixtureSources(): List<ProductionSource> =
+        Konsist
+            .scopeFromExternalDirectory(fixtureRoot())
+            .files
+            .map { file -> ProductionSource(path = file.path, text = file.text) }
+
+    /** The directory the navigation fixtures live in. */
+    private fun fixtureRoot(): String {
+        val root =
+            System.getProperty("jvmTestFixtures.root")
+                ?: error(
+                    "jvmTestFixtures.root system property is not set — " +
+                        "see the jvmTest task config in shared/build.gradle.kts",
+                )
+
+        return File(root, "arch/navigation").path
+    }
 
     private companion object {
-        /** Any type of the Navigation 3 runtime. */
-        const val NAV3_RUNTIME = "androidx.navigation3."
+        /** Any type of the Navigation 3 runtime — the whole library, not one package. */
+        const val NAV3_ROOT = "androidx.navigation3"
+
+        /** The packages the features live in. */
+        const val FEATURE_ROOT = "com.singularity.todo.feature."
+
+        /** The app's navigation core. */
+        const val FEATURE_NAV = "com.singularity.todo.feature.nav"
 
         /**
          * The app's own stack-mutating navigation infrastructure, by exact name.

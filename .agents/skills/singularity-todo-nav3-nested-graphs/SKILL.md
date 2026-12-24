@@ -280,10 +280,12 @@ policy and the entry lifecycle are written against.
 
 This is a gate, not a convention:
 `shared/src/jvmTest/kotlin/com/singularity/todo/arch/NavigationBoundaryTest.kt`
-refuses any `androidx.navigation3` import — and the app's `Nav3State`,
-`LocalNav3State`, `Navigator`, `AppNavStacks` — in a feature file outside the
-navigation packages. The navigation packages are exempt, because a graph *is*
-navigation infrastructure:
+refuses any *use* of the `androidx.navigation3` runtime — an import, an aliased
+import, or a name written in full (`androidx.navigation3.runtime.NavBackStack`) —
+and the app's `Nav3State`, `LocalNav3State`, `Navigator`, `AppNavStacks` — in a
+feature file outside the navigation packages. The rule reads the syntax tree, so a
+comment or a string that names a type is not a use of it. The navigation packages
+are exempt, because a graph *is* navigation infrastructure:
 
 - `feature/nav/**` — route keys, state, policy, entry contributors;
 - `feature/<feature>/presentation/nav/**` — the graph, its typed navigator, and

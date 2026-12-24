@@ -54,12 +54,15 @@ navigator, or through `LocalAppNavigator` for a cross-feature destination.**
   `TasksRoute`, `NotesRoute`, …) and the app-level callback
   (`LocalAppNavigator`, `NavCallbacks`). Cross-feature navigation is a supported
   use case, not a violation.
-- The gate is a Konsist architecture test over the production sources — the
-  project's existing architecture-test infrastructure, not a new static-analysis
-  framework and not a repository-wide string scan. It carries a control: a
-  deliberately wrong source (a feature screen that holds a `NavBackStack` and
-  reaches for `Nav3State`) has to be refused, and the sanctioned paths have to stay
-  allowed.
+- The gate is an architecture test over the production sources — the project's
+  existing architecture-test infrastructure (Konsist for the `commonMain` roots,
+  the Kotlin compiler's own parser for the syntax tree), not a new static-analysis
+  framework and not a repository-wide string scan. It reads *uses*, not imports: a
+  name written in full (`androidx.navigation3.runtime.NavBackStack`) and an aliased
+  import are uses too, and a comment or a string that names a type is not. It
+  carries a control: a deliberately wrong source (a feature screen that holds a
+  `NavBackStack` and reaches for `Nav3State`) has to be refused, and the sanctioned
+  paths have to stay allowed.
 
 # Rationale
 
@@ -86,8 +89,11 @@ navigator, or through `LocalAppNavigator` for a cross-feature destination.**
 - The `Navigator` class stays the app-level implementation behind
   `LocalAppNavigator`; it is no longer reachable from a feature screen, so the
   policy it applies cannot be bypassed by a screen that skips the callback.
-- The rule covers the common sources of every production module. The platform
-  source sets hold the shells, which the rule exempts by construction.
+- The rule covers the common sources of every production module *and* the platform
+  production roots (`:shared`'s `jvmMain`, `androidMain` and `jvmAndroidMain`, and
+  `:desktopApp`'s `main`) — the platform roots hold feature code too, so a screen
+  that lives there is feature UI like any other. The app shell is outside the rule
+  by construction, not by exemption.
 
 # Links
 
