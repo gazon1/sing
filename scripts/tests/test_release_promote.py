@@ -212,6 +212,111 @@ class PromotionTest(unittest.TestCase):
         self.assertIn("confirmation", str(raised.exception))
         self.assertFalse(runner.ran("gh pr merge"))
 
+    # -- every check, not only the required ones --------------------------
+
+    def test_the_merge_refuses_when_a_check_outside_the_branch_list_failed(self) -> None:
+        """A red job in a lane without a verdict is a red run."""
+        pull_request = dict(PULL_REQUEST)
+        pull_request["statusCheckRollup"] = list(PULL_REQUEST["statusCheckRollup"]) + [
+            {
+                "__typename": "CheckRun",
+                "name": "osv",
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+            }
+        ]
+        runner = FakeRunner(self._merge_answers(pull_request))
+        with self.assertRaises(_promote.Refusal) as raised:
+            self._promoter(runner).merge(42, assume_yes=True)
+        self.assertIn("osv", str(raised.exception))
+        self.assertFalse(runner.ran("gh pr merge"))
+
+    def test_the_merge_refuses_while_a_check_is_still_running(self) -> None:
+        """An unfinished check is not a green check."""
+        pull_request = dict(PULL_REQUEST)
+        pull_request["statusCheckRollup"] = list(PULL_REQUEST["statusCheckRollup"]) + [
+            {
+                "__typename": "CheckRun",
+                "name": "JVM tests",
+                "status": "IN_PROGRESS",
+                "conclusion": "",
+            }
+        ]
+        runner = FakeRunner(self._merge_answers(pull_request))
+        with self.assertRaises(_promote.Refusal) as raised:
+            self._promoter(runner).merge(42, assume_yes=True)
+        self.assertIn("JVM tests", str(raised.exception))
+        self.assertFalse(runner.ran("gh pr merge"))
+
+    def test_the_merge_accepts_a_skipped_check(self) -> None:
+        """A job the event made inapplicable is not a failure."""
+        pull_request = dict(PULL_REQUEST)
+        pull_request["statusCheckRollup"] = list(PULL_REQUEST["statusCheckRollup"]) + [
+            {
+                "__typename": "CheckRun",
+                "name": "Toolchain build",
+                "status": "COMPLETED",
+                "conclusion": "SKIPPED",
+            }
+        ]
+        runner = FakeRunner(self._merge_answers(pull_request))
+        self._promoter(runner).merge(42, assume_yes=True)
+        self.assertTrue(runner.ran("gh pr merge"))
+
+    def test_the_merge_reads_the_e2e_shards_through_their_verdict(self) -> None:
+        """A red shard is accepted debt when the lane's verdict is green."""
+        import json
+
+        protection = _ok(
+            json.dumps(
+                {
+                    "required_status_checks": {
+                        "contexts": ["CI gate", "easement", "Migrations", "maestro-results"]
+                    }
+                }
+            )
+        )
+        pull_request = dict(PULL_REQUEST)
+        pull_request["statusCheckRollup"] = list(PULL_REQUEST["statusCheckRollup"]) + [
+            {
+                "__typename": "CheckRun",
+                "name": "maestro-results",
+                "status": "COMPLETED",
+                "conclusion": "SUCCESS",
+            },
+            {
+                "__typename": "CheckRun",
+                "name": "e2e (smoke, shard 3)",
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+            },
+        ]
+        answers = self._merge_answers(pull_request)
+        answers = [
+            (prefix, protection) if prefix == ("gh", "api") else (prefix, result)
+            for prefix, result in answers
+        ]
+        runner = FakeRunner(answers)
+        self._promoter(runner).merge(42, assume_yes=True)
+        self.assertTrue(runner.ran("gh pr merge"))
+
+    def test_the_merge_refuses_a_red_shard_when_the_verdict_is_not_required(self) -> None:
+        """Without a required verdict the shard is the verdict, and it is red."""
+        pull_request = dict(PULL_REQUEST)
+        pull_request["statusCheckRollup"] = list(PULL_REQUEST["statusCheckRollup"]) + [
+            {
+                "__typename": "CheckRun",
+                "name": "e2e (smoke, shard 3)",
+                "status": "COMPLETED",
+                "conclusion": "FAILURE",
+            },
+        ]
+        runner = FakeRunner(self._merge_answers(pull_request))
+        with self.assertRaises(_promote.Refusal) as raised:
+            self._promoter(runner).merge(42, assume_yes=True)
+        self.assertIn("e2e (smoke, shard 3)", str(raised.exception))
+        self.assertFalse(runner.ran("gh pr merge"))
+
     # -- the promotion pull request ----------------------------------------
 
     def _promote_answers(self, pull_requests: list[dict]) -> list:

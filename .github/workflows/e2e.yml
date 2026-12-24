@@ -8,7 +8,8 @@ name: E2E (Maestro)
     - v*
   pull_request:
     types:
-    - labeled
+    - opened
+    - reopened
     - synchronize
     branches:
     - main
@@ -49,9 +50,7 @@ jobs:
         uv sync --project scripts/src --locked
         uv run --project scripts/src python scripts/ci/validate-maestro-selectors.py
   plan:
-    if: |-
-      github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'run-maestro') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'run-maestro'))
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -303,10 +302,10 @@ jobs:
         path: ~/.maestro/tests/**
         if-no-files-found: ignore
         retention-days: 7
-    - name: Post advisory warning on failure
+    - name: Post the failure as a warning
       if: failure()
       run: |
-        echo "::warning::E2E smoke failed. This is an advisory gate — it does not block release." && echo "::warning::See https://github.com/gazon1/sing/issues/721 (owner: gazon1)"
+        echo "::warning::E2E smoke failed. The lane's verdict is the maestro-results job: a failure inside the accepted debt floor is a warning, a cause that comes back is a regression and blocks the promotion." && echo "::warning::See https://github.com/gazon1/sing/issues/721 (owner: gazon1)"
   maestro-results:
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.e2e.result != 'skipped' }}
     needs:

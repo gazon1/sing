@@ -193,8 +193,19 @@ request into `main` is already open. `just release-promote-merge` refuses
 a pull request that is not the promotion (another head, another base, another
 repository, not open), a pull request whose required checks are not all green
 — the contexts are read from the branch protection of `main`, not written
-down in the script — and it asks before it merges. The unattended form is
+down in the script — **and** a pull request with a red check outside that
+list: every check run of the head commit has to be green, and a lane that has
+a verdict in the branch protection is read through that verdict (the E2E
+shards through `maestro-results`, so a failure inside the accepted debt floor
+stays a warning). It asks before it merges. The unattended form is
 `just release-promote-merge 42 --yes`.
+
+The E2E lane runs on every pull request into `main` (the `run-maestro` label
+is gone — ADR
+`docs/decisions/2026-12-24-a-promotion-merges-only-when-every-check-is-green.md`),
+so the promotion pull request carries a Maestro verdict of its own. A
+promotion without one is a promotion that cannot be merged: `main` demands
+`maestro-results`.
 
 **The same thing in the UI.** Open the pull request from `dev` into `main`,
 wait for the checks, and use the **Create a merge commit** button — not
