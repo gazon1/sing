@@ -293,6 +293,8 @@ class NavigationBoundaryTest {
             "AliasedNavBackStackFixture",
             "ImportedNavBackStackFixture",
             "FullyQualifiedNav3StateFixture",
+            "WildcardAppNavigationImportFixtureTest",
+            "WildcardAppNavBackStackFixtureTest",
         ).forEach { fixture ->
             assertTrue(
                 offenders.any { offender -> offender.contains(fixture) },
@@ -306,12 +308,167 @@ class NavigationBoundaryTest {
             "TypedFeatureNavigatorFixture",
             "NavigationInfrastructureFixture",
             "FeatureGraphFixture",
+            "WildcardLocalAppNavigatorFixtureTest",
+            "WildcardMentionOnlyFixtureTest",
+            "WildcardLocalDeclarationFixtureTest",
         ).forEach { fixture ->
             assertTrue(
                 offenders.none { offender -> offender.contains(fixture) },
                 "the fixture `$fixture was refused — it is one of the sanctioned paths: $offenders",
             )
         }
+    }
+
+    /**
+     * The door the import list cannot see: the star import.
+     *
+     * A star import names a package, not a symbol — `com.singularity.todo.feature.nav.*`
+     * matches none of the forbidden names, and the symbol the file then uses is
+     * written bare. The import list therefore says nothing about the use, and a
+     * gate that reads only the imports walks straight through it.
+     */
+    @Test
+    fun `the rule refuses a forbidden app type reached through a star import`() {
+        val offenders =
+            violations(
+                fixtureSources().filter { source ->
+                    source.path.contains("WildcardAppNavigationImportFixtureTest")
+                },
+            )
+
+        assertEquals(
+            1,
+            offenders.size,
+            "a star import carries the forbidden type into the screen — the rule must " +
+                "refuse the use, not the import: $offenders",
+        )
+        assertTrue(
+            offenders.single().contains("com.singularity.todo.feature.nav.Nav3State"),
+            "the refusal must name the offending type: $offenders",
+        )
+    }
+
+    /**
+     * The same door, for the app's own stack factory.
+     *
+     * A forbidden function is forbidden by its name, whatever route the name
+     * takes to the call.
+     */
+    @Test
+    fun `the rule refuses a forbidden app function reached through a star import`() {
+        val offenders =
+            violations(
+                fixtureSources().filter { source ->
+                    source.path.contains("WildcardAppNavBackStackFixtureTest")
+                },
+            )
+
+        assertEquals(
+            1,
+            offenders.size,
+            "a star import carries the forbidden function into the screen — the rule " +
+                "must refuse the call: $offenders",
+        )
+        assertTrue(
+            offenders.single().contains("com.singularity.todo.feature.nav.rememberAppNavBackStack"),
+            "the refusal must name the offending function: $offenders",
+        )
+    }
+
+    /**
+     * The control for the star import: the sanctioned path through it stays allowed.
+     *
+     * The star import is not the offence — the use of a forbidden symbol is. A
+     * rule that refused the package would refuse the architecture instead of
+     * protecting it.
+     */
+    @Test
+    fun `a star import of the navigation core stays allowed when only sanctioned names are used`() {
+        val offenders =
+            violations(
+                listOf(
+                    source(
+                        path = "feature/tasks/presentation/screen/HypotheticalScreen.kt",
+                        text =
+                            """
+                            package com.singularity.todo.feature.tasks.presentation.screen
+
+                            import com.singularity.todo.feature.nav.*
+
+                            fun open(navigator: LocalAppNavigator) = navigator.navigate(1L)
+                            """.trimIndent(),
+                    ),
+                ),
+            )
+
+        assertEquals(
+            emptyList(),
+            offenders,
+            "the cross-feature path is sanctioned, star import or not: $offenders",
+        )
+    }
+
+    /**
+     * The control for the mention: a name in prose is not a use.
+     */
+    @Test
+    fun `a forbidden name mentioned in a comment or a string is not a use`() {
+        val offenders =
+            violations(
+                listOf(
+                    source(
+                        path = "feature/tasks/presentation/screen/HypotheticalScreen.kt",
+                        text =
+                            """
+                            package com.singularity.todo.feature.tasks.presentation.screen
+
+                            import com.singularity.todo.feature.nav.*
+
+                            /** Reads the Nav3State — mentioned, never used. */
+                            fun label(): String = "Nav3State"
+                            """.trimIndent(),
+                    ),
+                ),
+            )
+
+        assertEquals(
+            emptyList(),
+            offenders,
+            "a mention is not a use — a string that holds the name must not be read as one: $offenders",
+        )
+    }
+
+    /**
+     * The control for the shadow: a declaration of the same name is the file's own.
+     */
+    @Test
+    fun `a local declaration of the same name is not a use of the imported one`() {
+        val offenders =
+            violations(
+                listOf(
+                    source(
+                        path = "feature/tasks/presentation/screen/HypotheticalScreen.kt",
+                        text =
+                            """
+                            package com.singularity.todo.feature.tasks.presentation.screen
+
+                            import com.singularity.todo.feature.nav.*
+
+                            class Nav3State {
+                                val value: Int = 0
+                            }
+
+                            fun own(): Nav3State = Nav3State()
+                            """.trimIndent(),
+                    ),
+                ),
+            )
+
+        assertEquals(
+            emptyList(),
+            offenders,
+            "a declaration shadows the import — the use is the file's own type: $offenders",
+        )
     }
 
     /**
@@ -373,6 +530,13 @@ class NavigationBoundaryTest {
         val imported = references.imports.filter { path -> isForbidden(path) }
         val qualified = references.qualifiedNames.filter { name -> isForbidden(name) }
 
+        // The star import: the package the file reaches for with a star, and the
+        // forbidden member of it the file then uses by its short name. The
+        // import list cannot see this — the star names a package, and the use is
+        // written bare — but the two halves together say what the file reaches
+        // for.
+        val star = starViolations(references)
+
         // The syntax tree names a qualified type twice: once as the whole path
         // (`androidx.navigation3.runtime.NavBackStack`) and once as the package
         // the path is built on (`androidx.navigation3.runtime`). The package is
@@ -385,7 +549,30 @@ class NavigationBoundaryTest {
                 qualified.none { other -> other != name && other.startsWith("$name.") }
             }
 
-        return (imported + pruned).distinct()
+        return (imported + pruned + star).distinct()
+    }
+
+    /**
+     * The forbidden symbols a file reaches through a star import.
+     *
+     * The star import is not the offence — the use of a forbidden symbol is. So
+     * the package the star names is matched against the forbidden symbols *of
+     * that package* — exactly, because a star import does not bring the members
+     * of the packages below it — and the symbol has to be *used* by its short
+     * name, and not shadowed by a declaration of the file's own.
+     *
+     * The forbidden names come from [FORBIDDEN_APP_TYPES] itself: a second list
+     * would be a second truth, and the two would drift apart.
+     */
+    private fun starViolations(references: References): List<String> {
+        val used = references.unqualifiedReferences - references.declaredNames
+
+        return references.starImports.flatMap { packageName ->
+            FORBIDDEN_APP_TYPES.filter { forbidden ->
+                forbidden.substringBeforeLast(".") == packageName &&
+                    forbidden.substringAfterLast(".") in used
+            }
+        }
     }
 
     /**

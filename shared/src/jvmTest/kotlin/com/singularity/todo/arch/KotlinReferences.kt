@@ -4,6 +4,7 @@ import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
+import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtImportDirective
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
@@ -73,6 +74,20 @@ internal object KotlinReferences {
 
         val imports = importDirectives.map(importedPath)
 
+        // The packages the file reaches for with a star. A star import names a
+        // package, not a symbol — every member of the package comes with it —
+        // so the import list alone cannot say which of those members the file
+        // then uses. A gate that watches the app's own navigation types needs
+        // both halves: the package, and the names the file uses out of it.
+        val starImports =
+            importDirectives
+                .filter { directive -> directive.isAllUnder }
+                .map { directive ->
+                    normalise(directive.text)
+                        .removePrefix("import")
+                        .substringBefore(".*")
+                }
+
         // The aliases the imports carry: the name the file calls the function by,
         // and the function it reaches for. An alias renames the call, not the
         // function — so a gate that resolves an alias resolves it to the imported
@@ -107,14 +122,26 @@ internal object KotlinReferences {
             .forEach { qualified += normalise(it.text) }
 
         val identifiers = mutableSetOf<String>()
+        // The names the file declares. A declaration shadows an import of the
+        // same name: a file that declares `Nav3State` itself uses its own, and
+        // a gate that read the use as a use of the imported symbol would refuse
+        // a file that breaks no rule at all.
+        val declaredNames = mutableSetOf<String>()
         // A declaration names the identifier it declares.
         file.collectDescendantsOfType<KtNamedDeclaration>().forEach { declaration ->
-            declaration.name?.let { identifiers += it }
+            declaration.name?.let {
+                identifiers += it
+                declaredNames += it
+            }
         }
         // A reference names the identifier it refers to.
         file.collectDescendantsOfType<KtNameReferenceExpression>().forEach { reference ->
             identifiers += reference.getReferencedName()
         }
+
+        // The names the file refers to *without a qualifier of its own* — the
+        // names a star import can supply.
+        val unqualifiedReferences = unqualifiedNamesOf(file, inImport)
 
         // The calls the file makes. A call is not a mention: a KDoc that names a
         // function is not a call to it, and a string that holds the name is not a
@@ -137,7 +164,51 @@ internal object KotlinReferences {
             qualifiedNames = qualified.toList(),
             identifiers = identifiers,
             calls = calls,
+            starImports = starImports,
+            unqualifiedReferences = unqualifiedReferences,
+            declaredNames = declaredNames,
         )
+    }
+
+    /**
+     * The names the file refers to without a qualifier of its own — the names a
+     * star import can supply.
+     *
+     * A name written in full is not one: it carries its own path, and the path
+     * is what the import list and the qualified names already carry. Nor is the
+     * last segment of a qualified expression (`a.b` is a use of `a`, and reaches
+     * for `b` through it).
+     */
+    private fun unqualifiedNamesOf(
+        file: KtFile,
+        inImport: (KtElement) -> Boolean,
+    ): Set<String> =
+        file
+            .collectDescendantsOfType<KtNameReferenceExpression>()
+            .filterNot { reference -> inImport(reference) }
+            .filterNot { reference -> isQualified(reference) }
+            .map { reference -> reference.getReferencedName() }
+            .toSet()
+
+    /**
+     * Is this name written with a qualifier of its own?
+     *
+     * A qualified type (`a.b.C`) carries its path in the type: the name of the
+     * type is the last segment of that path, not a reference to an imported
+     * symbol. The selector of a qualified expression (`a.b`) is the same — the
+     * expression names `a` and reaches for `b` through it.
+     */
+    private fun isQualified(reference: KtNameReferenceExpression): Boolean {
+        val parent = reference.parent as? KtElement
+        if (parent is KtDotQualifiedExpression && parent.selectorExpression == reference) return true
+
+        var current: KtElement? = parent
+        while (current != null) {
+            if (current is KtUserType && current.qualifier != null) return true
+            current = current.parent as? KtElement
+        }
+
+        return false
     }
 
     /**
@@ -208,4 +279,26 @@ internal data class References(
      * function the import names, so the alias does not make the call invisible.
      */
     val calls: List<String> = emptyList(),
+    /**
+     * The packages the file reaches for with a star import.
+     *
+     * A star import names a package, not a symbol, so a gate that watches the
+     * app's own navigation types cannot read the use of one out of the import
+     * list — it has to look at the names the file uses out of the package.
+     */
+    val starImports: List<String> = emptyList(),
+    /**
+     * The names the file refers to without a qualifier of its own — the names a
+     * star import can supply.
+     *
+     * A name written in full is not among them: it carries its own path. A
+     * mention in a comment or in a string is not among them either — the parser
+     * reads a comment as a comment and a string as a string.
+     */
+    val unqualifiedReferences: Set<String> = emptySet(),
+    /**
+     * The names the file declares — a declaration shadows an import of the same
+     * name.
+     */
+    val declaredNames: Set<String> = emptySet(),
 )

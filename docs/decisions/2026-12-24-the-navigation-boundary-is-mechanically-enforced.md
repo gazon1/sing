@@ -59,10 +59,13 @@ navigator, or through `LocalAppNavigator` for a cross-feature destination.**
   the Kotlin compiler's own parser for the syntax tree), not a new static-analysis
   framework and not a repository-wide string scan. It reads *uses*, not imports: a
   name written in full (`androidx.navigation3.runtime.NavBackStack`) and an aliased
-  import are uses too, and a comment or a string that names a type is not. It
-  carries a control: a deliberately wrong source (a feature screen that holds a
-  `NavBackStack` and reaches for `Nav3State`) has to be refused, and the sanctioned
-  paths have to stay allowed.
+  import are uses too, and a comment or a string that names a type is not. A star
+  import does not hide a use either: the gate reads the names the file uses out of
+  the package the star names and refuses the forbidden symbol among them — the star
+  import itself is not the offence, so the sanctioned symbols it brings
+  (`LocalAppNavigator`) stay allowed. It carries a control: a deliberately wrong
+  source (a feature screen that holds a `NavBackStack` and reaches for `Nav3State`)
+  has to be refused, and the sanctioned paths have to stay allowed.
 
 # Rationale
 

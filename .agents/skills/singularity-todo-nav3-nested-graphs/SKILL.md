@@ -284,8 +284,10 @@ refuses any *use* of the `androidx.navigation3` runtime — an import, an aliase
 import, or a name written in full (`androidx.navigation3.runtime.NavBackStack`) —
 and the app's `Nav3State`, `LocalNav3State`, `Navigator`, `AppNavStacks` — in a
 feature file outside the navigation packages. The rule reads the syntax tree, so a
-comment or a string that names a type is not a use of it. The navigation packages
-are exempt, because a graph *is* navigation infrastructure:
+comment or a string that names a type is not a use of it, and a star import
+(`import …feature.nav.*`) does not hide a use either: the rule reads the names the
+file uses out of the package the star names. The navigation packages are exempt,
+because a graph *is* navigation infrastructure:
 
 - `feature/nav/**` — route keys, state, policy, entry contributors;
 - `feature/<feature>/presentation/nav/**` — the graph, its typed navigator, and
