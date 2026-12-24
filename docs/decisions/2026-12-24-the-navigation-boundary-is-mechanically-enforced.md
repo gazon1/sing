@@ -63,9 +63,13 @@ navigator, or through `LocalAppNavigator` for a cross-feature destination.**
   import does not hide a use either: the gate reads the names the file uses out of
   the package the star names and refuses the forbidden symbol among them — the star
   import itself is not the offence, so the sanctioned symbols it brings
-  (`LocalAppNavigator`) stay allowed. It carries a control: a deliberately wrong
-  source (a feature screen that holds a `NavBackStack` and reaches for `Nav3State`)
-  has to be refused, and the sanctioned paths have to stay allowed.
+  (`LocalAppNavigator`) stay allowed. A declaration of the same name shadows the
+  import only where the declaration is visible: a class declared inside a function
+  hides the import inside that function and nowhere else, so a declaration cannot
+  be used as a hiding place for a use elsewhere in the file. It carries a control: a
+  deliberately wrong source (a feature screen that holds a `NavBackStack` and
+  reaches for `Nav3State`) has to be refused, and the sanctioned paths have to stay
+  allowed.
 
 # Rationale
 

@@ -295,6 +295,7 @@ class NavigationBoundaryTest {
             "FullyQualifiedNav3StateFixture",
             "WildcardAppNavigationImportFixtureTest",
             "WildcardAppNavBackStackFixtureTest",
+            "WildcardLocalScopeLeakFixtureTest",
         ).forEach { fixture ->
             assertTrue(
                 offenders.any { offender -> offender.contains(fixture) },
@@ -311,12 +312,63 @@ class NavigationBoundaryTest {
             "WildcardLocalAppNavigatorFixtureTest",
             "WildcardMentionOnlyFixtureTest",
             "WildcardLocalDeclarationFixtureTest",
+            "WildcardLocalScopeShadowFixtureTest",
         ).forEach { fixture ->
             assertTrue(
                 offenders.none { offender -> offender.contains(fixture) },
                 "the fixture `$fixture was refused — it is one of the sanctioned paths: $offenders",
             )
         }
+    }
+
+    /**
+     * A declaration shadows an import only where the declaration is visible.
+     *
+     * A class declared inside a function is visible inside that function. A use
+     * of the same name outside it reaches for the import, and the import is the
+     * app's own navigation core — so the gate has to refuse it. A gate that
+     * subtracts the file's declared names from the file's uses would call the
+     * file clean, because the name is declared *somewhere* in it.
+     */
+    @Test
+    fun `a local declaration does not hide a forbidden use outside its own scope`() {
+        val offenders =
+            violations(
+                fixtureSources().filter { source ->
+                    source.path.contains("WildcardLocalScopeLeakFixtureTest")
+                },
+            )
+
+        assertEquals(
+            1,
+            offenders.size,
+            "a declaration inside another function does not shadow the import here — " +
+                "the rule must refuse the use: $offenders",
+        )
+        assertTrue(
+            offenders.single().contains("com.singularity.todo.feature.nav.Nav3State"),
+            "the refusal must name the offending type: $offenders",
+        )
+    }
+
+    /**
+     * The control for the shadow: inside its own scope the declaration is the
+     * file's own type, and the use is not a use of the imported symbol.
+     */
+    @Test
+    fun `a local declaration shadows the import inside its own scope`() {
+        val offenders =
+            violations(
+                fixtureSources().filter { source ->
+                    source.path.contains("WildcardLocalScopeShadowFixtureTest")
+                },
+            )
+
+        assertEquals(
+            emptyList(),
+            offenders,
+            "inside the scope of the declaration the name is the file's own: $offenders",
+        )
     }
 
     /**
@@ -564,16 +616,15 @@ class NavigationBoundaryTest {
      * The forbidden names come from [FORBIDDEN_APP_TYPES] itself: a second list
      * would be a second truth, and the two would drift apart.
      */
-    private fun starViolations(references: References): List<String> {
-        val used = references.unqualifiedReferences - references.declaredNames
-
-        return references.starImports.flatMap { packageName ->
+    private fun starViolations(references: References): List<String> =
+        references.starImports.flatMap { packageName ->
             FORBIDDEN_APP_TYPES.filter { forbidden ->
                 forbidden.substringBeforeLast(".") == packageName &&
-                    forbidden.substringAfterLast(".") in used
+                    references.unqualifiedUses.any { use ->
+                        use.name == forbidden.substringAfterLast(".") && !use.shadowedByDeclaration
+                    }
             }
         }
-    }
 
     /**
      * Is this name forbidden?

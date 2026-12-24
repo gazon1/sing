@@ -1,6 +1,12 @@
 package com.singularity.todo.arch
 
+import org.jetbrains.kotlin.com.intellij.psi.PsiElement
+import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtClassBody
+import org.jetbrains.kotlin.psi.KtClassOrObject
+import org.jetbrains.kotlin.psi.KtDeclaration
+import org.jetbrains.kotlin.psi.KtDestructuringDeclaration
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
@@ -8,6 +14,8 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtImportDirective
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.KtTypeParameter
 import org.jetbrains.kotlin.psi.KtUserType
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 
@@ -122,26 +130,19 @@ internal object KotlinReferences {
             .forEach { qualified += normalise(it.text) }
 
         val identifiers = mutableSetOf<String>()
-        // The names the file declares. A declaration shadows an import of the
-        // same name: a file that declares `Nav3State` itself uses its own, and
-        // a gate that read the use as a use of the imported symbol would refuse
-        // a file that breaks no rule at all.
-        val declaredNames = mutableSetOf<String>()
         // A declaration names the identifier it declares.
         file.collectDescendantsOfType<KtNamedDeclaration>().forEach { declaration ->
-            declaration.name?.let {
-                identifiers += it
-                declaredNames += it
-            }
+            declaration.name?.let { identifiers += it }
         }
         // A reference names the identifier it refers to.
         file.collectDescendantsOfType<KtNameReferenceExpression>().forEach { reference ->
             identifiers += reference.getReferencedName()
         }
 
-        // The names the file refers to *without a qualifier of its own* — the
-        // names a star import can supply.
-        val unqualifiedReferences = unqualifiedNamesOf(file, inImport)
+        // The uses the file makes *without a qualifier of its own* — the names a
+        // star import can supply — and, for each of them, whether a declaration
+        // visible at that use shadows an import of the same name.
+        val unqualifiedUses = unqualifiedUsesOf(file, inImport)
 
         // The calls the file makes. A call is not a mention: a KDoc that names a
         // function is not a call to it, and a string that holds the name is not a
@@ -165,30 +166,100 @@ internal object KotlinReferences {
             identifiers = identifiers,
             calls = calls,
             starImports = starImports,
-            unqualifiedReferences = unqualifiedReferences,
-            declaredNames = declaredNames,
+            unqualifiedUses = unqualifiedUses,
         )
     }
 
     /**
-     * The names the file refers to without a qualifier of its own — the names a
-     * star import can supply.
+     * The uses the file makes without a qualifier of its own — the names a star
+     * import can supply.
      *
      * A name written in full is not one: it carries its own path, and the path
      * is what the import list and the qualified names already carry. Nor is the
      * last segment of a qualified expression (`a.b` is a use of `a`, and reaches
-     * for `b` through it).
+     * for `b` through it). A use carries whether a declaration visible where it
+     * stands shadows an import of the same name: a file that declares `Nav3State`
+     * of its own uses its own, and a gate that read the use as a use of the
+     * imported symbol would refuse a file that breaks no rule at all.
      */
-    private fun unqualifiedNamesOf(
+    private fun unqualifiedUsesOf(
         file: KtFile,
         inImport: (KtElement) -> Boolean,
-    ): Set<String> =
+    ): List<UnqualifiedUse> =
         file
             .collectDescendantsOfType<KtNameReferenceExpression>()
             .filterNot { reference -> inImport(reference) }
             .filterNot { reference -> isQualified(reference) }
-            .map { reference -> reference.getReferencedName() }
-            .toSet()
+            .map { reference ->
+                UnqualifiedUse(
+                    name = reference.getReferencedName(),
+                    shadowedByDeclaration = shadowsImportAt(reference),
+                )
+            }
+
+    /**
+     * Does a declaration visible where this use stands shadow an import of the
+     * same name?
+     *
+     * A declaration shadows an import only where the declaration is visible: a
+     * class declared inside a function is visible inside that function and
+     * nowhere else. Subtracting the file's declared names from the file's uses
+     * would say otherwise — it would let a declaration in one function hide a
+     * use in another, which is the difference between a shadow and a hiding
+     * place.
+     *
+     * The scopes a use stands in are the ones that enclose it: the file, the
+     * class body, the block, and the parameter or type parameter it belongs to.
+     */
+    private fun shadowsImportAt(reference: KtNameReferenceExpression): Boolean {
+        val name = reference.getReferencedName()
+
+        var scope: PsiElement? = reference.parent
+        while (scope != null) {
+            if (declares(scope, name)) return true
+            scope = scope.parent
+        }
+
+        return false
+    }
+
+    /**
+     * Does this scope declare [name]?
+     *
+     * The file holds its top-level declarations, a class body holds its members,
+     * a block holds the declarations made in it, and a function or a class holds
+     * the parameters that name things inside it.
+     */
+    private fun declares(
+        scope: PsiElement,
+        name: String,
+    ): Boolean =
+        when (scope) {
+            is KtFile -> scope.declarations.declaresName(name)
+            is KtClassBody -> scope.declarations.declaresName(name)
+            is KtBlockExpression -> scope.statements.filterIsInstance<KtDeclaration>().declaresName(name)
+            is KtParameter -> scope.name == name
+            is KtTypeParameter -> scope.name == name
+            is KtClassOrObject -> scope.primaryConstructorParameters.declaresName(name)
+            else -> false
+        }
+
+    /**
+     * The names this statement declares, if it declares any.
+     *
+     * A declaration names itself; a destructuring names the entries it breaks
+     * the value into.
+     */
+    private fun KtDeclaration.declaresName(name: String): Boolean =
+        when (this) {
+            is KtNamedDeclaration -> this.name == name
+            is KtDestructuringDeclaration -> entries.any { entry -> entry.name == name }
+            else -> false
+        }
+
+    /** Does any of these declarations carry [name]? */
+    private fun List<out KtDeclaration>.declaresName(name: String): Boolean =
+        any { declaration -> declaration.declaresName(name) }
 
     /**
      * Is this name written with a qualifier of its own?
@@ -288,17 +359,26 @@ internal data class References(
      */
     val starImports: List<String> = emptyList(),
     /**
-     * The names the file refers to without a qualifier of its own — the names a
-     * star import can supply.
+     * The uses the file makes without a qualifier of its own — the names a star
+     * import can supply.
      *
      * A name written in full is not among them: it carries its own path. A
      * mention in a comment or in a string is not among them either — the parser
-     * reads a comment as a comment and a string as a string.
+     * reads a comment as a comment and a string as a string. Each use carries
+     * whether a declaration visible where it stands shadows an import of the
+     * same name.
      */
-    val unqualifiedReferences: Set<String> = emptySet(),
-    /**
-     * The names the file declares — a declaration shadows an import of the same
-     * name.
-     */
-    val declaredNames: Set<String> = emptySet(),
+    val unqualifiedUses: List<UnqualifiedUse> = emptyList(),
 )
+
+/**
+ * One use of a name the file does not qualify.
+ *
+ *
+ * `shadowedByDeclaration` says whether a declaration of that name is visible
+ * where the use stands: a declaration shadows an import of the same name — but
+ * only where the declaration is visible, which is why the answer belongs to the
+ * use and not to the file. A declaration in one function says nothing about a
+ * use in another.
+ */
+internal data class UnqualifiedUse(val name: String, val shadowedByDeclaration: Boolean)

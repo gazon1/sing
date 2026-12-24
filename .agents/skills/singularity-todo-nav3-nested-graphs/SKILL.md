@@ -286,8 +286,10 @@ and the app's `Nav3State`, `LocalNav3State`, `Navigator`, `AppNavStacks` — in 
 feature file outside the navigation packages. The rule reads the syntax tree, so a
 comment or a string that names a type is not a use of it, and a star import
 (`import …feature.nav.*`) does not hide a use either: the rule reads the names the
-file uses out of the package the star names. The navigation packages are exempt,
-because a graph *is* navigation infrastructure:
+file uses out of the package the star names. A declaration of the same name
+shadows the import only where the declaration is visible, so a class declared
+inside a function cannot hide a use elsewhere in the file. The navigation packages
+are exempt, because a graph *is* navigation infrastructure:
 
 - `feature/nav/**` — route keys, state, policy, entry contributors;
 - `feature/<feature>/presentation/nav/**` — the graph, its typed navigator, and
