@@ -30,9 +30,9 @@ contract:
 - `promote`       — preflight the state, then create or show the `dev` -> `main`
                     pull request. It never merges anything.
 - `merge`         — verify the pull request (open, head `dev`, base `main`,
-                    every required check green) and merge it with a merge
-                    commit and the subject/body below. It never deletes a
-                    branch, never squashes and never rebases.
+                    every check green) and merge it with a merge commit and
+                    the subject/body below. It never deletes a branch, never
+                    squashes and never rebases.
 - `dry-run`       — dispatch the semantic-release dry run. It publishes nothing.
 - `build-dry-run` — dispatch the publisher's dry run for a version. It
                     publishes nothing.
@@ -89,6 +89,27 @@ REPO = "gazon1/sing"
 #: The branch that is promoted, and the branch it is promoted into.
 HEAD_BRANCH = "dev"
 BASE_BRANCH = "main"
+
+#: The conclusions a check run may have and still count as green.
+#:
+#: `SKIPPED` is a job that did not apply to this event — the policy of the
+#: event says so, and the job says it out loud. `NEUTRAL` is a job that ran
+#: and had nothing to say. Neither is a failure, and neither is a pass that
+#: can be missed: a job that was skipped because the event made it
+#: inapplicable is the lane saying "this does not concern me". Everything
+#: else — a failure, a cancellation, a timeout, a job that is still running —
+#: is a red run.
+GREEN_CONCLUSIONS = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
+
+#: The verdict of the E2E lane, and the prefix of the jobs that are inside it.
+#:
+#: The verdict is the job that measures the lane (the debt floor and the
+#: cause registry); the shards are the jobs that run the flows. A shard is
+#: red whenever a flow failed, and a flow that failed inside the accepted
+#: debt floor is not a broken build — so the shards are read through their
+#: verdict, and only when that verdict is required and green.
+E2E_VERDICT_CONTEXT = "maestro-results"
+E2E_JOB_PREFIX = "e2e ("
 
 #: The subject of the promotion merge commit.
 #:
@@ -431,15 +452,36 @@ class Promoter:
             raise Refusal(f"#{number} has conflicts — the promotion cannot be merged")
 
     def _require_green_checks(self, pull_request: dict) -> None:
-        """Refuse unless every context the branch demands is green for this pull request.
+        """Refuse unless every check of this pull request is green.
 
-        The contexts are read from the branch protection, and the verdicts
-        from the pull request's own check runs. A context that is missing is
-        not a green context: an unanswered check is an open door, not a pass.
+        Two rules, and both of them have to hold.
+
+        The first is the branch's own list: every context the branch protection
+        demands has to be reported and successful. The contexts are read from
+        the branch protection, and the verdicts from the pull request's own
+        check runs. A context that is missing is not a green context: an
+        unanswered check is an open door, not a pass.
+
+        The second is the whole run: every check run of the head commit has to
+        be green as well. The branch protection names the VERDICT of each lane
+        (ADR `2026-12-17-the-ci-gate-is-the-only-verdict.md`), and a lane's
+        verdict is the job that judges it — the jobs inside the lane are its
+        internals, and GitHub has no way to make an internal job blocking. A
+        lane that is not in the branch's list has no verdict, so its jobs are
+        the verdict: they all have to be green.
+
+        The one lane whose internals are tolerated is the E2E lane. A Maestro
+        shard is red whenever a flow failed, and the lane's verdict
+        (`maestro-results`) is the one that says whether that failure is
+        inside the accepted debt floor (`config/docs/maestro-failure-floor.txt`)
+        or is a regression. So the shards are read through their verdict, and
+        the verdict has to be green — and required — for the exemption to
+        apply. Without that verdict a red shard blocks the promotion, because
+        a lane nobody judges is a lane nobody may trust.
         """
         required = self._required_contexts(BASE_BRANCH)
         rollup = pull_request.get("statusCheckRollup") or []
-        verdicts: dict[str, str] = {}
+        verdicts: dict[str, list[str]] = {}
         for entry in rollup:
             if not isinstance(entry, dict):
                 continue
@@ -447,15 +489,18 @@ class Promoter:
             if not name:
                 continue
             if entry.get("__typename") == "StatusContext":
-                verdicts[str(name)] = str(entry.get("state") or "")
+                verdicts.setdefault(str(name), []).append(str(entry.get("state") or ""))
             else:
-                verdicts[str(name)] = str(entry.get("conclusion") or entry.get("status") or "")
+                verdicts.setdefault(str(name), []).append(
+                    str(entry.get("conclusion") or entry.get("status") or "")
+                )
 
         missing = [context for context in required if context not in verdicts]
         not_green = [
             context
             for context in required
-            if context in verdicts and verdicts[context].upper() != "SUCCESS"
+            if context in verdicts
+            and not any(state.upper() == "SUCCESS" for state in verdicts[context])
         ]
         if missing or not_green:
             details = []
@@ -466,6 +511,29 @@ class Promoter:
             raise Refusal(
                 f"the required checks of #{pull_request.get('number')} are not all "
                 f"green ({'; '.join(details)}) — the promotion is not merged"
+            )
+
+        # The E2E lane is read through its verdict, and only through it when
+        # that verdict is required and green.
+        e2e_verdict = E2E_VERDICT_CONTEXT
+        e2e_read_through_verdict = e2e_verdict in required and not any(
+            state.upper() != "SUCCESS" for state in verdicts.get(e2e_verdict, [])
+        )
+
+        blocking: list[str] = []
+        for name, states in sorted(verdicts.items()):
+            if name in required:
+                continue
+            if e2e_read_through_verdict and name.startswith(E2E_JOB_PREFIX):
+                continue
+            for state in states:
+                verdict = state.upper()
+                if verdict not in GREEN_CONCLUSIONS:
+                    blocking.append(f"{name}: {verdict or 'NO VERDICT'}")
+        if blocking:
+            raise Refusal(
+                f"the checks of #{pull_request.get('number')} are not all green "
+                f"({'; '.join(blocking)}) — the promotion is not merged"
             )
 
     def _confirm(self, number: int, assume_yes: bool) -> None:
