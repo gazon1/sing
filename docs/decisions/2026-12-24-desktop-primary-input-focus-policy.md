@@ -143,6 +143,7 @@ override stays in that component.**
 | Settings | shell chrome → the tab rail → the panel's controls | **No.** The walk does not trap: several controls are visited. |
 | Task detail | shell menu → window menu bar → back → AI → overflow | **No.** |
 | Search save dialog | nothing focused on open; the first Tab enters the modal; the traversal stays inside it | **No.** See below. |
+| Search save dialog, empty name | the name field → the cancel button — the disabled confirm is skipped | **No.** A disabled control is not a place the focus can go. |
 
 ## 3. Dialogs
 

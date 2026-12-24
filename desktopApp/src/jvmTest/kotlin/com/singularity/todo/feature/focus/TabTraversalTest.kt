@@ -182,6 +182,41 @@ class TabTraversalTest {
         }
 
     @Test
+    fun `the traversal skips a disabled control and does not reach behind the modal`() =
+        runDesktopAppTest {
+            tapTab(DesktopShell.SEARCH)
+            awaitTag(TestTags.SEARCH_INPUT)
+
+            // An empty query opens the save dialog with an empty name, and the
+            // confirm button is disabled while the name is blank. A disabled
+            // control is not a place the focus can go.
+            clickTag(TestTags.SavedSearches.SAVE_CHIP)
+            awaitTag(TestTags.SavedSearches.SAVE_DIALOG_NAME)
+
+            pressTab()
+            assertEquals(TestTags.SavedSearches.SAVE_DIALOG_NAME, focusedTag())
+
+            pressTab()
+            val afterName = focusedTag()
+            assertNotNull(afterName, "the focus is somewhere in the dialog")
+            assertTrue(
+                afterName != TestTags.SavedSearches.SAVE_DIALOG_CONFIRM,
+                "the traversal skips the disabled confirm button; the focus is on " +
+                    "'$afterName'",
+            )
+
+            // The screen behind the modal is not a place the focus can go either.
+            repeat(3) {
+                pressTab()
+                assertTrue(
+                    focusedTag() != TestTags.SEARCH_INPUT,
+                    "the traversal stays inside the modal; the focus is on " +
+                        "'${focusedTag()}'",
+                )
+            }
+        }
+
+    @Test
     fun `the settings screen does not trap the focus`() =
         runDesktopAppTest {
             tapTab("Settings")
