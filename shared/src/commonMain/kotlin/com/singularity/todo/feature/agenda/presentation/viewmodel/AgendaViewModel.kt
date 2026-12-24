@@ -1008,8 +1008,25 @@ class AgendaViewModel(
     }
 
     companion object {
-        /** 5-second undo window, matching the snackbar duration. */
-        const val UNDO_WINDOW_MS = 5_000L
+        /**
+         * Ten-second undo window — the same lifetime the detail screen's undo
+         * offer has.
+         *
+         * The window used to be five seconds, and it was shorter than the tap
+         * that answers it: on a loaded host a single Maestro tap costs three to
+         * nine seconds (ADR `2026-11-26-the-undo-offer-outlives-the-tap.md`),
+         * so the offer was gone before the tap arrived and the tap landed on
+         * whatever the snackbar had been covering. The detail screen's offer
+         * was raised to ten seconds for exactly that reason; the agenda's own
+         * offer was left at five, and the swipe-to-delete flow
+         * (`Maestro/flows/tasks/10-swipe-delete-undo.yaml`) kept failing on
+         * the undo step — the row was deleted and never came back, because
+         * nobody could press a button that had already expired.
+         *
+         * The offer is an answer, not a notice: the same decision that gave the
+         * detail screen ten seconds gives the agenda ten seconds.
+         */
+        const val UNDO_WINDOW_MS = 10_000L
 
         // Machine-shaped grouping keys — these leave the device.
         private const val AGENDA_LOAD_FAILED = "agenda.load_failed"
