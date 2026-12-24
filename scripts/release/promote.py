@@ -605,17 +605,25 @@ class Promoter:
             "--limit",
             "5",
             "--json",
-            "tagName,isDraft,isPrerelease,publishedAt,url",
+            # `gh release list` knows no `url` field: asking for one fails the
+            # whole command with an unknown-field error, and the status of a
+            # release is then never read at all. The tag is the identity of a
+            # release, so the tag is what the line prints.
+            "tagName,isDraft,isPrerelease,publishedAt",
         )
         self._say("the latest releases:")
         for release in releases if isinstance(releases, list) else []:
             state = "draft" if release.get("isDraft") else "published"
             if release.get("isPrerelease"):
                 state += ", prerelease"
-            self._say(f"  {release.get('tagName')} ({state}) — {release.get('url')}")
+            self._say(f"  {release.get('tagName')} ({state})")
 
-        tags = self._gh_json("api", f"repos/{self._repo}/tags", "--jq", ".[].name")
-        names = tags if isinstance(tags, list) else []
+        # `gh api --jq` prints a stream of values, not JSON, so the reader of
+        # JSON never gets one. The names are read from the answer itself.
+        tags = self._gh_json("api", f"repos/{self._repo}/tags")
+        names = (
+            [tag.get("name") for tag in tags if isinstance(tag, dict)] if isinstance(tags, list) else []
+        )
         if names:
             self._say(f"the latest tags: {', '.join(str(name) for name in names[:5])}")
         return 0
