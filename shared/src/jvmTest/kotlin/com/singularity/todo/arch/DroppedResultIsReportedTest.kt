@@ -87,6 +87,7 @@ import kotlin.test.fail
  *
  * This is a ratchet against losing a handler in a refactor, not a proof.
  */
+@Suppress("LargeClass") // The rule and the machinery that reads the sources are one thing.
 @Tag("fast")
 class DroppedResultIsReportedTest {
     @Test
@@ -370,6 +371,83 @@ class DroppedResultIsReportedTest {
         )
     }
 
+    @Test
+    fun `a method that reports through a private helper of its own reports`() {
+        // The control for the follow. The sync engine's four `enqueue` overloads share one
+        // reporting path, and the report call lives in it — so the overloads report and the
+        // rule has to see that, or every caller that discards the `Result` becomes a finding.
+        val source =
+            """
+            class SyncEngine {
+                suspend fun enqueue(entity: SyncableEntity): Result<Unit> = runCatchingResult {
+                    dao.insert(entity)
+                }.also { result ->
+                    reportEnqueueFailure(result) { "enqueue failed" }
+                }
+
+                private fun reportEnqueueFailure(result: Result<Unit>, message: () -> String) {
+                    val error = result.exceptionOrNull() ?: return
+                    log.e(error) { message() }
+                }
+            }
+            """.trimIndent()
+
+        val derived = capturesAndReports(KotlinText.stripComments(source))
+
+        assertTrue(
+            MethodKey("SyncEngine", "enqueue") in derived,
+            "the overload captures its own failure and hands it to a private helper that " +
+                "reports, so it reports. Derived: $derived",
+        )
+        assertTrue(
+            MethodKey("SyncEngine", "reportEnqueueFailure") !in derived,
+            "the helper itself returns nothing, so it is not a seam — the rule must not " +
+                "exempt its callers by accident. Derived: $derived",
+        )
+    }
+
+    @Test
+    fun `a public reporter is not followed, and neither is one of another type`() {
+        // The control for the narrowness. A follow that was too wide would exempt a method
+        // that does not report — and a missed exemption is the dangerous direction: the rule
+        // would stop reporting a dropped `Result` that nobody handles.
+        val source =
+            """
+            class Seam {
+                suspend fun doIt(): Result<Unit> = runCatchingResult {
+                    dao.insert(entity)
+                }.also { result ->
+                    reportFailed(result)
+                }
+
+                fun reportFailed(result: Result<Unit>) {
+                    log.e(result.exceptionOrNull()) { "failed" }
+                }
+            }
+
+            class Caller {
+                suspend fun enqueue(entity: SyncableEntity): Result<Unit> = runCatchingResult {
+                    dao.insert(entity)
+                }.also { result ->
+                    seam.reportFailed(result)
+                }
+            }
+            """.trimIndent()
+
+        val derived = capturesAndReports(KotlinText.stripComments(source))
+
+        assertTrue(
+            MethodKey("Seam", "doIt") !in derived,
+            "the reporter is public: it is a seam of its own, and following it would exempt " +
+                "every method that happens to call it. Derived: $derived",
+        )
+        assertTrue(
+            MethodKey("Caller", "enqueue") !in derived,
+            "the reporter belongs to another type, and says nothing about this method's own " +
+                "failure. Derived: $derived",
+        )
+    }
+
     // ── derivation ────────────────────────────────────────────────────────────────
 
     /**
@@ -533,21 +611,146 @@ class DroppedResultIsReportedTest {
      * `runCatching` lambda in every one of these methods, which is why the two forward-looking
      * derivations both failed — see the class KDoc. A `fun` keyword does not nest inside another
      * one in Kotlin, so the nearest preceding `fun` is the enclosing function by construction.
+     *
+     * ## A method that reports through a helper
+     *
+     * A method may report by handing the failure to a helper of its own that reports: the sync
+     * engine's four `enqueue` overloads share one reporting path, and the report call lives in
+     * it. The call is then not in the method, and a derivation that only looked for the call
+     * would say the method reports nothing — the failure would be visible in fact and invisible
+     * to the rule, and the rule would report every caller that discards the `Result`. That is
+     * the exact defect the exemption exists to prevent, so a rule that cannot see the helper
+     * would manufacture it.
+     *
+     * So the derivation follows the helper. The helper has to be a **private** method of the
+     * **same type**, called without a receiver:
+     *
+     * - *private* — a public method that reports is a seam of its own, and following it would
+     *   exempt every method that happens to call it;
+     * - *of the same type* — a helper of another type says nothing about this method's failure;
+     * - *without a receiver* — `helper(…)` names a member of this type; `other.helper(…)`
+     *   names something else.
+     *
+     * All three keep the follow narrow, and narrow is the safe direction: a follow that is too
+     * wide exempts a method that does not report, and a missed exemption costs a silent failure.
      */
-    private fun capturesAndReports(source: String): Set<MethodKey> =
+    private fun capturesAndReports(source: String): Set<MethodKey> {
+        val reporters = reportingMethods(source)
+        val seeds = reporters.filter { it.capturesItsOwnFailure }.map { it.key }.toMutableSet()
+        for (reporter in reporters.filter { it.isPrivate }) {
+            for (call in helperCalls(source, reporter.key.method)) {
+                val caller = enclosingMethod(source, call) ?: continue
+                // Two guards, one condition: the caller must be of the reporter's own
+                // type, and it must capture the failure the helper returns.
+                val follows =
+                    caller.key.type == reporter.key.type &&
+                        capturesItsOwnFailure(headBetween(caller, call, source))
+                if (follows) seeds += caller.key
+            }
+        }
+        return seeds
+    }
+
+    /**
+     * The methods of [source] that report a failure somewhere in their body.
+     *
+     * A method is counted once however many report calls it has, and the two facts kept about
+     * it are the ones the seed set needs: whether it captures the failure it returns, and
+     * whether it is private to its type.
+     */
+    private fun reportingMethods(source: String): List<Reporter> =
         REPORT_CALL
             .findAll(source)
             .mapNotNull { report ->
-                val funMatch =
-                    FUNCTION_DECLARATION.findAll(source.take(report.range.first)).lastOrNull()
-                        ?: return@mapNotNull null
-                val typeMatch =
-                    enclosingTypeDeclaration(source, funMatch.range.first)
-                        ?: return@mapNotNull null
-                val head = source.substring(funMatch.range.last + 1, report.range.first)
-                if (!capturesItsOwnFailure(head)) return@mapNotNull null
-                MethodKey(typeMatch.groupValues[1], funMatch.groupValues[1])
-            }.toSet()
+                val method = enclosingMethod(source, report.range.first) ?: return@mapNotNull null
+                ReportSite(
+                    key = method.key,
+                    capturesItsOwnFailure =
+                        capturesItsOwnFailure(headBetween(method, report.range.first, source)),
+                    isPrivate = isPrivateDeclaration(source, method),
+                )
+            }.groupBy { it.key }
+            .map { (key, sites) ->
+                // A method with two report calls is one method: it captures its own failure
+                // if any of its reports is preceded by the capture.
+                Reporter(
+                    key = key,
+                    capturesItsOwnFailure = sites.any { it.capturesItsOwnFailure },
+                    isPrivate = sites.any { it.isPrivate },
+                )
+            }
+
+    /**
+     * The offsets of the calls to [name] that name a member of the enclosing type.
+     *
+     * The declaration itself is not a call — `fun helper(` is the helper being declared, and a
+     * caller that is the helper would be the helper reporting through itself. The lookbehind
+     * rules it out, and a call on a receiver (`other.helper(`) is not a member of this type
+     * either.
+     */
+    private fun helperCalls(
+        source: String,
+        name: String,
+    ): List<Int> =
+        Regex("""(?<!fun )\b${Regex.escape(name)}\s*\(""")
+            .findAll(source)
+            .filter { call -> !isQualified(source, call.range.first) }
+            .map { it.range.first }
+            .toList()
+
+    /** Whether the call at [offset] is made on a receiver. */
+    private fun isQualified(
+        source: String,
+        offset: Int,
+    ): Boolean {
+        var index = offset - 1
+        while (index >= 0 && source[index].isWhitespace()) index--
+        return index >= 0 && source[index] == '.'
+    }
+
+    /** The method that encloses [offset]. */
+    private fun enclosingMethod(
+        source: String,
+        offset: Int,
+    ): EnclosingMethod? {
+        val funMatch = FUNCTION_DECLARATION.findAll(source.take(offset)).lastOrNull() ?: return null
+        val typeMatch = enclosingTypeDeclaration(source, funMatch.range.first) ?: return null
+        return EnclosingMethod(
+            key = MethodKey(typeMatch.groupValues[1], funMatch.groupValues[1]),
+            signatureEnd = funMatch.range.last + 1,
+        )
+    }
+
+    /** The text between a method's signature and [offset]. */
+    private fun headBetween(
+        method: EnclosingMethod,
+        offset: Int,
+        source: String,
+    ): String =
+        if (method.signatureEnd <= offset) {
+            source.substring(method.signatureEnd, offset)
+        } else {
+            ""
+        }
+
+    /** Whether the method is declared private to its type. */
+    private fun isPrivateDeclaration(
+        source: String,
+        method: EnclosingMethod,
+    ): Boolean {
+        val lineStart = source.lastIndexOf('\n', method.signatureEnd - 1) + 1
+        val prefix = source.substring(lineStart, method.signatureEnd)
+        return PRIVATE_MODIFIER.containsMatchIn(prefix)
+    }
+
+    /** A method that reports a failure somewhere in its body. */
+    private data class Reporter(val key: MethodKey, val capturesItsOwnFailure: Boolean, val isPrivate: Boolean)
+
+    /** One report call, and the two facts kept about the method that holds it. */
+    private data class ReportSite(val key: MethodKey, val capturesItsOwnFailure: Boolean, val isPrivate: Boolean)
+
+    /** The method a call site sits in. */
+    private data class EnclosingMethod(val key: MethodKey, val signatureEnd: Int)
 
     /**
      * The one-expression delegations in a file: `fun m(…) = receiver.n(…)`.
@@ -898,6 +1101,9 @@ class DroppedResultIsReportedTest {
 
         /** Where a failure becomes visible. `log.e` counts: it is this app's own seam. */
         val REPORT_CALL = Regex("""\b(?:crashReporter\.report|reportHandled|reportNonFatal|log\.e)\s*\(""")
+
+        /** A method that is private to its type — a helper, not a seam. */
+        val PRIVATE_MODIFIER = Regex("""\bprivate\b""")
 
         /**
          * The capture itself: `runCatchingResult {`, `runCatchingCancellable<Unit> {`.

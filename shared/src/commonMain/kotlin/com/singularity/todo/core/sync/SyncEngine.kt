@@ -456,17 +456,10 @@ internal class SyncEngine(
      */
     suspend fun enqueue(entity: SyncableEntity): Result<Unit> =
         runCatchingResult { outboxService.enqueue(entity).getOrThrow() }.also { result ->
-            val error = result.exceptionOrNull() ?: return@also
-            val appError = error as? AppError ?: error.toAppError()
-            // `original()`, not the wrapper: runCatchingResult builds every AppError in a
-            // catch block, so reporting one hands over a stack that ends where it was
-            // constructed. This is the same pairing SyncPhaseReporter uses for every other
-            // sync failure -- see AppError.original().
-            log.e(appError.original()) {
+            reportEnqueueFailure(result) {
                 "enqueue failed for ${entity.docType.key} ${entity.syncId}: " +
                     "the change is saved locally and will never be pushed"
             }
-            crashReporter.report(appError.original(), "sync.enqueue_failed")
         }
 
     /**
@@ -483,17 +476,10 @@ internal class SyncEngine(
         scope: SyncScope,
     ): Result<Unit> =
         runCatchingResult { outboxService.enqueue(entity, scope).getOrThrow() }.also { result ->
-            val error = result.exceptionOrNull() ?: return@also
-            val appError = error as? AppError ?: error.toAppError()
-            // `original()`, not the wrapper: runCatchingResult builds every AppError in a
-            // catch block, so reporting one hands over a stack that ends where it was
-            // constructed. This is the same pairing SyncPhaseReporter uses for every other
-            // sync failure -- see AppError.original().
-            log.e(appError.original()) {
+            reportEnqueueFailure(result) {
                 "enqueue failed for ${entity.docType.key} ${entity.syncId} under $scope: " +
                     "the change is saved locally and will never be pushed"
             }
-            crashReporter.report(appError.original(), "sync.enqueue_failed")
         }
 
     /**
@@ -511,17 +497,10 @@ internal class SyncEngine(
      */
     suspend fun enqueueAll(entities: List<SyncableEntity>): Result<Unit> =
         runCatchingResult { outboxService.enqueueAll(entities).getOrThrow() }.also { result ->
-            val error = result.exceptionOrNull() ?: return@also
-            val appError = error as? AppError ?: error.toAppError()
-            // `original()`, not the wrapper: runCatchingResult builds every AppError in a
-            // catch block, so reporting one hands over a stack that ends where it was
-            // constructed. This is the same pairing SyncPhaseReporter uses for every other
-            // sync failure -- see AppError.original().
-            log.e(appError.original()) {
+            reportEnqueueFailure(result) {
                 "enqueue failed for a batch of ${entities.size} entities: " +
                     "the changes are saved locally and will never be pushed"
             }
-            crashReporter.report(appError.original(), "sync.enqueue_failed")
         }
 
     /** Enqueues a captured batch under an explicit sync scope. */
@@ -530,17 +509,46 @@ internal class SyncEngine(
         scope: SyncScope,
     ): Result<Unit> =
         runCatchingResult { outboxService.enqueueAll(entities, scope).getOrThrow() }.also { result ->
-            val error = result.exceptionOrNull() ?: return@also
-            val appError = error as? AppError ?: error.toAppError()
-            // `original()`, not the wrapper: runCatchingResult builds every AppError in a
-            // catch block, so reporting one hands over a stack that ends where it was
-            // constructed. This is the same pairing SyncPhaseReporter uses for every other
-            // sync failure -- see AppError.original().
-            log.e(appError.original()) {
+            reportEnqueueFailure(result) {
                 "enqueue failed for a batch of ${entities.size} entities under $scope"
             }
-            crashReporter.report(appError.original(), "sync.enqueue_failed")
         }
+
+    /**
+     * Reports a failed enqueue, once, in one place.
+     *
+     * The four enqueue overloads each had their own copy of this: read the error out
+     * of the `Result`, wrap it in an [AppError] if it is not one already, log it,
+     * and report it under `sync.enqueue_failed`. Four copies is four places to keep in
+     * step, and they were already out of step — the scoped batch's message had lost
+     * the tail the other three carried, and nothing said so.
+     *
+     * So the reporting is one function, and the four overloads say only what is
+     * genuinely different between them: the message. The message is a lambda rather
+     * than a string so that a successful enqueue builds no message at all — the
+     * overwhelming majority of calls are successful, and building a message for each
+     * of them is work nobody asked for.
+     *
+     * The error is reported as `original()`, not as the wrapper: `runCatchingResult`
+     * builds every [AppError] in a catch block, so reporting the wrapper hands over a
+     * stack that ends where it was constructed. This is the same pairing
+     * `SyncPhaseReporter` uses for every other sync failure — see
+     * [com.singularity.todo.core.error.original].
+     *
+     * Cancellation is not a failure to report. `runCatchingResult` re-throws a
+     * [CancellationException] before it can become a `Result`, so nothing cancelled
+     * ever reaches this function; a cancelled enqueue is not an outage, and a
+     * guard against one would be a guard against something the type already excludes.
+     */
+    private fun reportEnqueueFailure(
+        result: Result<Unit>,
+        message: () -> String,
+    ) {
+        val error = result.exceptionOrNull() ?: return
+        val appError = error as? AppError ?: error.toAppError()
+        log.e(appError.original()) { message() }
+        crashReporter.report(appError.original(), "sync.enqueue_failed")
+    }
 
     /**
      * Runs one push + pull cycle.
