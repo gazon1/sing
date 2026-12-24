@@ -36,6 +36,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.consumeAsFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
@@ -276,6 +277,12 @@ internal class AdkTextGen(
                 // run waits for the answer, not after it.
                 coroutineScope {
                     val turn = this
+                    // The failure of the turn is held here instead of being thrown through the
+                    // merge. Merging cancels the sibling the moment one of the sources fails,
+                    // and the retry that was already reported would be lost with it: the reader
+                    // would learn that the turn failed without ever learning that it was
+                    // retried. The failure is thrown once the retries have been delivered.
+                    var failure: Throwable? = null
                     val events: Flow<AgentEvent> =
                         merge(
                             run
@@ -294,10 +301,16 @@ internal class AdkTextGen(
                                     // merge collects each source in a child. Its cancelled child
                                     // would otherwise look like a normally completed turn.
                                     if (cause is CancellationException) turn.cancel(cause)
+                                }.catch { cause ->
+                                    // A cancelled turn is not a failed turn: the reader cancelled it,
+                                    // and the cancellation travels on as itself.
+                                    if (cause is CancellationException) throw cause
+                                    failure = cause
                                 },
                             retries.consumeAsFlow(),
                         )
                     events.collect { emit(it) }
+                    failure?.let { throw it }
                 }
             } catch (cancellation: CancellationException) {
                 // A cancelled turn is not a failed turn: the reader cancelled it.
