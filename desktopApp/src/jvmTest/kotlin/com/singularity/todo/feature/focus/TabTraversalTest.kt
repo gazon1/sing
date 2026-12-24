@@ -88,11 +88,22 @@ class TabTraversalTest {
             clickContentDescription(DesktopShell.FAB_ADD_TASK)
             awaitTag(TestTags.TASK_EDITOR_DESCRIPTION_INPUT)
             clickTag(TestTags.TASK_EDITOR_DESCRIPTION_INPUT)
+            typeIntoTag(TestTags.TASK_EDITOR_DESCRIPTION_INPUT, "abc")
 
-            // The editor is where the Tab key means "indent". The key stays there:
-            // the focus does not move, and the editor keeps what was typed.
+            // The editor is where the Tab key belongs to the document: the editor
+            // writes a tab character at the cursor and keeps the focus where the
+            // person is typing.
+            //
+            // The document is the part that matters. A key that was merely
+            // swallowed — eaten by a handler that does nothing — would leave the
+            // focus in the editor as well, and the two are told apart only by the
+            // text: the editor's own action is the character in the document.
             pressTab()
 
+            assertTagTextEquals(
+                TestTags.TASK_EDITOR_DESCRIPTION_INPUT,
+                "abc\t",
+            )
             assertEquals(
                 TestTags.TASK_EDITOR_DESCRIPTION_INPUT,
                 focusedTag(),
@@ -270,12 +281,26 @@ class TabTraversalTest {
             clickTag(TestTags.SavedSearches.SAVE_DIALOG_CONFIRM)
             awaitTagGone(TestTags.SavedSearches.SAVE_DIALOG_NAME)
 
-            // The dialog is gone and the focus is not stuck inside it.
-            val after = focusedTag()
-            assertTrue(
-                after == null ||
-                    after != TestTags.SavedSearches.SAVE_DIALOG_NAME,
-                "the focus is not left inside the closed dialog; it is on '$after'",
+            // The measured behaviour, not the hoped-for one: Compose does not hand
+            // the focus back to the chip that opened the dialog. That chip is in
+            // the window behind the modal, and the modal took the focus with it,
+            // so the focus is dropped. The limitation is written down here
+            // instead of being papered over with a focus manager of our own.
+            assertNull(
+                focusedTag(),
+                "the closed dialog leaves no focus behind it",
+            )
+
+            // What must still hold is that the traversal is not broken by the
+            // dialog: the next Tab key walks the focus back into the window, at
+            // the top of it — the place the traversal starts from when nothing
+            // holds the focus. Without this the assertion above would also be
+            // true of an app that had lost the focus altogether.
+            pressTab()
+            assertEquals(
+                TestTags.NAV_MENU_BUTTON,
+                focusedTag(),
+                "the traversal restarts at the top of the window after the dialog closed",
             )
         }
 }

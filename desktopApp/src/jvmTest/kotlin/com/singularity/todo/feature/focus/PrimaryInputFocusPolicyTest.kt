@@ -80,12 +80,26 @@ class PrimaryInputFocusPolicyTest {
     fun `the notes list takes no focus`() =
         runDesktopAppTest {
             tapTab("Notes")
+            awaitTag(TestTags.NOTES_SEARCH_INPUT)
             awaitTag(TestTags.NOTES_QUICK_ADD_INPUT)
 
             // The notes list is a browse screen with two inputs competing for the
-            // same first keystroke — a quick-add row and a search field. Neither
+            // same first keystroke — a search field and a quick-add row. Neither
             // wins by default: the person who opened the list came to read it.
+            //
+            // The idle comes before the assertions: a focus request is applied a
+            // frame after the field appears, and a negative assertion that runs
+            // before that frame would pass on a screen that *does* take the
+            // focus. Both fields are checked — the screen has two of them, and
+            // one of them taking the focus is one of them taking the focus.
+            waitForIdle()
+            assertTagNotFocused(TestTags.NOTES_SEARCH_INPUT)
             assertTagNotFocused(TestTags.NOTES_QUICK_ADD_INPUT)
+
+            // The absence of the focus is a decision, not a broken widget: a click
+            // puts the focus in the search field, and the field is a field.
+            clickTag(TestTags.NOTES_SEARCH_INPUT)
+            assertTagFocused(TestTags.NOTES_SEARCH_INPUT)
         }
 
     @Test
