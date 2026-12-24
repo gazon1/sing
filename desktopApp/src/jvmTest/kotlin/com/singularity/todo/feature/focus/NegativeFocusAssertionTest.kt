@@ -33,6 +33,13 @@ import kotlin.test.assertTrue
  * So the assertion has to be read after the settle. These tests are about that:
  * it must fail on a screen that takes the focus, it must fail on a screen that
  * takes it a frame later, and it must pass on a screen that does not ask.
+ *
+ * And a failure has to be the *right* failure. "The assertion failed" is not
+ * the claim either — a field that never appeared fails the assertion too, and
+ * that failure says the test looked in the wrong place, not that the screen
+ * took the focus. So the failures these tests accept are the negative
+ * assertion's own, by type and by wording, and the ones they reject are the
+ * harness's "I could not find that field" and its timeout.
  */
 @Tag("slow")
 @Tag("slow:compose")
@@ -44,22 +51,7 @@ class NegativeFocusAssertionTest {
 
             val failure = runCatching { assertTagNotFocused(TAG) }.exceptionOrNull()
 
-            assertNotNull(
-                failure,
-                "the negative assertion must not pass on a screen that takes the focus",
-            )
-            // The screen's answer is known once the settle is over, so the
-            // violation is reported at once. A timeout would say the screen
-            // *eventually* took the focus, which is a different — and wrong —
-            // claim about a screen that took it on the first frame.
-            assertFalse(
-                failure is ComposeTimeoutException,
-                "the negative assertion must fail at once, not after waiting out a timeout: ${failure.message}",
-            )
-            assertTrue(
-                failure.message.orEmpty().contains(TAG),
-                "the failure must name the field it is about; it said: ${failure.message}",
-            )
+            assertFocusViolation(failure)
         }
 
     @Test
@@ -72,10 +64,7 @@ class NegativeFocusAssertionTest {
 
             val failure = runCatching { assertTagNotFocused(TAG) }.exceptionOrNull()
 
-            assertNotNull(
-                failure,
-                "the negative assertion must not pass before the deferred request has been applied",
-            )
+            assertFocusViolation(failure)
         }
 
     @Test
@@ -85,6 +74,66 @@ class NegativeFocusAssertionTest {
 
             assertTagNotFocused(TAG)
         }
+
+    @Test
+    fun `a field that is not there is not a focus policy violation`() =
+        runIsolatedComposeTest {
+            // The field is never composed, so the assertion cannot read the
+            // focus: it fails on the *wait*, not on the policy.
+            setContent { field(asksForFocus = false) }
+
+            val failure = runCatching { assertTagNotFocused(MISSING_TAG) }.exceptionOrNull()
+
+            assertNotNull(
+                failure,
+                "the assertion must fail when the field is not there at all",
+            )
+            assertFalse(
+                failure is IllegalStateException,
+                "a field that is not there fails the wait, not the focus policy; it said: " +
+                    "${failure::class.simpleName}: ${failure.message}",
+            )
+
+            // And the check these tests use must not accept that failure as a
+            // violation: a green test must mean the screen took the focus.
+            val rejection = runCatching { assertFocusViolation(failure) }.exceptionOrNull()
+
+            assertNotNull(
+                rejection,
+                "a failure to find the field must not pass as a focus policy violation: " +
+                    "${failure::class.simpleName}: ${failure.message}",
+            )
+        }
+
+    /**
+     * The failure the negative focus assertion raises, and only that one.
+     *
+     * The assertion reports the violation with `check`, so the failure is an
+     * [IllegalStateException] that names the field. A timeout — the harness
+     * gave up waiting — and an [AssertionError] — the harness could not find
+     * the field — are failures of the *test*, not of the screen, and are
+     * rejected here.
+     */
+    private fun assertFocusViolation(failure: Throwable?) {
+        assertNotNull(
+            failure,
+            "the negative assertion must not pass on a screen that takes the focus",
+        )
+        assertFalse(
+            failure is ComposeTimeoutException,
+            "the negative assertion must fail at once, not after waiting out a timeout: " +
+                "${failure.message}",
+        )
+        assertTrue(
+            failure.message.orEmpty().contains(TAG),
+            "the failure must name the field it is about; it said: ${failure.message}",
+        )
+        assertTrue(
+            failure is IllegalStateException,
+            "the failure must be the negative focus assertion's own violation, not a failure " +
+                "to find the field: ${failure::class.simpleName}: ${failure.message}",
+        )
+    }
 
     @Composable
     private fun field(
@@ -111,5 +160,6 @@ class NegativeFocusAssertionTest {
 
     private companion object {
         const val TAG = "negative_focus_field"
+        const val MISSING_TAG = "negative_focus_field_that_is_not_there"
     }
 }
