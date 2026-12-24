@@ -451,6 +451,16 @@ jobs {
       // run_maestro_e2e.py so the emulator stays up for the full duration.
       new {
         name = "Run Maestro E2E"
+        // Soft: the step says what happened, and the verdict step below says
+        // what it MEANS. A flow that failed on a cause the registry accepts
+        // as debt is a green shard — the debt is measured against the floor
+        // by the maestro-results job, which is the lane's verdict — while a
+        // cause the registry has never heard of, or one that was fixed and
+        // came back, is red.
+        //
+        // The step's OUTCOME stays the truth: it is 'failure' when a flow
+        // failed, so the evidence index below still says the shard failed.
+        `continue-on-error` = true
         // The id is what the evidence index reads the outcome from: the
         // job's own status is the status of the WHOLE job, and a job that
         // failed at the upload step would report the flows as failed.
@@ -614,8 +624,21 @@ jobs {
   retentionDays = 7
   missing = "ignore"
   stepName = "Upload Maestro screenshots / logs on failure"
-  condition = "failure()"
+  // `steps.maestro.outcome` and not only `failure()`: the Maestro step is soft,
+  // so a shard whose flows failed on accepted debt has no failed step — and
+  // the pictures of the screen that show what happened are exactly what that
+  // shard has to leave behind.
+  condition = "${{ failure() || steps.maestro.outcome == 'failure' }}"
 })
+      // The shard's verdict. It comes after the evidence is uploaded, so a
+      // red shard still leaves its reports, its screenshots and its index
+      // behind for the reader — and after the Maestro step, whose outcome is
+      // the truth about the flows.
+      new {
+        name = "The shard's verdict"
+        `if` = "${{ always() && steps.maestro.outcome != 'skipped' }}"
+        run = "python3 scripts/ci/check-maestro-shard.py"
+      }
       new {
         name = "Post the failure as a warning"
         `if` = "failure()"

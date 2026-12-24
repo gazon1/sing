@@ -204,6 +204,7 @@ jobs:
       run: python3 scripts/ci/provision-avd.py
     - name: Run Maestro E2E
       id: maestro
+      continue-on-error: true
       env:
         EMULATOR_EXTRA_FLAGS: -no-window -gpu ${{ env.EMULATOR_GPU_MODE }} -no-audio -prop persist.sys.locale=ru-RU
         EMULATOR_TIMEOUT: 600
@@ -295,13 +296,16 @@ jobs:
         if-no-files-found: warn
         retention-days: 14
     - name: Upload Maestro screenshots / logs on failure
-      if: failure()
+      if: ${{ failure() || steps.maestro.outcome == 'failure' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: maestro-failures-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
         path: ~/.maestro/tests/**
         if-no-files-found: ignore
         retention-days: 7
+    - name: The shard's verdict
+      if: ${{ always() && steps.maestro.outcome != 'skipped' }}
+      run: python3 scripts/ci/check-maestro-shard.py
     - name: Post the failure as a warning
       if: failure()
       run: |

@@ -85,7 +85,6 @@ from __future__ import annotations
 
 import json
 import pathlib
-import re
 import sys
 from dataclasses import dataclass, field
 
@@ -106,8 +105,9 @@ if str(_SRC) not in sys.path:
     sys.path.insert(0, str(_SRC))
 
 from emulator.maestro._flow import select_suite_flows  # noqa: E402
+from emulator.maestro._reports import Report  # noqa: E402
+from emulator.maestro._reports import read_reports as read_junit_reports  # noqa: E402
 from sgate.commands.base import run  # noqa: E402
-from traceability.junit_xml import JUNIT_READ_ERRORS, parse_junit_file_strict  # noqa: E402
 
 CLEAN = 0
 VALIDATION_FAILURE = 1
@@ -131,78 +131,23 @@ GROUP_DETAIL_LIMIT = 8
 
 #: The registry status that means "this cause was fixed; coming back is a
 #: regression". Every other status is debt the repository has accepted.
-STATUS_FIXED = "fixed"
-
-
-# ── the failure message, and the cause behind it ─────────────────────────────
-
-#: `id: <value>` — the element the flow expected to find.
-_ID_VALUE = re.compile(r"(?<=id: )[A-Za-z0-9_.\-]+")
-#: `"<text>"` — the text the flow expected to read.
-_QUOTED = re.compile(r"\"[^\"]*\"")
-#: `Text matching regex: <pattern>` — a regex the flow expected to match.
-_REGEX_TAIL = re.compile(r"(Text matching regex: ).*")
-#: A run of three or more digits — a timestamp, a duration, an id with a
-#: number in it. Two digits are left alone: "01" in a title is content.
-_NUMBER = re.compile(r"\d{3,}")
-
-
-def normalise_failure(message: str) -> str:
-    """The cause behind a failure message, with the run-specific parts removed.
-
-    A failure message carries three kinds of noise: the id of the element
-    that was expected, the text it was expected to have, and the numbers a
-    run stamps into both. Left in, every flow that fails on a different
-    element is a group of its own, and the table says how much debt there is
-    without saying what it is made of.
-
-    The normalisation is deliberately coarse — the id becomes `<id>` — so the
-    groups are causes rather than instances. The concrete messages are printed
-    under each group, so the ids that make it up are still visible.
-    """
-    text = " ".join(message.split())
-    text = _ID_VALUE.sub("<id>", text)
-    text = _QUOTED.sub("<text>", text)
-    text = _REGEX_TAIL.sub(r"\1<text>", text)
-    text = _NUMBER.sub("<n>", text)
-    return text
-
-
-def cause_key(message: str) -> str:
-    """The registry key of a failure message.
-
-    The registry is keyed by the message with only the run-specific numbers
-    replaced by `<n>`. The element id and the expected text stay: the id is
-    what says *which* cause it is, and the coarse group key
-    (`normalise_failure`) cannot tell two causes apart when they share a
-    shape. Two runs that fail on the same element produce the same key, and
-    the key is the same string the registry holds.
-
-    Only the first line of the message goes into the key. A failure that
-    carries a stack trace would otherwise put the trace in the key, and the
-    trace moves with the code: the same cause would be a *new* cause in every
-    run, and the registry could never learn it.
-    """
-    stripped = message.strip()
-    first = stripped.splitlines()[0] if stripped else ""
-    text = " ".join(first.split())
-    return _NUMBER.sub("<n>", text)
-
+#:
+#: The cause machinery — the shape of a failure message, the key the registry
+#: is written in, the registry itself and the verdict a set of causes gets —
+#: has one owner: `emulator.maestro._debt`. The E2E shard runner judges its
+#: own shard against the same registry, and two judges of the same debt that
+#: drift apart are two definitions of what the debt is.
+from emulator.maestro._debt import (  # noqa: E402
+    STATUS_FIXED,
+    Cause,
+    Registry,
+    cause_key,
+    normalise_failure,
+    read_registry,
+)
+from emulator.maestro._debt import judge_causes as judge_cause_keys
 
 # ── the data the gate reads ──────────────────────────────────────────────────
-
-
-@dataclass(frozen=True)
-class Report:
-    """One JUnit XML file the runner wrote for one flow."""
-
-    name: str
-    flow: str | None
-    messages: tuple[str, ...]
-
-    @property
-    def failed(self) -> bool:
-        return bool(self.messages)
 
 
 @dataclass(frozen=True)
@@ -211,33 +156,6 @@ class Finding:
 
     kind: str
     detail: str
-
-
-@dataclass(frozen=True)
-class Cause:
-    """One cause the repository has accepted, as the registry records it."""
-
-    key: str
-    issue: int | None
-    owner: str
-    status: str
-    flows: int
-    note: str = ""
-
-    @property
-    def fixed(self) -> bool:
-        """A cause that was fixed; seeing it again is a regression."""
-        return self.status == STATUS_FIXED
-
-
-@dataclass(frozen=True)
-class Registry:
-    """The debt the repository has accepted, one cause at a time."""
-
-    path: pathlib.Path
-    environment: dict[str, object]
-    environments: list[dict[str, object]]
-    causes: dict[str, Cause]
 
 
 @dataclass(frozen=True)
@@ -318,48 +236,6 @@ def read_floor(path: pathlib.Path) -> dict[str, int]:
                 f"{path}: '{number}' is not a number of flows"
             ) from exc
     return floors
-
-
-def read_registry(path: pathlib.Path) -> Registry:
-    """The causes the repository has accepted, and where the floor was calibrated.
-
-    The file is data, like the floor: it is read, never written. A cause that
-    is not in it fails the gate, so the registry can only grow by somebody
-    deciding that a new kind of debt is acceptable — and it can lose a cause
-    by that same decision, which is how a fixed cause is recorded.
-    """
-    data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    if not isinstance(data, dict):
-        raise ValueError(f"{path}: the registry is not a mapping")
-    environment = data.get("environment") or {}
-    if not isinstance(environment, dict):
-        raise ValueError(f"{path}: the environment block is not a mapping")
-    environments = data.get("environments")
-    if environments is None:
-        environments = [environment] if environment else []
-    if not isinstance(environments, list):
-        raise ValueError(f"{path}: the environments block is not a list")
-    environments = [dict(e) for e in environments if isinstance(e, dict)]
-
-    causes: dict[str, Cause] = {}
-    for entry in data.get("causes") or []:
-        if not isinstance(entry, dict):
-            raise ValueError(f"{path}: a cause is not a mapping")
-        key = str(entry.get("key") or "").strip()
-        if not key:
-            raise ValueError(f"{path}: a cause has no key")
-        issue = entry.get("issue")
-        flows = entry.get("flows")
-        causes[key] = Cause(
-            key=key,
-            issue=int(issue) if isinstance(issue, int) else None,
-            owner=str(entry.get("owner") or "unclassified"),
-            status=str(entry.get("status") or "accepted"),
-            flows=int(flows) if isinstance(flows, int) else 0,
-            note=str(entry.get("note") or ""),
-        )
-    primary = environments[0] if environments else environment
-    return Registry(path=path, environment=dict(primary), environments=environments, causes=causes)
 
 
 def read_environment(path: pathlib.Path) -> tuple[RunEnvironment | None, list[Finding]]:
@@ -508,40 +384,15 @@ def scope_flows(
 
 
 def read_reports(results_dir: pathlib.Path) -> tuple[list[Report], list[Finding]]:
-    """Every JUnit XML in the results directory, and the ones that do not read."""
-    reports: list[Report] = []
-    findings: list[Finding] = []
-    for xml in sorted(results_dir.glob("*.xml")):
-        try:
-            results = parse_junit_file_strict(xml)
-        except JUNIT_READ_ERRORS as exc:
-            why = (
-                f"the report could not be read ({exc})"
-                if isinstance(exc, OSError)
-                else f"the report is not valid XML ({exc})"
-            )
-            findings.append(Finding("unreadable report", f"{xml.name}: {why}"))
-            continue
-        flow: str | None = None
-        messages: list[str] = []
-        for result in results:
-            if flow is None:
-                # `file` is the flow's identity; classname is reporter-derived.
-                flow = result.file or None
-            # Both <failure> and <error> are failing outcomes. The message may
-            # live in the attribute only (no element text), so every carrier of
-            # it is tried before falling back to the status.
-            if result.failed_like:
-                text = (result.message or result.stacktrace).strip()
-                if text:
-                    messages.append(text)
-                    continue
-            status = result.raw_status.upper() or result.status.upper()
-            if status in {"ERROR", "FAILURE", "FAILED"}:
-                messages.append(
-                    f"the flow ended with status {status} and carried no failure message"
-                )
-        reports.append(Report(name=xml.name, flow=flow, messages=tuple(messages)))
+    """Every JUnit XML in the results directory, and the ones that do not read.
+
+    The reader itself is `emulator.maestro._reports`: the E2E shard runner
+    reads the same reports, and two readers of one report are two verdicts.
+    """
+    reports, unreadable = read_junit_reports(results_dir)
+    findings = [
+        Finding("unreadable report", f"{name}: {why}") for name, why in unreadable
+    ]
     return reports, findings
 
 
@@ -661,39 +512,39 @@ def judge_causes(
 
     Two of them are findings and neither of them is a count:
 
-    * a cause the registry has never heard of — the debt changed kind, and the
-      number of failing flows cannot see a change of kind;
+    * a cause the registry has never heard of — the debt changed kind, and
+      the number of failing flows cannot see a change of kind;
     * a cause the registry marks as fixed — a regression, which a floor that
       only ratchets down would hide, because the run can be no worse than the
       floor while undoing a fix.
+
+    The verdict comes from the shared module: the E2E shard runner judges its
+    shard against the same registry, and this gate must not hold a second,
+    drifting copy of the rule.
     """
-    unknown: list[str] = []
-    regressed: list[str] = []
-    for key, flows in sorted(measurement.causes.items()):
+    verdict = judge_cause_keys(measurement.causes, registry)
+    for key in verdict.unknown:
+        measurement.findings.append(
+            Finding(
+                "cause not in the registry",
+                f"'{key}' — {len(measurement.causes[key])} flow(s) failed on a cause "
+                f"the registry at {registry.path} does not list; a new cause is "
+                f"the debt changing kind, and a count of failing flows cannot "
+                f"see that",
+            )
+        )
+    for key in verdict.regressed:
         cause = registry.causes.get(key)
-        if cause is None:
-            unknown.append(key)
-            measurement.findings.append(
-                Finding(
-                    "cause not in the registry",
-                    f"'{key}' — {len(flows)} flow(s) failed on a cause the "
-                    f"registry at {registry.path} does not list; a new cause is "
-                    f"the debt changing kind, and a count of failing flows cannot "
-                    f"see that",
-                )
+        measurement.findings.append(
+            Finding(
+                "fixed cause came back",
+                f"'{key}' — {len(measurement.causes[key])} flow(s) failed on a cause "
+                f"the registry marks as fixed"
+                + (f" (issue #{cause.issue})" if cause and cause.issue else "")
+                + "; that is a regression, not new debt",
             )
-        elif cause.fixed:
-            regressed.append(key)
-            measurement.findings.append(
-                Finding(
-                    "fixed cause came back",
-                    f"'{key}' — {len(flows)} flow(s) failed on a cause the "
-                    f"registry marks as fixed"
-                    + (f" (issue #{cause.issue})" if cause.issue else "")
-                    + "; that is a regression, not new debt",
-                )
-            )
-    return unknown, regressed
+        )
+    return list(verdict.unknown), list(verdict.regressed)
 
 
 # ── the report ───────────────────────────────────────────────────────────────
