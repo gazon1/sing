@@ -296,6 +296,8 @@ class NavigationBoundaryTest {
             "WildcardAppNavigationImportFixtureTest",
             "WildcardAppNavBackStackFixtureTest",
             "WildcardLocalScopeLeakFixtureTest",
+            "WildcardLocalDeclarationAfterUseFixtureTest",
+            "WildcardConstructorParameterFixtureTest",
         ).forEach { fixture ->
             assertTrue(
                 offenders.any { offender -> offender.contains(fixture) },
@@ -313,6 +315,8 @@ class NavigationBoundaryTest {
             "WildcardMentionOnlyFixtureTest",
             "WildcardLocalDeclarationFixtureTest",
             "WildcardLocalScopeShadowFixtureTest",
+            "WildcardLocalDeclarationBeforeUseFixtureTest",
+            "WildcardConstructorPropertyFixtureTest",
         ).forEach { fixture ->
             assertTrue(
                 offenders.none { offender -> offender.contains(fixture) },
@@ -368,6 +372,105 @@ class NavigationBoundaryTest {
             emptyList(),
             offenders,
             "inside the scope of the declaration the name is the file's own: $offenders",
+        )
+    }
+
+    /**
+     * The order of the declaration matters.
+     *
+     * A declaration of a block is visible from the point it is made to the end
+     * of the block — not above it. A use that stands above the declaration
+     * reaches for the import, and the import is the app's own navigation core —
+     * so the gate has to refuse it. A gate that reads a block's declarations
+     * without their order calls the file clean, because the name is declared
+     * *somewhere* in the block.
+     */
+    @Test
+    fun `a local declaration below the use does not shadow it`() {
+        val offenders =
+            violations(
+                fixtureSources().filter { source ->
+                    source.path.contains("WildcardLocalDeclarationAfterUseFixtureTest")
+                },
+            )
+
+        assertEquals(
+            1,
+            offenders.size,
+            "a declaration made below the use is not visible there — the rule must " +
+                "refuse the call: $offenders",
+        )
+        assertTrue(
+            offenders.single().contains("com.singularity.todo.feature.nav.rememberAppNavBackStack"),
+            "the refusal must name the offending function: $offenders",
+        )
+    }
+
+    /**
+     * The control for the order: a declaration made above the use shadows it.
+     */
+    @Test
+    fun `a local declaration above the use shadows it`() {
+        val offenders =
+            violations(
+                fixtureSources().filter { source ->
+                    source.path.contains("WildcardLocalDeclarationBeforeUseFixtureTest")
+                },
+            )
+
+        assertEquals(
+            emptyList(),
+            offenders,
+            "the declaration is visible where the use stands — the name is the file's own: $offenders",
+        )
+    }
+
+    /**
+     * A constructor parameter is not a property of the class.
+     *
+     * A plain parameter lives in the constructor's own scope; a member function
+     * does not see it, so the name there still reaches for the star import — and
+     * the app's own stack factory is a use the gate has to refuse.
+     */
+    @Test
+    fun `a plain constructor parameter does not shadow the import in a member function`() {
+        val offenders =
+            violations(
+                fixtureSources().filter { source ->
+                    source.path.contains("WildcardConstructorParameterFixtureTest")
+                },
+            )
+
+        assertEquals(
+            1,
+            offenders.size,
+            "a plain constructor parameter is not visible in the member function — the " +
+                "rule must refuse the call: $offenders",
+        )
+        assertTrue(
+            offenders.single().contains("com.singularity.todo.feature.nav.rememberAppNavBackStack"),
+            "the refusal must name the offending function: $offenders",
+        )
+    }
+
+    /**
+     * The control for the parameter: a `val`/`var` one is a property, and the
+     * whole class sees it.
+     */
+    @Test
+    fun `a constructor property shadows the import in the class`() {
+        val offenders =
+            violations(
+                fixtureSources().filter { source ->
+                    source.path.contains("WildcardConstructorPropertyFixtureTest")
+                },
+            )
+
+        assertEquals(
+            emptyList(),
+            offenders,
+            "a constructor property is the class's own — the name is not a use of the " +
+                "imported symbol: $offenders",
         )
     }
 

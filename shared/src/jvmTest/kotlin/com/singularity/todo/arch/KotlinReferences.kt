@@ -1,6 +1,7 @@
 package com.singularity.todo.arch
 
 import org.jetbrains.kotlin.com.intellij.psi.PsiElement
+import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtClassBody
@@ -14,7 +15,9 @@ import org.jetbrains.kotlin.psi.KtFile
 import org.jetbrains.kotlin.psi.KtImportDirective
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
+import org.jetbrains.kotlin.psi.KtNamedFunction
 import org.jetbrains.kotlin.psi.KtParameter
+import org.jetbrains.kotlin.psi.KtProperty
 import org.jetbrains.kotlin.psi.KtTypeParameter
 import org.jetbrains.kotlin.psi.KtUserType
 import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
@@ -213,10 +216,11 @@ internal object KotlinReferences {
      */
     private fun shadowsImportAt(reference: KtNameReferenceExpression): Boolean {
         val name = reference.getReferencedName()
+        val offset = reference.textRange.startOffset
 
         var scope: PsiElement? = reference.parent
         while (scope != null) {
-            if (declares(scope, name)) return true
+            if (declares(scope, name, offset)) return true
             scope = scope.parent
         }
 
@@ -229,20 +233,79 @@ internal object KotlinReferences {
      * The file holds its top-level declarations, a class body holds its members,
      * a block holds the declarations made in it, and a function or a class holds
      * the parameters that name things inside it.
+     *
+     * Visibility is not only lexical: a declaration of a block is visible from
+     * the point it is made to the end of the block, not above it. So the block
+     * reads its declarations up to the point of the use ([offset]) — a use that
+     * stands above the declaration still reaches for the import.
      */
     private fun declares(
         scope: PsiElement,
         name: String,
+        offset: Int,
     ): Boolean =
         when (scope) {
             is KtFile -> scope.declarations.declaresName(name)
             is KtClassBody -> scope.declarations.declaresName(name)
-            is KtBlockExpression -> scope.statements.filterIsInstance<KtDeclaration>().declaresName(name)
+            is KtBlockExpression -> scope.declaresInBlock(name, offset)
+            is KtNamedFunction -> scope.valueParameters.declaresName(name)
             is KtParameter -> scope.name == name
             is KtTypeParameter -> scope.name == name
-            is KtClassOrObject -> scope.primaryConstructorParameters.declaresName(name)
+            is KtClassOrObject -> scope.declaresInConstructor(name, offset)
             else -> false
         }
+
+    /**
+     * Does this block declare [name] where the use at [offset] stands?
+     *
+     * A declaration of a block is visible from the point it is made to the end
+     * of the block — a use above it stands before the declaration and reaches
+     * for the import.
+     */
+    private fun KtBlockExpression.declaresInBlock(
+        name: String,
+        offset: Int,
+    ): Boolean =
+        statements
+            .filterIsInstance<KtDeclaration>()
+            .filter { declaration -> declaration.textRange.startOffset < offset }
+            .declaresName(name)
+
+    /**
+     * Does this class declare [name] through its constructor where the use at
+     * [offset] stands?
+     *
+     * A constructor parameter is visible in the constructor's own scope; a
+     * `val`/`var` one is a property of the class and is visible in the whole
+     * class. A plain one is neither — a member function does not see it.
+     */
+    private fun KtClassOrObject.declaresInConstructor(
+        name: String,
+        offset: Int,
+    ): Boolean =
+        primaryConstructorParameters.any { parameter ->
+            parameter.name == name &&
+                (parameter.hasValOrVar() || constructorScopeHolds(offset))
+        }
+
+    /**
+     * Does this class's constructor scope hold the point [offset]?
+     *
+     * The constructor's scope is where the class is built: the init blocks and
+     * the property initializers. A plain constructor parameter is visible there
+     * and nowhere else in the class.
+     */
+    private fun KtClassOrObject.constructorScopeHolds(offset: Int): Boolean =
+        body
+            ?.declarations
+            .orEmpty()
+            .any { declaration ->
+                when (declaration) {
+                    is KtAnonymousInitializer -> declaration.textRange.containsOffset(offset)
+                    is KtProperty -> declaration.initializer?.textRange?.containsOffset(offset) == true
+                    else -> false
+                }
+            }
 
     /**
      * The names this statement declares, if it declares any.
@@ -258,7 +321,7 @@ internal object KotlinReferences {
         }
 
     /** Does any of these declarations carry [name]? */
-    private fun List<out KtDeclaration>.declaresName(name: String): Boolean =
+    private fun Iterable<KtDeclaration>.declaresName(name: String): Boolean =
         any { declaration -> declaration.declaresName(name) }
 
     /**
