@@ -45,6 +45,21 @@ import kotlin.test.assertTrue
  * and the expected numbers come from the ADR's rows, never from a list held in
  * this file.
  *
+ * ## Hand-backs are inventory too
+ *
+ * A `clearFocus()` is a call site of the focus system: it is where the focus
+ * goes back, and a screen that does it without the table saying so is a screen
+ * whose focus behaviour nobody wrote down. So the hand-backs are counted like the
+ * requests — a file that clears the focus has to be named by a row that records a
+ * hand-back, and a row that names one file has to match how many times that file
+ * clears it. A row that marks a screen as taking no focus cannot stand in for a
+ * hand-back row, or the mark would hide the call behind it.
+ *
+ * One row of the table names several files — the rich text's own dialogs — and
+ * such a row records the group of call sites rather than their number: the table
+ * has no count of them to compare with. What it does say is that the group clears
+ * the focus at all, and that is what the reader asks of it.
+ *
  * ## What it cannot see
  *
  * The scan reads sources, not a running app: a focus request made through a
@@ -302,6 +317,130 @@ class PrimaryInputFocusPolicyTest {
     }
 
     @Test
+    fun `an extra clear in a registered file is reported`() {
+        val rows =
+            listOf(
+                Row(
+                    listOf("feature/search/SearchScreen.kt"),
+                    "**User action only**",
+                    Kind.CLEAR,
+                ),
+            )
+        val sites =
+            mapOf(
+                "feature/search/SearchScreen.kt" to CallSites(autofocus = 0, requests = 0, clears = 2),
+            )
+
+        val problems = inventoryViolations(rows, sites)
+
+        assertTrue(
+            problems.any { it.contains("clearFocus") },
+            "a second clearFocus() in a file the table names must be reported; the problems " +
+                "were: $problems",
+        )
+    }
+
+    @Test
+    fun `a removed clear is reported`() {
+        val rows =
+            listOf(
+                Row(
+                    listOf("feature/projects/presentation/screen/ProjectDetailBody.kt"),
+                    "**User action only**",
+                    Kind.CLEAR,
+                ),
+            )
+        val sites =
+            mapOf(
+                "feature/projects/presentation/screen/ProjectDetailBody.kt" to
+                    CallSites(autofocus = 0, requests = 0, clears = 0),
+            )
+
+        val problems = inventoryViolations(rows, sites)
+
+        assertTrue(
+            problems.any { it.contains("ProjectDetailBody.kt") },
+            "a clearFocus() that is gone must leave the table's hand-back reported; the " +
+                "problems were: $problems",
+        )
+    }
+
+    @Test
+    fun `a clear in a file the inventory does not name is reported`() {
+        val rows =
+            listOf(
+                Row(listOf("feature/search/SearchScreen.kt"), "**Autofocus**", Kind.AUTOFOCUS),
+            )
+        val sites =
+            mapOf(
+                "feature/search/SearchScreen.kt" to CallSites(autofocus = 1, requests = 0, clears = 0),
+                "feature/projects/presentation/screen/ProjectDetailBody.kt" to
+                    CallSites(autofocus = 0, requests = 0, clears = 1),
+            )
+
+        val problems = inventoryViolations(rows, sites)
+
+        assertTrue(
+            problems.any { it.contains("ProjectDetailBody.kt") },
+            "a clearFocus() in a file the table does not name must be reported; the problems " +
+                "were: $problems",
+        )
+    }
+
+    @Test
+    fun `a clear in a file marked as taking no focus is reported`() {
+        val rows =
+            listOf(
+                Row(
+                    listOf("feature/notes/presentation/screen/NotesListScreen.kt"),
+                    "**No autofocus**",
+                    Kind.NONE,
+                ),
+            )
+        val sites =
+            mapOf(
+                "feature/notes/presentation/screen/NotesListScreen.kt" to
+                    CallSites(autofocus = 0, requests = 0, clears = 1),
+            )
+
+        val problems = inventoryViolations(rows, sites)
+
+        assertTrue(
+            problems.any { it.contains("NotesListScreen.kt") && it.contains("clear") },
+            "a file marked as taking no focus must not hide a clearFocus() behind that mark; " +
+                "the problems were: $problems",
+        )
+    }
+
+    @Test
+    fun `a row that names several files records the group, not the count inside it`() {
+        val rows =
+            listOf(
+                Row(
+                    listOf(
+                        "core/ui/rich/LinkUrlDialog.kt",
+                        "core/ui/rich/InternalLinkPickerSheet.kt",
+                    ),
+                    "**User action only**",
+                    Kind.CLEAR,
+                ),
+            )
+        val sites =
+            mapOf(
+                "core/ui/rich/LinkUrlDialog.kt" to CallSites(autofocus = 0, requests = 0, clears = 3),
+                "core/ui/rich/InternalLinkPickerSheet.kt" to
+                    CallSites(autofocus = 0, requests = 0, clears = 1),
+            )
+
+        assertEquals(
+            emptyList(),
+            inventoryViolations(rows, sites),
+            "a row that names several files records the group of call sites, not their " +
+                "number; the count inside such a group is not in the table to compare with",
+        )
+    }
+
+    @Test
     fun `an extra tab override in the title is reported`() {
         val problems = tabOverrideProblems(mapOf(titleComponent to 2))
 
@@ -391,13 +530,24 @@ class PrimaryInputFocusPolicyTest {
         val named = rows.flatMap { it.files }.toSet()
 
         sites
-            .filterValues { it.autofocus > 0 || it.requests > 0 }
+            .filterValues { it.autofocus > 0 || it.requests > 0 || it.clears > 0 }
             .filterKeys { it !in named }
             .forEach { (file, counts) ->
                 problems +=
-                    "$file asks for the focus (${counts.autofocus} autofocus, " +
-                    "${counts.requests} request) and no inventory row names it"
+                    "$file touches the focus (${counts.autofocus} autofocus, " +
+                    "${counts.requests} request, ${counts.clears} clear) and no inventory " +
+                    "row names it"
             }
+
+        // A file that gives the focus back has to be described by a hand-back row. A row
+        // that says the screen takes no focus cannot stand in for one: the file would
+        // clear the focus behind the mark and the table would say nothing about it.
+        sites.forEach { (file, counts) ->
+            if (counts.clears > 0 && rows.none { it.kind == Kind.CLEAR && file in it.files }) {
+                problems +=
+                    "$file clears the focus, and the inventory records no hand-back for it"
+            }
+        }
 
         rows.forEach { row ->
             row.files.forEach { file ->
@@ -442,11 +592,7 @@ class PrimaryInputFocusPolicyTest {
             }
 
             Kind.CLEAR -> {
-                if (counts.clears > 0) {
-                    emptyList()
-                } else {
-                    listOf("$file clears no focus, and the inventory records a hand-back")
-                }
+                clearProblems(rows, file, counts)
             }
 
             Kind.NONE -> {
@@ -459,6 +605,45 @@ class PrimaryInputFocusPolicyTest {
                 }
             }
         }
+
+    /**
+     * The mismatch between the hand-backs the table records and the ones the code makes.
+     *
+     * A row that names one file records one call site, so the number of `clearFocus()`
+     * calls in that file has to be the number of such rows. A row that names several
+     * files records the group of call sites rather than their number — the table has no
+     * count of them to compare with — and what it does say is that the group clears the
+     * focus at all.
+     */
+    private fun clearProblems(
+        rows: List<Row>,
+        file: String,
+        counts: CallSites,
+    ): List<String> {
+        val expected = rows.count { it.kind == Kind.CLEAR && it.files.size == 1 && file in it.files }
+        val group = rows.any { it.kind == Kind.CLEAR && it.files.size > 1 && file in it.files }
+
+        return when {
+            group && counts.clears > 0 -> {
+                emptyList()
+            }
+
+            group -> {
+                listOf("$file clears no focus, and the inventory records a hand-back")
+            }
+
+            counts.clears == expected -> {
+                emptyList()
+            }
+
+            else -> {
+                listOf(
+                    "$file makes ${counts.clears} clearFocus() call(s) and the inventory " +
+                        "records $expected",
+                )
+            }
+        }
+    }
 
     /** What does not add up between the ADR's traversal table and the production code. */
     private fun tabOverrideProblems(counts: Map<String, Int>): List<String> {
