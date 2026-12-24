@@ -16,18 +16,32 @@ installed the test skips and says so — a skip is never reported as a pass.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 CONFIG = ROOT / ".releaserc.json"
 SEMANTIC_RELEASE = ROOT / "node_modules" / ".bin" / "semantic-release"
+
+# The promotion merge commit is written down in one place — the script the
+# operator runs — and the release policy reads it from there. A second copy of
+# the subject in this file would be a second contract, and the two could
+# disagree about what a promotion looks like to the analyzer.
+_promote_spec = importlib.util.spec_from_file_location(
+    "release_promote", ROOT / "scripts" / "release" / "promote.py"
+)
+_promote = importlib.util.module_from_spec(_promote_spec)
+sys.modules[_promote_spec.name] = _promote
+_promote_spec.loader.exec_module(_promote)
+MERGE_SUBJECT = _promote.MERGE_SUBJECT
 
 # The variables that name the run the test happens to sit in. `env-ci` reads
 # them to decide which branch semantic-release is running on, and on a pull
@@ -157,6 +171,39 @@ def _version_key(version: str) -> tuple:
     return (numbers, prerelease == "", prerelease)
 
 
+def _run_release(repo: pathlib.Path) -> tuple[int, str]:
+    """Run semantic-release in dry-run mode; return (exit code, log).
+
+    The ambient identity of the machine is removed before the tool runs: the
+    variables that name the run the test happens to sit in would otherwise
+    decide the branch the tool publishes from.
+    """
+    environment = {
+        key: value for key, value in os.environ.items() if key not in CI_IDENTITY
+    }
+    completed = subprocess.run(
+        [str(SEMANTIC_RELEASE), "--dry-run", "--no-ci"],
+        cwd=repo,
+        env=environment,
+        capture_output=True,
+        text=True,
+    )
+    return completed.returncode, completed.stdout + completed.stderr
+
+
+def _version_of(log: str) -> str | None:
+    """The version semantic-release decided on, or None when it decided on none.
+
+    Two wordings carry it: "The next release version is 1.2.3" when there
+    is a previous release, and "There is no previous release, the next
+    release version is 1.0.0" for the bootstrap.
+    """
+    match = re.search(
+        r"next release version is ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?)", log
+    )
+    return match.group(1) if match else None
+
+
 class ReleasePolicyTest(unittest.TestCase):
     """The rules, proved by running semantic-release."""
 
@@ -246,17 +293,7 @@ class ReleasePolicyTest(unittest.TestCase):
 
     def _release(self, repo: pathlib.Path) -> tuple[int, str]:
         """Run semantic-release in dry-run mode; return (exit code, log)."""
-        environment = {
-            key: value for key, value in os.environ.items() if key not in CI_IDENTITY
-        }
-        completed = subprocess.run(
-            [str(SEMANTIC_RELEASE), "--dry-run", "--no-ci"],
-            cwd=repo,
-            env=environment,
-            capture_output=True,
-            text=True,
-        )
-        return completed.returncode, completed.stdout + completed.stderr
+        return _run_release(repo)
 
     def _version(self, log: str) -> str | None:
         """The version semantic-release decided on, or None when it decided on none.
@@ -265,8 +302,7 @@ class ReleasePolicyTest(unittest.TestCase):
         is a previous release, and "There is no previous release, the next
         release version is 1.0.0" for the bootstrap.
         """
-        match = re.search(r"next release version is ([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.]+)?)", log)
-        return match.group(1) if match else None
+        return _version_of(log)
 
     # -- the rules ---------------------------------------------------------
 
@@ -408,6 +444,143 @@ class ReleasePolicyTest(unittest.TestCase):
         self.assertEqual(code, 0, log)
         self.assertIsNone(self._version(log))
         self.assertIn("only publish from main", log)
+
+
+class PromotionPolicyTest(unittest.TestCase):
+    """The promotion merge commit, read by the real analyzer.
+
+    The promotion of @BT@dev@BT@ into @BT@main@BT@ is a merge commit, and the
+    subject of that commit is an input of the release policy — the policy reads
+    every commit that is new since the last tag, and the promotion commit is
+    one of them. So the subject is proved here, against the pinned
+    semantic-release, instead of being assumed:
+
+    1. a promotion on its own releases nothing;
+    2. a promotion that carries a feature is a minor release, and the release
+       notes mention the feature once and the promotion not at all;
+    3. the second promotion releases only what was added to @BT@dev@BT@ after the
+       first one — the work of the first promotion is not mentioned again.
+    """
+
+    maxDiff = None
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory(prefix="release-promotion-policy-")
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = pathlib.Path(self._tmp.name)
+
+    # -- the fixture -------------------------------------------------------
+
+    def _fixture(self) -> pathlib.Path:
+        """A repository with @BT@dev@BT@ and @BT@main@BT@, and a remote that knows both.
+
+        The remote is a local bare repository, so the whole fixture runs
+        offline and cannot touch the real repository. The toolchain is the
+        repository's own, so the fixture runs the versions
+        @BT@package-lock.json@BT@ names.
+        """
+        origin = self.tmp / "origin.git"
+        repo = self.tmp / "repo"
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
+        subprocess.run(
+            ["git", "-C", str(origin), "symbolic-ref", "HEAD", "refs/heads/main"],
+            check=True,
+        )
+        repo.mkdir()
+        _git(repo, "init", "-q", "-b", "main")
+        _git(repo, "config", "user.email", "promotion-policy@example.invalid")
+        _git(repo, "config", "user.name", "Promotion policy")
+        _git(repo, "remote", "add", "origin", f"file://{origin}")
+        (repo / "node_modules").symlink_to(ROOT / "node_modules")
+
+        config = _config()
+        config["plugins"] = [
+            plugin
+            for plugin in config["plugins"]
+            if not (isinstance(plugin, list) and plugin[0] == "@semantic-release/github")
+        ]
+        (repo / ".releaserc.json").write_text(json.dumps(config, indent=2))
+        (repo / "package.json").write_text(
+            json.dumps(
+                {
+                    "name": "release-promotion-fixture",
+                    "private": True,
+                    "type": "module",
+                    "version": "0.0.0",
+                    "repository": {"type": "git", "url": f"file://{origin}"},
+                }
+            )
+        )
+
+        (repo / "file.txt").write_text("one\n")
+        _git(repo, "add", "-A")
+        _git(repo, "commit", "-q", "-m", "chore: the first commit")
+        _git(repo, "tag", "v0.1.0")
+        _git(repo, "push", "-q", "origin", "main", "--tags")
+        _git(repo, "checkout", "-q", "-b", "dev")
+        return repo
+
+    def _commit_on_dev(self, repo: pathlib.Path, message: str) -> None:
+        """One commit on @BT@dev@BT@."""
+        (repo / "file.txt").write_text(f"{message}\n")
+        _git(repo, "commit", "-q", "-am", message)
+
+    def _promote(self, repo: pathlib.Path) -> None:
+        """Merge @BT@dev@BT@ into @BT@main@BT@ the way the recipe does."""
+        _git(repo, "checkout", "-q", "main")
+        _git(repo, "merge", "--no-ff", "-m", MERGE_SUBJECT, "dev")
+        _git(repo, "push", "-q", "origin", "main")
+
+    # -- the rules ---------------------------------------------------------
+
+    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    def test_a_promotion_on_its_own_releases_nothing(self) -> None:
+        repo = self._fixture()
+        self._commit_on_dev(repo, "chore(release): tidy the release tooling")
+        self._promote(repo)
+        code, log = _run_release(repo)
+        self.assertEqual(code, 0, log)
+        self.assertIsNone(_version_of(log), log)
+        self.assertIn("no relevant changes", log)
+
+    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    def test_a_promotion_carries_the_feature_it_promotes(self) -> None:
+        repo = self._fixture()
+        self._commit_on_dev(repo, "feat(notes): add the thing")
+        self._promote(repo)
+        code, log = _run_release(repo)
+        self.assertEqual(code, 0, log)
+        self.assertEqual(_version_of(log), "0.2.0", log)
+        self.assertIn("### Features", log)
+        self.assertIn("add the thing", log)
+        # The promotion is not a feature of the release: it is a chore, and the
+        # notes do not mention it.
+        self.assertNotIn(MERGE_SUBJECT, log.split("Release note for version")[-1])
+
+    @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
+    def test_the_second_promotion_releases_only_the_new_work(self) -> None:
+        repo = self._fixture()
+        self._commit_on_dev(repo, "feat(notes): add the thing")
+        self._promote(repo)
+        code, log = _run_release(repo)
+        self.assertEqual(code, 0, log)
+        self.assertEqual(_version_of(log), "0.2.0", log)
+
+        # The release happened: the tag is there, and the next release counts
+        # from it.
+        _git(repo, "tag", "v0.2.0")
+        _git(repo, "push", "-q", "origin", "main", "--tags")
+
+        self._commit_on_dev(repo, "fix(notes): repair the thing")
+        self._promote(repo)
+        code, log = _run_release(repo)
+        self.assertEqual(code, 0, log)
+        self.assertEqual(_version_of(log), "0.2.1", log)
+        notes = log.split("Release note for version")[-1]
+        self.assertIn("repair the thing", notes)
+        # The work of the first promotion is not presented again: it is
+        # already in the release that carried it.
+        self.assertNotIn("add the thing", notes)
 
 
 class HistoricalBaselineTest(unittest.TestCase):
