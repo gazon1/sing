@@ -1,12 +1,20 @@
 ---
 title: 'The draft is waited for where it is visible — the publisher holds the credential'
 date: 2026-12-18
-status: open
+status: superseded
+superseded-by: 2026-12-25-the-draft-is-looked-for-in-the-list-of-the-releases
 tags: ['release', 'ci']
 issue: '#3674'
 ---
 
 # The draft is waited for where it is visible — the publisher holds the credential
+
+> **Superseded** by
+> `2026-12-25-the-draft-is-looked-for-in-the-list-of-the-releases`: the fact
+> underneath this decision was read wrong. Push access does make a draft
+> visible — but not through the endpoint of a tag, which answers for the
+> published releases only. The wait looked in the wrong place, and it never
+> saw the draft it was waiting for.
 
 ## Context
 

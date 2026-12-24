@@ -66,6 +66,12 @@ push access, so the read-only `meta` job cannot see it at all and asks once
 `scripts/release/wait-for-release-draft.sh` — and both jobs ask it in the way
 their credentials allow.
 
+The draft is looked for in the **list** of the releases and not in the release
+of the tag: the endpoint `GET /repos/{owner}/{repo}/releases/tags/{tag}`
+answers for the published releases only, so a draft is not there — not even for
+a credential with push access (ADR
+`2026-12-25-the-draft-is-looked-for-in-the-list-of-the-releases`).
+
 **The publisher asks twice whether this release is still the current one.** The
 tag is checked in `meta`, in the first minutes of the run. The builds, the
 staging tree, the smoke and the production publish take long enough for a newer
@@ -263,6 +269,17 @@ where that grammar is written down.
 | `@semantic-release/github` | `draftRelease: true` | The draft is created with the notes and published by the publisher, after the artifacts are verified. |
 | comments and labels | off | The release job needs no pull-request write permission. |
 | `@semantic-release/changelog`, `@semantic-release/git` | **not used** | The GitHub Release is the changelog. There is no generated file and no commit that writes one. |
+
+**The body of the release is cut at the limit GitHub puts on it.** GitHub
+refuses a release body longer than 125000 characters, and the refusal is a
+failure of the publication: the draft is never created, and the publisher then
+waits for a draft that does not exist. A release that carries thousands of
+commits writes such a body — the notes of the 2081 commits between `v0.2.2` and
+`v0.3.0` are longer than that — so the body is cut by
+`scripts/release/semantic-release-notes-limit.cjs`, at a line boundary, and the
+cut says in the body that the whole list of the commits is in the compare link.
+The notes themselves are not shortened: the commits are still analysed, still
+counted and still listed, and only the body that GitHub reads is cut.
 
 **The previous release** is the highest **stable** tag. A release candidate
 (`v0.2.3-rc.7`) is not a stable release: it does not move the version forward, so
@@ -1009,6 +1026,7 @@ opinion.
 | The publisher | `.github/workflows/release.yml` |
 | The title check | `.github/workflows/ci.yml` — the `pr-title` job, inside the `ci-gate` verdict |
 | The version facts of a tag | `scripts/release/release-versions.sh` |
+| The cut of the release body | `scripts/release/semantic-release-notes-limit.cjs` |
 | The wait for the release draft | `scripts/release/wait-for-release-draft.sh` |
 | The policy's own tests | `scripts/tests/test_release_policy.py` |
 | The version facts' own tests | `scripts/tests/test_release_versions.py` |
