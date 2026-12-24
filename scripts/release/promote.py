@@ -78,6 +78,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from dataclasses import dataclass
 from typing import Callable, Sequence
 
@@ -136,6 +137,12 @@ PR_BODY = (
 #: nothing.
 VERSION_PATTERN = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$")
 
+#: How often the tool looks for the run it has just dispatched, and how long
+#: it waits between the looks. GitHub lists a workflow run a moment after the
+#: dispatch that started it, so a single look is too early to be an answer.
+RUN_LOOKUP_ATTEMPTS = 6
+RUN_LOOKUP_INTERVAL_SECONDS = 5
+
 
 class Refusal(Exception):
     """The state is not what the action needs, and the action did not happen."""
@@ -184,10 +191,12 @@ class Promoter:
         run: Runner | None = None,
         repo: str = REPO,
         out=None,
+        sleep=time.sleep,
     ) -> None:
         self._run = run or _subprocess_runner
         self._repo = repo
         self._out = out if out is not None else sys.stdout
+        self._sleep = sleep
 
     # -- the plumbing ------------------------------------------------------
 
@@ -482,15 +491,8 @@ class Promoter:
 
     def dry_run(self) -> int:
         """Run the release policy without publishing it."""
-        self._require_authenticated()
         self._say("dispatching the semantic-release dry run (it creates no tag and no release)")
-        result = self._gh("workflow", "run", "semantic-release.yml", "--ref", BASE_BRANCH)
-        if result.returncode != 0:
-            raise Refusal(
-                f"the dry run was not dispatched: {result.stderr.strip() or result.stdout.strip()}"
-            )
-        self._show_run("semantic-release.yml")
-        return 0
+        return self._dispatch("semantic-release.yml", "--ref", BASE_BRANCH)
 
     def build_dry_run(self, version: str) -> int:
         """Build the packages for a version without publishing them."""
@@ -498,23 +500,38 @@ class Promoter:
             raise UsageError(
                 f"{version!r} is not a version — the dry run takes 1.2.3 or 1.2.3-rc.1"
             )
-        self._require_authenticated()
         self._say(
             f"dispatching the publisher dry run for {version} "
             "(unsigned artifacts, no release, no tag)"
         )
-        result = self._gh(
-            "workflow", "run", "release.yml", "--ref", BASE_BRANCH, "-f", f"version={version}"
+        return self._dispatch(
+            "release.yml", "--ref", BASE_BRANCH, "-f", f"version={version}"
         )
+
+    def _dispatch(self, workflow: str, *arguments: str) -> int:
+        """Dispatch a workflow and show the run **this** dispatch started.
+
+        The run of the dispatch is not the newest run of the workflow: GitHub
+        lists a run a moment after the dispatch that started it, so the newest
+        run at that moment is the *previous* one. Reporting it would send the
+        operator to watch a run that has nothing to do with the dry run — the
+        wrong run id is worse than no run id, because it looks like an answer.
+
+        So the runs that existed before the dispatch are remembered, and the
+        run that is reported is the one that was not there before.
+        """
+        self._require_authenticated()
+        known = self._run_ids(workflow, limit=50)
+        result = self._gh("workflow", "run", workflow, *arguments)
         if result.returncode != 0:
             raise Refusal(
-                f"the dry run was not dispatched: {result.stderr.strip() or result.stdout.strip()}"
+                f"the workflow was not dispatched: {result.stderr.strip() or result.stdout.strip()}"
             )
-        self._show_run("release.yml")
+        self._show_run(workflow, known)
         return 0
 
-    def _show_run(self, workflow: str) -> None:
-        """Show the run the dispatch started."""
+    def _run_ids(self, workflow: str, limit: int) -> set[str]:
+        """The ids of the runs of a workflow, as the API lists them."""
         payload = self._gh_json(
             "run",
             "list",
@@ -523,20 +540,44 @@ class Promoter:
             "--event",
             "workflow_dispatch",
             "--limit",
-            "1",
+            str(limit),
             "--json",
             "databaseId,url,status,conclusion,createdAt",
         )
         runs = payload if isinstance(payload, list) else []
-        if not runs:
-            self._say("the run is not listed yet — look for it with: just release-status")
-            return
-        run = runs[0]
+        return {str(run.get("databaseId")) for run in runs if isinstance(run, dict)}
+
+    def _show_run(self, workflow: str, known: set[str]) -> None:
+        """Show the run the dispatch started — and only that one."""
+        for attempt in range(RUN_LOOKUP_ATTEMPTS):
+            payload = self._gh_json(
+                "run",
+                "list",
+                "--workflow",
+                workflow,
+                "--event",
+                "workflow_dispatch",
+                "--limit",
+                "10",
+                "--json",
+                "databaseId,url,status,conclusion,createdAt",
+            )
+            runs = [run for run in payload if isinstance(run, dict)] if isinstance(payload, list) else []
+            fresh = [run for run in runs if str(run.get("databaseId")) not in known]
+            if fresh:
+                run = fresh[0]
+                self._say(
+                    f"run {run.get('databaseId')}: {run.get('url')} "
+                    f"({run.get('status')}/{run.get('conclusion')})"
+                )
+                self._say(f"follow it with: just release-watch {run.get('databaseId')}")
+                return
+            if attempt + 1 < RUN_LOOKUP_ATTEMPTS:
+                self._sleep(RUN_LOOKUP_INTERVAL_SECONDS)
         self._say(
-            f"run {run.get('databaseId')}: {run.get('url')} "
-            f"({run.get('status')}/{run.get('conclusion')})"
+            "the run is not listed yet — GitHub lists it a moment after the dispatch; "
+            "look for it with: just release-status"
         )
-        self._say(f"follow it with: just release-watch {run.get('databaseId')}")
 
     def status(self) -> int:
         """Show the state of the release pipeline. It reads; it never writes."""
