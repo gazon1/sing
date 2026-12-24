@@ -66,6 +66,12 @@ push access, so the read-only `meta` job cannot see it at all and asks once
 `scripts/release/wait-for-release-draft.sh` — and both jobs ask it in the way
 their credentials allow.
 
+The draft is looked for in the **list** of the releases and not in the release
+of the tag: the endpoint `GET /repos/{owner}/{repo}/releases/tags/{tag}`
+answers for the published releases only, so a draft is not there — not even for
+a credential with push access (ADR
+`2026-12-25-the-draft-is-looked-for-in-the-list-of-the-releases`).
+
 **The publisher asks twice whether this release is still the current one.** The
 tag is checked in `meta`, in the first minutes of the run. The builds, the
 staging tree, the smoke and the production publish take long enough for a newer
