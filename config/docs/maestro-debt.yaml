@@ -182,9 +182,9 @@ causes:
 - key: "Assertion is false: id: task_item_buy_milk is not visible"
   issue: 869
   owner: test
-  status: fixed
+  status: accepted
   flows: 1
-  note: "Fixed by this change: the delete threshold was two fifths of the row width, and Maestro's LEFT swipe addressed to the row travels exactly two fifths of the screen width - it starts at the centre of the row and ends at 10% of the width. So the gesture sat ON the threshold, and the row dismissed only when the host delivered it fast enough to fling past it. On the CI runner the 150 ms gesture took 1287 ms, the row snapped back undismissed, and the flow failed. The threshold is a quarter of the row width now, so the same gesture crosses it by distance and no host speed can swallow it. Measured on the API 36 emulator (2026-12-24): at the old threshold a 1500 ms swipe did not dismiss the row while a 150 ms swipe did; at the new threshold both dismiss it. The cause is a regression guard from now on."
+  note: "The threshold is a quarter of the row width now (ADR 2026-12-24-the-delete-threshold-is-a-quarter-of-the-row-width), and the same APK passes the flow on the API 36 emulator. But on the CI E2E host the swipe gesture itself is swallowed: over four attempts the row does not move at all - the screen hierarchy still shows it in place - and the flow fails on its first assertion. Measured 2026-12-24 on CI runs 51551987218 and 51586194502; the CI emulator renders in software (-gpu off), which is where the gesture is lost. So what is left of the cause is the harness's input delivery, not the app's threshold, and it stays open under #869 instead of being written off: the cause is a regression guard again once the CI host delivers the gesture."
 - key: "Assertion is false: id: task_item_pokupki is visible"
   issue: 833
   owner: unclassified
