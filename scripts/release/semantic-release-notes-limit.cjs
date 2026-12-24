@@ -34,8 +34,14 @@ function truncate(notes, limit) {
 // the commits are still analysed, still counted, and still listed, and the
 // cut is stated in the body so that a reader knows the list is shorter than
 // the release.
+//
+// semantic-release calls a step of a plugin as `step(pluginConfig, context)`:
+// the context is the SECOND argument, and the first one is the configuration
+// of the plugin. A plugin that reads the context from the first argument reads
+// the configuration instead, and does nothing at all — silently, because a
+// plugin that does nothing is a plugin that is not there.
 module.exports = {
-  prepare(context) {
+  prepare(pluginConfig, context) {
     const release = context && context.nextRelease;
     if (!release || typeof release.notes !== "string") {
       return;
