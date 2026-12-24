@@ -82,11 +82,16 @@ the release stays a draft.
 
 ## The commit convention
 
-The repository merges pull requests with a **squash**, so the pull request title
-becomes the commit subject on `main` — and the commit subject is what the release
-notes and the version bump are computed from. The title is therefore part of the
-release contract, and the `Conventional Commit title` job of CI checks it
-before the merge — inside the gate that blocks the merge.
+Ordinary feature pull requests are merged with a **squash**, so the pull
+request title becomes the commit subject on `dev` — and the commit subject is
+what the release notes and the version bump are computed from. The title is
+therefore part of the release contract, and the `Conventional Commit title` job of
+CI checks it before the merge — inside the gate that blocks the merge.
+
+The **promotion** pull request (`dev` → `main`) is the one exception: it
+is merged with a **merge commit**, and its subject is fixed by the promotion
+contract rather than taken from the title. The reason and the whole contract
+are in "The promotion: dev into main" below.
 
 The grammar is [Conventional Commits](https://www.conventionalcommits.org/):
 
@@ -116,6 +121,108 @@ is still a major release: it removes a public contract.
 The check runs with read-only permissions and no secrets, so it also runs for pull
 requests from forks. It changes nothing: no commit, no label, no tag, no version
 file.
+
+## The promotion: dev into main
+
+`dev` is the integration branch and the default branch; `main` is the
+production/release branch. The move between them is a reviewed pull request
+with head `dev` and base `main`, and it is merged with a **merge
+commit**.
+
+**Why a merge commit and not a squash.** A squash merge puts one new commit on
+`main` and leaves the commits of `dev` outside it; a rebase merge rewrites
+them. A merge commit keeps the `dev` tip as a parent, and that is what makes
+the next promotion readable:
+
+- the second promotion carries only what was added to `dev` after the first
+  one — it does not re-present the work that was promoted before;
+- the release notes of the next release mention the promoted work once, not
+  twice, and the version is computed from the commits themselves;
+- `dev` stays where it is: it is never reset, rebased, force-pushed,
+  recreated or deleted to make a promotion work.
+
+The merge methods of the repository are **not** changed by this: GitHub still
+allows a merge commit, a squash and a rebase for every pull request, because
+the merge method of the *promotion* is a property of the promotion, not a
+repository-wide switch. The recipes below choose the merge commit explicitly,
+and nothing else in the repository merges a promotion.
+
+**The contract.**
+
+| What | The value |
+|---|---|
+| The pull request | head `dev`, base `main` |
+| The merge method | a merge commit (`gh pr merge --merge`) — never `--squash`, never `--rebase` |
+| The subject | `chore: merge dev into main` |
+| The body | what the merge is, and that the `dev` tip is a parent of it |
+| The branch | `dev` stays; no `--delete-branch`, and the repository does not delete merged branches (`delete_branch_on_merge` is `false`) |
+| The title of the pull request | `chore(release): promote dev to main` — a Conventional Commit, so the title check is satisfied, but **not** a release input |
+
+The subject is a **chore** on purpose. The pinned
+`@semantic-release/commit-analyzer` reads it as "this commit releases nothing",
+and the release notes generator leaves it out: a promotion adds no entry to
+the notes of the release it produced, and the notes of the next release
+mention the promoted work exactly once. Both facts are proved against the
+pinned semantic-release in `scripts/tests/test_release_policy.py` (the
+`PromotionPolicyTest` class), and the ancestry of two consecutive
+promotions is proved against real git in
+`scripts/tests/test_release_promote.py`.
+
+The subject is fixed in one place — `scripts/release/promote.py` — and the
+recipes call that script. There is no second copy of the subject, and no
+second parser of Conventional Commits: the title of an ordinary pull request
+is still linted by commitlint, in the `Conventional Commit title` job of CI.
+
+**The operator sequence.**
+
+```bash
+just release-promote            # preflight, then create (or show) the dev -> main PR
+                                #   — it never merges anything
+just release-promote-merge 42   # merge it: merge commit, the fixed subject,
+                                #   after a confirmation — it never deletes dev
+just release-watch 123456       # follow the run the merge started
+just release-status             # or: read the state of the pipeline
+just release-dry-run            # or: the version and the notes, published nowhere
+just release-build-dry-run 1.2.3 # or: the packages of a version, published nowhere
+```
+
+`just release-promote` refuses when the working tree is dirty, when
+`origin/main` carries commits that `origin/dev` does not (the promotion
+would drop them), when `gh` is not authenticated, or when another pull
+request into `main` is already open. `just release-promote-merge` refuses
+a pull request that is not the promotion (another head, another base, another
+repository, not open), a pull request whose required checks are not all green
+— the contexts are read from the branch protection of `main`, not written
+down in the script — and it asks before it merges. The unattended form is
+`just release-promote-merge 42 --yes`.
+
+**The same thing in the UI.** Open the pull request from `dev` into `main`,
+wait for the checks, and use the **Create a merge commit** button — not
+"Squash and merge" and not "Rebase and merge". GitHub writes the subject of a
+merge commit itself ("Merge pull request #N from gazon1/dev"), and that subject
+is a chore for the release policy too: it releases nothing and adds no entry
+to the notes. To get the exact subject of the contract, paste it into the
+merge box: the subject `chore: merge dev into main` and the body the
+script carries. The merge box is the only place the subject can be set in the
+UI, and the result is read back with
+`git log -1 --format=%s main` (the subject) and
+`gh pr view 42 --json mergeCommit` (the commit the merge produced).
+
+**How to verify a promotion.** After the merge:
+
+```bash
+git fetch origin
+git merge-base --is-ancestor origin/dev origin/main && echo "dev is an ancestor of main"
+git rev-parse origin/dev origin/main      # both are there: dev was not moved or deleted
+git log --oneline origin/main..origin/dev # empty: nothing is left to promote
+```
+
+**What a promotion does not do.** It does not create a tag, a release or a
+version: the push to `main` starts the CI gate, and only a green gate
+for that exact commit lets semantic-release allocate the version. It does not
+delete `dev`, and it does not merge anything else. A failed release is
+recovered the way "When a release fails halfway" below describes — the draft
+belongs to semantic-release, and a retry reuses it.
 
 ## The release policy
 
