@@ -1,0 +1,164 @@
+//===----------------------------------------------------------------------===//
+// The tests of the shared workflow policy.
+//
+// Every fact here is about a project-owned abstraction: the defaults the
+// workflows share, the exceptions they may ask for, and the configurations
+// the abstractions reject. The behavior of the workflows themselves — the
+// events, the jobs, the release guards — belongs to the contract tests in
+// `scripts/tests/`, which read the generated YAML.
+//
+// The tests read the abstractions, not a copy of their values: a fact that
+// says "the checkout does not persist credentials" says it about the
+// function that produces the checkout.
+//===----------------------------------------------------------------------===//
+amends "pkl:test"
+
+import "pkl:test" as T
+
+import "../lib/Policy.pkl" as Policy
+
+/// An artifact upload with the fields the fact under test cares about.
+local function artifact(uploadName: String, uploadPath: String, days: Int?): Policy.ArtifactUpload =
+  new Policy.ArtifactUpload {
+    artifactName = uploadName
+    path = uploadPath
+    retentionDays = days
+  }
+
+facts {
+  ["the default checkout leaves no credential behind"] {
+    Policy.checkout().uses == "actions/checkout"
+    Policy.checkout().with["persist-credentials"] == false
+    Policy.checkoutWithFullHistory().with["persist-credentials"] == false
+    Policy.checkoutWithSparseCheckout("a").with["persist-credentials"] == false
+    Policy.checkoutOfRef("gh-pages", "gh-pages").with["persist-credentials"] == false
+  }
+
+  ["the checkout that needs the history asks for it"] {
+    Policy.checkoutWithFullHistory().with["fetch-depth"] == 0
+    Policy.checkout().with.getOrNull("fetch-depth") == null
+  }
+
+  ["the checkout the job refers to carries the reference"] {
+    Policy.checkoutWithId("checkout").id == "checkout"
+    Policy.checkoutWithId("checkout").with["persist-credentials"] == false
+    Policy.checkoutWithName("Checkout code").name == "Checkout code"
+    Policy.checkoutWithName("Checkout code").with["persist-credentials"] == false
+  }
+
+  ["the checkout that runs under a condition carries the condition"] {
+    Policy.checkoutWithCondition("github.ref == 'refs/heads/dev'").`if` == "github.ref == 'refs/heads/dev'"
+    Policy.checkoutWithCondition("github.ref == 'refs/heads/dev'").with["persist-credentials"] == false
+  }
+
+  ["the sparse checkout is not in cone mode"] {
+    Policy.checkoutWithSparseCheckout("config/docs/e2e-shards.txt").with["sparse-checkout"] == "config/docs/e2e-shards.txt"
+    Policy.checkoutWithSparseCheckout("config/docs/e2e-shards.txt").with["sparse-checkout-cone-mode"] == false
+  }
+
+  ["the checkout of another ref lands in its own directory"] {
+    Policy.checkoutOfRef("gh-pages", "gh-pages").with["ref"] == "gh-pages"
+    Policy.checkoutOfRef("gh-pages", "gh-pages").with["path"] == "gh-pages"
+    Policy.checkoutOfRef("gh-pages", "gh-pages").with["fetch-depth"] == 1
+  }
+
+  ["the credential is an explicit exception"] {
+    // The exception is the only checkout that keeps the credential, and it
+    // says so by not saying anything about it: a workflow that asks for it
+    // has to be a workflow that fetches from or pushes to the repository.
+    Policy.checkoutWithCredentials().with == null
+    Policy.checkoutWithCredentialsAndFullHistory().with["fetch-depth"] == 0
+    Policy.checkoutWithCredentialsAndFullHistory().with.getOrNull("persist-credentials") == null
+    Policy.checkoutWithToken("token").with["token"] == "token"
+  }
+
+  ["the local Composite Actions are called with the inputs they declare"] {
+    Policy.setupJvmGradle().uses == "./.github/actions/setup-jvm-gradle"
+    Policy.setupJvmGradle().with == null
+    Policy.setupJvmGradleWithKey("key").with["cache-encryption-key"] == "key"
+    Policy.setupJvmGradleWithKeyAndColdCache("key", "true").with["cache-encryption-key"] == "key"
+    Policy.setupJvmGradleWithKeyAndColdCache("key", "true").with["cache-disabled"] == "true"
+    Policy.setupJvmGradleWithKeyAndName("Set up the JDK", "key").name == "Set up the JDK"
+    Policy.setupJvmGradleWithKeyAndColdCacheIf("key", "true", "github.ref == 'refs/heads/dev'").`if` == "github.ref == 'refs/heads/dev'"
+    Policy.setupJvmGradleWithKeyAndColdCacheIf("key", "true", "github.ref == 'refs/heads/dev'").with["cache-encryption-key"] == "key"
+    Policy.setupAndroidSdk().uses == "./.github/actions/setup-android-sdk"
+    Policy.setupAndroidSdk().with == null
+    Policy.setupAndroidSdkIf("github.ref == 'refs/heads/dev'").`if` == "github.ref == 'refs/heads/dev'"
+    Policy.setupPythonTools().uses == "./.github/actions/setup-python-tools"
+    Policy.setupPythonTools().with == null
+    Policy.setupPythonToolsWithName("Set up the tooling").name == "Set up the tooling"
+  }
+
+  ["an artifact upload warns about a missing file"] {
+    Policy.uploadArtifact(artifact("evidence", "build/", 7)).uses == "actions/upload-artifact"
+    Policy.uploadArtifact(artifact("evidence", "build/", 7)).with["name"] == "evidence"
+    Policy.uploadArtifact(artifact("evidence", "build/", 7)).with["path"] == "build/"
+    Policy.uploadArtifact(artifact("evidence", "build/", 7)).with["if-no-files-found"] == "warn"
+    Policy.uploadArtifact(artifact("evidence", "build/", 7)).with["retention-days"] == 7
+  }
+
+  ["an artifact without a retention keeps the one of the repository"] {
+    Policy.uploadArtifact(artifact("evidence", "build/", null)).with.getOrNull("retention-days") == null
+  }
+
+  ["the other two policies for a missing file are explicit exceptions"] {
+    Policy.uploadArtifact(new Policy.ArtifactUpload {
+      artifactName = "evidence"
+      path = "build/"
+      retentionDays = 7
+      missing = "error"
+    }).with["if-no-files-found"] == "error"
+    Policy.uploadArtifact(new Policy.ArtifactUpload {
+      artifactName = "evidence"
+      path = "build/"
+      retentionDays = 7
+      missing = "ignore"
+    }).with["if-no-files-found"] == "ignore"
+  }
+
+  ["the artifact carries the name and the condition of its step"] {
+    Policy.uploadArtifact(new Policy.ArtifactUpload {
+      artifactName = "evidence"
+      path = "build/"
+      retentionDays = 7
+      stepName = "Upload the evidence"
+      condition = "always()"
+    }).name == "Upload the evidence"
+    Policy.uploadArtifact(new Policy.ArtifactUpload {
+      artifactName = "evidence"
+      path = "build/"
+      retentionDays = 7
+      stepName = "Upload the evidence"
+      condition = "always()"
+    }).`if` == "always()"
+  }
+
+  ["an invalid artifact is rejected"] {
+    T.catchOrNull(() -> Policy.uploadArtifact(artifact("", "build/", 7))) != null
+    T.catchOrNull(() -> Policy.uploadArtifact(artifact("evidence", "", 7))) != null
+    T.catchOrNull(() -> Policy.uploadArtifact(artifact("evidence", "build/", 0))) != null
+    T.catchOrNull(() -> Policy.uploadArtifact(artifact("evidence", "build/", -1))) != null
+  }
+
+  ["an invalid checkout is rejected"] {
+    T.catchOrNull(() -> Policy.checkoutOfRef("", "gh-pages")) != null
+    T.catchOrNull(() -> Policy.checkoutOfRef("gh-pages", "")) != null
+    T.catchOrNull(() -> Policy.checkoutWithToken("")) != null
+    T.catchOrNull(() -> Policy.setupJvmGradleWithKey("")) != null
+  }
+
+  ["a reading workflow gets the least privilege"] {
+    Policy.readOnlyPermissions().contents == "read"
+    Policy.readOnlyPermissions().actions == null
+    Policy.readOnlyPermissions().issues == null
+    Policy.readOnlyPermissions().contents == "write" == false
+  }
+
+  ["the concurrency of a per-ref workflow names the ref"] {
+    Policy.perRefConcurrency("autofix", true).group == "autofix-${{ github.ref }}"
+    Policy.perRefConcurrency("autofix", true).`cancel-in-progress` == true
+    Policy.perRefConcurrency("release", false).`cancel-in-progress` == false
+    Policy.perRefConcurrency("release", false).group == "release-${{ github.ref }}"
+  }
+
+}

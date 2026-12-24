@@ -1,310 +1,213 @@
+# Generated from Pkl. DO NOT EDIT.
 name: Ops 3827 production release
-
-# The operator workflow of issue #3827.
-#
-# The release pipeline of PR #3674 was verified by the local gates and by CI.
-# It was never executed with production credentials, so what the issue asks for
-# is not another test: it is three pieces of repository administration, and a
-# workflow is the only place where two of them can happen at all.
-#
-# 1. THE CREDENTIALS HAVE TO MOVE. The signing credentials live in the
-#    repository (ANDROID_KEYSTORE_*, RPM_GPG_*), while the pipeline reads them
-#    from the environments that own them (android-signing, production).
-#    GitHub secrets are write-only: `gh secret set` can replace a value, and
-#    nothing can read one back. A secret that exists only in GitHub therefore
-#    cannot be copied by hand - it can only be re-sealed from a value that is
-#    still readable somewhere, and the only place the old value is readable is
-#    a workflow that runs where the old value is readable. That is what the
-#    `prepare` phase does: it reads the repository copies and writes them into
-#    the environments, without ever printing them.
-#
-# 2. THE TAG RULESET HAS TO NAME AN ID NOBODY WROTE DOWN. The ruleset that
-#    lets only the release App create a v* tag needs the App's installation id,
-#    and the id is a secret too (RELEASE_APP_ID). The `prepare` phase mints an
-#    App token and asks GitHub which installation that token belongs to, so the
-#    operator can create the ruleset against a real id.
-#
-# 3. THE RULESET HAS TO BE PROVED, NOT ASSUMED. The `probe` phase pushes a
-#    v* tag with the ordinary GITHUB_TOKEN and requires the server to refuse
-#    it. A rule that was written but never exercised protects nothing.
-#
-# The phases are separate dispatches on purpose. The ruleset cannot exist
-# before `prepare` has reported the installation id, and the repository copies
-# of the credentials may only be retired (`retire`) after the release that
-# proves the environment copies work.
-#
-# This workflow is a one-shot operator tool. It reads an administration token
-# from the `release-ops` environment, it is dispatched by hand, and it is
-# deleted - together with that environment and its token - once the release
-# has been published and recorded in the issue.
-
-on:
+'on':
   workflow_dispatch:
     inputs:
       phase:
-        description: "What this run does"
+        description: What this run does
         required: true
         type: choice
         options:
-          - prepare
-          - probe
-          - retire
-
-permissions:
-  contents: read
-
+        - prepare
+        - probe
+        - retire
 concurrency:
   group: ops-3827-production-release
   cancel-in-progress: false
-
+permissions:
+  contents: read
 jobs:
-  # The credentials move and the installation id is reported.
   prepare:
     name: Move the credentials into the environments that own them
     if: inputs.phase == 'prepare'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # The administration token lives here and nowhere else. A repository
-    # secret would be readable by every workflow of the repository, and the
-    # whole point of the environments is that a credential is reachable only
-    # by the jobs that name its environment.
-    environment: release-ops
     permissions:
       contents: read
+    environment: release-ops
     steps:
-      # The token of the release App. It is minted here for one reason: the
-      # installation id the tag ruleset has to name is only readable by the
-      # App itself. The token is not used to create a tag in this workflow -
-      # the ruleset is what decides who may.
-      - name: The release App token
-        id: app
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
-        with:
-          # The App id is read from the repository variable first and from the
-          # repository secret second - the same rule the release pipeline uses.
-          app-id: ${{ vars.RELEASE_APP_ID || secrets.RELEASE_APP_ID }}
-          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
-
-      - name: The installation the tag ruleset has to name
-        env:
-          GH_TOKEN: ${{ steps.app.outputs.token }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          installation=$(gh api "repos/$GH_REPO/installation")
-          echo "$installation" | jq '{id, app_id, app_slug, target_type}'
-          id=$(echo "$installation" | jq -r '.id')
-          slug=$(echo "$installation" | jq -r '.app_slug')
-          {
-            echo "## The release App installation"
-            echo
-            echo "- installation id: $id"
-            echo "- app slug: $slug"
-            echo "- repository: $GH_REPO"
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      # The keystore in the repository is checked against the fingerprint the
-      # release expects BEFORE it is moved. A credential that is moved into an
-      # environment and turns out to be the wrong key is a failure that is
-      # much harder to see afterwards than one that is refused now.
-      - name: The keystore is the release keystore
-        env:
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_CERT_FINGERPRINT: ${{ vars.ANDROID_CERT_FINGERPRINT }}
-        run: |
-          set -euo pipefail
-          for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_CERT_FINGERPRINT; do
-            [ -n "${!var:-}" ] || { echo "::error::$var is empty - there is nothing to move"; exit 1; }
-          done
-          printf %s "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore"
-          keytool -list -v \
-            -keystore "$RUNNER_TEMP/keystore" \
-            -storepass "$ANDROID_KEYSTORE_PASSWORD" \
-            -alias "$ANDROID_KEY_ALIAS" > "$RUNNER_TEMP/keystore.txt"
-          rm -f "$RUNNER_TEMP/keystore"
-          fingerprint=$(sed -n 's/^SHA256: //p' "$RUNNER_TEMP/keystore.txt" | tr -d ':' | tr '[:upper:]' '[:lower:]')
-          rm -f "$RUNNER_TEMP/keystore.txt"
-          echo "the keystore signs with $fingerprint"
-          [ "$fingerprint" = "$ANDROID_CERT_FINGERPRINT" ] \
-            || { echo "::error::the keystore signs with $fingerprint, but the release fingerprint is $ANDROID_CERT_FINGERPRINT"; exit 1; }
-
-      # The same for the RPM key: the key id in the secret has to be a key the
-      # secret actually carries, or the repository promotion would sign with a
-      # key nobody can verify.
-      - name: The RPM key is the release key
-        env:
-          RPM_GPG_PRIVATE_KEY_BASE64: ${{ secrets.RPM_GPG_PRIVATE_KEY_BASE64 }}
-          RPM_GPG_KEY_ID: ${{ secrets.RPM_GPG_KEY_ID }}
-        run: |
-          set -euo pipefail
-          for var in RPM_GPG_PRIVATE_KEY_BASE64 RPM_GPG_KEY_ID; do
-            [ -n "${!var:-}" ] || { echo "::error::$var is empty - there is nothing to move"; exit 1; }
-          done
-          install -d -m 700 "$RUNNER_TEMP/rpm-gnupg"
-          printf %s "$RPM_GPG_PRIVATE_KEY_BASE64" | base64 -d > "$RUNNER_TEMP/rpm-key.asc"
-          gpg --batch --homedir "$RUNNER_TEMP/rpm-gnupg" --import "$RUNNER_TEMP/rpm-key.asc"
-          rm -f "$RUNNER_TEMP/rpm-key.asc"
-          key_ids=$(gpg --batch --homedir "$RUNNER_TEMP/rpm-gnupg" --list-secret-keys --with-colons | awk -F: '$1 == "sec" { print $5 }')
-          fingerprints=$(gpg --batch --homedir "$RUNNER_TEMP/rpm-gnupg" --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10 }')
-          echo "the imported key ids: $key_ids"
-          wanted=$(printf %s "$RPM_GPG_KEY_ID" | tr '[:upper:]' '[:lower:]')
-          found=0
-          for candidate in $key_ids $fingerprints; do
-            candidate=$(printf %s "$candidate" | tr '[:upper:]' '[:lower:]')
-            case "$candidate" in
-              "$wanted"|*"$wanted") found=1 ;;
-            esac
-          done
-          [ "$found" -eq 1 ] \
-            || { echo "::error::the key the secret carries ($key_ids) is not the key the secret names ($RPM_GPG_KEY_ID)"; exit 1; }
-
-      # The move itself. `gh secret set --env` seals the value with the
-      # environment's public key, so the value never leaves the runner in a
-      # readable form and GitHub never hands it back.
-      #
-      # The repository copies are NOT deleted here. The documented procedure
-      # retires them last, after the release has proved that the environment
-      # copies work - a migration that deletes the old copy first leaves a
-      # release with nothing to sign with.
-      - name: The credentials move into the environments
-        env:
-          GH_TOKEN: ${{ secrets.OPS_ADMIN_TOKEN }}
-          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          RPM_GPG_PRIVATE_KEY_BASE64: ${{ secrets.RPM_GPG_PRIVATE_KEY_BASE64 }}
-          RPM_GPG_KEY_ID: ${{ secrets.RPM_GPG_KEY_ID }}
-          ANDROID_CERT_FINGERPRINT: ${{ vars.ANDROID_CERT_FINGERPRINT }}
-        run: |
-          set -euo pipefail
-          printf %s "$ANDROID_KEYSTORE_BASE64" | gh secret set ANDROID_KEYSTORE_BASE64 --env android-signing
-          printf %s "$ANDROID_KEYSTORE_PASSWORD" | gh secret set ANDROID_KEYSTORE_PASSWORD --env android-signing
-          printf %s "$ANDROID_KEY_ALIAS" | gh secret set ANDROID_KEY_ALIAS --env android-signing
-          printf %s "$ANDROID_KEY_PASSWORD" | gh secret set ANDROID_KEY_PASSWORD --env android-signing
-          printf %s "$RPM_GPG_PRIVATE_KEY_BASE64" | gh secret set RPM_GPG_PRIVATE_KEY_BASE64 --env production
-          printf %s "$RPM_GPG_KEY_ID" | gh secret set RPM_GPG_KEY_ID --env production
-          printf %s "$ANDROID_CERT_FINGERPRINT" | gh variable set ANDROID_CERT_FINGERPRINT --env android-signing
-
-      # The names are the only thing GitHub will show about a secret, so they
-      # are read back: a name that is missing is a credential that the
-      # environment does not hold, and the release would fail closed at the
-      # first signing operation.
-      - name: The environments hold what they should
-        env:
-          GH_TOKEN: ${{ secrets.OPS_ADMIN_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          echo "--- android-signing secrets ---"
-          gh api "repos/$GH_REPO/environments/android-signing/secrets" --jq '.secrets[].name'
-          echo "--- production secrets ---"
-          gh api "repos/$GH_REPO/environments/production/secrets" --jq '.secrets[].name'
-          echo "--- android-signing variables ---"
-          gh api "repos/$GH_REPO/environments/android-signing/variables" --jq '.variables[].name'
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            gh api "repos/$GH_REPO/environments/android-signing/secrets" --jq '.secrets[].name' | grep -qx "$name" \
-              || { echo "::error::$name is not in the android-signing environment"; exit 1; }
-          done
-          for name in RPM_GPG_PRIVATE_KEY_BASE64 RPM_GPG_KEY_ID; do
-            gh api "repos/$GH_REPO/environments/production/secrets" --jq '.secrets[].name' | grep -qx "$name" \
-              || { echo "::error::$name is not in the production environment"; exit 1; }
-          done
-          gh api "repos/$GH_REPO/environments/android-signing/variables" --jq '.variables[].name' | grep -qx ANDROID_CERT_FINGERPRINT \
-            || { echo "::error::ANDROID_CERT_FINGERPRINT is not in the android-signing environment"; exit 1; }
-
-  # The ruleset is proved against the ordinary token.
+    - name: The release App token
+      id: app
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        app-id: ${{ vars.RELEASE_APP_ID || secrets.RELEASE_APP_ID }}
+        private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+    - name: The installation the tag ruleset has to name
+      env:
+        GH_TOKEN: ${{ steps.app.outputs.token }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        installation=$(gh api "repos/$GH_REPO/installation")
+        echo "$installation" | jq '{id, app_id, app_slug, target_type}'
+        id=$(echo "$installation" | jq -r '.id')
+        slug=$(echo "$installation" | jq -r '.app_slug')
+        {
+          echo "## The release App installation"
+          echo
+          echo "- installation id: $id"
+          echo "- app slug: $slug"
+          echo "- repository: $GH_REPO"
+        } >> "$GITHUB_STEP_SUMMARY"
+    - name: The keystore is the release keystore
+      env:
+        ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        ANDROID_CERT_FINGERPRINT: ${{ vars.ANDROID_CERT_FINGERPRINT }}
+      run: |
+        set -euo pipefail
+        for var in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_CERT_FINGERPRINT; do
+          [ -n "${!var:-}" ] || { echo "::error::$var is empty - there is nothing to move"; exit 1; }
+        done
+        printf %s "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/keystore"
+        keytool -list -v \
+          -keystore "$RUNNER_TEMP/keystore" \
+          -storepass "$ANDROID_KEYSTORE_PASSWORD" \
+          -alias "$ANDROID_KEY_ALIAS" > "$RUNNER_TEMP/keystore.txt"
+        rm -f "$RUNNER_TEMP/keystore"
+        fingerprint=$(sed -n 's/^SHA256: //p' "$RUNNER_TEMP/keystore.txt" | tr -d ':' | tr '[:upper:]' '[:lower:]')
+        rm -f "$RUNNER_TEMP/keystore.txt"
+        echo "the keystore signs with $fingerprint"
+        [ "$fingerprint" = "$ANDROID_CERT_FINGERPRINT" ] \
+          || { echo "::error::the keystore signs with $fingerprint, but the release fingerprint is $ANDROID_CERT_FINGERPRINT"; exit 1; }
+    - name: The RPM key is the release key
+      env:
+        RPM_GPG_PRIVATE_KEY_BASE64: ${{ secrets.RPM_GPG_PRIVATE_KEY_BASE64 }}
+        RPM_GPG_KEY_ID: ${{ secrets.RPM_GPG_KEY_ID }}
+      run: |
+        set -euo pipefail
+        for var in RPM_GPG_PRIVATE_KEY_BASE64 RPM_GPG_KEY_ID; do
+          [ -n "${!var:-}" ] || { echo "::error::$var is empty - there is nothing to move"; exit 1; }
+        done
+        install -d -m 700 "$RUNNER_TEMP/rpm-gnupg"
+        printf %s "$RPM_GPG_PRIVATE_KEY_BASE64" | base64 -d > "$RUNNER_TEMP/rpm-key.asc"
+        gpg --batch --homedir "$RUNNER_TEMP/rpm-gnupg" --import "$RUNNER_TEMP/rpm-key.asc"
+        rm -f "$RUNNER_TEMP/rpm-key.asc"
+        key_ids=$(gpg --batch --homedir "$RUNNER_TEMP/rpm-gnupg" --list-secret-keys --with-colons | awk -F: '$1 == "sec" { print $5 }')
+        fingerprints=$(gpg --batch --homedir "$RUNNER_TEMP/rpm-gnupg" --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10 }')
+        echo "the imported key ids: $key_ids"
+        wanted=$(printf %s "$RPM_GPG_KEY_ID" | tr '[:upper:]' '[:lower:]')
+        found=0
+        for candidate in $key_ids $fingerprints; do
+          candidate=$(printf %s "$candidate" | tr '[:upper:]' '[:lower:]')
+          case "$candidate" in
+            "$wanted"|*"$wanted") found=1 ;;
+          esac
+        done
+        [ "$found" -eq 1 ] \
+          || { echo "::error::the key the secret carries ($key_ids) is not the key the secret names ($RPM_GPG_KEY_ID)"; exit 1; }
+    - name: The credentials move into the environments
+      env:
+        GH_TOKEN: ${{ secrets.OPS_ADMIN_TOKEN }}
+        ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        RPM_GPG_PRIVATE_KEY_BASE64: ${{ secrets.RPM_GPG_PRIVATE_KEY_BASE64 }}
+        RPM_GPG_KEY_ID: ${{ secrets.RPM_GPG_KEY_ID }}
+        ANDROID_CERT_FINGERPRINT: ${{ vars.ANDROID_CERT_FINGERPRINT }}
+      run: |
+        set -euo pipefail
+        printf %s "$ANDROID_KEYSTORE_BASE64" | gh secret set ANDROID_KEYSTORE_BASE64 --env android-signing
+        printf %s "$ANDROID_KEYSTORE_PASSWORD" | gh secret set ANDROID_KEYSTORE_PASSWORD --env android-signing
+        printf %s "$ANDROID_KEY_ALIAS" | gh secret set ANDROID_KEY_ALIAS --env android-signing
+        printf %s "$ANDROID_KEY_PASSWORD" | gh secret set ANDROID_KEY_PASSWORD --env android-signing
+        printf %s "$RPM_GPG_PRIVATE_KEY_BASE64" | gh secret set RPM_GPG_PRIVATE_KEY_BASE64 --env production
+        printf %s "$RPM_GPG_KEY_ID" | gh secret set RPM_GPG_KEY_ID --env production
+        printf %s "$ANDROID_CERT_FINGERPRINT" | gh variable set ANDROID_CERT_FINGERPRINT --env android-signing
+    - name: The environments hold what they should
+      env:
+        GH_TOKEN: ${{ secrets.OPS_ADMIN_TOKEN }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        echo "--- android-signing secrets ---"
+        gh api "repos/$GH_REPO/environments/android-signing/secrets" --jq '.secrets[].name'
+        echo "--- production secrets ---"
+        gh api "repos/$GH_REPO/environments/production/secrets" --jq '.secrets[].name'
+        echo "--- android-signing variables ---"
+        gh api "repos/$GH_REPO/environments/android-signing/variables" --jq '.variables[].name'
+        for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+          gh api "repos/$GH_REPO/environments/android-signing/secrets" --jq '.secrets[].name' | grep -qx "$name" \
+            || { echo "::error::$name is not in the android-signing environment"; exit 1; }
+        done
+        for name in RPM_GPG_PRIVATE_KEY_BASE64 RPM_GPG_KEY_ID; do
+          gh api "repos/$GH_REPO/environments/production/secrets" --jq '.secrets[].name' | grep -qx "$name" \
+            || { echo "::error::$name is not in the production environment"; exit 1; }
+        done
+        gh api "repos/$GH_REPO/environments/android-signing/variables" --jq '.variables[].name' | grep -qx ANDROID_CERT_FINGERPRINT \
+          || { echo "::error::ANDROID_CERT_FINGERPRINT is not in the android-signing environment"; exit 1; }
   probe:
     name: A tag pushed with the ordinary token is refused
     if: inputs.phase == 'probe'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: release-ops
     permissions:
-      # The probe pushes a tag. That is the whole point of it: a tag that the
-      # server refuses cannot be pushed by anybody, and a ruleset that is not
-      # there would let this push through.
       contents: write
+    environment: release-ops
     steps:
-      - name: The tag ruleset is in place
-        env:
-          GH_TOKEN: ${{ secrets.OPS_ADMIN_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          gh api "repos/$GH_REPO/rulesets" --jq '.[] | { id, name, target, enforcement }'
-          active=$(gh api "repos/$GH_REPO/rulesets" --jq '[ .[] | select(.target == "tag" and .enforcement == "active") ] | length')
-          [ "$active" -ge 1 ] \
-            || { echo "::error::no active tag ruleset - the probe would prove nothing"; exit 1; }
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
-      # The push that has to fail. A tag push made with GITHUB_TOKEN is the
-      # ordinary path: it is what a person - or a workflow that was written by
-      # a person - does when it decides to cut a version. The ruleset has to
-      # refuse it, and the refusal has to come from the server: a workflow
-      # that merely declines to push proves nothing about anybody else.
-      - name: The server refuses a tag pushed with the ordinary token
-        run: |
-          set -euo pipefail
-          git config user.name "ops-3827"
-          git config user.email "ops-3827@users.noreply.github.com"
-          probe="v0.0.0-ruleset-probe"
-          git tag "$probe" "$GITHUB_SHA"
-          if git push origin "$probe" > push.log 2>&1; then
-            echo "::error::the server accepted a v* tag pushed with GITHUB_TOKEN - the ruleset does not hold"
-            git push origin --delete "$probe" > delete.log 2>&1 || true
-            exit 1
-          fi
-          cat push.log
-          echo "the server refused the tag: the ruleset holds"
-
-  # The repository copies are retired, once the release has proved that the
-  # environment copies work.
+    - name: The tag ruleset is in place
+      env:
+        GH_TOKEN: ${{ secrets.OPS_ADMIN_TOKEN }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        gh api "repos/$GH_REPO/rulesets" --jq '.[] | { id, name, target, enforcement }'
+        active=$(gh api "repos/$GH_REPO/rulesets" --jq '[ .[] | select(.target == "tag" and .enforcement == "active") ] | length')
+        [ "$active" -ge 1 ] \
+          || { echo "::error::no active tag ruleset - the probe would prove nothing"; exit 1; }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        fetch-depth: 0
+    - name: The server refuses a tag pushed with the ordinary token
+      run: |
+        set -euo pipefail
+        git config user.name "ops-3827"
+        git config user.email "ops-3827@users.noreply.github.com"
+        probe="v0.0.0-ruleset-probe"
+        git tag "$probe" "$GITHUB_SHA"
+        if git push origin "$probe" > push.log 2>&1; then
+          echo "::error::the server accepted a v* tag pushed with GITHUB_TOKEN - the ruleset does not hold"
+          git push origin --delete "$probe" > delete.log 2>&1 || true
+          exit 1
+        fi
+        cat push.log
+        echo "the server refused the tag: the ruleset holds"
   retire:
     name: Retire the repository copies of the credentials
     if: inputs.phase == 'retire'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    environment: release-ops
     permissions:
       contents: read
+    environment: release-ops
     steps:
-      # The deletion is irreversible in practice: GitHub does not give a
-      # secret back, so a value that is deleted and not held anywhere else is
-      # gone. The environments have to hold the credentials before the
-      # repository copies are removed, and the names are the only thing that
-      # can be read back.
-      - name: The environments hold the credentials
-        env:
-          GH_TOKEN: ${{ secrets.OPS_ADMIN_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
-            gh api "repos/$GH_REPO/environments/android-signing/secrets" --jq '.secrets[].name' | grep -qx "$name" \
-              || { echo "::error::$name is not in the android-signing environment - nothing is retired"; exit 1; }
-          done
-          for name in RPM_GPG_PRIVATE_KEY_BASE64 RPM_GPG_KEY_ID; do
-            gh api "repos/$GH_REPO/environments/production/secrets" --jq '.secrets[].name' | grep -qx "$name" \
-              || { echo "::error::$name is not in the production environment - nothing is retired"; exit 1; }
-          done
-
-      - name: The repository copies are deleted
-        env:
-          GH_TOKEN: ${{ secrets.OPS_ADMIN_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-        run: |
-          set -euo pipefail
-          for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD RPM_GPG_PRIVATE_KEY_BASE64 RPM_GPG_KEY_ID; do
-            gh secret delete "$name"
-          done
-          gh variable delete ANDROID_CERT_FINGERPRINT
-          echo "--- the repository secrets that are left ---"
-          gh secret list
-          echo "--- the repository variables that are left ---"
-          gh variable list
+    - name: The environments hold the credentials
+      env:
+        GH_TOKEN: ${{ secrets.OPS_ADMIN_TOKEN }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+          gh api "repos/$GH_REPO/environments/android-signing/secrets" --jq '.secrets[].name' | grep -qx "$name" \
+            || { echo "::error::$name is not in the android-signing environment - nothing is retired"; exit 1; }
+        done
+        for name in RPM_GPG_PRIVATE_KEY_BASE64 RPM_GPG_KEY_ID; do
+          gh api "repos/$GH_REPO/environments/production/secrets" --jq '.secrets[].name' | grep -qx "$name" \
+            || { echo "::error::$name is not in the production environment - nothing is retired"; exit 1; }
+        done
+    - name: The repository copies are deleted
+      env:
+        GH_TOKEN: ${{ secrets.OPS_ADMIN_TOKEN }}
+        GH_REPO: ${{ github.repository }}
+      run: |
+        set -euo pipefail
+        for name in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD RPM_GPG_PRIVATE_KEY_BASE64 RPM_GPG_KEY_ID; do
+          gh secret delete "$name"
+        done
+        gh variable delete ANDROID_CERT_FINGERPRINT
+        echo "--- the repository secrets that are left ---"
+        gh secret list
+        echo "--- the repository variables that are left ---"
+        gh variable list

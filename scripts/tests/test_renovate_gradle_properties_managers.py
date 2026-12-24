@@ -154,14 +154,23 @@ def _init_git_repo(path: pathlib.Path) -> None:
         result = _run(cmd, cwd=path)
         if result.returncode != 0:
             raise AssertionError(f"command failed: {cmd}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}")
-    # Make .git readable by container user too.
+    # Make .git readable by container user too. A file can disappear between
+    # the walk and the chmod — git's background maintenance removes its own
+    # lock files — so a missing file is not a failure of the fixture.
     for root, dirs, files in os.walk(path):
         root_path = pathlib.Path(root)
-        root_path.chmod(0o755)
+        _chmod(root_path, 0o755)
         for d in dirs:
-            (root_path / d).chmod(0o755)
+            _chmod(root_path / d, 0o755)
         for f in files:
-            (root_path / f).chmod(0o644)
+            _chmod(root_path / f, 0o644)
+
+
+def _chmod(path: pathlib.Path, mode: int) -> None:
+    try:
+        path.chmod(mode)
+    except FileNotFoundError:
+        pass
 
 
 def _run_renovate_local(fixture: pathlib.Path, *, enabled_managers: list[str], dry_run: str = "lookup") -> dict:
