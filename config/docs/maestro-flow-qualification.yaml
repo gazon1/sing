@@ -1139,15 +1139,15 @@ qualifications:
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/tasks/10-swipe-delete-undo.yaml:
-    fingerprint: sha256:be69070a8beda8a955982f89404f7a1a7911d268c1c423f05896137a3be027aa
-    qualified_at: '2026-12-11'
+    fingerprint: sha256:c0ecc2df73f265352b69e18da85fc3a44f0f313e62296c35ad291e38bf3581f6
+    qualified_at: '2026-12-24'
     environment:
       kind: emulator
       api: 36
       device: sdk_gphone64_x86_64
       serial: emulator-5554
-    commit: ea973619c25e
-    apk_commit_sha: ea973619c25e
+    commit: 5a18dec21945
+    apk_commit_sha: 5a18dec21945
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -1160,8 +1160,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: ea973619c25e
-      apk_commit_sha: ea973619c25e
+      commit: 5a18dec21945
+      apk_commit_sha: 5a18dec21945
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -1174,8 +1174,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: ea973619c25e
-      apk_commit_sha: ea973619c25e
+      commit: 5a18dec21945
+      apk_commit_sha: 5a18dec21945
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -1188,8 +1188,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: ea973619c25e
-      apk_commit_sha: ea973619c25e
+      commit: 5a18dec21945
+      apk_commit_sha: 5a18dec21945
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/tasks/22-planning-someday.yaml:

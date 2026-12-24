@@ -14,23 +14,29 @@
 `docs/architecture/registering-a-gate.md`.
 Джобом `CI gate` управляет `ci.yml`; это обязательный check GitHub Actions
 (`github-actions`, app id 15368). Фактическое состояние GitHub: default branch —
-`dev`; branch protection включена на `dev` и `main` с обязательными контекстами
-`CI gate` и `easement`, strict и enforce_admins. Правило живёт на ветке:
+`dev`; branch protection включена на `dev` и `main`, strict и enforce_admins.
+На `dev` обязательные контексты — `CI gate` и `easement`, на `main` —
+`CI gate`, `easement`, `Migrations`, `maestro-results`, `osv`, `instrumented`
+(см. «Промоушен требует всех гейтов» ниже). Правило живёт на ветке:
 `gh api repos/{owner}/{repo}/branches/{branch}/protection -X PUT` с
-`required_status_checks='{"contexts":["CI gate","easement"]}'`. Кто владеет
+`required_status_checks='{"contexts":[...]}'`. Кто владеет
 каким гейтом — раздел «Who owns which check» в
 `docs/architecture/registering-a-gate.md`. Состав workflow'ев, частей A–G
 мета-гейта и рецепты — скилл `singularity-todo-quality-tools`.
 
-**Фактическое состояние проверено 2026-12-24** (#3879), а не взято из
+**Фактическое состояние проверено 2026-12-24** (#3879 и промоушен-ADR того же
+дня), а не взято из
 комментария: `gh api repos/gazon1/sing/branches/dev/protection` отвечает
 `contexts: ["CI gate", "easement"]` (оба — app id 15368, то есть
 `github-actions`), `strict: true`, `enforce_admins: true`,
 `allow_force_pushes: false`, `allow_deletions: false`;
 `gh api repos/gazon1/sing/branches/main/protection` отвечает
-`["CI gate", "easement", "Migrations"]` — `Migrations` приходит из
-`supabase-migrations.yml` (лейн работает только для PR `dev -> main` из
-этого репозитория). Источник всех трёх контекстов на `main` привязан к
+`["CI gate", "easement", "Migrations", "maestro-results", "osv",
+"instrumented"]` — `Migrations` приходит из `supabase-migrations.yml` (лейн
+работает только для PR `dev -> main` из этого репозитория),
+`maestro-results` — из `e2e.yml`, `osv` — из `osv-scanner.yml`,
+`instrumented` — из `android-device-tests.yml`. Источник всех шести
+контекстов на `main` привязан к
 приложению: `app_id: 15368` (`github-actions`) — до 2026-12-24
 `easement` и `Migrations` были записаны без app id, то есть контекст
 удовлетворял любой check run; теперь привязка такая же, как на `dev`;
@@ -251,10 +257,36 @@ detekt, Android production/test compilation. Android instrumentation
 результаты видны в Actions, но они не входят в `CI gate`. Миграции к
 настоящему PostgreSQL (`supabase-migrations.yml`) — тоже отдельный workflow, но
 в отличие от двух других он блокирующий: branch protection на `main` требует
-`CI gate`, `easement` и `Migrations` (см. выше). Политику
+`CI gate`, `easement`, `Migrations`, `maestro-results`, `osv` и `instrumented`
+(см. выше). Политику
 instrumented-тира (перевод на локальный physical-device
 запуск) ведёт #2834; пока hosted workflow активен, его нельзя описывать как
 покрытый `CI gate`.
+
+**Промоушен требует всех гейтов.** Мерж `dev -> main` не ограничен тремя
+контекстами branch protection: `scripts/release/promote.py` читает список
+обязательных контекстов ветки и требует, чтобы каждый был не просто
+сообщён, а успешен, а затем требует, чтобы **все** остальные check run'ы
+коммита-головы были зелёными. Лейн, у которого в branch protection есть
+свой вердикт, читается через этот вердикт (`CI gate` — вердикт `ci.yml`,
+`maestro-results` — вердикт `e2e.yml`); лейн без вердикта читается через
+свои джобы, и все они должны быть зелёными. Пропущенный джоб зелёный
+(событие сделало его неприменимым), незавершённый — нет.
+
+Исключение одно: шарды E2E-лейна читаются через `maestro-results`, и только
+пока этот вердикт обязателен и зелён. Шард красный, когда упал хоть один
+flow, а упавший flow внутри принятого долга (`config/docs/maestro-failure-floor.txt`)
+— это состояние, которым владеет репозиторий, а не сломанная сборка; вердикт
+лейна и различает их (причина, помеченная как исправленная, которая вернулась,
+— это регрессия, и вердикт на ней падает).
+
+**E2E-лейн теперь работает на каждом PR в `main`.** Раньше его `plan`-джоб
+был под ярлыком `run-maestro`, и PR промоушена (`dev -> main`) ярлыка не нёс:
+лейн пропускался, контекста не было, и красный E2E-прогон на смерженном
+коммите не мог помешать мержу. Теперь `plan` работает на каждом событии
+`pull_request`, а триггер слушает `opened`, `reopened`, `synchronize`, — вердикт
+лейна есть у PR сразу, а не после просьбы. ADR
+`docs/decisions/2026-12-24-a-promotion-merges-only-when-every-check-is-green.md`.
 
 **Release-сборка — тоже полоса CI.** Free-leg джоба `android` собирает
 `:androidApp:assembleRelease`. Раньше release-APK собирал только `release.yml`, то

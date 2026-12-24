@@ -184,7 +184,7 @@ causes:
   owner: test
   status: fixed
   flows: 1
-  note: "Fixed by this change: the gesture was a slow drag to the screen edge, and the system back-gesture inset (the last ~24 dp) took it over before the row had crossed the delete threshold - the row did not move at all, and the flow reported the row as still visible. Measured on the API 36 emulator (2026-12-11): a 1500 ms drag to the edge does not dismiss the row, a 1500 ms drag that stops before the inset does, and a 150 ms flick to the edge does. The flow swipes as a flick now, so the app claims the gesture before the finger reaches the inset. The cause is a regression guard from now on."
+  note: "Fixed by this change: the delete threshold was two fifths of the row width, and Maestro's LEFT swipe addressed to the row travels exactly two fifths of the screen width - it starts at the centre of the row and ends at 10% of the width. So the gesture sat ON the threshold, and the row dismissed only when the host delivered it fast enough to fling past it. On the CI runner the 150 ms gesture took 1287 ms, the row snapped back undismissed, and the flow failed. The threshold is a quarter of the row width now, so the same gesture crosses it by distance and no host speed can swallow it. Measured on the API 36 emulator (2026-12-24): at the old threshold a 1500 ms swipe did not dismiss the row while a 150 ms swipe did; at the new threshold both dismiss it. The cause is a regression guard from now on."
 - key: "Assertion is false: id: task_item_pokupki is visible"
   issue: 833
   owner: unclassified
@@ -351,7 +351,7 @@ causes:
   owner: product
   status: accepted
   flows: 1
-  note: "The cause did not reproduce in the requalification of 2026-11-25 (gazon1/sing#3191): three consecutive attempts passed and the row was back in the list after Undo every time. #2723 keeps the cause open — it was measured once, on a phone, and the issue itself records that the flow passed on the immediate retry. It stays registered as debt rather than being written off: a recurrence is this cause and not a new one."
+  note: "The cause did not reproduce in the requalification of 2026-11-25 (gazon1/sing#3191): three consecutive attempts passed and the row was back in the list after Undo every time. #2723 keeps the cause open — it was measured once, on a phone, and the issue itself records that the flow passed on the immediate retry. It stays registered as debt rather than being written off: a recurrence is this cause and not a new one. Measured again on the API 36 emulator (2026-12-24), the mechanism is now known: the agenda's undo offer lived five seconds, and the tap that answers it costs three to nine seconds on a loaded host (ADR 2026-11-26), so the offer was gone before the tap arrived and the task stayed deleted. The offer now lives ten seconds, like the detail screen's (ADR 2026-12-24)."
 - key: "Assertion is false: id: task_item_taskwithdesc<n> is visible"
   issue: 937
   owner: test
