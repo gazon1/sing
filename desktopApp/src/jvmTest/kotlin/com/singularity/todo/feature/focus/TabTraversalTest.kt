@@ -83,6 +83,61 @@ class TabTraversalTest {
         }
 
     @Test
+    fun `the title's own override does not trap the traversal at the ends of the form`() =
+        runDesktopAppTest {
+            clickContentDescription(DesktopShell.FAB_ADD_TASK)
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+            typeIntoTag(TestTags.TASK_EDITOR_TITLE_INPUT, "Buy milk")
+
+            // Forwards, into the form: the title hands the key to the next field,
+            // which is the last one — the rich editor.
+            pressTab()
+            assertEquals(
+                TestTags.TASK_EDITOR_DESCRIPTION_INPUT,
+                focusedTag(),
+                "the Tab key moves the focus from the title to the description",
+            )
+
+            // The editor is the end of the form, and there the key belongs to the
+            // document: the editor writes a tab character and keeps the focus
+            // where the person is typing. That is the editor's own contract, and
+            // the traversal does not take the key away from it.
+            typeIntoTag(TestTags.TASK_EDITOR_DESCRIPTION_INPUT, "abc")
+            pressTab()
+            assertTagTextEquals(
+                TestTags.TASK_EDITOR_DESCRIPTION_INPUT,
+                "abc\t",
+            )
+            assertEquals(
+                TestTags.TASK_EDITOR_DESCRIPTION_INPUT,
+                focusedTag(),
+                "the editor keeps the focus; the key was the document's",
+            )
+
+            // Backwards out of the end of the form: the traversal is not stuck at
+            // the boundary — the same key, in the other direction, walks out.
+            pressShiftTab()
+            assertEquals(
+                TestTags.TASK_EDITOR_TITLE_INPUT,
+                focusedTag(),
+                "the Shift+Tab key walks the focus back out of the editor",
+            )
+
+            // And backwards out of the start of the form: the walk continues into
+            // the screen's own controls instead of stopping at the title.
+            pressShiftTab()
+            assertEquals(
+                TestTags.TOP_BAR_BACK_BUTTON,
+                focusedTag(),
+                "the Shift+Tab key walks out of the form, backwards",
+            )
+
+            // Neither of the two keys wrote a tab character into the title: the
+            // override moves the focus, it does not touch the text.
+            assertTagTextEquals(TestTags.TASK_EDITOR_TITLE_INPUT, "Buy milk")
+        }
+
+    @Test
     fun `the rich editor keeps the tab key for itself`() =
         runDesktopAppTest {
             clickContentDescription(DesktopShell.FAB_ADD_TASK)
