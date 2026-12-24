@@ -27,7 +27,12 @@ on {
   }
   push {
     branches {
-      "main"
+      // Scorecard reads the default branch and refuses every other one:
+      // "Only the default branch dev is supported." The default branch of
+      // this repository is `dev`, so the push trigger has to name it — on
+      // `main` the scan failed on every push instead of saying anything
+      // about the repository.
+      "dev"
     }
   }
   workflow_dispatch = module.bareTrigger()
