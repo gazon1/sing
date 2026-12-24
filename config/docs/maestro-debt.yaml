@@ -351,7 +351,7 @@ causes:
   owner: product
   status: accepted
   flows: 1
-  note: "The cause did not reproduce in the requalification of 2026-11-25 (gazon1/sing#3191): three consecutive attempts passed and the row was back in the list after Undo every time. #2723 keeps the cause open — it was measured once, on a phone, and the issue itself records that the flow passed on the immediate retry. It stays registered as debt rather than being written off: a recurrence is this cause and not a new one."
+  note: "The cause did not reproduce in the requalification of 2026-11-25 (gazon1/sing#3191): three consecutive attempts passed and the row was back in the list after Undo every time. #2723 keeps the cause open — it was measured once, on a phone, and the issue itself records that the flow passed on the immediate retry. It stays registered as debt rather than being written off: a recurrence is this cause and not a new one. Measured again on the API 36 emulator (2026-12-24), the mechanism is now known: the agenda's undo offer lived five seconds, and the tap that answers it costs three to nine seconds on a loaded host (ADR 2026-11-26), so the offer was gone before the tap arrived and the task stayed deleted. The offer now lives ten seconds, like the detail screen's (ADR 2026-12-24)."
 - key: "Assertion is false: id: task_item_taskwithdesc<n> is visible"
   issue: 937
   owner: test

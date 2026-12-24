@@ -62,6 +62,13 @@ tags:
 # The undo offer arrives in a snackbar. Its action is addressed by id, never by
 # the label: the device runs in Russian, so the button reads "Отменить" and a
 # `text:` selector could never pass.
+#
+# The offer has to be alive when the tap arrives: on a loaded host a Maestro tap
+# costs three to nine seconds, so the app's undo window is ten seconds (ADR
+# 2026-11-26-the-undo-offer-outlives-the-tap, and the agenda's own offer,
+# which was five, was raised to match in 2026-12-24). With a five-second
+# window the tap landed after the offer had closed, the task stayed deleted,
+# and the row never came back.
 - extendedWaitUntil:
     visible:
       id: snackbar_action
