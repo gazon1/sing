@@ -1,5 +1,7 @@
 package com.singularity.todo.test.helpers
 
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasTestTag
@@ -45,4 +47,23 @@ fun DesktopComposeUiTest.assertTagNotFocused(tag: String) {
     ) {
         onAllNodes(hasTestTag(tag) and isFocused()).fetchSemanticsNodes().isEmpty()
     }
+}
+
+/**
+ * Asserts that the node with [tag] is not a field — that it carries no editable text.
+ *
+ * The counterpart of "is not focused": a detail screen that shows the title as text
+ * and turns it into a field on a tap has two states, and the question "did the screen
+ * open the editor by itself?" is answered by the *shape* of the node, not only by
+ * where the focus sits. A node that holds no `EditableText` is text; a node that holds
+ * it is a field, and a field is an editor the person can type into.
+ */
+@OptIn(ExperimentalTestApi::class)
+fun DesktopComposeUiTest.assertTagNotEditable(tag: String) {
+    awaitTag(tag)
+    val editable =
+        onAllNodes(hasTestTag(tag))
+            .fetchSemanticsNodes()
+            .any { node -> node.config.getOrNull(SemanticsProperties.EditableText) != null }
+    check(!editable) { "node with testTag '$tag' is an editable field; it should be text" }
 }

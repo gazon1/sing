@@ -269,6 +269,7 @@ non-alphanumeric characters with `_`.
 | `NOTES_LIST` | `notes_list` | |
 | `NOTES_LIST_EMPTY` | `notes_list_empty` | |
 | `NOTES_QUICK_ADD_INPUT` | `notes_quick_add_input` | |
+| `NOTES_SEARCH_INPUT` | `notes_search_input` | |
 | `NOTE_EDITOR_BACK` | `note_editor_back` | |
 | `NOTE_EDITOR_BODY` | `note_editor_body` | |
 | `NOTE_EDITOR_FIND` | `note_editor_find` | |

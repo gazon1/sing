@@ -54,6 +54,7 @@ import com.singularity.todo.core.search.TextMatchQuery
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.sheet.PickerSearchField
 import com.singularity.todo.core.ui.components.sheet.rememberAppSheetState
+import com.singularity.todo.core.ui.focus.RequestPrimaryInputFocus
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.feature.projects.domain.model.Project
@@ -305,7 +306,7 @@ private fun RelatedTaskPickerContent(
     onAdd: () -> Unit,
 ) {
     val searchFocus = remember { FocusRequester() }
-    LaunchedEffect(searchFocus) { searchFocus.requestFocus() }
+    RequestPrimaryInputFocus(searchFocus)
 
     Column(
         modifier =

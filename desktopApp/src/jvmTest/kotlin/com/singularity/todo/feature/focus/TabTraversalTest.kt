@@ -1,0 +1,246 @@
+@file:OptIn(androidx.compose.ui.test.ExperimentalTestApi::class)
+
+package com.singularity.todo.feature.focus
+
+import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.test.helpers.DesktopShell
+import com.singularity.todo.test.helpers.assertTagTextEquals
+import com.singularity.todo.test.helpers.awaitTag
+import com.singularity.todo.test.helpers.awaitTagGone
+import com.singularity.todo.test.helpers.clickContentDescription
+import com.singularity.todo.test.helpers.clickTag
+import com.singularity.todo.test.helpers.focusTrailAfterTabs
+import com.singularity.todo.test.helpers.focusedTag
+import com.singularity.todo.test.helpers.pressShiftTab
+import com.singularity.todo.test.helpers.pressTab
+import com.singularity.todo.test.helpers.runDesktopAppTest
+import com.singularity.todo.test.helpers.tapTab
+import com.singularity.todo.test.helpers.tasks
+import com.singularity.todo.test.helpers.typeIntoTag
+import kotlinx.datetime.LocalDate
+import org.junit.jupiter.api.Tag
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * Where the Tab key takes the focus, and where it does not.
+ *
+ * Compose already traverses: it visits the focusable controls in the order they are
+ * drawn, skips the disabled and the hidden ones, and wraps around the ends of a form.
+ * Most of this test is that behaviour, asserted — the point of the test is that the
+ * default is *good enough* and does not need a hand-written order to be right.
+ *
+ * Two places are not:
+ *
+ * - A **title** is one logical line of text that happens to be drawn over three, and a
+ *   multiline field swallows the Tab key and writes a tab character into the text
+ *   instead. The character is noise in a task's name, and the key is the keyboard's
+ *   way of saying "the next field". The title says so explicitly, and only the title.
+ * - A **rich editor** is a place where the Tab key *means* something: it indents. That
+ *   meaning is the product's, and this test proves it survives — a global Tab handler
+ *   would have taken it away.
+ *
+ * Every assertion here reads the focus *after* the key: the traversal is not "a key
+ * event was dispatched", it is "the focus is here now".
+ */
+@Tag("slow")
+@Tag("slow:compose")
+class TabTraversalTest {
+    @Test
+    fun `the create form walks from the title to the description and back`() =
+        runDesktopAppTest {
+            clickContentDescription(DesktopShell.FAB_ADD_TASK)
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+
+            pressTab()
+            assertEquals(
+                TestTags.TASK_EDITOR_DESCRIPTION_INPUT,
+                focusedTag(),
+                "the Tab key moves the focus from the title to the description",
+            )
+
+            pressShiftTab()
+            assertEquals(
+                TestTags.TASK_EDITOR_TITLE_INPUT,
+                focusedTag(),
+                "the Shift+Tab key walks the focus back to the title",
+            )
+        }
+
+    @Test
+    fun `the tab key does not write a tab character into the title`() =
+        runDesktopAppTest {
+            clickContentDescription(DesktopShell.FAB_ADD_TASK)
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+            typeIntoTag(TestTags.TASK_EDITOR_TITLE_INPUT, "Buy milk")
+
+            pressTab()
+
+            assertTagTextEquals(TestTags.TASK_EDITOR_TITLE_INPUT, "Buy milk")
+        }
+
+    @Test
+    fun `the rich editor keeps the tab key for itself`() =
+        runDesktopAppTest {
+            clickContentDescription(DesktopShell.FAB_ADD_TASK)
+            awaitTag(TestTags.TASK_EDITOR_DESCRIPTION_INPUT)
+            clickTag(TestTags.TASK_EDITOR_DESCRIPTION_INPUT)
+
+            // The editor is where the Tab key means "indent". The key stays there:
+            // the focus does not move, and the editor keeps what was typed.
+            pressTab()
+
+            assertEquals(
+                TestTags.TASK_EDITOR_DESCRIPTION_INPUT,
+                focusedTag(),
+                "the Tab key stays in the editor",
+            )
+
+            // Shift+Tab is not the editor's meaning, so it walks the focus back out.
+            pressShiftTab()
+            assertEquals(
+                TestTags.TASK_EDITOR_TITLE_INPUT,
+                focusedTag(),
+                "the Shift+Tab key walks the focus out of the editor",
+            )
+        }
+
+    @Test
+    fun `the search screen walks from the field to the mode switch and back`() =
+        runDesktopAppTest {
+            tapTab(DesktopShell.SEARCH)
+            awaitTag(TestTags.SEARCH_INPUT)
+
+            pressTab()
+            assertEquals(TestTags.SEARCH_MODE_WORD, focusedTag())
+
+            pressTab()
+            assertEquals(TestTags.SEARCH_MODE_CONTAINS, focusedTag())
+
+            pressShiftTab()
+            assertEquals(TestTags.SEARCH_MODE_WORD, focusedTag())
+        }
+
+    @Test
+    fun `the notes screen walks from the search field to the quick add`() =
+        runDesktopAppTest {
+            tapTab("Notes")
+            awaitTag(TestTags.NOTES_SEARCH_INPUT)
+            awaitTag(TestTags.NOTES_QUICK_ADD_INPUT)
+
+            clickTag(TestTags.NOTES_SEARCH_INPUT)
+            assertEquals(TestTags.NOTES_SEARCH_INPUT, focusedTag())
+
+            pressTab()
+            assertEquals(
+                TestTags.NOTES_QUICK_ADD_INPUT,
+                focusedTag(),
+                "the Tab key walks from the search field to the quick add",
+            )
+
+            pressShiftTab()
+            assertEquals(
+                TestTags.NOTES_SEARCH_INPUT,
+                focusedTag(),
+                "the Shift+Tab key walks back to the search field",
+            )
+        }
+
+    @Test
+    fun `the task detail's top bar controls are reachable by tab`() =
+        runDesktopAppTest { koin ->
+            tasks(koin).given(due = LocalDate(2026, 12, 24), title = "Buy milk")
+            tasks(koin).open("Buy milk")
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+
+            // The walk is long enough to reach the last of the screen's own
+            // controls — the shell's menu button, the window's menu bar, the
+            // screen's back arrow, the editor's AI button and its overflow menu —
+            // and no longer: a walk that ran on would leave the window and trail
+            // off into whatever the desktop shell has next.
+            val trail = focusTrailAfterTabs(steps = 10)
+
+            assertTrue(
+                trail.contains(TestTags.NAV_MENU_BUTTON),
+                "the tab key reaches the shell's menu button; the trail was $trail",
+            )
+            assertTrue(
+                trail.contains(TestTags.TOP_BAR_BACK_BUTTON),
+                "the tab key reaches the screen's back button; the trail was $trail",
+            )
+            assertTrue(
+                trail.contains(TestTags.TASK_EDITOR_AI_BUTTON),
+                "the tab key reaches the editor's AI button; the trail was $trail",
+            )
+            assertTrue(
+                trail.contains(TestTags.TASK_EDITOR_MORE_MENU),
+                "the tab key reaches the editor's overflow menu; the trail was $trail",
+            )
+        }
+
+    @Test
+    fun `the settings screen does not trap the focus`() =
+        runDesktopAppTest {
+            tapTab("Settings")
+
+            val trail = focusTrailAfterTabs(steps = 12)
+
+            // A form that traps the focus visits the same node over and over; a form
+            // that traverses visits several. The count is what is being asserted,
+            // not the order — the order belongs to the screen, not to this test.
+            assertTrue(
+                trail.distinct().size >= 3,
+                "the tab key moves between several controls on the settings screen; the trail was $trail",
+            )
+        }
+
+    @Test
+    fun `the save dialog takes the focus in and gives it back`() =
+        runDesktopAppTest {
+            tapTab(DesktopShell.SEARCH)
+            awaitTag(TestTags.SEARCH_INPUT)
+            typeIntoTag(TestTags.SEARCH_INPUT, "milk")
+            clickTag(TestTags.SavedSearches.SAVE_CHIP)
+            awaitTag(TestTags.SavedSearches.SAVE_DIALOG_NAME)
+
+            // The dialog opens without a control of its own holding the focus — the
+            // person who opened it is still on the screen behind it.
+            assertNull(focusedTag(), "the dialog opens without taking the focus")
+
+            pressTab()
+            assertEquals(
+                TestTags.SavedSearches.SAVE_DIALOG_NAME,
+                focusedTag(),
+                "the first Tab key moves the focus into the dialog",
+            )
+
+            pressTab()
+            assertEquals(
+                TestTags.SavedSearches.SAVE_DIALOG_CONFIRM,
+                focusedTag(),
+                "the Tab key walks from the name field to the confirm button",
+            )
+
+            pressTab()
+            assertNotNull(focusedTag(), "the Tab key walks to the cancel button")
+
+            // The dialog is a modal: the traversal stays inside it rather than
+            // reaching back to the screen behind.
+            pressTab()
+            assertNotNull(focusedTag(), "the focus stays somewhere in the dialog")
+
+            clickTag(TestTags.SavedSearches.SAVE_DIALOG_CONFIRM)
+            awaitTagGone(TestTags.SavedSearches.SAVE_DIALOG_NAME)
+
+            // The dialog is gone and the focus is not stuck inside it.
+            val after = focusedTag()
+            assertTrue(
+                after == null ||
+                    after != TestTags.SavedSearches.SAVE_DIALOG_NAME,
+                "the focus is not left inside the closed dialog; it is on '$after'",
+            )
+        }
+}

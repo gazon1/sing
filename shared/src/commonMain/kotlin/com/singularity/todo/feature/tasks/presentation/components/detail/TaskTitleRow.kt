@@ -40,6 +40,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.celebration.Celebration
+import com.singularity.todo.core.ui.focus.RequestPrimaryInputFocus
+import com.singularity.todo.core.ui.focus.tabMovesFocus
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
 import com.singularity.todo.core.ui.text.LinkifiedText
@@ -175,11 +177,7 @@ private fun TitleFieldRow(
     // The caller's request, made once per composition. The `editing` guard matters:
     // the detail's title is drawn as text until it is tapped, and a focus request
     // against a field that is not composed would fail rather than wait.
-    LaunchedEffect(autoFocus, editing) {
-        if (autoFocus && editing) {
-            focusRequester.requestFocus()
-        }
-    }
+    RequestPrimaryInputFocus(focusRequester, enabled = autoFocus && editing)
 
     Row(
         // Top, not centre: the title wraps to three lines now, and a checkbox floating
@@ -297,6 +295,10 @@ private fun RowScope.TitleEditor(
             Modifier
                 .weight(1f)
                 .focusRequester(focusRequester)
+                // The title is one logical line, so the Tab key means "the next
+                // field" here, not "a tab character in the task's name". The field
+                // is drawn as several lines, and a multiline field swallows the key.
+                .tabMovesFocus()
                 .bringIntoViewOnFocus()
                 // A field reports "not focused" the first time it composes, before any
                 // focus has arrived. Treating that as a blur would close the field in

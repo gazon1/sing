@@ -997,6 +997,17 @@ object TestTags {
     const val NOTES_QUICK_ADD_INPUT = "notes_quick_add_input"
 
     /**
+     * The search field of the notes list.
+     *
+     * The quick-add row has a tag and this one did not, which left the notes screen
+     * with exactly one addressable field — and the keyboard traversal over the screen
+     * could not say where it had arrived. The two fields sit next to each other, so
+     * a traversal that cannot name the second one cannot say whether the Tab key
+     * crossed from one to the other.
+     */
+    const val NOTES_SEARCH_INPUT = "notes_search_input"
+
+    /**
      * Dynamic tag of the form `note_item_<slug>`, keyed by note id.
      */
     fun noteItem(id: String) = "note_item_${slug(id)}"
