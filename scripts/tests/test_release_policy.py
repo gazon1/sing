@@ -927,7 +927,7 @@ class HistoricalBaselineTest(unittest.TestCase):
 
     @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
     @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
-    def test_the_automatic_release_is_above_every_version_published_before_it(self) -> None:
+    def test_the_first_automatic_version_is_above_every_published_version(self) -> None:
         # The version the release takes has to be above every version that was
         # published — otherwise the pipeline would publish a version that
         # already exists.
