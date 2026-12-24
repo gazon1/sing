@@ -1,7 +1,8 @@
 ---
 title: 'A promotion merges only when every check of the head commit is green'
 date: 2026-12-24
-status: accepted
+status: superseded
+superseded-by: 2026-12-24-the-promotion-refuses-every-red-job
 tags: ['release', 'ci', 'tooling']
 issue: '#721'
 ---

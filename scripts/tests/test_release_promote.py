@@ -263,8 +263,8 @@ class PromotionTest(unittest.TestCase):
         self._promoter(runner).merge(42, assume_yes=True)
         self.assertTrue(runner.ran("gh pr merge"))
 
-    def test_the_merge_reads_the_e2e_shards_through_their_verdict(self) -> None:
-        """A red shard is accepted debt when the lane's verdict is green."""
+    def test_the_merge_refuses_a_red_shard_even_when_the_lane_verdict_is_green(self) -> None:
+        """A shard judges itself: a red shard is a red job, verdict or not."""
         import json
 
         protection = _ok(
@@ -297,21 +297,6 @@ class PromotionTest(unittest.TestCase):
             for prefix, result in answers
         ]
         runner = FakeRunner(answers)
-        self._promoter(runner).merge(42, assume_yes=True)
-        self.assertTrue(runner.ran("gh pr merge"))
-
-    def test_the_merge_refuses_a_red_shard_when_the_verdict_is_not_required(self) -> None:
-        """Without a required verdict the shard is the verdict, and it is red."""
-        pull_request = dict(PULL_REQUEST)
-        pull_request["statusCheckRollup"] = list(PULL_REQUEST["statusCheckRollup"]) + [
-            {
-                "__typename": "CheckRun",
-                "name": "e2e (smoke, shard 3)",
-                "status": "COMPLETED",
-                "conclusion": "FAILURE",
-            },
-        ]
-        runner = FakeRunner(self._merge_answers(pull_request))
         with self.assertRaises(_promote.Refusal) as raised:
             self._promoter(runner).merge(42, assume_yes=True)
         self.assertIn("e2e (smoke, shard 3)", str(raised.exception))
