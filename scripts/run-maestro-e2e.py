@@ -22,6 +22,7 @@ Environment (set by e2e.yml workflow):
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
@@ -582,6 +583,40 @@ def main(argv: list[str] | None = None) -> int:
                 f"{RED}=== Maestro E2E failed: the app crashed underneath a passing run ==={_col('0', '')}",
                 flush=True,
             )
+
+    # The facts of this shard, for the verdict that judges it. The runner
+    # produces them; it does not judge them: the judgement belongs to the
+    # cause registry, and the registry is read in one place
+    # (`scripts/ci/check-maestro-shard.py`), so the runner cannot hold a
+    # second, drifting copy of what a failure means.
+    #
+    # The exit code is Maestro's own, and the crashes are the ones the
+    # collector saw. The verdict step reads both, because a shard whose flows
+    # failed on debt the repository accepts is a green shard, while a shard
+    # whose app crashed underneath a passing run is not.
+    facts_path = junit_dir / "shard-facts.json"
+    try:
+        facts_path.write_text(
+            json.dumps(
+                {
+                    "exit_code": rc,
+                    "crashes": list(crashes),
+                    "suite": args.suite,
+                    "shard": args.shard,
+                    "shards": args.shards,
+                },
+                indent=2,
+                sort_keys=True,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+    except OSError as exc:
+        print(
+            f"{RED}The shard's facts could not be written ({exc}); "
+            f"the verdict will read them as missing.{_col('0', '')}",
+            flush=True,
+        )
 
     return shard_verdict(rc, crashes)
     # back from the activity manager's log, where a crash or an ANR is recorded

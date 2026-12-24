@@ -101,16 +101,6 @@ BASE_BRANCH = "main"
 #: is a red run.
 GREEN_CONCLUSIONS = frozenset({"SUCCESS", "SKIPPED", "NEUTRAL"})
 
-#: The verdict of the E2E lane, and the prefix of the jobs that are inside it.
-#:
-#: The verdict is the job that measures the lane (the debt floor and the
-#: cause registry); the shards are the jobs that run the flows. A shard is
-#: red whenever a flow failed, and a flow that failed inside the accepted
-#: debt floor is not a broken build — so the shards are read through their
-#: verdict, and only when that verdict is required and green.
-E2E_VERDICT_CONTEXT = "maestro-results"
-E2E_JOB_PREFIX = "e2e ("
-
 #: The subject of the promotion merge commit.
 #:
 #: It is the one place the subject is written down, and it is a chore on
@@ -470,14 +460,14 @@ class Promoter:
         lane that is not in the branch's list has no verdict, so its jobs are
         the verdict: they all have to be green.
 
-        The one lane whose internals are tolerated is the E2E lane. A Maestro
-        shard is red whenever a flow failed, and the lane's verdict
-        (`maestro-results`) is the one that says whether that failure is
-        inside the accepted debt floor (`config/docs/maestro-failure-floor.txt`)
-        or is a regression. So the shards are read through their verdict, and
-        the verdict has to be green — and required — for the exemption to
-        apply. Without that verdict a red shard blocks the promotion, because
-        a lane nobody judges is a lane nobody may trust.
+        There is no exception for a lane. A Maestro shard judges itself with
+        the cause registry (ADR
+        `2026-12-24-the-shards-verdict-is-the-registrys-verdict.md`): a shard
+        whose failures are all accepted debt is green, and a shard whose
+        failure is on a cause the registry does not accept — a new cause, a
+        regression, a crash — is red. So the shard says what it means, and
+        the promotion has nothing to interpret: every job of the run is
+        green, or the promotion is refused.
         """
         required = self._required_contexts(BASE_BRANCH)
         rollup = pull_request.get("statusCheckRollup") or []
@@ -513,18 +503,9 @@ class Promoter:
                 f"green ({'; '.join(details)}) — the promotion is not merged"
             )
 
-        # The E2E lane is read through its verdict, and only through it when
-        # that verdict is required and green.
-        e2e_verdict = E2E_VERDICT_CONTEXT
-        e2e_read_through_verdict = e2e_verdict in required and not any(
-            state.upper() != "SUCCESS" for state in verdicts.get(e2e_verdict, [])
-        )
-
         blocking: list[str] = []
         for name, states in sorted(verdicts.items()):
             if name in required:
-                continue
-            if e2e_read_through_verdict and name.startswith(E2E_JOB_PREFIX):
                 continue
             for state in states:
                 verdict = state.upper()
