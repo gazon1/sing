@@ -64,7 +64,10 @@ ViewModel-store decorator, and the outer path builds its decorator list from it.
 - The outer and the nested paths cannot drift apart: they take the same decorator
   from the same helper.
 - A second call site is now a gate failure, not a silent second opinion
-  (`NavEntryDecoratorSourceTest`).
+  (`NavEntryDecoratorSourceTest`). The gate counts the *calls* — in every
+  production root, `commonMain` and the platform roots alike — and not the files
+  that import the decorator: a file that calls it twice, or calls it by its full
+  name, is a second call site either way.
 - The nested graphs keep their own responsibility split: they scope ViewModels, the
   shell scopes saved state across tab switches.
 - Nothing else moves. Route serialization, the stack policy, deep links and the

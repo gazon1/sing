@@ -1,7 +1,9 @@
 package com.singularity.todo.arch
 
+import org.jetbrains.kotlin.psi.KtCallExpression
 import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
+import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtImportDirective
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
@@ -103,6 +105,17 @@ internal object KotlinReferences {
             identifiers += reference.getReferencedName()
         }
 
+        // The calls the file makes. A call is not a mention: a KDoc that names a
+        // function is not a call to it, and a string that holds the name is not a
+        // call either. A gate that counts the *calls* of a function has to count
+        // calls — a gate that counted the names would count the documentation of
+        // the function as a second use of it, and would miss the call written in
+        // full, which needs no import to be a call.
+        val calls =
+            file.collectDescendantsOfType<KtCallExpression>().mapNotNull { call ->
+                call.calleeExpression?.let { callee -> calleePath(callee) }
+            }
+
         return References(
             packageName =
                 file.packageDirective
@@ -112,8 +125,29 @@ internal object KotlinReferences {
             imports = imports,
             qualifiedNames = qualified.toList(),
             identifiers = identifiers,
+            calls = calls,
         )
     }
+
+    /**
+     * The path of a call's callee: the name it is called by, or the name written
+     * in full.
+     *
+     * `rememberAppEntryDecorators()` is called by its name; the same function
+     * written in full is called by the whole path. Both are calls, and a gate
+     * that counts calls has to see both.
+     */
+    private fun calleePath(callee: KtExpression): String? =
+        when (callee) {
+            is KtNameReferenceExpression -> callee.getReferencedName()
+
+            is KtDotQualifiedExpression -> normalise(callee.text)
+
+            // A call through a safe-qualified expression (`a?.b()`) and any other
+            // shape the parser produces: the text is the name, and the last
+            // segment of it is the function's name.
+            else -> normalise(callee.text)
+        }
 
     /**
      * The name as the compiler reads it: backticks removed, whitespace removed.
@@ -145,4 +179,12 @@ internal data class References(
     val imports: List<String>,
     val qualifiedNames: List<String>,
     val identifiers: Set<String>,
+    /**
+     * The calls the file makes — the path of each call's callee.
+     *
+     * A call written in full (`a.b.c()`) carries its whole path, so a gate that
+     * reads the calls can tell a call by its name from a call written in full
+     * without an import.
+     */
+    val calls: List<String> = emptyList(),
 )

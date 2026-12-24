@@ -1,5 +1,8 @@
 package com.singularity.todo.arch
 
+import org.jetbrains.kotlin.psi.KtBlockExpression
+import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.psiUtil.collectDescendantsOfType
 import org.junit.jupiter.api.Tag
 import java.io.File
 import kotlin.test.Test
@@ -24,79 +27,89 @@ import kotlin.test.assertTrue
  *
  * ## What is pinned
  *
- * - the ViewModel-store decorator is created in exactly one production place —
- *   `feature/nav/NavEntryDecorators.kt`. Two call sites means two places for the
- *   ordering to drift;
+ * - the ViewModel-store decorator is *called* in exactly one production place —
+ *   `feature/nav/NavEntryDecorators.kt`. A file that imports it is not a caller:
+ *   a file may call it twice, and a file may call it without importing it at all,
+ *   by naming it in full. So the gate counts the calls, in every production root;
  * - the nested path (`rememberAppEntryDecorators`) stays free of the
  *   saveable-state holder: the nested graphs do not own that responsibility, the
  *   outer shell does;
- * - the outer path keeps the order above.
+ * - the outer path keeps the order above, read from the operations it performs —
+ *   not from the place its text happens to sit at.
  *
  * ## How the sources are read
  *
- * With [CommonMainKonsistScope] — the project's existing Konsist scope over every
- * production module — for the common sources, and over the platform production
- * roots for the platform ones. A call site in `jvmMain` is as much a second
- * source as one in `commonMain`, and a gate that cannot see it is a gate over
- * less code.
- *
- * The order is read from the source text. An order gate has to name the order,
- * and there is no other way to name it: the composed list is handed to
- * `NavDisplay` and never comes back out.
+ * With [ProductionSources] — the commonMain roots of every production module and
+ * the platform production roots — and with the compiler's own parser
+ * ([KotlinReferences], [KotlinPsi]). A comment that names a function is not a
+ * call to it, and a string that holds the name is not a call either; the parser
+ * knows the difference.
  */
 @Tag("fast")
 class NavEntryDecoratorSourceTest {
-    private val scope = CommonMainKonsistScope.scope
-
     @Test
     fun `the ViewModel-store decorator is created in one production place`() {
-        val commonMainSources =
-            scope.files.filter { file ->
-                file.imports.any { it.name == DECORATOR_IMPORT }
-            }
+        val calls = decoratorCalls(ProductionSources.all())
 
         assertEquals(
             1,
-            commonMainSources.size,
-            "the ViewModel-store decorator must have one source, not several — every " +
-                "extra call site is another place for the decorator order to drift: " +
-                commonMainSources.map { it.path },
+            calls.size,
+            "the ViewModel-store decorator must be called in one production place, not " +
+                "several — every extra call is another place for the decorator order to " +
+                "drift, and a call written in full needs no import to be a call: " +
+                calls.map { call -> "${call.path}: ${call.callee}" },
         )
 
-        val source = commonMainSources.single()
         assertTrue(
-            source.path.replace('\\', '/').endsWith("/$DECORATOR_SOURCE"),
+            calls
+                .single()
+                .path
+                .replace('\\', '/')
+                .endsWith("/$DECORATOR_SOURCE"),
             "the ViewModel-store decorator belongs to $DECORATOR_SOURCE, not to " +
-                "${source.path}",
+                "${calls.single().path}",
         )
+    }
+
+    @Test
+    fun `the platform roots are read for the decorator`() {
+        val platform = ProductionSources.platform()
+
         assertTrue(
-            source.text.contains("rememberViewModelStoreNavEntryDecorator("),
-            "the source must actually call the decorator — an import alone is not a source",
+            platform.isNotEmpty(),
+            "the platform production roots must be read — a call site in `jvmMain` is " +
+                "as much a second source as one in `commonMain`, and a root that is not " +
+                "read is a root that is not scanned",
         )
 
-        val platformSources = platformFilesImporting(DECORATOR_IMPORT)
+        // The control: the platform scan is the same scan, pointed at a directory
+        // of its own. A control that could only prove the shared scan would prove
+        // nothing about the platform one.
+        val calls = decoratorCalls(ProductionSources.platform(listOf(platformFixtureRoot())))
+
         assertEquals(
-            emptyList(),
-            platformSources,
-            "the platform sources must not create the ViewModel-store decorator — " +
-                "`$DECORATOR_SOURCE` is the one place that does",
+            1,
+            calls.size,
+            "the platform scan must find the call in the platform fixture — the platform " +
+                "roots are read the same way the shared roots are: " +
+                calls.map { call -> "${call.path}: ${call.callee}" },
         )
     }
 
     @Test
     fun `the outer path orders the decorators app, caller, saveable`() {
-        val text = nav3StateText()
+        val operations = outerDecoratorOperations()
 
-        val app = text.indexOf(APP_MARKER)
-        val caller = text.indexOf(CALLER_MARKER)
-        val saveable = text.indexOf(SAVEABLE_MARKER)
+        val app = operations.indexOf(ADD_APP)
+        val caller = operations.indexOf(ADD_CALLER)
+        val saveable = operations.indexOf(ADD_SAVEABLE)
 
-        listOf(APP_MARKER to app, CALLER_MARKER to caller, SAVEABLE_MARKER to saveable).forEach { (marker, at) ->
+        listOf(ADD_APP to app, ADD_CALLER to caller, ADD_SAVEABLE to saveable).forEach { (marker, at) ->
             assertTrue(
                 at >= 0,
-                "the outer path must add `$marker` — the decorator order cannot be read " +
-                    "if the marker is gone (renaming it means updating this gate; that is " +
-                    "what an order gate is for)",
+                "the outer path must perform `$marker` — the decorator order cannot be " +
+                    "read if the operation is gone (renaming it means updating this gate; " +
+                    "that is what an order gate is for). The operations are: $operations",
             )
         }
 
@@ -105,74 +118,236 @@ class NavEntryDecoratorSourceTest {
             "the outer decorator order must be ViewModel store → caller decorators → " +
                 "SaveableStateHolder. The saveable-state holder provides the " +
                 "`SavedStateHandle` the ViewModel store needs, so it comes last; the " +
-                "caller's decorators keep the order the caller gave them.",
+                "caller's decorators keep the order the caller gave them. The " +
+                "operations are: $operations",
+        )
+    }
+
+    @Test
+    fun `the saveable-state holder is added once, by the outer path`() {
+        val calls = callsTo(ProductionSources.all(), SAVEABLE_HOLDER)
+
+        assertEquals(
+            1,
+            calls.size,
+            "the saveable-state holder is the outer shell's responsibility and it is added " +
+                "once: " + calls.map { call -> "${call.path}: ${call.callee}" },
+        )
+        assertTrue(
+            calls
+                .single()
+                .path
+                .replace('\\', '/')
+                .endsWith("/feature/nav/Nav3State.kt"),
+            "the saveable-state holder belongs to the outer path, not to " +
+                "${calls.single().path}",
         )
     }
 
     @Test
     fun `the nested path adds no saveable-state holder`() {
-        val text = decoratorSourceText()
+        val nested = ProductionSources.all().filter { source -> isNestedPath(source) }
 
-        assertTrue(
-            text.contains("rememberViewModelStoreNavEntryDecorator("),
-            "the nested path must apply the ViewModel-store decorator",
-        )
-        assertTrue(
-            !text.contains("rememberSaveableStateHolderNavEntryDecorator"),
+        val offenders =
+            nested.flatMap { source ->
+                callsTo(listOf(source), SAVEABLE_HOLDER).map { call ->
+                    "${call.path}: ${call.callee}"
+                }
+            }
+
+        assertEquals(
+            emptyList(),
+            offenders,
             "the nested graphs must not gain a saveable-state holder — that is the outer " +
-                "shell's responsibility, and a nested graph that added one would give every " +
-                "nested entry a second saveable scope",
+                "shell's responsibility, and a nested graph that added one would give " +
+                "every nested entry a second saveable scope",
         )
     }
 
-    /** The text of the outer path's state holder. */
-    private fun nav3StateText(): String =
-        scope
-            .files
-            .single { file -> file.path.replace('\\', '/').endsWith("/feature/nav/Nav3State.kt") }
-            .text
+    /**
+     * The control for the counting: two calls in one file are two calls.
+     *
+     * A file that imports the decorator once and calls it twice has two call
+     * sites, and a gate that counted the importing files would call it one.
+     */
+    @Test
+    fun `two calls in one file are two sources`() {
+        val calls = decoratorCalls(fixtureSources("decorator/TwoDecoratorCallsFixture.kt"))
 
-    /** The text of the file that owns the app's ViewModel-store decorator. */
-    private fun decoratorSourceText(): String =
-        scope
-            .files
-            .single { file -> file.path.replace('\\', '/').endsWith("/$DECORATOR_SOURCE") }
-            .text
+        assertEquals(
+            2,
+            calls.size,
+            "two calls in one file are two call sites — the gate counts the calls, not " +
+                "the files: " + calls.map { call -> "${call.path}: ${call.callee}" },
+        )
+    }
 
     /**
-     * The platform production files that import [fqn].
-     *
-     * The platform source sets are not part of the Konsist scope, so they are read
-     * as sources — an import is a line of text, and every forbidden dependency
-     * would appear as one.
+     * The control for the counting: a call in another file is a second source.
      */
-    private fun platformFilesImporting(fqn: String): List<String> =
-        (System.getProperty("platformProductionRoots") ?: "")
-            .split(File.pathSeparator)
-            .filter { it.isNotBlank() }
-            .flatMap { root ->
-                File(root)
-                    .walkTopDown()
-                    .filter { it.isFile && it.extension == "kt" }
-                    .filter { file ->
-                        file.readLines().any { it.trim() == "import $fqn" }
-                    }.map { it.path }
+    @Test
+    fun `a call in another production file is a second source`() {
+        val calls =
+            decoratorCalls(
+                fixtureSources(
+                    "decorator/DecoratorCallFixture.kt",
+                    "decorator/SecondDecoratorCallFixture.kt",
+                ),
+            )
+
+        assertEquals(
+            2,
+            calls.size,
+            "a call in another production file is a second source — the gate counts the " +
+                "calls in every production root: " +
+                calls.map { call -> "${call.path}: ${call.callee}" },
+        )
+    }
+
+    /**
+     * The control for the counting: a call written in full is a call.
+     *
+     * It needs no import, so a gate that counted the imports would miss it.
+     */
+    @Test
+    fun `a fully qualified call is a call`() {
+        val calls = decoratorCalls(fixtureSources("decorator/FullyQualifiedDecoratorCallFixture.kt"))
+
+        assertEquals(
+            1,
+            calls.size,
+            "a call written in full is a call — the import list says nothing about it: " +
+                calls.map { call -> "${call.path}: ${call.callee}" },
+        )
+    }
+
+    /**
+     * The control for the counting: a mention is not a call.
+     *
+     * A comment that names the function and a string that holds the name are not
+     * calls to it. A gate that counted names would report a second source for the
+     * documentation of the decorator.
+     */
+    @Test
+    fun `a comment and a string are not calls`() {
+        val calls = decoratorCalls(fixtureSources("decorator/DecoratorMentionFixture.kt"))
+
+        assertEquals(
+            0,
+            calls.size,
+            "a mention is not a call — the parser tells a call from a comment and from a " +
+                "string: " + calls.map { call -> "${call.path}: ${call.callee}" },
+        )
+    }
+
+    /**
+     * The calls of [name] in [sources].
+     *
+     * A call is a call expression whose callee is the name — by its name, or
+     * written in full. A mention of the name in a comment or in a string is not
+     * a call expression, and the parser does not report it as one.
+     */
+    private fun callsTo(
+        sources: List<ProductionSource>,
+        name: String,
+    ): List<CallSite> =
+        sources.flatMap { source ->
+            source.references.calls
+                .filter { callee -> callee == name || callee.endsWith(".$name") }
+                .map { callee -> CallSite(path = source.path, callee = callee) }
+        }
+
+    /** The calls of the ViewModel-store decorator in [sources]. */
+    private fun decoratorCalls(sources: List<ProductionSource>): List<CallSite> = callsTo(sources, DECORATOR_NAME)
+
+    /**
+     * Is this source part of the nested path?
+     *
+     * The nested path is the feature graphs — the `presentation.nav` package of
+     * every feature — and the helper they share
+     * (`feature/nav/NavEntryDecorators.kt`). The outer path is a different
+     * source: `feature/nav/Nav3State.kt` builds the outer shell's decorator
+     * list, and it is the outer shell that adds the saveable-state holder.
+     */
+    private fun isNestedPath(source: ProductionSource): Boolean =
+        source.packageName.endsWith(".presentation.nav") ||
+            source.packageName.contains(".presentation.nav.") ||
+            source.path.replace('\\', '/').endsWith("/$DECORATOR_SOURCE")
+
+    /**
+     * The operations the outer path performs to build its decorator list.
+     *
+     * Read from the syntax tree: the statements of the `buildList` block, in the
+     * order the code performs them. The place a line happens to sit at is not the
+     * order of the operations, and a comment that mentions an operation is not
+     * one.
+     */
+    private fun outerDecoratorOperations(): List<String> {
+        val source =
+            ProductionSources.all().single { source ->
+                source.path.replace('\\', '/').endsWith("/feature/nav/Nav3State.kt")
             }
+
+        val file = KotlinPsi.file("Nav3State.kt", source.text)
+        val buildList =
+            file.collectDescendantsOfType<KtCallExpression>().singleOrNull { call ->
+                call.calleeExpression?.text?.trim() == "buildList"
+            } ?: error("the outer path must build its decorator list with `buildList`")
+
+        val body =
+            buildList.lambdaArguments
+                .singleOrNull()
+                ?.getLambdaExpression()
+                ?.bodyExpression as? KtBlockExpression
+                ?: error("the outer decorator list must be a block of operations")
+
+        return body.statements.map { statement -> statement.text.filterNot { it.isWhitespace() } }
+    }
+
+    /** The fixture files, read the way the production scan reads its files. */
+    private fun fixtureSources(vararg paths: String): List<ProductionSource> =
+        paths.map { path ->
+            val file = File(fixtureRoot(), path)
+            check(file.isFile) { "the fixture `$path is missing from ${fixtureRoot()}" }
+
+            ProductionSource(path = file.path, text = file.readText())
+        }
+
+    /** The directory the navigation fixtures live in. */
+    private fun fixtureRoot(): String {
+        val root =
+            System.getProperty("jvmTestFixtures.root")
+                ?: error(
+                    "jvmTestFixtures.root system property is not set — " +
+                        "see the jvmTest task config in shared/build.gradle.kts",
+                )
+
+        return File(root, "arch/navigation").path
+    }
+
+    /** The directory that stands in for a platform production root. */
+    private fun platformFixtureRoot(): String = File(fixtureRoot(), "decorator/platform-root").path
+
+    /** A call and the file it is in. */
+    private data class CallSite(val path: String, val callee: String)
 
     private companion object {
         /** The decorator that must have one source. */
-        const val DECORATOR_IMPORT = "androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator"
+        const val DECORATOR_NAME = "rememberViewModelStoreNavEntryDecorator"
 
         /** The file that must be that source. */
         const val DECORATOR_SOURCE = "feature/nav/NavEntryDecorators.kt"
 
+        /** The saveable-state holder, which only the outer path adds. */
+        const val SAVEABLE_HOLDER = "rememberSaveableStateHolderNavEntryDecorator"
+
         /** The app's own decorators, added first. */
-        const val APP_MARKER = "addAll(appEntryDecorators)"
+        const val ADD_APP = "addAll(appEntryDecorators)"
 
         /** The caller-supplied decorators, added after them. */
-        const val CALLER_MARKER = "addAll(entryDecorators)"
+        const val ADD_CALLER = "addAll(entryDecorators)"
 
         /** The saveable-state holder, added last. */
-        const val SAVEABLE_MARKER = "rememberSaveableStateHolderNavEntryDecorator()"
+        const val ADD_SAVEABLE = "add(rememberSaveableStateHolderNavEntryDecorator())"
     }
 }
