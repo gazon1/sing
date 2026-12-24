@@ -102,9 +102,10 @@ Start -> extract -> decide --("found")--> propose  --> report
                    \--("empty")--> nothing_to_propose -> report
 ```
 
-ADK joins branches by running every one of them, so the empty branch needs a
-node of its own: it has to hand the terminal node the same type the other branch
-hands it.
+A route selects one branch: the edge whose route the node emits fires, and the
+branch it does not select does not run. The empty branch still needs a node of
+its own, because whichever branch runs has to hand the terminal node the same
+type.
 
 ### The migration boundary
 

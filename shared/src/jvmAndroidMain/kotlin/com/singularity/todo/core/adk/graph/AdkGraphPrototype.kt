@@ -152,9 +152,11 @@ internal class AdkGraphPrototype(private val source: GraphActionSource, private 
                         proposedCount = actions.titles.size,
                     )
                 }
-            // The branch that found nothing still has to give the terminal node the same type it
-            // gives it on the other branch. ADK joins branches by running every one of them, so a
-            // branch that ends in nothing needs a node of its own to end in.
+            // A route selects one branch: the edge whose route the node emits fires, and the
+            // branch it does not select does not run. The branch that found nothing still has to
+            // give the terminal node the same type it gives it on the other branch, so the empty
+            // branch needs a node of its own -- the one that produces the empty outcome the shared
+            // terminal node reads.
             val nothing =
                 node<GraphActions, GraphOutcome>(NOTHING) { _, _ ->
                     GraphOutcome(proposalId = null, proposedCount = 0)
