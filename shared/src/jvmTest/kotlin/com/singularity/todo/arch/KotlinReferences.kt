@@ -4,6 +4,7 @@ import org.jetbrains.kotlin.com.intellij.psi.PsiElement
 import org.jetbrains.kotlin.psi.KtAnonymousInitializer
 import org.jetbrains.kotlin.psi.KtBlockExpression
 import org.jetbrains.kotlin.psi.KtCallExpression
+import org.jetbrains.kotlin.psi.KtCatchClause
 import org.jetbrains.kotlin.psi.KtClassBody
 import org.jetbrains.kotlin.psi.KtClassOrObject
 import org.jetbrains.kotlin.psi.KtDeclaration
@@ -12,6 +13,8 @@ import org.jetbrains.kotlin.psi.KtDotQualifiedExpression
 import org.jetbrains.kotlin.psi.KtElement
 import org.jetbrains.kotlin.psi.KtExpression
 import org.jetbrains.kotlin.psi.KtFile
+import org.jetbrains.kotlin.psi.KtForExpression
+import org.jetbrains.kotlin.psi.KtFunctionLiteral
 import org.jetbrains.kotlin.psi.KtImportDirective
 import org.jetbrains.kotlin.psi.KtNameReferenceExpression
 import org.jetbrains.kotlin.psi.KtNamedDeclaration
@@ -232,7 +235,9 @@ internal object KotlinReferences {
      *
      * The file holds its top-level declarations, a class body holds its members,
      * a block holds the declarations made in it, and a function or a class holds
-     * the parameters that name things inside it.
+     * the parameters that name things inside it. A lambda, a loop and a catch
+     * clause name their parameters too — beside their bodies, not inside them,
+     * so their bodies have to be asked about them on their own.
      *
      * Visibility is not only lexical: a declaration of a block is visible from
      * the point it is made to the end of the block, not above it. So the block
@@ -245,10 +250,13 @@ internal object KotlinReferences {
         offset: Int,
     ): Boolean =
         when (scope) {
-            is KtFile -> scope.declarations.declaresName(name)
-            is KtClassBody -> scope.declarations.declaresName(name)
+            is KtFile -> scope.declarations.declaresNameAt(name, offset)
+            is KtClassBody -> scope.declarations.declaresNameAt(name, offset)
             is KtBlockExpression -> scope.declaresInBlock(name, offset)
             is KtNamedFunction -> scope.valueParameters.declaresName(name)
+            is KtFunctionLiteral -> scope.declaresInLambda(name, offset)
+            is KtForExpression -> scope.declaresInLoop(name, offset)
+            is KtCatchClause -> scope.declaresInCatch(name, offset)
             is KtParameter -> scope.name == name
             is KtTypeParameter -> scope.name == name
             is KtClassOrObject -> scope.declaresInConstructor(name, offset)
@@ -269,7 +277,48 @@ internal object KotlinReferences {
         statements
             .filterIsInstance<KtDeclaration>()
             .filter { declaration -> declaration.textRange.startOffset < offset }
-            .declaresName(name)
+            .declaresNameAt(name, offset)
+
+    /**
+     * Does this lambda declare [name] where the use at [offset] stands?
+     *
+     * A lambda names its parameters, and they are visible in the lambda's body
+     * and nowhere else. The parameters are not ancestors of the use — they sit
+     * beside the body — so the body has to be asked about them on its own.
+     */
+    private fun KtFunctionLiteral.declaresInLambda(
+        name: String,
+        offset: Int,
+    ): Boolean =
+        bodyExpression?.textRange?.containsOffset(offset) == true &&
+            valueParameters.declaresName(name)
+
+    /**
+     * Does this loop declare [name] where the use at [offset] stands?
+     *
+     * The parameter of a `for` loop is visible in the loop's body. It is not an
+     * ancestor of the use — it sits beside the body — so the body has to be
+     * asked about it on its own. A destructuring loop names its entries the
+     * same way.
+     */
+    private fun KtForExpression.declaresInLoop(
+        name: String,
+        offset: Int,
+    ): Boolean =
+        body?.textRange?.containsOffset(offset) == true &&
+            (loopParameter?.name == name || destructuringDeclaration?.declaresName(name) == true)
+
+    /**
+     * Does this catch clause declare [name] where the use at [offset] stands?
+     *
+     * The parameter of a catch clause is visible in the clause's body. It is
+     * not an ancestor of the use — it sits beside the body — so the body has to
+     * be asked about it on its own.
+     */
+    private fun KtCatchClause.declaresInCatch(
+        name: String,
+        offset: Int,
+    ): Boolean = catchBody?.textRange?.containsOffset(offset) == true && catchParameter?.name == name
 
     /**
      * Does this class declare [name] through its constructor where the use at
@@ -323,6 +372,45 @@ internal object KotlinReferences {
     /** Does any of these declarations carry [name]? */
     private fun Iterable<KtDeclaration>.declaresName(name: String): Boolean =
         any { declaration -> declaration.declaresName(name) }
+
+    /**
+     * Does any of these declarations carry [name] and shadow an import of that
+     * name where the use at [offset] stands?
+     *
+     * A declaration is not in reach inside its own initializer: the name it
+     * declares is not yet in scope there, and the initializer resolves outward
+     * — to the import, if there is one. So `val rememberAppNavBackStack =
+     * rememberAppNavBackStack(start)` calls the *imported* function, and a gate
+     * that reads the declaration as a shadow there calls the file clean.
+     */
+    private fun Iterable<KtDeclaration>.declaresNameAt(
+        name: String,
+        offset: Int,
+    ): Boolean =
+        any { declaration ->
+            declaration.declaresName(name) && !declaration.ownInitializerHolds(offset)
+        }
+
+    /**
+     * Does this declaration's own initializer hold the point [offset]?
+     *
+     * The initializer of a property — or the expression it delegates to — is
+     * written before the name it declares is in reach, so a use inside it
+     * reaches outward. The body of a function is not an initializer: a local
+     * function sees its own name, and a recursive call resolves to it.
+     */
+    private fun KtDeclaration.ownInitializerHolds(offset: Int): Boolean =
+        when (this) {
+            is KtProperty -> builtFrom()?.textRange?.containsOffset(offset) == true
+            is KtDestructuringDeclaration -> initializer?.textRange?.containsOffset(offset) == true
+            else -> false
+        }
+
+    /**
+     * The expression a property is built from — its initializer, or the
+     * expression it delegates to.
+     */
+    private fun KtProperty.builtFrom(): KtExpression? = initializer ?: delegateExpression
 
     /**
      * Is this name written with a qualifier of its own?

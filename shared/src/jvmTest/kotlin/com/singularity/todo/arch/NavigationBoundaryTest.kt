@@ -298,6 +298,7 @@ class NavigationBoundaryTest {
             "WildcardLocalScopeLeakFixtureTest",
             "WildcardLocalDeclarationAfterUseFixtureTest",
             "WildcardConstructorParameterFixtureTest",
+            "WildcardOwnInitializerFixtureTest",
         ).forEach { fixture ->
             assertTrue(
                 offenders.any { offender -> offender.contains(fixture) },
@@ -317,6 +318,10 @@ class NavigationBoundaryTest {
             "WildcardLocalScopeShadowFixtureTest",
             "WildcardLocalDeclarationBeforeUseFixtureTest",
             "WildcardConstructorPropertyFixtureTest",
+            "WildcardLambdaParameterFixtureTest",
+            "WildcardForParameterFixtureTest",
+            "WildcardCatchParameterFixtureTest",
+            "WildcardLocalFunctionRecursionFixtureTest",
         ).forEach { fixture ->
             assertTrue(
                 offenders.none { offender -> offender.contains(fixture) },
@@ -471,6 +476,105 @@ class NavigationBoundaryTest {
             offenders,
             "a constructor property is the class's own — the name is not a use of the " +
                 "imported symbol: $offenders",
+        )
+    }
+
+    /**
+     * A lambda names its parameters too.
+     *
+     * The parameter is visible in the lambda's body and nowhere else, so the
+     * name in the body is the lambda's own — the import is shadowed there.
+     */
+    @Test
+    fun `a lambda parameter shadows the import inside the lambda`() {
+        val offenders =
+            violations(
+                fixtureSources().filter { source ->
+                    source.path.contains("WildcardLambdaParameterFixtureTest")
+                },
+            )
+
+        assertEquals(
+            emptyList(),
+            offenders,
+            "the name inside the lambda is the lambda parameter's own — the import is " +
+                "shadowed there: $offenders",
+        )
+    }
+
+    /**
+     * A loop names its parameter too.
+     *
+     * The parameter is visible in the loop's body and nowhere else, so the name
+     * in the body is the loop's own — the import is shadowed there.
+     */
+    @Test
+    fun `a loop parameter shadows the import inside the loop`() {
+        val offenders =
+            violations(
+                fixtureSources().filter { source ->
+                    source.path.contains("WildcardForParameterFixtureTest")
+                },
+            )
+
+        assertEquals(
+            emptyList(),
+            offenders,
+            "the name inside the loop is the loop parameter's own — the import is " +
+                "shadowed there: $offenders",
+        )
+    }
+
+    /**
+     * A catch clause names its parameter too.
+     *
+     * The parameter is visible in the clause's body and nowhere else, so the
+     * name in the body is the clause's own — the import is shadowed there.
+     */
+    @Test
+    fun `a catch parameter shadows the import inside the catch clause`() {
+        val offenders =
+            violations(
+                fixtureSources().filter { source ->
+                    source.path.contains("WildcardCatchParameterFixtureTest")
+                },
+            )
+
+        assertEquals(
+            emptyList(),
+            offenders,
+            "the name inside the catch clause is the clause parameter's own — the " +
+                "import is shadowed there: $offenders",
+        )
+    }
+
+    /**
+     * A declaration is not in reach inside its own initializer.
+     *
+     * The compiler agrees: in `val rememberAppNavBackStack =
+     * rememberAppNavBackStack(start)` the call reaches for the imported
+     * function, because the local variable is only in scope below its own
+     * declaration. A gate that reads the declaration as a shadow there calls the
+     * file clean — and the app's own stack factory goes unnoticed.
+     */
+    @Test
+    fun `a declaration does not shadow the import inside its own initializer`() {
+        val offenders =
+            violations(
+                fixtureSources().filter { source ->
+                    source.path.contains("WildcardOwnInitializerFixtureTest")
+                },
+            )
+
+        assertEquals(
+            1,
+            offenders.size,
+            "the call inside the initializer reaches for the import — the rule must " +
+                "refuse it: $offenders",
+        )
+        assertTrue(
+            offenders.single().contains("com.singularity.todo.feature.nav.rememberAppNavBackStack"),
+            "the refusal must name the offending function: $offenders",
         )
     }
 
