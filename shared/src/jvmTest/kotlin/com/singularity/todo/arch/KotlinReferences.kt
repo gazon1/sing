@@ -56,28 +56,39 @@ internal object KotlinReferences {
 
         // An import names what the file reaches for. The alias it may carry does
         // not change that: `import a.b.C as D` reaches for `a.b.C`.
-        val imports =
-            file
-                .collectDescendantsOfType<KtImportDirective>()
-                .map { directive ->
-                    // A star import has no name of its own, and the path is read
-                    // from the directive's own text — the only text in an import
-                    // directive is the path and the alias.
-                    val path =
-                        directive.importedFqName?.asString()
-                            ?: directive.text
-                                .removePrefix("import")
-                                .substringBefore(" as ")
-                                .trim()
-                    normalise(path)
-                }
+        val importDirectives = file.collectDescendantsOfType<KtImportDirective>()
+
+        // The path an import names. A star import has no name of its own, and the
+        // path is read from the directive's own text — the only text in an import
+        // directive is the path and the alias.
+        val importedPath = { directive: KtImportDirective ->
+            normalise(
+                directive.importedFqName?.asString()
+                    ?: directive.text
+                        .removePrefix("import")
+                        .substringBefore(" as ")
+                        .trim(),
+            )
+        }
+
+        val imports = importDirectives.map(importedPath)
+
+        // The aliases the imports carry: the name the file calls the function by,
+        // and the function it reaches for. An alias renames the call, not the
+        // function — so a gate that resolves an alias resolves it to the imported
+        // name, and a call behind an alias is a call to that name.
+        val aliases =
+            importDirectives
+                .mapNotNull { directive ->
+                    val alias = directive.aliasName ?: return@mapNotNull null
+                    alias to importedPath(directive)
+                }.toMap()
 
         val qualified = LinkedHashSet<String>()
         // A name inside an import directive is not a use of it — the directive
         // itself is the use, and it is collected as an import below. Reading the
         // directive's own path as a qualified name would report it twice: once
         // as the import, once as a name written in full.
-        val importDirectives = file.collectDescendantsOfType<KtImportDirective>()
         val inImport = { node: KtElement ->
             importDirectives.any { directive ->
                 node.textRange.startOffset in directive.textRange
@@ -113,7 +124,7 @@ internal object KotlinReferences {
         // full, which needs no import to be a call.
         val calls =
             file.collectDescendantsOfType<KtCallExpression>().mapNotNull { call ->
-                call.calleeExpression?.let { callee -> calleePath(callee) }
+                call.calleeExpression?.let { callee -> calleePath(callee, aliases) }
             }
 
         return References(
@@ -136,10 +147,19 @@ internal object KotlinReferences {
      * `rememberAppEntryDecorators()` is called by its name; the same function
      * written in full is called by the whole path. Both are calls, and a gate
      * that counts calls has to see both.
+     *
+     * A call behind an import alias is a call to the function the import names:
+     * `createStoreDecorator()` reaches for `a.b.rememberViewModelStoreNavEntryDecorator`,
+     * and the alias renames the call, not the function. A gate that reads the name
+     * the call is written under would miss the call entirely — and the count of
+     * the calls would be a count of the aliases.
      */
-    private fun calleePath(callee: KtExpression): String? =
+    private fun calleePath(
+        callee: KtExpression,
+        aliases: Map<String, String>,
+    ): String? =
         when (callee) {
-            is KtNameReferenceExpression -> callee.getReferencedName()
+            is KtNameReferenceExpression -> aliases[callee.getReferencedName()] ?: callee.getReferencedName()
 
             is KtDotQualifiedExpression -> normalise(callee.text)
 
@@ -184,7 +204,8 @@ internal data class References(
      *
      * A call written in full (`a.b.c()`) carries its whole path, so a gate that
      * reads the calls can tell a call by its name from a call written in full
-     * without an import.
+     * without an import. A call behind an import alias carries the path of the
+     * function the import names, so the alias does not make the call invisible.
      */
     val calls: List<String> = emptyList(),
 )

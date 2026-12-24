@@ -67,7 +67,9 @@ ViewModel-store decorator, and the outer path builds its decorator list from it.
   (`NavEntryDecoratorSourceTest`). The gate counts the *calls* — in every
   production root, `commonMain` and the platform roots alike — and not the files
   that import the decorator: a file that calls it twice, or calls it by its full
-  name, is a second call site either way.
+  name, is a second call site either way. A call behind an import alias is a call
+  to the function the import names: the alias renames the call, not the function,
+  and the gate resolves it to the imported name.
 - The nested graphs keep their own responsibility split: they scope ViewModels, the
   shell scopes saved state across tab switches.
 - Nothing else moves. Route serialization, the stack policy, deep links and the

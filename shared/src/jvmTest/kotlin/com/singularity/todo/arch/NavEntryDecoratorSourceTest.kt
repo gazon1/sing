@@ -96,6 +96,26 @@ class NavEntryDecoratorSourceTest {
         )
     }
 
+    /**
+     * The alias is resolved by the same reading that reads the platform roots.
+     *
+     * The control above proves that the platform roots are read; this one proves
+     * that what is read there is resolved the same way: a call behind an alias in
+     * a platform root is a call, and a second source.
+     */
+    @Test
+    fun `a call behind an alias is a call in a platform root`() {
+        val calls = decoratorCalls(ProductionSources.platform(listOf(platformAliasFixtureRoot())))
+
+        assertEquals(
+            1,
+            calls.size,
+            "the platform scan must resolve the alias too — the platform roots are read " +
+                "by the same reading, and a call behind an alias is a call: " +
+                calls.map { call -> "${call.path}: ${call.callee}" },
+        )
+    }
+
     @Test
     fun `the outer path orders the decorators app, caller, saveable`() {
         val operations = outerDecoratorOperations()
@@ -222,6 +242,86 @@ class NavEntryDecoratorSourceTest {
     }
 
     /**
+     * The control for the alias: a call behind an alias is a call.
+     *
+     * An import alias renames the call, not the function: the file reaches for
+     * the same decorator as any other file. A gate that reads the name the call
+     * is written under sees a function it does not know — and the decorator has
+     * a second call site.
+     */
+    @Test
+    fun `a call through an alias is a call`() {
+        val calls = decoratorCalls(fixtureSources("decorator/AliasedDecoratorCallFixture.kt"))
+
+        assertEquals(
+            1,
+            calls.size,
+            "a call behind an alias is a call to the function it imports — the alias " +
+                "renames the call, not the function: " +
+                calls.map { call -> "${call.path}: ${call.callee}" },
+        )
+    }
+
+    /**
+     * The control for the alias: another function behind the same alias is not
+     * a call to the decorator.
+     *
+     * Resolving an alias has to answer *which* function is reached for. An
+     * alias that resolves to the saveable-state holder is not the ViewModel-store
+     * decorator, whatever it is called.
+     */
+    @Test
+    fun `an alias of another function is not a call to the decorator`() {
+        val calls = decoratorCalls(fixtureSources("decorator/AliasedOtherFunctionFixture.kt"))
+
+        assertEquals(
+            0,
+            calls.size,
+            "the alias resolves to the function it imports, and this one is not the " +
+                "ViewModel-store decorator: " +
+                calls.map { call -> "${call.path}: ${call.callee}" },
+        )
+    }
+
+    /**
+     * The control for the alias: an import is not a call site.
+     *
+     * The file imports the decorator and never calls it. A gate that counted
+     * imports would report a second source that does not exist.
+     */
+    @Test
+    fun `an aliased import without a call is not a call site`() {
+        val calls = decoratorCalls(fixtureSources("decorator/AliasedImportWithoutCallFixture.kt"))
+
+        assertEquals(
+            0,
+            calls.size,
+            "an import is not a call site — the file reaches for the decorator and " +
+                "calls nothing: " +
+                calls.map { call -> "${call.path}: ${call.callee}" },
+        )
+    }
+
+    /**
+     * The control for the alias: a mention is not a call, whatever it is named.
+     *
+     * The alias in a KDoc, in a comment and in a string is not a call to the
+     * decorator.
+     */
+    @Test
+    fun `a comment and a string with an alias are not calls`() {
+        val calls = decoratorCalls(fixtureSources("decorator/AliasedMentionFixture.kt"))
+
+        assertEquals(
+            0,
+            calls.size,
+            "a mention of the alias is not a call — the parser tells a mention from " +
+                "a call, whatever the call is named: " +
+                calls.map { call -> "${call.path}: ${call.callee}" },
+        )
+    }
+
+    /**
      * The control for the counting: a mention is not a call.
      *
      * A comment that names the function and a string that holds the name are not
@@ -327,6 +427,9 @@ class NavEntryDecoratorSourceTest {
 
     /** The directory that stands in for a platform production root. */
     private fun platformFixtureRoot(): String = File(fixtureRoot(), "decorator/platform-root").path
+
+    /** The directory that stands for a platform production root with an aliased call. */
+    private fun platformAliasFixtureRoot(): String = File(fixtureRoot(), "decorator/platform-root-alias").path
 
     /** A call and the file it is in. */
     private data class CallSite(val path: String, val callee: String)
