@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material.icons.Icons
@@ -29,6 +30,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
@@ -44,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -105,10 +108,19 @@ import singularity_todo.shared.generated.resources.backup_push_text
 import singularity_todo.shared.generated.resources.backup_push_to_cloud
 import singularity_todo.shared.generated.resources.backup_restore
 import singularity_todo.shared.generated.resources.backup_restore_action
-import singularity_todo.shared.generated.resources.backup_restore_dialog_text
 import singularity_todo.shared.generated.resources.backup_restore_dialog_title
 import singularity_todo.shared.generated.resources.backup_restore_from_cloud
 import singularity_todo.shared.generated.resources.backup_restore_from_cloud_text
+import singularity_todo.shared.generated.resources.backup_restore_mode_keep
+import singularity_todo.shared.generated.resources.backup_restore_mode_keep_text
+import singularity_todo.shared.generated.resources.backup_restore_mode_replace
+import singularity_todo.shared.generated.resources.backup_restore_mode_replace_text
+import singularity_todo.shared.generated.resources.backup_restore_report_attachments
+import singularity_todo.shared.generated.resources.backup_restore_report_carried
+import singularity_todo.shared.generated.resources.backup_restore_report_kept
+import singularity_todo.shared.generated.resources.backup_restore_report_missing_attachments
+import singularity_todo.shared.generated.resources.backup_restore_report_title
+import singularity_todo.shared.generated.resources.backup_restore_update_app
 import singularity_todo.shared.generated.resources.backup_save_to_file
 import singularity_todo.shared.generated.resources.backup_settings_ready
 import singularity_todo.shared.generated.resources.backup_share
@@ -124,7 +136,14 @@ fun BackupScreen(
     onCreateBackup: () -> Unit,
     /** Called when user wants to restore — platform shell should open file picker and call [onRestore]. */
     onSelectRestoreFile: () -> Unit,
-    onRestore: (sourcePath: String) -> Unit,
+    /**
+     * Called when the person restored an archive.
+     *
+     * [keepExistingRows] is the mode they chose in the restore dialog: false,
+     * the archive wins; true, the rows the account already holds are left
+     * alone and only the missing ones are added.
+     */
+    onRestore: (sourcePath: String, keepExistingRows: Boolean) -> Unit,
     onDelete: (BackupId) -> Unit,
     /**
      * Called when the user wants to upload a backup to the cloud.
@@ -169,7 +188,7 @@ fun BackupScreen(
      * [password] is the key the archive was sealed with. The archive in the bucket
      * is ciphertext, and the person who pushed it is the one who can open it.
      */
-    onRestoreFromCloud: (remoteRef: String, password: CharArray) -> Unit,
+    onRestoreFromCloud: (remoteRef: String, password: CharArray, keepExistingRows: Boolean) -> Unit,
     /**
      * Called when the user wants this device to push backups on its own.
      *
@@ -195,6 +214,7 @@ fun BackupScreen(
     // resource of its own.
     val settingsReadyMessage = stringResource(Res.string.backup_settings_ready)
     val shareLabel = stringResource(Res.string.backup_share)
+    val updateAppMessage = stringResource(Res.string.backup_restore_update_app)
 
     // Collect SettingsSnapshotExported events and show a snackbar with share action.
     LaunchedEffect(events) {
@@ -217,7 +237,15 @@ fun BackupScreen(
                 }
 
                 is BackupUiEvent.Error -> {
-                    notificationChannel.send(Notification.Error(event.message))
+                    val message =
+                        if (event.code?.let(::requiresBackupAppUpdate) ==
+                            true
+                        ) {
+                            updateAppMessage
+                        } else {
+                            event.message
+                        }
+                    notificationChannel.send(Notification.Error(message))
                 }
             }
         }
@@ -354,6 +382,14 @@ fun BackupScreen(
                 Spacer(modifier = Modifier.height(16.dp))
             }
 
+            // What the last restore did. A restore that says only "done"
+            // leaves two outcomes looking the same: an archive that brought
+            // nothing new, and a restore that did not happen.
+            state.lastRestore?.let { report ->
+                RestoreReportCard(report)
+                Spacer(modifier = Modifier.height(16.dp))
+            }
+
             // Backup list
             Text(
                 stringResource(Res.string.backup_local_backups),
@@ -372,7 +408,7 @@ fun BackupScreen(
                     items(state.backups, key = { it.id.value }) { backup ->
                         BackupListItem(
                             backup = backup,
-                            onRestore = { onRestore(backup.path) },
+                            onRestore = { keepExisting -> onRestore(backup.path, keepExisting) },
                             onPush = { overlay.show(BackupDialog.Push(backup.id)) },
                             onSaveToFile = { onSaveToFile(backup.id) },
                             onDelete = { onDelete(backup.id) },
@@ -491,13 +527,17 @@ fun BackupScreen(
         }
 
         is BackupDialog.CloudRestore -> {
+            // The mode is a question of the restore, and the cloud restore is
+            // a restore: the same choice, asked in the same words.
+            var mode by remember { mutableStateOf(RestoreMode.DEFAULT) }
             BackupPasswordDialog(
                 title = stringResource(Res.string.backup_restore_from_cloud),
                 text = stringResource(Res.string.backup_restore_from_cloud_text, dialog.remote.name),
                 confirmLabel = stringResource(Res.string.backup_restore_action),
+                extraContent = { BackupRestoreModeChoices(mode) { mode = it } },
                 onConfirm = { password ->
                     overlay.dismissSheet()
-                    onRestoreFromCloud(dialog.remote.ref, password)
+                    onRestoreFromCloud(dialog.remote.ref, password, mode.keepExistingRows)
                 },
                 onDismiss = { overlay.dismissSheet() },
             )
@@ -526,10 +566,174 @@ fun BackupScreen(
     }
 }
 
+/**
+ * The dialog that asks what a restore should do with the rows the account
+ * already holds.
+ *
+ * The two modes are named in words, because the difference between them is
+ * not a detail of the implementation: one replaces the account's rows with the
+ * archive's, the other leaves them alone and adds only what is missing. A
+ * person who does not know which one they are pressing cannot choose.
+ *
+ * The mode the person picks travels with the restore, and the report that
+ * comes back says how many rows were kept.
+ */
+@Composable
+internal fun BackupRestoreModeDialog(
+    title: String,
+    onConfirm: (RestoreMode) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var mode by remember { mutableStateOf(RestoreMode.DEFAULT) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        // A dialog is its own window on Android, so the app-root
+        // testTagsAsResourceId never reaches it. Without this the tags on the
+        // choices and the button are invisible to Maestro.
+        modifier = Modifier.mapTestTagsAsResourceIds(),
+        title = { Text(title) },
+        text = { BackupRestoreModeChoices(mode) { mode = it } },
+        confirmButton = {
+            TextButton(
+                onClick = { onConfirm(mode) },
+                modifier =
+                    Modifier
+                        .testTag(TestTags.BACKUP_RESTORE_MODE_CONFIRM)
+                        .mapTestTagsAsResourceIds(),
+            ) {
+                Text(stringResource(Res.string.backup_restore_action))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(Res.string.action_cancel))
+            }
+        },
+    )
+}
+
+/**
+ * The two modes, and what the chosen one does.
+ *
+ * The explanation sits under the choices and follows the choice: the person
+ * reads what the mode they picked does, not what the other one does.
+ */
+@Composable
+internal fun BackupRestoreModeChoices(
+    selected: RestoreMode,
+    onSelect: (RestoreMode) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        BackupRestoreModeChoice(
+            label = stringResource(Res.string.backup_restore_mode_replace),
+            selected = selected == RestoreMode.ARCHIVE_WINS,
+            tag = TestTags.BACKUP_RESTORE_MODE_REPLACE,
+            onSelect = { onSelect(RestoreMode.ARCHIVE_WINS) },
+        )
+        BackupRestoreModeChoice(
+            label = stringResource(Res.string.backup_restore_mode_keep),
+            selected = selected == RestoreMode.KEEP_EXISTING,
+            tag = TestTags.BACKUP_RESTORE_MODE_KEEP,
+            onSelect = { onSelect(RestoreMode.KEEP_EXISTING) },
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text =
+                stringResource(
+                    when (selected) {
+                        RestoreMode.ARCHIVE_WINS -> Res.string.backup_restore_mode_replace_text
+                        RestoreMode.KEEP_EXISTING -> Res.string.backup_restore_mode_keep_text
+                    },
+                ),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+/** One mode: the radio button and the name of the mode. */
+@Composable
+private fun BackupRestoreModeChoice(
+    label: String,
+    selected: Boolean,
+    tag: String,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                // The whole line is the choice, not only the dot: a person
+                // taps the words they read, and a control that only answers
+                // to a small circle is a control that answers to the wrong
+                // thing.
+                .selectable(
+                    selected = selected,
+                    onClick = onSelect,
+                    role = Role.RadioButton,
+                ).testTag(tag)
+                .mapTestTagsAsResourceIds(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Text(text = label, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+/**
+ * What the last restore did, in numbers.
+ *
+ * The counts are the ones the restore produced: what the archive carried, what
+ * was kept, and what happened to the attachments. Nothing is derived from
+ * them, because a derived number is one that can be wrong.
+ */
+@Composable
+private fun RestoreReportCard(report: RestoreReport) {
+    Card(
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(TestTags.BACKUP_RESTORE_REPORT),
+        colors =
+            CardDefaults.cardColors(
+                containerColor = MaterialTheme.colorScheme.secondaryContainer,
+            ),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Text(
+                stringResource(Res.string.backup_restore_report_title),
+                style = MaterialTheme.typography.labelMedium,
+            )
+            Text(
+                stringResource(Res.string.backup_restore_report_carried, report.carriedRows),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            if (report.keptAnything) {
+                Text(
+                    stringResource(Res.string.backup_restore_report_kept, report.keptRows),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+            if (report.restoredAttachmentCount > 0) {
+                Text(
+                    stringResource(Res.string.backup_restore_report_attachments, report.restoredAttachmentCount),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            if (report.missingAttachments > 0) {
+                Text(
+                    stringResource(Res.string.backup_restore_report_missing_attachments, report.missingAttachments),
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun BackupListItem(
     backup: BackupMetadata,
-    onRestore: () -> Unit,
+    onRestore: (keepExistingRows: Boolean) -> Unit,
     onPush: () -> Unit,
     onSaveToFile: () -> Unit,
     onDelete: () -> Unit,
@@ -566,6 +770,7 @@ fun BackupListItem(
             }
 
             BackupListActions(
+                restoreTag = TestTags.backupRestoreItem(backup.id.value),
                 onRestore = { showRestoreConfirm = true },
                 onPush = onPush,
                 onSaveToFile = onSaveToFile,
@@ -575,13 +780,14 @@ fun BackupListItem(
     }
 
     if (showRestoreConfirm) {
-        BackupConfirmDialog(
+        // The mode is asked for, not assumed: an archive restored over an
+        // account that was edited since replaces the account's rows, and a
+        // person who wants to keep their own rows has to be able to say so.
+        BackupRestoreModeDialog(
             title = stringResource(Res.string.backup_restore_dialog_title),
-            text = stringResource(Res.string.backup_restore_dialog_text),
-            confirmLabel = stringResource(Res.string.backup_restore_action),
-            onConfirm = {
+            onConfirm = { mode ->
                 showRestoreConfirm = false
-                onRestore()
+                onRestore(mode.keepExistingRows)
             },
             onDismiss = { showRestoreConfirm = false },
         )
@@ -610,12 +816,16 @@ fun BackupListItem(
  */
 @Composable
 private fun BackupListActions(
+    restoreTag: String,
     onRestore: () -> Unit,
     onPush: () -> Unit,
     onSaveToFile: () -> Unit,
     onDelete: () -> Unit,
 ) {
-    IconButton(onClick = onRestore) {
+    IconButton(
+        onClick = onRestore,
+        modifier = Modifier.testTag(restoreTag),
+    ) {
         Icon(
             Icons.Default.Restore,
             stringResource(Res.string.backup_restore_action),
@@ -737,6 +947,8 @@ private fun BackupPasswordDialog(
     confirmLabel: String,
     onConfirm: (CharArray) -> Unit,
     onDismiss: () -> Unit,
+    /** What the dialog asks besides the password: the restore mode, for the cloud restore. */
+    extraContent: (@Composable () -> Unit)? = null,
 ) {
     val passwordState = rememberSecretTextFieldState()
     AlertDialog(
@@ -761,6 +973,7 @@ private fun BackupPasswordDialog(
                             .testTag(TestTags.BACKUP_PASSWORD_FIELD)
                             .mapTestTagsAsResourceIds(),
                 )
+                extraContent?.invoke()
             }
         },
         confirmButton = {
@@ -988,7 +1201,7 @@ private fun BackupScreenContentPreview(state: BackupUiState) {
                     items(state.backups, key = { it.id.value }) { backup ->
                         BackupListItem(
                             backup = backup,
-                            onRestore = noopClick,
+                            onRestore = { noopClick() },
                             onPush = noopClick,
                             onSaveToFile = noopClick,
                             onDelete = noopClick,

@@ -1,8 +1,5 @@
 package com.singularity.todo.feature.nav
 
-import androidx.compose.runtime.mutableStateOf
-import androidx.navigation3.runtime.NavBackStack
-import androidx.navigation3.runtime.NavKey
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -16,19 +13,15 @@ import kotlin.test.assertTrue
  */
 @Tag("fast")
 class BlankTreeDiagnosticTest {
-    private val today: NavKey = AppDestination.AgendaGraph(AgendaStartRoute.Today)
-    private val upcoming: NavKey = AppDestination.AgendaGraph(AgendaStartRoute.Upcoming)
+    private val today: AppNavKey = AppDestination.AgendaGraph(AgendaStartRoute.Today)
+    private val upcoming: AppNavKey = AppDestination.AgendaGraph(AgendaStartRoute.Upcoming)
 
-    private fun state(active: NavKey = today): Nav3State =
-        Nav3State(
-            startRoute = today,
-            topLevelRouteState = mutableStateOf(today),
-            backStacks =
-                mapOf(
-                    today to NavBackStack(today).apply { add(AppDestination.Settings) },
-                    upcoming to NavBackStack(upcoming).apply { clear() },
-                ),
-        ).apply { topLevelRoute = active }
+    private fun state(active: AppNavKey = today): Nav3State =
+        Nav3StateBuilder(startRoute = today)
+            .tab(today, AppDestination.Settings)
+            .emptyTab(upcoming)
+            .active(active)
+            .build()
 
     @Test
     fun `the report names the active route, the tab behind it and every stack with its keys`() {

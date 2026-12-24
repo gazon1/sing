@@ -116,6 +116,7 @@
     <string name="date_yesterday">Вчера</string>
     <string name="calendar_previous_month">Предыдущий месяц</string>
     <string name="calendar_next_month">Следующий месяц</string>
+    <string name="calendar_more_tasks">+%1$d ещё</string>
     <string name="reset_deadline">Сбросить срок</string>
     <string name="reset_reminder">Сбросить напоминание</string>
     <string name="scheduling_title">Планирование</string>
@@ -286,6 +287,9 @@
     <string name="editor_bullet_list">Маркированный список</string>
     <string name="editor_numbered_list">Нумерованный список</string>
     <string name="editor_inline_code">Код</string>
+    <string name="editor_code_block">Блок кода</string>
+    <string name="editor_code_block_title">Язык блока кода</string>
+    <string name="editor_code_block_plain">Без языка</string>
     <string name="editor_align_left">По левому краю</string>
     <string name="editor_align_center">По центру</string>
     <string name="editor_align_right">По правому краю</string>
@@ -294,6 +298,16 @@
     <string name="editor_remove_link">Убрать ссылку</string>
     <string name="editor_redo">Повторить</string>
     <string name="editor_more_options">Другие параметры форматирования</string>
+
+    <!-- The find bar of the note editor: a way of reading the note, not of
+         writing it. The bar holds the query and the count; the note is not
+         changed by anything that happens in it. -->
+    <string name="note_find_placeholder">Найти в заметке</string>
+    <string name="note_find_button">Найти в заметке</string>
+    <string name="note_find_matches">%1$d из %2$d</string>
+    <string name="note_find_previous">Предыдущее совпадение</string>
+    <string name="note_find_next">Следующее совпадение</string>
+    <string name="note_find_close">Закрыть поиск</string>
 
     <!-- Ссылки редактора: диалог внешнего адреса и выбор внутренней цели. -->
     <string name="link_dialog_title">Вставить ссылку</string>
@@ -402,13 +416,22 @@
     <string name="backup_push">Загрузить</string>
     <string name="backup_restore_from_cloud">Восстановить из облака</string>
     <string name="backup_restore_from_cloud_text">Восстановление заменит текущие данные архивом %1$s. Архив зашифрован — введите пароль, которым он был загружен.</string>
+    <string name="backup_restore_update_app">Эта резервная копия использует формат, который не поддерживается текущей версией приложения. Обновите приложение до последней версии и повторите восстановление.</string>
     <string name="backup_authorize_title">Копии без участия человека</string>
     <string name="backup_authorize_text">Это устройство будет хранить копию ваших данных в облаке каждый день, без того чтобы кто-то вводил пароль. Введите пароль резервной копии один раз: он оборачивает ключ, который остаётся на этом устройстве, и тот же пароль понадобится для восстановления архива. Архивы, которые уже лежат в облаке, хранят пароль, которым были созданы.</string>
     <string name="backup_authorize">Разрешить</string>
     <string name="backup_save_to_file">Сохранить в файл</string>
     <string name="backup_delete">Удалить</string>
     <string name="backup_restore_dialog_title">Восстановить копию</string>
-    <string name="backup_restore_dialog_text">Восстановление перезапишет текущие данные. Продолжить?</string>
+    <string name="backup_restore_mode_replace">Заменить мои данные архивом</string>
+    <string name="backup_restore_mode_replace_text">Побеждает архив: каждая его строка перезаписывает вашу, а строки, которых в архиве нет, удаляются.</string>
+    <string name="backup_restore_mode_keep">Оставить моё, добавить только недостающее</string>
+    <string name="backup_restore_mode_keep_text">Ваши строки остаются как есть, включая файлы вложений. Добавляются только те строки, которых у вас нет, и ничего не удаляется. Единица — строка: задача, которая у вас уже есть, сохраняет вашу версию и всё же может получить теги и пункты списка из архива.</string>
+    <string name="backup_restore_report_title">Последнее восстановление</string>
+    <string name="backup_restore_report_carried">Архив содержал %1$d строк</string>
+    <string name="backup_restore_report_kept">%1$d строк уже были вашими и остались нетронутыми</string>
+    <string name="backup_restore_report_attachments">Восстановлено вложений: %1$d</string>
+    <string name="backup_restore_report_missing_attachments">В архиве не хватало вложений: %1$d</string>
     <string name="backup_delete_dialog_title">Удалить копию</string>
     <string name="backup_delete_dialog_text">Эта копия будет удалена безвозвратно. Отменить это действие нельзя.</string>
     <string name="backup_password">Пароль</string>
@@ -459,6 +482,7 @@
     <string name="auth_server_config_help">Вставьте URL проекта и анонимный ключ из настроек проекта Supabase. Анонимный ключ публичный, не секрет.</string>
     <string name="auth_project_url">URL проекта</string>
     <string name="auth_anon_key_publishable">Анонимный ключ (публичный)</string>
+    <string name="auth_sync_ingress_url">URL бинарного входа синхронизации (необязательно)</string>
     <string name="auth_save">Сохранить</string>
     <string name="auth_continue_without_account">Продолжить без аккаунта</string>
     <string name="action_delete">Удалить</string>
@@ -817,5 +841,30 @@
         <item quantity="many">%1$d элементов сейчас не показаны</item>
         <item quantity="other">%1$d элемента сейчас не показаны</item>
     </plurals>
+
+    <string name="devices_section_title">Устройства</string>
+    <string name="devices_loading">Загрузка устройств…</string>
+    <string name="devices_empty">Пока нет зарегистрированных устройств</string>
+    <string name="devices_load_error">Не удалось загрузить устройства</string>
+    <string name="devices_stale_notice">Показано последнее известное состояние устройств; обновление не удалось</string>
+    <string name="devices_retry">Повторить</string>
+    <string name="devices_update_warning">Некоторые устройства используют старую версию приложения. На них не будут синхронизироваться новые типы данных, например профили. Обновите приложение на этих устройствах, чтобы синхронизировать все данные.</string>
+    <string name="devices_legacy_notice">Обнаружена активность устройства со старой версией приложения. Его название и отдельный статус недоступны.</string>
+    <string name="devices_status_up_to_date">Актуально</string>
+    <string name="devices_status_update_required">Требует обновления</string>
+    <string name="devices_status_inactive">Неактивно</string>
+    <string name="devices_last_seen">Последняя активность: %1$s</string>
+    <string name="devices_missing_capabilities">Не синхронизируется: %1$s</string>
+    <string name="devices_platform_android">Android</string>
+    <string name="devices_platform_desktop">Desktop</string>
+    <string name="devices_platform_unknown">Неизвестная платформа</string>
+    <string name="devices_unknown_name">Неизвестное устройство</string>
+    <string name="devices_unknown_version">неизвестно</string>
+    <string name="devices_delete">Удалить</string>
+    <string name="devices_delete_title">Удалить устройство?</string>
+    <string name="devices_delete_scope_hint">Удаление устройства убирает только его запись из списка устройств. Задачи, заметки, профили, вложения и история синхронизации не удаляются; это не выход из аккаунта и не отзыв авторизационной сессии устройства. Устройство, которое продолжает синхронизироваться и остаётся в аккаунте, может снова появиться после следующей регистрации.</string>
+    <string name="devices_delete_body">Удалить %1$s из списка устройств аккаунта? Будет удалена только запись в реестре; задачи, заметки, профили, вложения и история синхронизации сохранятся. Это не выход из аккаунта и не отзыв авторизационной сессии устройства.</string>
+    <string name="devices_delete_confirm">Удалить</string>
+    <string name="pending_sync_marker">Ожидает отправки</string>
 </resources>
 

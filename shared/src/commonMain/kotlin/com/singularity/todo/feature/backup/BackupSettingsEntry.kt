@@ -10,11 +10,13 @@ import com.singularity.todo.core.files.FilePickPurpose
 import com.singularity.todo.core.files.SharePort
 import com.singularity.todo.core.files.rememberAppFilePicker
 import com.singularity.todo.core.files.toFilePickerResult
-import com.singularity.todo.core.ui.components.ConfirmActionDialog
 import io.github.vinceglb.filekit.dialogs.FileKitDialogSettings
 import io.github.vinceglb.filekit.dialogs.compose.rememberFileSaverLauncher
+import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.backup_restore_dialog_title
 
 /**
  * The backup feature's entry point into the Settings destination.
@@ -66,7 +68,9 @@ fun BackupSettingsEntry(onBack: () -> Unit) {
             )
         },
         onSelectRestoreFile = pickBackup,
-        onRestore = { path -> backupVm.onIntent(BackupIntent.Restore(path)) },
+        onRestore = { path, keepExisting ->
+            backupVm.onIntent(BackupIntent.Restore(path, keepExisting))
+        },
         onDelete = { id -> backupVm.onIntent(BackupIntent.Delete(id)) },
         onPush = { id, password -> backupVm.onIntent(BackupIntent.Push(id, password)) },
         onSaveToFile = { id -> backupVm.onIntent(BackupIntent.SaveToFile(id)) },
@@ -75,8 +79,8 @@ fun BackupSettingsEntry(onBack: () -> Unit) {
         onShareSettingsJson = { json -> sharePort.shareText("Singularity settings", json) },
         onImportSettings = { json -> backupVm.onIntent(BackupIntent.ImportSettingsSnapshot(json)) },
         onLoadRemoteBackups = { backupVm.onIntent(BackupIntent.LoadRemoteBackups) },
-        onRestoreFromCloud = { ref, password ->
-            backupVm.onIntent(BackupIntent.RestoreFromCloud(ref, password))
+        onRestoreFromCloud = { ref, password, keepExisting ->
+            backupVm.onIntent(BackupIntent.RestoreFromCloud(ref, password, keepExisting))
         },
         onAuthorizeScheduledBackup = { password ->
             backupVm.onIntent(BackupIntent.AuthorizeScheduledBackup(password))
@@ -84,13 +88,14 @@ fun BackupSettingsEntry(onBack: () -> Unit) {
     )
 
     pendingRestorePath?.let { path ->
-        ConfirmActionDialog(
-            title = "Restore backup",
-            text = "Restore will overwrite current data. Are you sure?",
-            confirmButtonText = "Restore",
-            onConfirm = {
+        // The mode is asked for here too: a file the person picked is an
+        // archive like any other, and the choice about the rows the account
+        // already holds is the same choice.
+        BackupRestoreModeDialog(
+            title = stringResource(Res.string.backup_restore_dialog_title),
+            onConfirm = { mode ->
                 pendingRestorePath = null
-                backupVm.onIntent(BackupIntent.Restore(path))
+                backupVm.onIntent(BackupIntent.Restore(path, mode.keepExistingRows))
             },
             onDismiss = { pendingRestorePath = null },
         )

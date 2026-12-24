@@ -7,6 +7,7 @@ import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.backup.BackupId
 import com.singularity.todo.core.backup.BackupManifest
 import com.singularity.todo.core.backup.BackupMetadata
+import com.singularity.todo.core.backup.BackupPayloadError
 import com.singularity.todo.core.backup.BackupResult
 import com.singularity.todo.core.backup.DefaultBackupFileNamer
 import com.singularity.todo.core.backup.EntityCounts
@@ -225,6 +226,55 @@ class BackupViewModelTest {
             assertEquals("disk full", errorMessage)
         }
 
+    @Test
+    fun restoreErrorsCarryTheStructuredFormatIncompatibility() =
+        runTest {
+            val repo = FakeBackupRepository()
+            val vm = createVm(repo, fakeAuth(), backgroundScope)
+            val events = mutableListOf<BackupUiEvent.Error>()
+            backgroundScope.launch { vm.events.collect { if (it is BackupUiEvent.Error) events += it } }
+            runCurrent()
+
+            repo.importResult = Result.failure(BackupPayloadError.UnsupportedPayloadSchemaVersion(3, 2))
+            vm.onIntent(BackupIntent.Restore("/backup.zip"))
+            advanceUntilIdle()
+            runCurrent()
+            assertEquals(UNSUPPORTED_PAYLOAD_SCHEMA_VERSION, events.single().code)
+            assertTrue(requiresBackupAppUpdate(events.single().code!!))
+
+            repo.importResult = Result.failure(BackupPayloadError.ChecksumMismatch("a", "b"))
+            vm.onIntent(BackupIntent.Restore("/backup.zip"))
+            advanceUntilIdle()
+            runCurrent()
+            assertEquals(CHECKSUM_MISMATCH, events.last().code)
+            assertFalse(requiresBackupAppUpdate(events.last().code!!))
+        }
+
+    @Test
+    fun cloudRestoreUsesTheSameStructuredFormatNotification() =
+        runTest {
+            val repo = FakeBackupRepository()
+            val vm = createVm(repo, fakeAuth(), backgroundScope)
+            val events = mutableListOf<BackupUiEvent>()
+            backgroundScope.launch { vm.events.collect { events += it } }
+            runCurrent()
+
+            repo.restoreFromCloudResult = Result.failure(BackupPayloadError.UnknownPayloadEncoding("future"))
+            vm.onIntent(BackupIntent.RestoreFromCloud("remote", "password".toCharArray()))
+            advanceUntilIdle()
+            runCurrent()
+            val failure = events.filterIsInstance<BackupUiEvent.Error>().single()
+            assertEquals(UNKNOWN_PAYLOAD_ENCODING, failure.code)
+            assertTrue(requiresBackupAppUpdate(failure.code!!))
+
+            repo.restoreFromCloudResult = Result.success(RestoreResult(testManifest, testEntityCounts, 0, emptyList()))
+            vm.onIntent(BackupIntent.RestoreFromCloud("remote", "password".toCharArray()))
+            advanceUntilIdle()
+            runCurrent()
+            assertEquals(1, events.filterIsInstance<BackupUiEvent.Error>().size)
+            assertEquals("Restore complete", events.filterIsInstance<BackupUiEvent.ShowSnackbar>().single().message)
+        }
+
     // ─── import ───────────────────────────────────────────────────────────────
 
     @Test
@@ -242,6 +292,100 @@ class BackupViewModelTest {
 
             assertNotNull(repo.lastImportOptions)
             assertEquals("/path/to/backup.zip", repo.lastImportOptions?.sourcePath)
+        }
+
+    /**
+     * The mode the person chose reaches the importer.
+     *
+     * The choice is asked for in the dialog and answered in the intent, and
+     * the answer is what the importer is told: a restore that keeps the rows
+     * the account has is a different restore, not a different wording of the
+     * same one.
+     */
+    @Test
+    fun `a restore in keep-existing mode tells the repository to keep the rows the account holds`() =
+        runTest {
+            val repo = FakeBackupRepository()
+            repo.importResult = Result.success(RestoreResult(testManifest, testEntityCounts, 0, emptyList()))
+            val vm = createVm(repo, fakeAuth(), backgroundScope)
+            advanceUntilIdle()
+            testScheduler.runCurrent()
+
+            vm.onIntent(BackupIntent.Restore("/path/to/backup.zip", keepExistingRows = true))
+            advanceUntilIdle()
+            testScheduler.runCurrent()
+
+            assertTrue(
+                repo.lastImportOptions?.keepExistingRows == true,
+                "the mode the person chose must reach the importer, not stop at the screen",
+            )
+        }
+
+    /**
+     * The ordinary restore is the archive's win, and it says so.
+     *
+     * The default is the mode nobody chose: the archive replaces the account's
+     * rows. A restore that quietly kept them instead would be a restore that
+     * does something nobody asked for.
+     */
+    @Test
+    fun `a restore without a mode lets the archive win`() =
+        runTest {
+            val repo = FakeBackupRepository()
+            repo.importResult = Result.success(RestoreResult(testManifest, testEntityCounts, 0, emptyList()))
+            val vm = createVm(repo, fakeAuth(), backgroundScope)
+            advanceUntilIdle()
+            testScheduler.runCurrent()
+
+            vm.onIntent(BackupIntent.Restore("/path/to/backup.zip"))
+            advanceUntilIdle()
+            testScheduler.runCurrent()
+
+            assertFalse(
+                repo.lastImportOptions?.keepExistingRows == true,
+                "the default restore is the archive's win",
+            )
+        }
+
+    /**
+     * What the restore did is in the state, so the screen can say it.
+     *
+     * A restore that says only "done" leaves two outcomes looking the same:
+     * an archive that brought nothing new because the account already held all
+     * of it, and a restore that did not happen. The report is what tells them
+     * apart, so it has to survive the restore.
+     */
+    @Test
+    fun `the restore report says what the archive carried and what was kept`() =
+        runTest {
+            val repo = FakeBackupRepository()
+            repo.importResult =
+                Result.success(
+                    RestoreResult(
+                        manifest = testManifest,
+                        entityCounts = testEntityCounts,
+                        restoredAttachmentCount = 0,
+                        missingAttachmentIds = emptyList(),
+                        keptEntityCounts = EntityCounts(tasks = 2, notes = 1),
+                    ),
+                )
+            val vm = createVm(repo, fakeAuth(), backgroundScope)
+            advanceUntilIdle()
+            testScheduler.runCurrent()
+
+            vm.onIntent(BackupIntent.Restore("/path/to/backup.zip", keepExistingRows = true))
+            advanceUntilIdle()
+            testScheduler.runCurrent()
+
+            val report = vm.stateFlow.value.lastRestore
+            assertNotNull(report, "the restore left no report of what it did")
+            assertEquals(
+                testEntityCounts.tasks + testEntityCounts.notes + testEntityCounts.projects,
+                report.carriedRows,
+                "the report must say what the archive carried",
+            )
+            assertEquals(3, report.keptRows, "the report must say what the account kept")
+            assertEquals(RestoreMode.KEEP_EXISTING, report.mode)
         }
 
     // ─── delete ───────────────────────────────────────────────────────────────

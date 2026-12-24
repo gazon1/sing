@@ -1,16 +1,11 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.prompt.Prompt
-import ai.koog.prompt.dsl.prompt
-import ai.koog.prompt.executor.model.PromptExecutor
-import ai.koog.prompt.llm.LLModel
-import ai.koog.prompt.message.Message
-import ai.koog.prompt.message.MessagePart
-import ai.koog.serialization.TypeToken
-import ai.koog.utils.time.KoogClock
 import co.touchlab.kermit.Logger
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.llm.ModelResolver
+import com.singularity.todo.core.llm.answer
+import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.core.tasks.TasksSettingsRepository
 import com.singularity.todo.feature.ai.prompts.Prompts
@@ -89,13 +84,13 @@ data class WeeklyPlanOutput(
  * reconstructed, and no task is changed — a carry-over is advice, not a write.
  */
 class WeeklyPlanTool(
-    private val promptExecutor: PromptExecutor,
-    private val model: LLModel,
+    private val completionPort: CompletionPort,
+    private val models: ModelResolver,
     private val taskRepository: TaskRepository,
     private val clock: Clock,
     private val timeZoneProvider: TimeZoneProvider,
     private val tasksSettingsRepository: TasksSettingsRepository,
-) : SimpleTool<WeeklyPlanInput>(TypeToken.of(WeeklyPlanInput::class.java), NAME, DESCRIPTION) {
+) : JsonTool<WeeklyPlanInput>(WeeklyPlanInput.serializer(), NAME, DESCRIPTION) {
     private val logger = Logger.withTag("WeeklyPlan")
 
     override suspend fun execute(args: WeeklyPlanInput): String {
@@ -113,10 +108,10 @@ class WeeklyPlanTool(
                 zone = zone,
                 stalenessDays = tasksSettingsRepository.stalenessThresholdDays.first(),
             )
-        val p =
-            prompt(Prompt.Empty, KoogClock.System) {
-                system(if (evening) Prompts.eveningReviewSystem else Prompts.weeklyPlanSystem)
-                user(
+        val text =
+            completionPort.answer(
+                systemPrompt = if (evening) Prompts.eveningReviewSystem else Prompts.weeklyPlanSystem,
+                userPrompt =
                     Prompts.weeklyPlanUser(
                         mode = args.mode.name.lowercase(),
                         today = facts.today.toString(),
@@ -128,10 +123,8 @@ class WeeklyPlanTool(
                             if (evening) facts.completedTodayTotal - facts.completedToday.size else 0,
                         namedTasks = args.tasks,
                     ),
-                )
-            }
-        val response = promptExecutor.execute(p, model, emptyList())
-        val text = extractText(response)
+                models = models,
+            )
         val output = parsePlan(text)
         return Json.encodeToString(WeeklyPlanOutput.serializer(), output)
     }
@@ -175,11 +168,5 @@ class WeeklyPlanTool(
                 "nothing is changed."
 
         private val MODEL_JSON = Json { ignoreUnknownKeys = true }
-
-        private fun extractText(response: Message.Assistant): String =
-            response.parts
-                .filterIsInstance<MessagePart.Text>()
-                .joinToString("") { it.text }
-                .trim()
     }
 }

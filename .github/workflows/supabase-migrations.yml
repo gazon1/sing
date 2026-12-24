@@ -1,0 +1,85 @@
+# Generated from Pkl. DO NOT EDIT.
+name: Supabase migrations
+'on':
+  pull_request:
+    types:
+    - opened
+    - synchronize
+    - reopened
+    - ready_for_review
+    branches:
+    - main
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  migrations:
+    name: Migrations
+    if: github.event.pull_request.head.ref == 'dev' && github.event.pull_request.head.repo.full_name == 'gazon1/sing'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+    - id: checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+        fetch-depth: 0
+    - uses: ./.github/actions/setup-jvm-gradle
+      with:
+        cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+    - uses: ./.github/actions/setup-python-tools
+    - name: The migrations, applied to a real PostgreSQL
+      id: migrations
+      run: |
+        set -o pipefail
+        ./gradlew :integration-tests:test \
+          -Pcoverage.enabled=false \
+          2>&1 | tee integration.log
+        # The evidence in the log: how many tests ran against the server,
+        # and how many of them failed. A green step that says nothing about
+        # what it ran is a step a reader has to take on trust.
+        python3 -c "import glob,xml.etree.ElementTree as ET;t=[ET.parse(f).getroot() for f in glob.glob('integration-tests/build/test-results/test/*.xml')];print('migration tests:',sum(int(r.get('tests')) for r in t),'failures:',sum(int(r.get('failures'))+int(r.get('errors')) for r in t))"
+    - name: The slow classes of the suite ran
+      run: python3 scripts/check-slow-tests-ran.py --lane merge
+    - name: The evidence names the tree that was checked out
+      if: ${{ always() && steps.checkout.outcome == 'success' }}
+      run: python3 scripts/check-evidence-commit.py --expected "${{ github.sha }}"
+    - name: Index the evidence of this run
+      if: ${{ always() && steps.checkout.outcome == 'success' }}
+      run: |
+        case "${{ steps.migrations.outcome }}" in
+          success) outcome=passed ;;
+          failure) outcome=failed ;;
+          cancelled) outcome=cancelled ;;
+          skipped) outcome=not_run ;;
+          *) outcome=unknown ;;
+        esac
+        python3 scripts/test-evidence.py \
+          --root . \
+          --profile migrations \
+          --task-outcome "$outcome" \
+          --commit "${{ github.sha }}" \
+          --run-id "${{ github.run_id }}" \
+          --metadata "run_attempt=${{ github.run_attempt }}" \
+          --metadata "os=${{ runner.os }}" \
+          --metadata "pull_request=${{ github.event.pull_request.number }}" \
+          --summary \
+          --out-dir build/evidence
+    - name: Upload JUnit results
+      if: ${{ always() && steps.checkout.outcome == 'success' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: junit-results-${{ github.run_id }}-${{ github.run_attempt }}
+        path: '**/build/test-results/**/*.xml'
+        if-no-files-found: warn
+        retention-days: 7
+    - name: Upload the evidence index
+      if: ${{ always() && steps.checkout.outcome == 'success' }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: test-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+        path: build/evidence/
+        if-no-files-found: warn
+        retention-days: 14

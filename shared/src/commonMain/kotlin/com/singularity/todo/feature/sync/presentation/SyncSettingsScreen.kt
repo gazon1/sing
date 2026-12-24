@@ -85,6 +85,8 @@ fun SyncSettingsContent(
             )
         }
 
+        DevicesSection(state = state.devices, onIntent = onIntent)
+
         SettingsSection(title = "Automatic Sync") {
             SettingsSwitchRow(
                 title = "Sync automatically",
@@ -160,11 +162,13 @@ private fun connectionSubtitle(state: SyncState): String? =
         is ConnectionTestResult.Failure -> result.error.message
     }
 
-private fun SyncEngineStatus.label(): String =
+internal fun SyncEngineStatus.label(): String =
     when (this) {
         is SyncEngineStatus.Idle -> "Idle"
         is SyncEngineStatus.Pushing, is SyncEngineStatus.Pulling -> "Syncing…"
         is SyncEngineStatus.NoConnection -> "Offline"
+        is SyncEngineStatus.ChangeRejected -> "Changes not accepted"
+        is SyncEngineStatus.Pending -> "Changes waiting to sync"
         is SyncEngineStatus.Failure -> "Error"
     }
 

@@ -2,9 +2,16 @@
 title: 'The ADR CLI is built by Gradle and run by `just adr` — no wrapper decides what is stale'
 date: 2026-12-15
 status: accepted
+status-was: superseded
 tags: ['tooling', 'adr', 'gradle', 'build']
 issue: '#3646'
 ---
+
+> **Superseded in part (2026-12-15):** CI no longer installs the distribution.
+> The `adr-gate` job is gone, and the corpus gate is a step of the `static` lane
+> that runs `scripts/check_adr_status.py` - the script the CLI delegates to. The
+> Gradle ownership and the `just adr` recipe still stand. See
+> [2026-12-15-the-adr-gate-runs-as-a-python-step.md](2026-12-15-the-adr-gate-runs-as-a-python-step.md).
 
 # The ADR CLI is built by Gradle and run by `just adr`
 

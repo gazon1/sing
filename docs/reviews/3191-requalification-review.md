@@ -51,7 +51,7 @@ commits). Three files that both sides touched were resolved by hand: the no-resu
 flow keeps both sides' lines, the pinned-filter flow keeps the wait this change
 added for it, and the qualification registry was resolved semantically — `main`'s
 exceptions for these flows are gone (their records replace them, which is what
-#3191 asks for) and the stale `attachments/02-delete` exception was dropped because
+issue #3191 asks for) and the stale `attachments/02-delete` exception was dropped because
 it no longer matches the merged flow. The seed helper is hashed into the
 fingerprint of every flow, so its contract-text change moved all fourteen
 fingerprints; all fourteen were therefore measured again, 42 consecutive attempts,

@@ -1,0 +1,27 @@
+{
+  "phase": "background",
+  "device": {
+    "manufacturer": "realme",
+    "model": "RMX3938",
+    "device": "RE6095",
+    "androidRelease": "15",
+    "sdkInt": 35,
+    "fingerprint": "realme\/RMX3938RU\/RE6095:15\/AP3A.240905.015.A2\/U.1778116774:user\/release-keys",
+    "gmsVersion": "26.48.32 (260400-1038320082)",
+    "aicorePackagePresent": false,
+    "supportedAbis": "arm64-v8a,armeabi-v7a,armeabi"
+  },
+  "startedAt": 1797410655102,
+  "backgroundProbe": {
+    "where": "background",
+    "latencyMs": 247,
+    "exception": "com.google.mlkit.genai.common.GenAiException",
+    "message": "[ErrorCode -101] AICore is either not installed or the installed version is too low.",
+    "errorCode": -101,
+    "errorName": "AICORE_INCOMPATIBLE",
+    "aiCoreErrorCode": 0,
+    "aiCoreErrorType": 0,
+    "retryDelaySeconds": 0
+  },
+  "finishedAt": 1797410658399
+}

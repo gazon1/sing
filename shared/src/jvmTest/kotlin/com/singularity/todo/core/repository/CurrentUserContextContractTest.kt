@@ -7,6 +7,7 @@ import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.database.AgendaViewEntity
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.RoomUnitOfWork
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.agenda.data.SavedAgendaViewsRepositoryImpl
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
@@ -164,7 +165,13 @@ class CurrentUserContextContractTest {
         runTest {
             val profiles = FakeProfileRepository()
             val context = newContext(backgroundScope, profiles, StandardTestDispatcher(testScheduler))
-            val repository = SavedAgendaViewsRepositoryImpl(db.agendaViewDao(), context, FakeClock())
+            val repository =
+                SavedAgendaViewsRepositoryImpl(
+                    db.agendaViewDao(),
+                    context,
+                    RoomUnitOfWork(db),
+                    FakeClock(),
+                )
 
             db.agendaViewDao().upsert(view("view-local", localUserId.value, "Local"))
             db.agendaViewDao().upsert(view("view-agent", scopedUserId.value, "Agent"))
@@ -230,7 +237,13 @@ class CurrentUserContextContractTest {
                         profiles,
                         frozenScope,
                     )
-                val repository = SavedAgendaViewsRepositoryImpl(db.agendaViewDao(), context, FakeClock())
+                val repository =
+                    SavedAgendaViewsRepositoryImpl(
+                        db.agendaViewDao(),
+                        context,
+                        RoomUnitOfWork(db),
+                        FakeClock(),
+                    )
 
                 db.agendaViewDao().upsert(view("view-local", localUserId.value, "Local"))
                 db.agendaViewDao().upsert(view("view-agent", scopedUserId.value, "Agent"))

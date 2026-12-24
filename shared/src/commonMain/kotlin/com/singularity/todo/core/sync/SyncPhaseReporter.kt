@@ -86,7 +86,7 @@ internal class SyncPhaseReporter(
      *   group anything. Two Storage failures from the same call site are one dashboard
      *   group; two different call sites are two.
      */
-    @Suppress("TooGenericExceptionCaught") // a DAO may throw anything, and nothing may escape a phase
+    @Suppress("TooGenericExceptionCaught") // a DAO may throw anything recoverable, and the phase reports it
     suspend fun <T> localStorage(
         code: String,
         what: String,
@@ -96,7 +96,13 @@ internal class SyncPhaseReporter(
             Result.success(block())
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
+            // Only recoverable failures are converted. A fatal `Error` — an
+            // `OutOfMemoryError`, a `StackOverflowError` — is not a storage failure,
+            // and reporting one as "could not read the thing" would turn a runtime
+            // failure into an ordinary persistence error: the cycle would look like a
+            // disk problem, and the process would carry on as if it could. The error
+            // escapes instead, the same rule the push and pull phases follow.
             Result.failure(AppError.Persistence("Could not $what", code = code, cause = e))
         }
 
@@ -117,7 +123,7 @@ internal class SyncPhaseReporter(
         lastPush.value = Result.failure(error)
         log.e(error.original()) { "Push failed [${error.code}, pending=$pending]" }
         crashReporter.report(error.original(), error.code)
-        status.value = SyncEngineStatus.Failure(error)
+        status.value = error.syncStatus()
     }
 
     /**
@@ -134,7 +140,19 @@ internal class SyncPhaseReporter(
         lastPull.value = Result.failure(error)
         log.e(error.original()) { "Pull failed [${error.code}, sinceLsn=$sinceLsn]" }
         crashReporter.report(error.original(), error.code)
-        status.value = SyncEngineStatus.Failure(error)
+        status.value = error.syncStatus()
+    }
+
+    /**
+     * Reports an event the server sent that this build cannot decode.
+     *
+     * A capabilities-aware server filters such events out; seeing one means the
+     * server or the response is wrong. It is logged and reported to diagnostics,
+     * but it does not fail the pull, so the other events on the page still apply.
+     */
+    fun protocolViolation(error: AppError) {
+        log.e(error.original()) { "Pull protocol violation [${error.code}]: ${error.message}" }
+        crashReporter.report(error.original(), error.code)
     }
 
     /**
@@ -147,7 +165,7 @@ internal class SyncPhaseReporter(
     fun cycleFailed(error: AppError): SyncOutcome {
         log.e(error.original()) { "Sync cycle could not start [${error.code}]" }
         crashReporter.report(error.original(), error.code)
-        status.value = SyncEngineStatus.Failure(error)
+        status.value = error.syncStatus()
         return SyncOutcome.CouldNotStart(error)
     }
 
@@ -170,7 +188,7 @@ internal class SyncPhaseReporter(
             status.value = SyncEngineStatus.Pushing
             return
         }
-        if (status.value !is SyncEngineStatus.Failure) {
+        if (status.value !is SyncEngineStatus.Failure && status.value != SyncEngineStatus.NoConnection) {
             status.value = SyncEngineStatus.Idle
         }
     }
@@ -299,4 +317,11 @@ internal fun PhaseResult<PushSummary>.toResult(): Result<PushSummary> =
         is PhaseResult.Failed -> Result.failure(error)
         is PhaseResult.NotRun -> Result.success(PushSummary(0, 0, 0))
         is PhaseResult.Superseded -> Result.success(PushSummary(0, 0, 0, superseded = 0))
+    }
+
+internal fun AppError.syncStatus(): SyncEngineStatus =
+    if (this is AppError.Network && code == "sync.network_failed") {
+        SyncEngineStatus.NoConnection
+    } else {
+        SyncEngineStatus.Failure(this)
     }

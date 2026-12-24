@@ -26,7 +26,6 @@ exclusive:
 > only where a real broadcast contract exists — several subscribers, each needing every
 > value. `singularity-todo-mvi-framework` has the full delivery/backpressure/close contract.
 
-
 Composable exceptions that are **not** routing state:
 
 - `Animatable` / `animateFloatAsState` for one-shot UI animations (saved-pill fade).

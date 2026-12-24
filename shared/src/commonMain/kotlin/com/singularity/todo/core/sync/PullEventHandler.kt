@@ -4,7 +4,9 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
+import kotlin.coroutines.coroutineContext
 
 /**
  * Handles a single pull event: classifies, deserializes, and applies or skips it.
@@ -20,8 +22,8 @@ import kotlinx.serialization.SerializationException
  * - Payload validation (null check, JsonObject cast)
  * - Dispatch to the provided [applyRemote] for CREATED / UPDATED / RESTORED
  * - [SyncDocumentWriter.delete] for DELETED
- * - [SerializationException] → [ApplyOutcome.Skipped] (cursor advances; same bytes
- *   on every delivery cannot be fixed by retry)
+ * - [SerializationException] → [ApplyOutcome.Corrupt] (the cursor holds; the same
+ *   bytes on every delivery cannot be fixed by retry, and the shelf records the payload)
  * - Other throws → [ApplyOutcome.Failed] (cursor stays; retry may help)
  *
  * ## What stays in [SyncBootstrapper]
@@ -59,12 +61,14 @@ internal class PullEventHandler(
                     "protocol version ${event.protocolVersion} > ${SyncProtocol.CURRENT_PROTOCOL_VERSION}; " +
                     "event is not applied — a newer client wrote it and this device cannot decode it"
             }
-            // Return Skipped (not Applied): the bytes will be identical on every later delivery,
-            // so waiting cannot help, and a client that cannot decode the schema may not apply the
-            // event correctly even if it has a newer protocol wire format. The cursor advances
-            // so this device does not stall on one undecodable event, but the event is counted
-            // as dropped so monitoring can see that it was skipped rather than processed.
-            return ApplyOutcome.Skipped(
+            // Unsupported (not Skipped): the bytes will be identical on every later delivery,
+            // so waiting cannot help *this* build — and the client that wrote the event
+            // believes it succeeded, so nobody will send it again. Advancing the cursor here
+            // consumed the only copy of a change this device never saw, and the pull reported
+            // success while the row was never written (#3760). Holding the cursor keeps the
+            // event on the server: the next pull is offered it again, and a build that
+            // speaks this protocol version applies it then.
+            return ApplyOutcome.Unsupported(
                 "protocol version ${event.protocolVersion} is newer than ${SyncProtocol.CURRENT_PROTOCOL_VERSION}",
             )
         }
@@ -92,19 +96,24 @@ internal class PullEventHandler(
                 val data = event.data
                 if (data == null || data == kotlinx.serialization.json.JsonNull) {
                     log.w {
-                        "Pull event [${event.entityId}][${event.eventType}][lsn=${event.serverLsn}]: no data, skipping"
+                        "Pull event [${event.entityId}][${event.eventType}][lsn=${event.serverLsn}]: no data; the cursor holds here"
                     }
-                    return ApplyOutcome.Skipped("the event carries no document")
+                    // The server writes the whole row into every event it stores, so an event
+                    // without a document is a malformed one. Nobody will send it again, and
+                    // this build cannot read it — so the cursor holds rather than consuming
+                    // a change that is still only here (#3760).
+                    return ApplyOutcome.Corrupt("the event carries no document")
                 }
                 val obj =
                     data as? kotlinx.serialization.json.JsonObject
                         ?: run {
                             log.w {
-                                "Pull event [${event.entityId}][${event.eventType}][lsn=${event.serverLsn}]: data is not JsonObject, skipping"
+                                "Pull event [${event.entityId}][${event.eventType}][lsn=${event.serverLsn}]: data is not JsonObject; the cursor holds here"
                             }
-                            return ApplyOutcome.Skipped("the event payload is not a document")
+                            return ApplyOutcome.Corrupt("the event payload is not a document")
                         }
-                applyRemote(writer.documentFromRow(event.entityId, obj))
+                val scope = coroutineContext[InboundLifetime]?.requestedScope
+                applyRemote(writer.documentFromRow(event.entityType, event.entityId, obj, scope))
                 log.d { "Pull event [${event.eventType}][lsn=${event.serverLsn}]: applied" }
                 ApplyOutcome.Applied
             }
@@ -121,7 +130,23 @@ internal class PullEventHandler(
                 // is a different operation from `SoftDeletable.restore`, and the two
                 // are kept consistent only by the server putting the right document
                 // in the event.
-                val outcome = deleteDocument(event.entityType, event.entityId)
+                val lifetime = coroutineContext[InboundLifetime]
+                val outcome =
+                    if (lifetime == null) {
+                        deleteDocument(event.entityType, event.entityId)
+                    } else {
+                        val target =
+                            if (event.entityType.isAccountScoped) {
+                                lifetime.requestedScope.accountScope()
+                            } else {
+                                lifetime.requestedScope
+                            }
+                        withContext(
+                            InboundLifetime(lifetime.requestedScope, lifetime.ownerToken, lifetime.profiles, target),
+                        ) {
+                            deleteDocument(event.entityType, event.entityId)
+                        }
+                    }
                 outcome.fold(
                     onSuccess = {
                         log.d { "Pull event [DELETED][lsn=${event.serverLsn}]: deleted" }
@@ -180,15 +205,19 @@ internal class PullEventHandler(
             // The bytes on the wire will be identical on every later delivery, so
             // waiting cannot make this decode. It is the same class as the payload that
             // is not a document at all — one layer deeper — and it gets the same
-            // outcome: the cursor moves past it and the event is counted as dropped.
+            // outcome: the cursor holds.
             //
-            // Holding the cursor here instead would wedge the account on one
-            // undecodable row, forever, over a change that can never apply anyway.
+            // Holding the cursor does wedge the account on one undecodable row, and that
+            // is the trade this policy makes on purpose (#3760): the alternative — moving
+            // the cursor past it — loses the change for good, because the sender thinks
+            // it succeeded and will not send it again. A wedge is loud and reversible
+            // (the event is still on the server, and a build that can decode it applies
+            // it); a silent loss is neither.
             log.w {
                 "Pull event [${event.entityId}][${event.eventType}][lsn=${event.serverLsn}]: " +
-                    "payload does not decode, skipping"
+                    "payload does not decode; the cursor holds here"
             }
-            return ApplyOutcome.Skipped(
+            return ApplyOutcome.Corrupt(
                 "the event payload does not decode: " +
                     (e.message ?: e::class.simpleName.orEmpty()),
             )

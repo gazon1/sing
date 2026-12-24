@@ -28,15 +28,55 @@ pluginManagement {
         // Central stays in the list as the fallback for whatever the mirror
         // does not carry.
         //
-        // The plugin portal stays last: markers that exist only there (the
-        // foojay resolver) are absent from the mirror, and Gradle falls
-        // through to the portal for them.
+        // The plugin portal stays last, as the fallback for whatever the
+        // mirror does not carry. Nothing in this build NEEDS it: the plugins
+        // that used to make the portal mandatory (the foojay toolchain
+        // resolver) are gone — see the ADR below.
         maven {
             name = "MavenCentralGoogleMirror"
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
         }
         mavenCentral()
         gradlePluginPortal()
+    }
+    // The DEFAULT version of every plugin this build applies.
+    //
+    // A module applies a plugin by its id alone — `id("com.android.application")` —
+    // and the number comes from here. That is the whole point: the version of a
+    // plugin lives in exactly one place (gradle.properties, read through
+    // `providers.gradleProperty`), and no module repeats it.
+    //
+    // It cannot live in the version catalog: the catalog hands a version to the
+    // plugin ONLY through an alias, and an alias in a module's `plugins {}` block
+    // is the second copy of the number the user had to delete. The catalog stays
+    // the catalogue of libraries; this block is the catalogue of build plugins.
+    // ADR 2026-12-17-one-version-one-place.
+    plugins {
+        // The DOT form of `version(...)` is deliberate. Dependabot's Gradle
+        // parser reads a plugin's version out of a `plugins { }` block with the
+        // regex `version\s+<token>` — the infix form `version <expression>`
+        // matches it, and the expression it would capture here is
+        // `providers.gradleProperty(`, which is not a version. The dot form has
+        // no whitespace after `version`, so the parser sees no version at all
+        // and leaves the plugin alone: these four versions are the build's own,
+        // and a bump of them is a change of `gradle.properties`.
+        id("com.android.application").version(providers.gradleProperty("agpVersion").get()).apply(false)
+        id(
+            "com.android.kotlin.multiplatform.library",
+        ).version(providers.gradleProperty("agpVersion").get()).apply(false)
+        id("com.google.devtools.ksp").version(providers.gradleProperty("kspVersion").get()).apply(false)
+        id(
+            "io.insert-koin.compiler.plugin",
+        ).version(providers.gradleProperty("koinCompilerPluginVersion").get()).apply(false)
+        id(
+            "org.jetbrains.kotlinx.kover.aggregation",
+        ).version(providers.gradleProperty("koverVersion").get()).apply(false)
+        // Square Wire — the Protobuf generator. The version is a build-plugin
+        // version, so it lives in gradle.properties with the other plugin
+        // versions, and not in the version catalogue.
+        id(
+            "com.squareup.wire",
+        ).version(providers.gradleProperty("wireVersion").get()).apply(false)
     }
     // Map plugin id "koin" → module "io.insert-koin:koin-gradle-plugin".
     // Koin 4.x publishes the compiler as a plain Gradle plugin JAR without a
@@ -48,11 +88,35 @@ pluginManagement {
             }
             // The compiler plugin (io.insert-koin.compiler.plugin) also lacks a
             // plugin-marker artifact in some releases; resolve it explicitly.
+            //
+            // The version is read from the property, NOT from `requested.version`:
+            // a plugin whose version comes from the DEFAULT declared in
+            // `pluginManagement.plugins` arrives here with a null
+            // `requested.version` (the default is applied after this strategy
+            // runs), and the module coordinate would read
+            // "io.insert-koin:koin-compiler-gradle-plugin:null". One number, one
+            // place — gradle.properties — is read here and by the default above.
             if (requested.id.id == "io.insert-koin.compiler.plugin") {
-                useModule("io.insert-koin:koin-compiler-gradle-plugin:${requested.version}")
+                useModule(
+                    "io.insert-koin:koin-compiler-gradle-plugin:" +
+                        providers.gradleProperty("koinCompilerPluginVersion").get(),
+                )
             }
         }
     }
+    // The Pkl codegen plugin (#3798).
+    //
+    // It is an INCLUDED build: a plugin of the repository itself has to be
+    // resolvable by id, and the only way to have an id without publishing an
+    // artifact anywhere is a composite build. The plugin is NOT a module of
+    // this build — a module cannot be applied by a module of the same build,
+    // because the plugin classes would have to be on the buildscript
+    // classpath of a project that does not depend on them.
+    //
+    // The build lives in `build-logic/pkl` and reads the version catalogue of
+    // the root, so that the plugin compiles against the same Kotlin the
+    // application compiles with.
+    includeBuild("build-logic/pkl")
 }
 
 dependencyResolutionManagement {
@@ -73,18 +137,62 @@ dependencyResolutionManagement {
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
         }
         mavenCentral()
-        // JetBrains Koog AI agent framework
-        maven { url = uri("https://packages.jetbrains.team/maven/p/ij/intellij-dependencies") }
     }
 }
 
 plugins {
-    id("org.gradle.toolchains.foojay-resolver-convention") version "1.0.0"
-    // Settings-level Kover. The version must match `kover` in gradle/libs.versions.toml;
-    // `scripts/build-version-catalog-gate.py` fails the build if the two drift.
+    // The foojay toolchain resolver is NOT applied here, and that is a
+    // deliberate change (ADR 2026-12-17-the-build-needs-one-jdk-not-a-portal-plugin).
+    //
+    // It was the only plugin in this build whose artifact exists nowhere but
+    // the Gradle Plugin Portal: `org.gradle.toolchains:foojay-resolver` answers
+    // 404 on Maven Central and on Google's Central mirror, and the marker
+    // answers 404 on the mirror too. A plugin in the `plugins {}` block is
+    // resolved during SETTINGS EVALUATION, so when the portal is unreachable
+    // the whole build dies before a single task runs:
+    //
+    //   Plugin [id: 'org.gradle.toolchains.foojay-resolver-convention',
+    //   version: '1.0.0'] was not found in any of the following sources
+    //
+    // That is what happened to every job of this repository on 2026-12-16,
+    // on `dev` as well as on this branch: the runners could not reach
+    // plugins.gradle.org, and the failure looked like a broken build script.
+    // It was neither: `dev` failed with the identical error.
+    //
+    // Gradle 9 does not need the resolver for this build. The daemon JVM
+    // criteria in gradle/gradle-daemon-jvm.properties pin the daemon to Zulu 21
+    // and give Gradle a download URL for it, and Gradle's own
+    // toolchain provisioning service installs that same JDK for a
+    // `jvmToolchain(21)` request — verified with a cold GRADLE_USER_HOME: the
+    // JDK was provisioned and the build compiled without any plugin
+    // (ADR 2026-12-17-the-build-needs-one-jdk-not-a-portal-plugin).
+    //
+    // Every module in this build therefore asks for 21, and no build step
+    // needs a JDK that only the portal could have provisioned.
+    // Settings-level Kover.
+    //
+    // The version lives in gradle.properties (`koverVersion`) and reaches the
+    // build through `pluginManagement.plugins` above — nowhere else. Kover is
+    // not a dependency of the application — it is a dependency of the TESTING
+    // stage: it measures coverage of the app's classes, and the app never
+    // depends on it. The version catalog is the catalogue of what the app
+    // ships and consumes, so a tool that only the build uses does not belong
+    // in it.
+    //
+    // Before this, the version was in BOTH places: the catalog said 0.9.11 and
+    // the settings script said 0.9.11. That is two sources of truth about one
+    // number, and the worse half of it: a Dependabot bump of the catalog entry
+    // did NOT change the version this build applied — the bump was a no-op, and
+    // a Python gate existed only to tell the two apart.
+    //
+    // What Dependabot does NOT cover any more: it parses nothing out of
+    // `gradle.properties`, so a version that lives only there stops being
+    // proposed for a bump. Kover's bump is a change of that file now — and CI's
+    // `Toolchain build` lane compiles the project against it either way.
+    //
     // The `.aggregation` id is the settings-level variant: the plain id resolves to the
     // project plugin, which Gradle refuses to apply to a Settings object.
-    id("org.jetbrains.kotlinx.kover.aggregation") version "0.9.11"
+    id("org.jetbrains.kotlinx.kover.aggregation")
 }
 
 // Coverage is measured across every test JVM in the build, not per project.
@@ -131,7 +239,7 @@ plugins {
 //
 // The `includedClasses` filter is the same one the per-project blocks used, and for the
 // same reason (ADR 2026-09-25-test-jvm-heap-default): the IntelliJ coverage runtime
-// keeps one ClassData entry per loaded class, and the Koog classpath alone contributes
+// keeps one ClassData entry per loaded class, and the model-client classpath alone contributes
 // 3000+ of them.
 //
 // ── The switch itself ─────────────────────────────────────────────────────────
@@ -422,10 +530,38 @@ kover {
     // and its own suite still runs (`scripts/changed-modules.py` maps the
     // module to `:import-cli:test`).
     skipProjects(
+        // The sync protocol's Protobuf modules, #3755 #3756 #3757. The
+        // contract, the ingress service and the PostgreSQL proof are the
+        // TRANSPORT, not the application: the report of the app must not score
+        // a measurement of the wire the app happens to speak.
+        //
+        // They are FIRST in this list on purpose. The gate that reads this
+        // list reads the text of the call, and it stops at the first closing
+        // bracket - and the comments below contain one. An entry written
+        // after such a comment is an entry the gate cannot see, and an entry
+        // the gate cannot see is an exclusion that does not happen.
+        ":sync-proto",
+        ":sync-ingress",
+        ":sync-integration",
         ":detekt-rules",
         ":adr-cli",
         ":tools:unwritten-properties",
         ":import-cli",
+        // The integration suite: it holds no production code, only tests that
+        // apply the migrations to a real PostgreSQL. Its classes would enter
+        // the coverage denominator as uncovered application code, and the
+        // floors are about the application.
+        ":integration-tests",
+        // The test fixtures of `:shared` (#2686). A double is not application code,
+        // and the report would score it 0% while the reader assumes the app is
+        // measured. The fixtures are exercised by the tests of the modules that use
+        // them, not by a suite of their own.
+        ":shared-test-fixtures",
+        // The Protobuf toolchain spike (#3753). The module holds a schema and the
+        // code a generator writes from it — neither is application code, and the
+        // coverage report of the app must not score a measurement of the
+        // generator's output.
+        ":spike:protobuf",
     )
     instrumentation {
         includedClasses.add("com.singularity.todo.*")
@@ -486,6 +622,12 @@ kover {
 include(":androidApp")
 include(":desktopApp")
 include(":shared")
+// The test fixtures of `:shared` — the doubles more than one test module needs
+// (#2686). A module and not a source set of `:shared`: the Kotlin Multiplatform
+// plugin does not publish a consumable test-fixtures variant out of an Android
+// Multiplatform library, so a cross-project consumer resolves the production
+// variant and never sees the fixture. See `shared-test-fixtures/build.gradle.kts`.
+include(":shared-test-fixtures")
 // The reusable MVI runtime (#3270). `:shared` depends on it; it depends on nothing of the
 // application's — no Compose, Koin, Room, Navigation or app error types.
 include(":mvi")
@@ -495,7 +637,7 @@ include(":mvi")
 include(":mvi-consumer")
 // The ADR toolchain's dependency chain, innermost first. `:adr-cli` depends on
 // `:adr-core` and never on `:shared` — that edge is what made a markdown lister ship
-// Compose, Room, SQLite and Koog (#522 follow-up). See ADR
+// Compose, Room, SQLite and the model client (#522 follow-up). See ADR
 // 2026-10-11-adr-storage-outlives-the-application.
 include(":core-base")
 include(":core-domain")
@@ -505,9 +647,43 @@ include(":mcp-server")
 include(":adr-cli")
 include(":import-cli")
 include(":detekt-rules")
+// The migrations, applied to a real PostgreSQL. A module of its own: it needs
+// Docker, it needs the Supabase CLI, and it holds no application code — so it
+// is neither in the application's coverage nor in its lint population.
+include(":integration-tests")
 // A KSP processor, its own module: a detekt rule is handed one file at a
 // time and this question spans files. Not yet applied to :shared.
 include(":tools:unwritten-properties")
+// The Protobuf toolchain spike (#3753): a module that takes a tiny schema,
+// generates Kotlin from it with Square Wire and compiles the result for the two
+// targets the product ships. The decision it backs is written down in
+// `docs/architecture/protobuf-spike.md`.
+include(":spike:protobuf")
+// The Protobuf contract of the sync protocol (#3755): the Kotlin the
+// generator writes from `proto/sync/v1/sync.proto`, and the mapping between
+// the contract's value type and JSON. A leaf of the build graph — it depends
+// on the Wire runtime and on JSON, and on nothing of the application's.
+//
+// NOT `:sync-contract`: that name is the one ADR
+// `2026-12-18-the-sync-core-is-two-modules` reserves for the reusable
+// protocol contract of the sync engine, and two modules answering to one name
+// is a name that answers to neither.
+include(":sync-proto")
+
+// The binary sync ingress (#3756, #3757): the server that decodes the
+// Protobuf contract and calls the SAME Postgres functions the JSON
+// transport calls. A JVM module and not a part of `:shared`, because it is
+// a service and not a library of the application - but it depends on
+// `:shared`, because the arguments it sends have to be built by the same
+// builder the JSON transport uses.
+include(":sync-ingress")
+
+// The PostgreSQL proof for the Protobuf transport (#3757): the one place
+// where the two transports are measured against a real database with this
+// repository's sync schema applied. Its suite is a task of its own and is
+// NOT wired into `check` - it needs a database, and a suite that silently
+// skips where it has no database is a suite nobody reads.
+include(":sync-integration")
 
 // The source-available `pro` catalogue (FSL-1.1-ALv2, see LICENSE.pro).
 //

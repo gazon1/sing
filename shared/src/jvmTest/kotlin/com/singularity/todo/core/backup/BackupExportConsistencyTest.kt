@@ -71,6 +71,34 @@ class BackupExportConsistencyTest {
         if (fixtureLazy.isInitialized()) fixture.close()
     }
 
+    @Test
+    fun `dependencies are ordered by their full key`() =
+        runTest {
+            val db = fixture.database()
+            val dao = db.taskDao()
+            dao.upsert(task("task-1"))
+            dao.upsert(task("task-2"))
+            dao.upsertDependency(TaskDependencyCrossRef("task-1", "task-2", "BLOCKS"))
+            dao.upsertDependency(TaskDependencyCrossRef("task-1", "task-2", "FOLLOWS_UP"))
+            val reversed =
+                object : TaskDao by dao {
+                    override suspend fun listAllDependenciesForUser(userId: String): List<TaskDependencyCrossRef> =
+                        dao.listAllDependenciesForUser(userId).sortedByDescending { it.verb }
+                }
+
+            val destPath = File(fixture.directory(), "dependency-order.zip").absolutePath
+            exporter(db = db, snapshot = RoomReadSnapshot(db), taskDao = reversed)
+                .export(
+                    exportOptions {
+                        userId = owner
+                        this.destPath = destPath
+                        includeAttachments = false
+                    },
+                ).getOrThrow()
+
+            assertEquals(listOf("BLOCKS", "FOLLOWS_UP"), readPayload(destPath).taskDependencies.map { it.verb })
+        }
+
     /**
      * The account is read in one snapshot, so a write that lands while the
      * export runs is invisible to every read of it.
@@ -672,10 +700,15 @@ class BackupExportConsistencyTest {
     /** The archive's payload, as it was written. */
     private suspend fun readPayload(path: String): BackupPayload {
         val read = JvmBackupCodec().import(path, fs).getOrThrow()
-        return StableJson.decodeFromString(
-            BackupPayload.serializer(),
-            read.payloadBytes.decodeToString(),
-        )
+        val manifest =
+            StableJson.decodeFromString(
+                BackupManifest.serializer(),
+                read.manifestBytes.decodeToString(),
+            )
+        // The way the restore reads it: the manifest says which encoding the
+        // payload is in, the version says which entry carries it, and the
+        // reader is routed by that and by nothing else.
+        return BackupPayloadReader.decode(manifest, BackupPayloadLocator.payloadBytes(manifest, read.payloadEntries))
     }
 }
 

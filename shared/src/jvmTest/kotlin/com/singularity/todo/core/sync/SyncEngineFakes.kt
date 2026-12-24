@@ -7,6 +7,7 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.work.FakeHlcFactory
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.tags.TagsRepository
 import com.singularity.todo.feature.tags.domain.port.TagGroupRepository
@@ -15,14 +16,19 @@ import com.singularity.todo.feature.timetracking.domain.port.TimeTrackingReposit
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeNotesRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
+import com.singularity.todo.test.fakes.FakeProfileRepository
 import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeTagGroupRepository
 import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeTimeTrackingRepository
+import com.singularity.todo.test.fakes.pendingDocumentRows
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlin.time.Duration
 
@@ -35,10 +41,35 @@ import kotlin.time.Duration
  *
  * Open so tests can create throwing subclasses for error-path coverage.
  */
-open class FakeSyncOutboxDao : SyncOutboxDao {
-    val rows = mutableListOf<SyncOutboxEntity>()
+open class FakeSyncOutboxDao(private val shelved: Flow<List<SyncDeadLetterEntity>> = flowOf(emptyList())) :
+    SyncOutboxDao {
+    /**
+     * The queue, as it stands right now.
+     *
+     * The rows live in a [MutableStateFlow] and this is a *view* over it, so a
+     * mutation publishes — including one a test makes through the list directly.
+     * That is what makes [watchPending] a flow rather than a snapshot: the flow is
+     * taken before the row is queued, and the row still arrives.
+     *
+     * The earlier version handed back a snapshot captured when `watchPending()` was
+     * called, so a test that took the flow first and queued a patch afterwards saw
+     * an empty queue forever — the same defect the dead-letter fake in this file
+     * carried until the guard contract made it visible. #2138.
+     */
+    private val queue = MutableStateFlow<List<SyncOutboxEntity>>(emptyList())
 
-    override fun watchPending(): Flow<List<SyncOutboxEntity>> = MutableStateFlow(snapshot())
+    /** The rows, live: every mutation through this list publishes. */
+    val rows: MutableList<SyncOutboxEntity> = LiveRows()
+
+    /**
+     * The queue as Room reports it: a cold flow over the current rows, oldest
+     * first, so a flow taken before a patch was queued reports that patch once it
+     * is.
+     */
+    override fun watchPending(): Flow<List<SyncOutboxEntity>> = queue.map { snapshot(it) }
+
+    override fun watchPendingDocuments(ownerId: String): Flow<List<PendingSyncDocumentRow>> =
+        combine(queue, shelved) { queued, shelf -> pendingDocumentRows(ownerId, queued, shelf) }
 
     /**
      * Honours both of [SyncOutboxDao.getPending]'s filters, or a test asserts on a fake
@@ -54,8 +85,27 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
         ownerId: String,
         profileId: String,
     ): List<SyncOutboxEntity> =
-        snapshot()
+        snapshot(queue.value)
             .filter { it.ownerId == ownerId && it.profileId == profileId }
+            .filter { it.claimToken == null }
+            .filter {
+                val nextAttemptAt = it.nextAttemptAt
+                nextAttemptAt == null || nextAttemptAt <= now
+            }
+
+    /**
+     * The account-scoped rows: the ones whose profile id is empty.
+     *
+     * The account scope holds the rows that belong to the account rather than to
+     * one of its profiles — the profile documents. They are offered beside the
+     * active profile's rows, and every patch says which scope its row lives in.
+     */
+    override suspend fun getPendingAccountScope(
+        now: Long,
+        ownerId: String,
+    ): List<SyncOutboxEntity> =
+        snapshot()
+            .filter { it.ownerId == ownerId && it.profileId.isEmpty() }
             .filter { it.claimToken == null }
             .filter {
                 val nextAttemptAt = it.nextAttemptAt
@@ -87,6 +137,14 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
     }
 
     override suspend fun countPendingFor(ownerId: String): Int = rows.count { it.ownerId == ownerId }
+
+    override suspend fun getByPatchId(id: String): SyncOutboxEntity? = queue.value.firstOrNull { it.patchId == id }
+
+    override suspend fun insertIfAbsent(entity: SyncOutboxEntity): Long {
+        if (getByPatchId(entity.patchId) != null) return -1
+        insert(entity)
+        return 1
+    }
 
     override suspend fun insert(entity: SyncOutboxEntity) {
         rows.removeAll { it.patchId == entity.patchId }
@@ -147,11 +205,56 @@ open class FakeSyncOutboxDao : SyncOutboxDao {
 
     override suspend fun countForOwner(ownerId: String): Int = rows.count { it.ownerId == ownerId }
 
+    override suspend fun countForScope(
+        ownerId: String,
+        profileId: String,
+    ): Int = rows.count { it.ownerId == ownerId && it.profileId == profileId }
+
     override suspend fun clearAll() {
         rows.clear()
     }
 
-    private fun snapshot(): List<SyncOutboxEntity> = rows.sortedBy { it.createdAt }
+    private fun snapshot(rows: List<SyncOutboxEntity> = this.rows): List<SyncOutboxEntity> =
+        rows.sortedBy { it.createdAt }
+
+    /**
+     * The live view over the queue.
+     *
+     * Every mutation writes the whole list back into the flow, so the flow and the
+     * list can never disagree — which is the whole point of the fake being a view
+     * rather than a copy.
+     */
+    private inner class LiveRows : AbstractMutableList<SyncOutboxEntity>() {
+        override val size: Int get() = queue.value.size
+
+        override fun get(index: Int): SyncOutboxEntity = queue.value[index]
+
+        override fun set(
+            index: Int,
+            element: SyncOutboxEntity,
+        ): SyncOutboxEntity {
+            val replaced = queue.value[index]
+            publish { it.toMutableList().apply { set(index, element) } }
+            return replaced
+        }
+
+        override fun add(
+            index: Int,
+            element: SyncOutboxEntity,
+        ) {
+            publish { it.toMutableList().apply { add(index, element) } }
+        }
+
+        override fun removeAt(index: Int): SyncOutboxEntity {
+            val removed = queue.value[index]
+            publish { it.toMutableList().apply { removeAt(index) } }
+            return removed
+        }
+
+        private fun publish(transform: (List<SyncOutboxEntity>) -> List<SyncOutboxEntity>) {
+            queue.value = transform(queue.value)
+        }
+    }
 }
 
 /**
@@ -252,7 +355,9 @@ class SequentialIdGenerator(private val prefix: String = "id") : IdGenerator {
  *   are the ones that must never leak: without the owner filter an account's erase
  *   would take another account's shelved work with it, and the count that precedes
  *   it would report rows the erase is about to destroy.
- * - **patch-id-keyed** — [delete], which names one row by its patch id.
+ * - **patch-id-keyed** — [delete], which names one row by its patch id and
+ *   refuses an inbound key: the delete exists so a patch can be put back on the
+ *   outbox, and an inbound row is a remote change this device could not read.
  * - **global drain** — [clearAll], for a reset with no owner to name. No production
  *   path calls it: a sign-out keeps local data (REQ-UA-006, `SignOutKeepsLocalDataTest`),
  *   so it reaches no sync table, and the account switch erases one owner through
@@ -262,9 +367,32 @@ class SequentialIdGenerator(private val prefix: String = "id") : IdGenerator {
  * [SyncDaoGuardContractTest] runs the same scenarios against this fake, against the
  * fake inside `FakeAppDatabase` and against Room, so a fake that loses a guard fails
  * the contract rather than quietly passing a test written against it.
+ *
+ * Open so tests can create throwing subclasses for error-path coverage, the way
+ * [FakeSyncOutboxDao] is open.
  */
-class FakeSyncDeadLetterDao : SyncDeadLetterDao {
+open class FakeSyncDeadLetterDao : SyncDeadLetterDao {
     private val store = MutableStateFlow<List<SyncDeadLetterEntity>>(emptyList())
+
+    /**
+     * The profiles that are gone.
+     *
+     * A profile's row is the truth about its life: the delete removes the row, and
+     * the real shelf refuses to write a row for a profile that is not there. The fake
+     * keeps the same switch, so a test can say "the profile was deleted while the
+     * pull was running" and watch the write be refused.
+     */
+    val goneProfiles: MutableSet<String> = mutableSetOf()
+
+    /**
+     * `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)` — the profile's row
+     * is the truth about a profile's life.
+     */
+    override suspend fun ownerIncarnation(ownerId: String): OwnerIncarnation? = null
+
+    override suspend fun profileIncarnation(profileId: String): ProfileIncarnation? = null
+
+    override suspend fun profileRowExists(profileId: String): Boolean = profileId !in goneProfiles
 
     /**
      * The shelved rows, in the order they were shelved.
@@ -295,16 +423,64 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
     /** Global, as [watch] is. */
     override suspend fun getAll(): List<SyncDeadLetterEntity> = snapshot(store.value)
 
+    override suspend fun getByPatchId(id: String): SyncDeadLetterEntity? = store.value.firstOrNull { it.patchId == id }
+
+    override suspend fun outboundForOwner(ownerId: String): List<SyncDeadLetterEntity> =
+        store.value
+            .filter {
+                it.ownerId == ownerId &&
+                    !it.patchId.startsWith(SyncDeadLetterEntity.INBOUND_PREFIX) &&
+                    !it.patchId.startsWith(SyncDeadLetterEntity.REJECTED_PREFIX)
+            }.sortedWith(compareBy({ it.createdAt }, { it.patchId }))
+
+    override suspend fun rejectedForOwner(ownerId: String): List<SyncDeadLetterEntity> =
+        store.value
+            .filter { it.ownerId == ownerId && SyncDeadLetterEntity.isRejectedKey(it.patchId) }
+            .sortedWith(compareBy({ it.createdAt }, { it.patchId }))
+
+    override suspend fun countRejectedForOwner(ownerId: String): Int =
+        store.value.count { it.ownerId == ownerId && SyncDeadLetterEntity.isRejectedKey(it.patchId) }
+
+    override suspend fun countReturnableForOwner(ownerId: String): Int =
+        store.value.count {
+            it.ownerId == ownerId &&
+                !SyncDeadLetterEntity.isInboundKey(it.patchId) &&
+                !SyncDeadLetterEntity.isRejectedKey(it.patchId)
+        }
+
+    override suspend fun deleteRejectedForEntity(
+        ownerId: String,
+        profileId: String,
+        entityType: String,
+        entityId: String,
+    ): Int {
+        val doomed =
+            store.value.filter {
+                it.ownerId == ownerId &&
+                    it.profileId == profileId &&
+                    it.entityType == entityType &&
+                    it.entityId == entityId &&
+                    SyncDeadLetterEntity.isRejectedKey(it.patchId)
+            }
+        store.value = store.value.filterNot { it in doomed }
+        return doomed.size
+    }
+
     /** The row keeps the owner it was shelved under — the erase is scoped by it. */
     override suspend fun insert(entity: SyncDeadLetterEntity) {
         store.value = store.value.filterNot { it.patchId == entity.patchId } + entity
     }
 
     /**
-     * `DELETE FROM sync_dead_letter WHERE patch_id = :id` — patch-id-keyed, and
-     * therefore not owner-scoped: a patch id names one row, so the key is the guard.
+     * `DELETE FROM sync_dead_letter WHERE patch_id = :id AND patch_id NOT LIKE 'pull:%'
+     * AND patch_id NOT LIKE 'reject:%'` — an inbound row is not a patch that can be put
+     * back on the outbox, and a terminally rejected one is not waiting to go back
+     * either: it is waiting for the user. The delete refuses both, the way the real
+     * statement does.
      */
     override suspend fun delete(id: String): Int {
+        if (SyncDeadLetterEntity.isInboundKey(id)) return 0
+        if (SyncDeadLetterEntity.isRejectedKey(id)) return 0
         val present = store.value.any { it.patchId == id }
         store.value = store.value.filterNot { it.patchId == id }
         return if (present) 1 else 0
@@ -323,6 +499,117 @@ class FakeSyncDeadLetterDao : SyncDeadLetterDao {
 
     /** `SELECT COUNT(*) ... WHERE owner_id = :ownerId` — the owner's rows only. */
     override suspend fun countForOwner(ownerId: String): Int = store.value.count { it.ownerId == ownerId }
+
+    /**
+     * `INSERT ... ON CONFLICT DO NOTHING` — an inbound row is written once, and a
+     * second write of the same key is ignored rather than replacing it.
+     *
+     * @return the new row's id, or -1 when the row was already there.
+     */
+    override suspend fun insertInbound(entity: SyncDeadLetterEntity): Long {
+        if (store.value.any { it.patchId == entity.patchId }) return -1L
+        store.value = store.value + entity
+        onInboundWritten?.invoke(entity)
+        return 1L
+    }
+
+    /**
+     * What happens to a row right after it is written.
+     *
+     * The account erase can land between the write and the shelf's own check — the
+     * erase takes the account's rows, and a row taken in that window is a row the pull
+     * would report as shelved while it is gone. So a test needs a way to take the row
+     * away at that exact moment. `null` — the default — means the shelf keeps what it
+     * wrote.
+     */
+    var onInboundWritten: (suspend (SyncDeadLetterEntity) -> Unit)? = null
+
+    /**
+     * `UPDATE ... SET attempts = attempts + 1 WHERE patch_id = :id AND owner_id =
+     * :ownerId AND patch_id LIKE 'pull:%'` — the owner filter is the guard, so another
+     * account's key is not counted, and the kind filter is the second one: the delivery
+     * count belongs to the inbound rows, and an outbound patch's `attempts` is the
+     * failed-delivery count that decides when the user's own patch is shelved. A bump
+     * that reached it would spend the retry budget without a delivery failing.
+     */
+    override suspend fun bumpInboundDelivery(
+        id: String,
+        ownerId: String,
+    ): Int {
+        val index = store.value.indexOfFirst { it.patchId == id && it.ownerId == ownerId }
+        if (index < 0) return 0
+        if (!SyncDeadLetterEntity.isInboundKey(id)) return 0
+        store.value =
+            store.value.toMutableList().also { rows ->
+                rows[index] = rows[index].copy(attempts = rows[index].attempts + 1)
+            }
+        return 1
+    }
+
+    /**
+     * The newest `keep` inbound rows of the owner survive; the older ones go, and
+     * an outbound patch is never touched.
+     *
+     * `protectedPatchId` is the row the caller has just written: it survives the
+     * trim and is counted among the `keep` rows that stay. `failed_at` alone
+     * cannot decide which rows are the newest — it has millisecond resolution, so
+     * rows tie, and a tie among them is not ordered by SQLite — so the protected
+     * row sorts first and `patch_id` breaks the rest of the ties.
+     */
+    override suspend fun trimInboundForOwnerRows(
+        ownerId: String,
+        keep: Int,
+        protectedPatchId: String,
+    ): Int {
+        val survivors =
+            store.value
+                .filter { it.ownerId == ownerId && SyncDeadLetterEntity.isInboundKey(it.patchId) }
+                .sortedWith(
+                    compareByDescending<SyncDeadLetterEntity> { it.patchId == protectedPatchId }
+                        .thenByDescending { it.failedAt }
+                        .thenByDescending { it.patchId },
+                ).take(keep)
+                .map { it.patchId }
+                .toSet()
+        val doomed =
+            store.value.filter {
+                it.ownerId == ownerId &&
+                    SyncDeadLetterEntity.isInboundKey(it.patchId) &&
+                    it.patchId !in survivors
+            }
+        if (doomed.isEmpty()) return 0
+        store.value = store.value.filterNot { it in doomed }
+        return doomed.size
+    }
+
+    /** `SELECT COUNT(*) ... WHERE patch_id = :id AND owner_id = :ownerId`. */
+    override suspend fun countShelvedRow(
+        id: String,
+        ownerId: String,
+    ): Int = store.value.count { it.patchId == id && it.ownerId == ownerId }
+
+    /** The outbound-only delete refuses an inbound key or a row of another owner. */
+    override suspend fun deleteOutbound(
+        id: String,
+        ownerId: String,
+    ): Int {
+        if (SyncDeadLetterEntity.isInboundKey(id)) return 0
+        if (SyncDeadLetterEntity.isRejectedKey(id)) return 0
+        val previous = store.getAndUpdate { rows -> rows.filterNot { it.patchId == id && it.ownerId == ownerId } }
+        return if (previous.any { it.patchId == id && it.ownerId == ownerId }) 1 else 0
+    }
+
+    /** The owner's outbound patches — the ones that could be put back. */
+    override suspend fun countOutboundForOwner(ownerId: String): Int =
+        store.value.count {
+            it.ownerId == ownerId && !SyncDeadLetterEntity.isInboundKey(it.patchId)
+        }
+
+    /** The owner's inbound unreadable events — the ones that cannot be retried. */
+    override suspend fun countInboundForOwner(ownerId: String): Int =
+        store.value.count {
+            it.ownerId == ownerId && SyncDeadLetterEntity.isInboundKey(it.patchId)
+        }
 
     /**
      * `DELETE FROM sync_dead_letter` — the wholesale drain, for a reset with no owner
@@ -360,12 +647,43 @@ open class FakeSyncStateRepository : SyncStateRepository {
     override suspend fun setLastLsn(
         scope: SyncScope,
         lsn: Long,
-    ) = update(scope) { it.copy(lastLsn = lsn) }
+    ): Boolean {
+        if (scope.profileId.isNotEmpty() &&
+            scope.profileId != DEFAULT_PROFILE_ID &&
+            scope.profileId in goneProfiles
+        ) {
+            return false
+        }
+        update(scope) { it.copy(lastLsn = lsn) }
+        return true
+    }
 
     override suspend fun recordSuccessfulSync(
         scope: SyncScope,
         at: Long,
-    ) = update(scope) { it.copy(lastSuccessfulSyncAt = at) }
+    ): Boolean {
+        if (scope.profileId.isNotEmpty() &&
+            scope.profileId != DEFAULT_PROFILE_ID &&
+            scope.profileId in goneProfiles
+        ) {
+            return false
+        }
+        update(scope) { it.copy(lastSuccessfulSyncAt = at) }
+        return true
+    }
+
+    /**
+     * The profiles that are gone.
+     *
+     * A profile's row is the truth about its life, and the real repository refuses to
+     * write the cursor of a profile that is not there. The fake keeps the same
+     * switch: a test marks a profile gone and the cursor and the success mark stop
+     * being written, exactly as the database would refuse them.
+     *
+     * The account scope is never in it: it names no profile, so no profile can have
+     * been deleted under it — and the real repository writes its cursor.
+     */
+    val goneProfiles: MutableSet<String> = mutableSetOf()
 
     override suspend fun setAutoSyncEnabled(
         scope: SyncScope,
@@ -478,6 +796,23 @@ open class FakeSyncShadowDao : SyncShadowDao {
     private data class Key(val ownerId: String, val profileId: String, val entityType: String, val entityId: String)
 
     private val rows = mutableMapOf<Key, SyncShadowEntity>()
+
+    /**
+     * The profiles that are gone.
+     *
+     * The profile's row is the truth about a profile's life, and the real shadow
+     * refuses to write for a profile that is not there. The fake keeps the same
+     * switch, so a test can say "the profile was deleted while the pull was
+     * running" and watch the shadow write be refused.
+     */
+    val goneProfiles: MutableSet<String> = mutableSetOf()
+
+    /** `SELECT EXISTS(SELECT 1 FROM profiles WHERE id = :profileId)`. */
+    override suspend fun ownerIncarnation(ownerId: String): OwnerIncarnation? = null
+
+    override suspend fun profileIncarnation(profileId: String): ProfileIncarnation? = null
+
+    override suspend fun profileRowExists(profileId: String): Boolean = profileId !in goneProfiles
 
     fun state(
         ownerId: String,
@@ -644,6 +979,7 @@ internal fun fakeSyncDocumentWriter(
     tags: TagsRepository = FakeTagsRepository(),
     tagGroups: TagGroupRepository = FakeTagGroupRepository(),
     timeTracking: TimeTrackingRepository = FakeTimeTrackingRepository(FakeClock()),
+    profiles: ProfileRepository = FakeProfileRepository(),
     currentUser: ProfileAwareCurrentUser = FakeProfileAwareCurrentUser(),
 ): SyncDocumentWriter =
     SyncDocumentWriter(
@@ -653,5 +989,6 @@ internal fun fakeSyncDocumentWriter(
         tagRepo = tags,
         tagGroupRepo = tagGroups,
         timeTrackingRepo = timeTracking,
+        profileRepo = profiles,
         currentUser = currentUser,
     )

@@ -14,8 +14,14 @@ import com.singularity.todo.feature.agenda.domain.model.AgendaUiEvent
 import com.singularity.todo.feature.agenda.domain.model.DateGrouping
 import com.singularity.todo.feature.agenda.presentation.state.AgendaUiState
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.reminders.CrossProcessReminderLock
+import com.singularity.todo.feature.reminders.Reminder
+import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderScheduler
+import com.singularity.todo.feature.reminders.ReminderType
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.feature.tasks.domain.model.TaskFilter
@@ -28,6 +34,7 @@ import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeDateGroupingSettingsRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeProjectsRepository
+import com.singularity.todo.test.fakes.FakeReminderRepository
 import com.singularity.todo.test.fakes.FakeSettingsRepository
 import com.singularity.todo.test.fakes.FakeTaskMutationsUseCase
 import com.singularity.todo.test.fakes.FakeTaskRepository
@@ -111,6 +118,7 @@ class AgendaViewModelTest {
     private val fakeSettings = FakeSettingsRepository()
     private val fakeCurrentUser: ProfileAwareCurrentUser = FakeProfileAwareCurrentUser()
     private val fakeTaskMutations = FakeTaskMutationsUseCase(fakeRepo)
+    private val fakeReminderRepo = FakeReminderRepository()
     private val fakeReminderScheduler =
         object : ReminderScheduler {
             override val isSupported: Boolean = true
@@ -120,12 +128,12 @@ class AgendaViewModelTest {
             override suspend fun cancel(
                 id: ReminderId,
                 userId: UserId,
-            ) {}
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
 
             override suspend fun cancelByTask(
                 taskId: com.singularity.todo.feature.tasks.domain.model.TaskId,
                 userId: UserId,
-            ) {}
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
         }
 
     private fun task(
@@ -155,6 +163,8 @@ class AgendaViewModelTest {
         clock: kotlin.time.Clock = FakeClock(now),
         draftStore: FakeDraftStore = FakeDraftStore(),
         reminderScheduler: ReminderScheduler = fakeReminderScheduler,
+        reminderRepo: FakeReminderRepository = fakeReminderRepo,
+        reminderMutationCoordinator: ReminderMutationCoordinator = ReminderMutationCoordinator(),
         greetingSettings: GreetingSettingsRepository = fakeSettings.greeting,
         taskRepo: FakeTaskRepository = fakeRepo,
         groupingSettings: FakeDateGroupingSettingsRepository = FakeDateGroupingSettingsRepository(),
@@ -164,7 +174,15 @@ class AgendaViewModelTest {
         timeZone = TEST_TZ,
         logger = Logger,
         draftStore = draftStore,
-        reminderScheduler = reminderScheduler,
+        reminderCleanup =
+            TaskReminderCleanup(
+                scheduler = reminderScheduler,
+                reminderRepo = reminderRepo,
+                unitOfWork =
+                    com.singularity.todo.test.fakes
+                        .FakeUnitOfWork(),
+                coordinator = reminderMutationCoordinator,
+            ),
         currentUser = fakeCurrentUser,
         taskMutations = fakeTaskMutations,
         completion = completion,
@@ -692,7 +710,8 @@ class AgendaViewModelTest {
     fun `deleting cancels the task's reminders`() =
         withVm { vm ->
             fakeRepo.seed(task("t1", "Doomed"))
-            val cancelled = mutableListOf<TaskId>()
+            fakeReminderRepo.seed(reminder("r1", "t1"))
+            val cancelled = mutableListOf<ReminderId>()
             val scoped =
                 createVmIn { scope ->
                     AgendaViewModel(
@@ -709,21 +728,24 @@ class AgendaViewModelTest {
             scoped.onIntent(AgendaIntent.TaskDeleteClicked(TaskId("t1")))
             runCurrent()
 
-            assertEquals(listOf(TaskId("t1")), cancelled, "a deleted task must not keep notifying")
+            assertEquals(listOf(ReminderId("r1")), cancelled, "a deleted task must not keep notifying")
             assertNotNull(archivedAt("t1"))
         }
 
     /**
-     * `cancelByTask` returns `Unit` and hands back no `Reminder` spec, so a failed
-     * delete cannot restore what it cancelled without a repository API change. The
-     * accepted trade: a reminder never outlives its task; a lost reminder is
-     * recoverable, a zombie reminder is not. Pinned so the choice stays visible.
+     * #3873: the reminder-row delete and the task write are one database transaction,
+     * and alarm cancellation runs only after the commit. A failed task write therefore
+     * does NOT cancel the alarm: the transaction rolls back (against Room the rows are
+     * restored — see `TaskReminderCleanupAtomicityTest`), and the post-commit cancellation
+     * is never reached. The in-memory fake has no real rollback, so the fake-level
+     * observable is that no alarm was cancelled and the failure is reported.
      */
     @Test
-    fun `a failed delete after a successful cancel leaves the task without its reminder`() =
+    fun `a failed task write does not cancel the alarm and reports the failure`() =
         withVm { vm ->
             fakeRepo.seed(task("t1", "Doomed"))
-            val cancelled = mutableListOf<TaskId>()
+            fakeReminderRepo.seed(reminder("r1", "t1"))
+            val cancelled = mutableListOf<ReminderId>()
             val scoped =
                 createVmIn { scope ->
                     AgendaViewModel(
@@ -744,7 +766,11 @@ class AgendaViewModelTest {
                 scoped.onIntent(AgendaIntent.TaskDeleteClicked(TaskId("t1")))
                 runCurrent()
 
-                assertEquals(listOf(TaskId("t1")), cancelled)
+                assertEquals(
+                    emptyList<ReminderId>(),
+                    cancelled,
+                    "no alarm is cancelled before the transaction commits",
+                )
                 assertNull(archivedAt("t1"), "the task survives a rejected delete")
                 assertNull(scoped.pendingDelete.value)
                 assertTrue(events.any { it is AgendaUiEvent.ShowError })
@@ -753,7 +779,7 @@ class AgendaViewModelTest {
             }
         }
 
-    private fun recordingScheduler(sink: MutableList<TaskId>) =
+    private fun recordingScheduler(sink: MutableList<ReminderId>) =
         object : ReminderScheduler {
             override val isSupported: Boolean = true
 
@@ -762,14 +788,236 @@ class AgendaViewModelTest {
             override suspend fun cancel(
                 id: ReminderId,
                 userId: UserId,
-            ) {}
+            ): ReminderCancelOutcome {
+                sink += id
+                return ReminderCancelOutcome.Cancelled
+            }
 
             override suspend fun cancelByTask(
                 taskId: TaskId,
                 userId: UserId,
-            ) {
-                sink += taskId
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
+        }
+
+    /** A reminder of [taskId], so the cleanup has a row to remove. */
+    private fun reminder(
+        id: String,
+        taskId: String,
+    ) = Reminder(
+        id = ReminderId(id),
+        taskId = TaskId(taskId),
+        userId = UserId("test-user"),
+        type = ReminderType.Gentle,
+        offsetMinutes = 10,
+        fireAt = 1_700_000_000_000,
+        recurringPattern = null,
+    )
+
+    /**
+     * A lock that says whether it is held.
+     *
+     * The coordinator takes it for the whole critical section, so a test can ask
+     * the question that matters for the delete: is the task row written while the
+     * lock is held? A lock that is released between the cleanup and the write would
+     * leave a window in which another owner could write a reminder for a task that
+     * is on its way out.
+     */
+    private class RecordingCrossProcessReminderLock : CrossProcessReminderLock {
+        var held: Boolean = false
+            private set
+
+        override suspend fun <T> withLock(block: suspend () -> T): T {
+            held = true
+            try {
+                return block()
+            } finally {
+                held = false
             }
+        }
+    }
+
+    /**
+     * A soft delete of a task touches the task row and nothing else: the reminders of
+     * that task used to stay in the table — armed, deliverable, and attached to a
+     * task the user can no longer see in the active lists.
+     */
+    @Test
+    fun `deleting a task deletes its reminder rows`() =
+        withVm { vm ->
+            fakeRepo.seed(task("t1", "Doomed"))
+            fakeReminderRepo.seed(reminder("r1", "t1"))
+            runCurrent()
+
+            vm.onIntent(AgendaIntent.TaskDeleteClicked(TaskId("t1")))
+            runCurrent()
+
+            assertTrue(
+                fakeReminderRepo.reminders.value.isEmpty(),
+                "the reminder rows of a deleted task must go with it",
+            )
+            assertNotNull(archivedAt("t1"))
+        }
+
+    /**
+     * The rows are what make a leftover alarm harmless: an alarm that fires after the
+     * task is gone finds no row and shows nothing. A task that is gone while its rows
+     * are still there is a reminder the user can neither see nor remove, so a failed
+     * cleanup stops the delete.
+     */
+    @Test
+    fun `a failed reminder cleanup leaves the task alive`() =
+        withVm { vm ->
+            fakeRepo.seed(task("t1", "Doomed"))
+            fakeReminderRepo.seed(reminder("r1", "t1"))
+            fakeReminderRepo.deleteByTaskOverride = Result.failure(IllegalStateException("disk full"))
+            runCurrent()
+
+            val events = mutableListOf<AgendaUiEvent>()
+            val collector = launch { vm.events.collect { events += it } }
+            try {
+                vm.onIntent(AgendaIntent.TaskDeleteClicked(TaskId("t1")))
+                runCurrent()
+
+                assertNull(archivedAt("t1"), "the task survives a cleanup that failed")
+                assertNull(vm.pendingDelete.value, "a delete that never happened offers no undo")
+                assertTrue(events.any { it is AgendaUiEvent.ShowError }, "the user must be told: $events")
+                assertTrue(
+                    fakeReminderRepo.reminders.value.isNotEmpty(),
+                    "the rows that could not be deleted stay, so the task is still there to own them",
+                )
+            } finally {
+                collector.cancel()
+            }
+        }
+
+    /**
+     * The cleanup and the task write are one critical section: a reminder written for
+     * a task that is on its way out would otherwise outlive the task.
+     */
+    @Test
+    fun `the task is deleted while the reminder lock is held`() =
+        withVm { vm ->
+            fakeRepo.seed(task("t1", "Doomed"))
+            val lock = RecordingCrossProcessReminderLock()
+            var heldAtDelete: Boolean? = null
+            fakeRepo.onSoftDelete { heldAtDelete = lock.held }
+            val scoped =
+                createVmIn { scope ->
+                    AgendaViewModel(
+                        deps =
+                            agendaDeps(
+                                reminderMutationCoordinator = ReminderMutationCoordinator(lock),
+                            ),
+                        definition = AgendaPresets.Inbox,
+                        scope = scope,
+                    )
+                }
+            runCurrent()
+
+            scoped.onIntent(AgendaIntent.TaskDeleteClicked(TaskId("t1")))
+            runCurrent()
+
+            assertEquals(true, heldAtDelete, "the task row must be written while the reminder lock is held")
+            assertNotNull(archivedAt("t1"))
+        }
+
+    /**
+     * An alarm that could not be confirmed stopped is not a reason to keep the rows:
+     * the rows go, so an alarm that fires afterwards finds nothing to deliver. The
+     * alternative — blocking the delete — would make the task undeletable for as
+     * long as the platform's scheduler is unreachable.
+     */
+    @Test
+    fun `an unconfirmed cancellation still removes the rows and the task`() =
+        withVm { vm ->
+            fakeRepo.seed(task("t1", "Doomed"))
+            fakeReminderRepo.seed(reminder("r1", "t1"))
+            val scoped =
+                createVmIn { scope ->
+                    AgendaViewModel(
+                        deps =
+                            agendaDeps(
+                                reminderScheduler = unconfirmedScheduler(),
+                            ),
+                        definition = AgendaPresets.Inbox,
+                        scope = scope,
+                    )
+                }
+            runCurrent()
+
+            scoped.onIntent(AgendaIntent.TaskDeleteClicked(TaskId("t1")))
+            runCurrent()
+
+            assertTrue(fakeReminderRepo.reminders.value.isEmpty(), "the rows go with the task")
+            assertNotNull(archivedAt("t1"), "an unconfirmed alarm does not block the delete")
+        }
+
+    /** A scheduler that could not confirm that the alarm is stopped. */
+    private fun unconfirmedScheduler() =
+        object : ReminderScheduler {
+            override val isSupported: Boolean = true
+
+            override suspend fun schedule(reminder: com.singularity.todo.feature.reminders.Reminder) = Unit
+
+            override suspend fun cancel(
+                id: ReminderId,
+                userId: UserId,
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Unconfirmed("the manager did not answer")
+
+            override suspend fun cancelByTask(
+                taskId: TaskId,
+                userId: UserId,
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Unconfirmed("the manager did not answer")
+        }
+
+    /**
+     * A bulk delete is the same step as the single one: the tasks leave the active
+     * lists, and their reminders go with them. A soft delete touches the task rows
+     * and nothing else, so the reminder rows of a deleted task would stay — armed,
+     * deliverable, and attached to tasks the user can no longer see.
+     */
+    @Test
+    fun `a bulk delete removes the reminders of every deleted task`() =
+        withVm { vm ->
+            fakeRepo.seed(task("t1", "First"), task("t2", "Second"))
+            fakeReminderRepo.seed(reminder("r1", "t1"), reminder("r2", "t2"))
+            runCurrent()
+
+            vm.onIntent(AgendaIntent.EnterSelectionMode(TaskId("t1")))
+            vm.onIntent(AgendaIntent.ToggleSelection(TaskId("t2")))
+            runCurrent()
+            vm.onIntent(AgendaIntent.DeleteSelected)
+            runCurrent()
+
+            assertTrue(
+                fakeReminderRepo.reminders.value.isEmpty(),
+                "the reminder rows of the deleted tasks must go with them",
+            )
+            assertNotNull(archivedAt("t1"))
+            assertNotNull(archivedAt("t2"))
+        }
+
+    /**
+     * A cleanup that failed stops the delete: a task that is gone while its reminder
+     * rows are still there is a reminder the user can neither see nor remove.
+     */
+    @Test
+    fun `a failed reminder cleanup stops a bulk delete`() =
+        withVm { vm ->
+            fakeRepo.seed(task("t1", "First"), task("t2", "Second"))
+            fakeReminderRepo.seed(reminder("r1", "t1"), reminder("r2", "t2"))
+            fakeReminderRepo.deleteByTaskOverride = Result.failure(IllegalStateException("disk full"))
+            runCurrent()
+
+            vm.onIntent(AgendaIntent.EnterSelectionMode(TaskId("t1")))
+            vm.onIntent(AgendaIntent.ToggleSelection(TaskId("t2")))
+            runCurrent()
+            vm.onIntent(AgendaIntent.DeleteSelected)
+            runCurrent()
+
+            assertNull(archivedAt("t1"), "the tasks survive a cleanup that failed")
+            assertNull(archivedAt("t2"), "the tasks survive a cleanup that failed")
+            assertNull(vm.pendingDelete.value, "a delete that never happened offers no undo")
         }
 
     // ─────────────────────────── Selection ──────────────────────────────────────

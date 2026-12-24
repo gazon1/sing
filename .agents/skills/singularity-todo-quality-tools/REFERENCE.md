@@ -68,12 +68,13 @@ Missing external tools fail in the command that needs them. The fix is always
 `mise install`; missing Python dependencies fail in `uv run` and the fix is
 `just setup`.
 
-**Three workflows, one required check.**
+**CI is the gate surface; device and Maestro workflows are separate.**
 
 | Workflow | Jobs | Notes |
 |---|---|---|
-| `.github/workflows/ci.yml` | `static`, `tests`, `android` (free/pro), `ci-gate` | `ci-gate` is the only branch-protection check. No path filters, on purpose: a required check skipped by a filter stays pending forever |
-| `.github/workflows/e2e.yml` | `plan`, `build-apk`, `e2e[shard]`, `nightly-alert` | Maestro. The APK is built once and shared |
+| `.github/workflows/ci.yml` | `static`, `tests`, `quick`, `concurrency`, `android` (free/pro), `detekt`, `ci-gate` | `CI gate` (GitHub Actions) is the intended single required check once rulesets are active. Its job graph carries the product verdicts; Android production and test compilation stay here |
+| `.github/workflows/android-device-tests.yml` | `plan`, `instrumented` | Separate hosted Android instrumentation workflow, not part of `CI gate`. `#2834` owns the local physical-device policy |
+| `.github/workflows/e2e.yml` | `plan`, `build-apk`, `e2e[shard]`, `nightly-alert` | Separate Maestro workflow, not part of `CI gate`. The APK is built once and shared; failures remain visible in Actions |
 | `.github/workflows/release.yml` | `meta`, `android`, `desktop`, `publish` | Tag-triggered; `workflow_dispatch` is a dry run |
 
 `tests` is deliberately **not** split further. Three couplings inside the old
@@ -253,7 +254,7 @@ This is a known detekt 2.x + Gradle 9.x CC incompatibility. Use `--no-configurat
 
 ### "detekt was compiled with Kotlin X but is currently running with Y"
 
-You are running the wrong detekt version. Stable 1.23.x supports Kotlin 2.0.x. For Kotlin 2.4.x use **detekt 2.0.0-alpha.6** (compiled against Kotlin 2.4.10).
+You are running the wrong detekt version. Stable 1.23.x supports Kotlin 2.0.x. For Kotlin 2.5.x use **detekt 2.0.0-alpha.8** (compiled against Kotlin 2.5.0).
 
 ### "Plugin not found" for detekt in submodule
 

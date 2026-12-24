@@ -78,7 +78,7 @@ class BackupKeepExistingTest {
                 restore(
                     writeArchive(
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             tasks = listOf(taskRow("task-1", "the archive's older title")),
                         ),
                         "older.zip",
@@ -103,7 +103,7 @@ class BackupKeepExistingTest {
                 restore(
                     writeArchive(
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             tasks =
                                 listOf(
                                     taskRow("task-1", "the archive's older title"),
@@ -137,7 +137,7 @@ class BackupKeepExistingTest {
                 restore(
                     writeArchive(
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             removals = mapOf(BackupEntityKind.TASKS to listOf("task-1", "task-2")),
                         ),
                         "removal.zip",
@@ -203,7 +203,7 @@ class BackupKeepExistingTest {
             restore(
                 writeArchive(
                     BackupPayload(
-                        schemaVersion = BackupFormat.SCHEMA_VERSION,
+                        schemaVersion = BackupFormat.json_schema_version,
                         tasks = listOf(member),
                     ),
                     "series.zip",
@@ -214,7 +214,7 @@ class BackupKeepExistingTest {
                 restore(
                     writeArchive(
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             tasks =
                                 listOf(
                                     member.copy(title = "the archive's member"),
@@ -289,13 +289,22 @@ class BackupKeepExistingTest {
                 userId = owner,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes =
             StableJson
                 .encodeToString(BackupManifest.serializer(), manifest)
                 .encodeToByteArray()
         val path = File(fixture.directory(), name).absolutePath
-        val written = JvmBackupCodec().export(manifestBytes, payloadBytes, attachments, path, fs)
+        val written =
+            JvmBackupCodec().export(
+                manifestBytes,
+                payloadBytes,
+                BackupFormat.ENTRY_JSON_PAYLOAD,
+                attachments,
+                path,
+                fs,
+            )
         assertTrue(written.isSuccess, "the archive was not written: ${written.exceptionOrNull()}")
         return path
     }
@@ -406,7 +415,7 @@ class BackupKeepExistingTest {
             archiveFile.writeBytes(archiveBytes)
             val archivePayload =
                 BackupPayload(
-                    schemaVersion = BackupFormat.SCHEMA_VERSION,
+                    schemaVersion = BackupFormat.json_schema_version,
                     tasks = removalTaskRows(now),
                     attachments =
                         listOf(

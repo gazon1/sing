@@ -193,8 +193,15 @@
 # seventy-eight tests became twenty-six classes and eighty tests. The fixture
 # moved with the floor, for the same reason it moved the last time.
 #
+# The restart proof joined the tier: `CommittedDataSurvivesRestartTest` — the
+# committed rows read back in a process that did not write them, and a database
+# that cannot be read refused rather than replaced — is the twenty-seventh class
+# and two more tests, and the floor moved with it: twenty-six classes and eighty
+# tests became twenty-seven classes and eighty-two tests. The fixture moved with
+# the floor, for the same reason it moved the last time.
+#
 # GENERATED:BEGIN — rewritten by --update-floor; do not hand-edit
-classes 26
-tests 80
+classes 27
+tests 82
 skipped 0
 # GENERATED:END

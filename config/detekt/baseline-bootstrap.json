@@ -82,9 +82,39 @@
       "reason": "The typed analysis of :adr-core. No findings, and the file says so."
     },
     {
+      "path": "config/detekt/baseline-integration-tests-typed.xml",
+      "entries": 0,
+      "reason": "The typed analysis of :integration-tests. No findings, and the file says so."
+    },
+    {
       "path": "config/detekt/baseline-core-base-typed.xml",
       "entries": 0,
       "reason": "The typed analysis of :core-base. No findings, and the file says so."
+    },
+    {
+      "path": "config/detekt/baseline-protobuf-typed.xml",
+      "entries": 0,
+      "reason": "The typed analysis of :spike:protobuf. No findings, and the file says so."
+    },
+    {
+      "path": "config/detekt/baseline-shared-test-fixtures-typed.xml",
+      "entries": 0,
+      "reason": "The typed analysis of :shared-test-fixtures. No findings, and the file says so."
+    },
+    {
+      "path": "config/detekt/baseline-sync-ingress-typed.xml",
+      "entries": 0,
+      "reason": "The typed analysis of :sync-ingress. No findings, and the file says so."
+    },
+    {
+      "path": "config/detekt/baseline-sync-integration-typed.xml",
+      "entries": 0,
+      "reason": "The typed analysis of :sync-integration. No findings, and the file says so."
+    },
+    {
+      "path": "config/detekt/baseline-sync-proto-typed.xml",
+      "entries": 0,
+      "reason": "The typed analysis of :sync-proto. No findings, and the file says so."
     }
   ]
 }

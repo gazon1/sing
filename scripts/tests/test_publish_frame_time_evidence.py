@@ -1063,3 +1063,7 @@ class RenderTableTest(unittest.TestCase):
             result = self._render(tmp, report)
             self.assertEqual(result.returncode, 1)
             self.assertNotIn("| `", result.stdout)
+
+
+if __name__ == '__main__':
+    unittest.main()

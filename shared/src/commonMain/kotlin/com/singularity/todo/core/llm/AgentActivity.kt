@@ -84,5 +84,12 @@ data class AgentActivityState(
             is AgentEvent.PlanUpdated -> {
                 copy(plan = event.steps.toImmutableList())
             }
+
+            // A retry is not something the agent did with the user's data: it is the transport
+            // trying again. The reader is told about it separately, and the activity — the tool
+            // calls and the plan — does not change.
+            is AgentEvent.Retry -> {
+                this
+            }
         }
 }

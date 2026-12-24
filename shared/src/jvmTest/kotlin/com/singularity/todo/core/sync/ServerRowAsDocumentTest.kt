@@ -29,6 +29,7 @@ class ServerRowAsDocumentTest {
     fun `a row without an id and an owner becomes a document with both`() {
         val document =
             writer().documentFromRow(
+                DocType.Task,
                 "task-1",
                 buildJsonObject { put("title", JsonPrimitive("Buy milk")) },
             )
@@ -51,6 +52,7 @@ class ServerRowAsDocumentTest {
     fun `a document that names an owner keeps it`() {
         val document =
             writer().documentFromRow(
+                DocType.Task,
                 "task-1",
                 buildJsonObject {
                     put("id", JsonPrimitive("task-1"))

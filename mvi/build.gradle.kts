@@ -25,7 +25,7 @@ import java.util.Properties
  */
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidMultiplatformLibrary)
+    id("com.android.kotlin.multiplatform.library")
     alias(libs.plugins.detekt)
 }
 
@@ -37,7 +37,7 @@ kotlin {
     android {
         namespace = "com.singularity.todo.mvi"
         compileSdk =
-            libs.versions.sdk.compile
+            libs.versions.sdk.compile.major
                 .get()
                 .toInt()
         minSdk =
@@ -50,8 +50,9 @@ kotlin {
         }
     }
 
-    // The JVM ABI dump is the member-level contract KGP can check. The dump lives
-    // under `mvi/api/jvm/` and is compared by `checkKotlinAbi`; update it with
+    // The ABI dumps are the member-level contract KGP can check. The dumps live
+    // under `mvi/api/jvm/` and `mvi/api/android/` and are compared by
+    // `checkKotlinAbi`; update them with
     // `updateKotlinAbi` when an intentional public API change is made. It covers
     // JVM-target public members — stronger than the source scan for member
     // visibility — but it does not see androidMain-only declarations, it does not

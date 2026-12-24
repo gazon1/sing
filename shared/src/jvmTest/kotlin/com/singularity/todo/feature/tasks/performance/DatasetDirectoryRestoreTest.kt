@@ -4,6 +4,7 @@ import com.singularity.todo.core.backup.BackupDomain
 import com.singularity.todo.core.backup.BackupFormat
 import com.singularity.todo.core.backup.BackupManifest
 import com.singularity.todo.core.backup.BackupPayload
+import com.singularity.todo.core.backup.BackupPayloadEncoding
 import com.singularity.todo.core.backup.TagDto
 import com.singularity.todo.core.backup.TaskDto
 import com.singularity.todo.core.backup.TaskTagDto
@@ -72,7 +73,7 @@ class DatasetDirectoryRestoreTest {
     private fun writeDatasetDirectory(): File {
         val payload =
             BackupPayload(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 tasks =
                     listOf(
                         TaskDto(
@@ -108,12 +109,13 @@ class DatasetDirectoryRestoreTest {
                 userId = UserId.anonymous,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes = StableJson.encodeToString(BackupManifest.serializer(), manifest).encodeToByteArray()
 
         val directory = File(fixture.directory(), "dataset").apply { mkdirs() }
         File(directory, BackupFormat.ENTRY_MANIFEST).writeBytes(manifestBytes)
-        File(directory, BackupFormat.ENTRY_PAYLOAD).writeBytes(payloadBytes)
+        File(directory, BackupFormat.ENTRY_JSON_PAYLOAD).writeBytes(payloadBytes)
         return directory
     }
 

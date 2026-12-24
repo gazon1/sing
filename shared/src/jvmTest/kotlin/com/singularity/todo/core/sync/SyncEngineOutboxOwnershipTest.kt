@@ -87,7 +87,7 @@ class SyncEngineOutboxOwnershipTest {
         activeOwner: String = ownerA,
         /** How the server answers each patch it is sent. */
         answer: (DeltaPatch) -> PatchResult = { PatchResult(it.patchId, ok = true, newVersion = 1) },
-        retryPolicy: PatchRetryPolicy = PatchRetryPolicy(),
+        retryPolicy: PatchRetryPolicy = SyncWorkBudget.patchRetryPolicy,
     ): Harness {
         val api = FakeSyncApiClient()
         val auth =
@@ -286,7 +286,12 @@ class SyncEngineOutboxOwnershipTest {
                 harness(
                     scope = this,
                     activeOwner = ownerA,
-                    retryPolicy = PatchRetryPolicy(maxAttempts = 1),
+                    retryPolicy =
+                        PatchRetryPolicy(
+                            baseDelayMs = SyncWorkBudget.patchRetryBaseDelayMillis,
+                            maxDelayMs = SyncWorkBudget.patchRetryMaxDelayMillis,
+                            maxAttempts = 1,
+                        ),
                     answer = { PatchResult(it.patchId, ok = false, error = "server busy") },
                 )
             assertTrue(h.engine.enqueue(TestEntity("doomed")).isSuccess)

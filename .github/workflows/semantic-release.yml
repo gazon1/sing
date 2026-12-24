@@ -1,0 +1,93 @@
+# Generated from Pkl. DO NOT EDIT.
+name: Semantic release
+'on':
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      publish:
+        description: Publish the release. Only the CI pipeline may set this.
+        default: false
+        type: boolean
+    secrets:
+      RELEASE_APP_PRIVATE_KEY:
+        required: true
+      RELEASE_APP_ID:
+        required: false
+concurrency:
+  group: semantic-release-${{ github.ref }}
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+    - name: Only a push to main may publish
+      if: inputs.publish == true
+      env:
+        EVENT: ${{ github.event_name }}
+        REF: ${{ github.ref }}
+      run: |
+        set -euo pipefail
+        [ "$EVENT" = "push" ] \
+          || { echo "::error::a release may only be published from a push to main, not from $EVENT"; exit 1; }
+        [ "$REF" = "refs/heads/main" ] \
+          || { echo "::error::a release may only be published from main, not from $REF"; exit 1; }
+    - id: app-token
+      if: inputs.publish == true
+      uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      with:
+        app-id: ${{ vars.RELEASE_APP_ID || secrets.RELEASE_APP_ID }}
+        private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+    - name: A publication holds no other credential
+      if: inputs.publish == true
+      env:
+        APP_TOKEN: ${{ steps.app-token.outputs.token }}
+      run: |
+        set -euo pipefail
+        [ -n "$APP_TOKEN" ] \
+          || { echo "::error::the GitHub App token is empty — no tag is pushed and no release is created"; exit 1; }
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        fetch-depth: 0
+        token: ${{ inputs.publish == true && steps.app-token.outputs.token || github.token }}
+    - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+      with:
+        install: true
+    - name: Install the release toolchain
+      run: npm ci
+    - name: The commit must be the tip of main
+      if: inputs.publish == true
+      env:
+        SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+        git fetch --prune --force origin +refs/heads/main:refs/remotes/origin/main
+        git merge-base --is-ancestor "$SHA" origin/main \
+          || { echo "::error::$SHA is not contained in main"; exit 1; }
+        tip=$(git rev-parse origin/main)
+        [ "$tip" = "$SHA" ] \
+          || { echo "::error::main is at $tip, not at $SHA — releasing $SHA would publish a stale version; no release is created"; exit 1; }
+    - name: main must still be at this commit
+      if: inputs.publish == true
+      env:
+        SHA: ${{ github.sha }}
+      run: |
+        set -euo pipefail
+        git fetch --prune --force origin +refs/heads/main:refs/remotes/origin/main
+        tip=$(git rev-parse origin/main)
+        [ "$tip" = "$SHA" ] \
+          || { echo "::error::main moved to $tip while the release was waiting — no tag, no release"; exit 1; }
+    - name: Create the release
+      if: inputs.publish == true
+      env:
+        GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
+      run: npx semantic-release
+    - name: Validate the release without publishing it
+      if: inputs.publish != true
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: npx semantic-release --dry-run --no-ci

@@ -306,4 +306,11 @@ private class FailingUnitOfWork : UnitOfWork {
         block()
         throw IllegalStateException("The commit of the plan fails")
     }
+
+    override suspend fun <R> writeWithAfterCommit(block: suspend ((suspend () -> Unit) -> Unit) -> R): R {
+        // The commit never happens here, so the work that waits for it never runs:
+        // the registrar is a no-op.
+        block { _ -> }
+        throw IllegalStateException("The commit of the plan fails")
+    }
 }

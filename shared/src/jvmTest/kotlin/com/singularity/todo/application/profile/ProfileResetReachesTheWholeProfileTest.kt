@@ -9,6 +9,7 @@ import com.singularity.todo.core.attachments.AttachmentStorage
 import com.singularity.todo.core.attachments.annotation.AttachmentAnnotationEntity
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.config.RemoteConfigCacheEntity
+import com.singularity.todo.core.database.AfterCommitFailure
 import com.singularity.todo.core.database.AgendaViewEntity
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.ChecklistItemEntity
@@ -43,6 +44,7 @@ import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.core.sync.SyncShadowEntity
 import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.core.text.FieldOwnedText
+import com.singularity.todo.core.wipe.ProfileCleanupObligationEntity
 import com.singularity.todo.feature.agenda.data.SavedAgendaViewsRepositoryImpl
 import com.singularity.todo.feature.ai.chat.data.ChatConversationEntity
 import com.singularity.todo.feature.ai.chat.data.ChatMessageEntity
@@ -60,6 +62,7 @@ import com.singularity.todo.feature.tags.data.TagGroupRepositoryImpl
 import com.singularity.todo.feature.tags.data.TagsRepositoryImpl
 import com.singularity.todo.feature.tasks.data.TaskRepositoryImpl
 import com.singularity.todo.feature.tasks.domain.logic.DependencyValidatorImpl
+import com.singularity.todo.feature.tasks.domain.model.EditorDraftKey
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
 import com.singularity.todo.feature.tasks.domain.model.TaskKind
@@ -70,7 +73,6 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
-import com.singularity.todo.test.fakes.FakeUnitOfWork
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
@@ -88,6 +90,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -759,6 +762,595 @@ class ProfileResetReachesTheWholeProfileTest {
             )
         }
 
+    /**
+     * A reset that runs inside another transaction waits for **that** transaction.
+     *
+     * The profile delete is one: it counts the queue, wipes the content and
+     * removes the profile in a single transaction, and the files of the deleted
+     * attachments belong to that transaction's commit. A reset that deleted them
+     * on its own would take the bytes away from rows a rollback is about to bring
+     * back — a row pointing at a file that is not there any more.
+     */
+    @Test
+    fun `the files wait for the commit of the transaction that owns the reset`() =
+        runTest {
+            val storage = attachmentStorage()
+            val path = seedAttachmentFile(storage)
+
+            RoomUnitOfWork(db).writeWithAfterCommit { registerAfterCommit ->
+                resetter(attachmentStorage = storage).resetContent(registerAfterCommit)
+
+                assertTrue(
+                    storage.fileExists(path),
+                    "the file is still there while the transaction that owns the reset is open",
+                )
+            }
+
+            assertFalse(
+                storage.fileExists(path),
+                "the file goes when the transaction that owns the reset commits",
+            )
+            assertTrue(
+                db.attachmentCleanupDao().listAll().isEmpty(),
+                "the journal row is acknowledged when the cleanup has run",
+            )
+        }
+
+    @Test
+    fun `a rollback of the transaction that owns the reset leaves the file and the row`() =
+        runTest {
+            val storage = attachmentStorage()
+            val path = seedAttachmentFile(storage)
+
+            assertFailsWith<IllegalStateException> {
+                RoomUnitOfWork(db).writeWithAfterCommit { registerAfterCommit ->
+                    resetter(attachmentStorage = storage).resetContent(registerAfterCommit)
+                    error("the transaction fails after the reset")
+                }
+            }
+
+            assertTrue(
+                storage.fileExists(path),
+                "the file is still there: a rollback brings the row back and cannot bring " +
+                    "the file back, so the file must not have gone before the commit",
+            )
+            assertEquals(
+                1,
+                db.attachmentDao().listAllForUser(alice.value).size,
+                "the row is back after the rollback",
+            )
+        }
+
+    /**
+     * The drafts wait for the commit of the transaction that owns the reset.
+     *
+     * ## Why the drafts wait, like the files
+     *
+     * A draft is not a row either. It lives in the `DataStore` the app's settings
+     * share a file with, and no Room transaction reaches it — so a rollback cannot
+     * bring a draft back, exactly as it cannot bring a file back.
+     *
+     * The difference is what the user is left with. A file that went before the
+     * commit leaves an attachment row pointing at bytes that are not there; a draft
+     * that went before the commit leaves a profile that is still there, still whole,
+     * and without the text the user had typed into it. The delete that was rolled
+     * back did not happen, and the work that belonged to it did.
+     *
+     * So the clear of the drafts waits for the commit of the transaction that owns
+     * the reset — the same wait the files wait for.
+     */
+    @Test
+    fun `the drafts wait for the commit of the transaction that owns the reset`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            RoomUnitOfWork(db).writeWithAfterCommit { registerAfterCommit ->
+                resetter(draftStore = store).resetContent(registerAfterCommit)
+
+                assertNotNull(
+                    store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                    "the draft is still there while the transaction that owns the reset is open",
+                )
+            }
+
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the draft goes when the transaction that owns the reset commits",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * A rollback of the transaction that owns the reset leaves the drafts.
+     *
+     * The rows come back on a rollback. The drafts do not — they are not in the
+     * database, and nothing can put them back. So a clear that happened before the
+     * rollback took the user's work away over a delete that did not happen.
+     */
+    @Test
+    fun `a rollback of the transaction that owns the reset leaves the drafts`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            assertFailsWith<IllegalStateException> {
+                RoomUnitOfWork(db).writeWithAfterCommit { registerAfterCommit ->
+                    resetter(draftStore = store).resetContent(registerAfterCommit)
+                    error("the transaction fails after the reset")
+                }
+            }
+
+            assertNotNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the draft is outside the database: a rollback brings the rows back and " +
+                    "cannot bring the draft back, so the draft must not have gone before " +
+                    "the commit",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * A reset that owns its own transaction clears the drafts when it commits.
+     *
+     * The wait is for the commit of the transaction that owns the reset — and a
+     * reset nobody else owns opens one of its own, so the drafts still go. A reset
+     * that only cleared them inside the transaction would have been right about the
+     * rollback and wrong about the reset itself.
+     */
+    @Test
+    fun `the drafts are cleared when the reset owns the transaction`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            resetter(draftStore = store).resetContent()
+
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the reset owns the transaction, so the drafts go when it commits",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    // ─── The obligation that survives the process ──────────────────────────────
+
+    /**
+     * A rollback leaves no cleanup obligation behind.
+     *
+     * The obligation is written in the transaction that owns the reset, so a
+     * transaction that fails takes it back with everything else. An obligation that
+     * outlived a rollback would pay a cleanup for a wipe that never happened — and
+     * the wipe it was about may belong to a profile that is still there.
+     */
+    @Test
+    fun `a rollback of the transaction that owns the reset leaves no cleanup obligation`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+
+            assertFailsWith<IllegalStateException> {
+                RoomUnitOfWork(db).writeWithAfterCommit { registerAfterCommit ->
+                    resetter(draftStore = store).resetContent(registerAfterCommit)
+                    error("the transaction fails after the reset")
+                }
+            }
+
+            assertTrue(
+                db.profileCleanupObligationDao().listAll().isEmpty(),
+                "a rollback takes the obligation back with the rows: " +
+                    "${db.profileCleanupObligationDao().listAll()}",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * The commit writes the obligation, and the work that pays it takes it away.
+     *
+     * The obligation is the durable form of the work that waits for the commit: it
+     * is written inside the transaction, so a process that dies between the commit
+     * and the work finds it again. The action registered here runs after the commit
+     * and before the cleanup, so it sees the obligation as the commit left it.
+     */
+    @Test
+    fun `the commit writes the cleanup obligation and the cleanup takes it away`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+            var atCommit: List<ProfileCleanupObligationEntity> = emptyList()
+
+            RoomUnitOfWork(db).writeWithAfterCommit { registerAfterCommit ->
+                registerAfterCommit {
+                    atCommit = db.profileCleanupObligationDao().listAll()
+                }
+                resetter(draftStore = store).resetContent(registerAfterCommit)
+            }
+
+            assertEquals(1, atCommit.size, "the commit left the obligation behind: $atCommit")
+            assertEquals(
+                ProfileCleanupObligationEntity.KIND_DRAFTS,
+                atCommit.first().kind,
+                "the obligation is about the drafts",
+            )
+            assertTrue(
+                db.profileCleanupObligationDao().listAll().isEmpty(),
+                "the work that paid the obligation took it away: " +
+                    "${db.profileCleanupObligationDao().listAll()}",
+            )
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the drafts are gone with the obligation",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * A cleanup that fails leaves the obligation standing.
+     *
+     * The row is removed only after the drafts are actually gone, so a failure of
+     * the clear leaves the promise in place and the next run can keep it. An
+     * obligation that was dropped on a failure would take the drafts with it: they
+     * would stay in the store for ever, with nothing left to say they were owed.
+     */
+    @Test
+    fun `a failure of the drafts cleanup leaves the obligation for a retry`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            assertFailsWith<AfterCommitFailure> {
+                resetter(draftStore = FailingDraftStore(store, alice)).resetContent()
+            }
+
+            val pending = db.profileCleanupObligationDao().listAll()
+            assertEquals(1, pending.size, "the obligation is still owed: $pending")
+            assertEquals(
+                ProfileCleanupObligationEntity.draftsObligationId(alice.value),
+                pending.first().id,
+                "the obligation is the one that was written",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * The retry finishes the cleanup and takes the obligation away.
+     *
+     * The obligation is paid by the next run that finds it — the run that starts
+     * after the process that owed it died. Clearing the drafts again is harmless,
+     * and the row goes away only when the work is done.
+     */
+    @Test
+    fun `a retry finishes the cleanup and takes the obligation away`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            assertFailsWith<AfterCommitFailure> {
+                resetter(draftStore = FailingDraftStore(store, alice)).resetContent()
+            }
+            assertNotNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the failed cleanup left the draft alone",
+            )
+
+            // The next run: a coordinator that knows nothing about the failure and
+            // only sees the journal it finds in the database.
+            resetter(draftStore = store).resumePendingObligations()
+
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the retry cleared the drafts",
+            )
+            assertTrue(
+                db.profileCleanupObligationDao().listAll().isEmpty(),
+                "the paid obligation is gone: ${db.profileCleanupObligationDao().listAll()}",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * A restart picks the unfinished obligation up.
+     *
+     * The process that died between the commit and the work is gone, and the next
+     * process has to find the obligation in the database — not in the memory of the
+     * run that wrote it. The coordinator here is a new one over the same database:
+     * it has no memory of the delete that wrote the row, and it pays it anyway.
+     */
+    @Test
+    fun `a restart resumes the obligation that was left behind`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            assertFailsWith<AfterCommitFailure> {
+                resetter(draftStore = FailingDraftStore(store, alice)).resetContent()
+            }
+
+            // The restart: a fresh coordinator over the same database.
+            val restarted = resetter(draftStore = store)
+            restarted.resumePendingObligations()
+
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the restart finished the cleanup the dead process owed",
+            )
+            assertTrue(
+                db.profileCleanupObligationDao().listAll().isEmpty(),
+                "the paid obligation is gone: ${db.profileCleanupObligationDao().listAll()}",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * The retry clears the drafts of the profile it is about and nobody else's.
+     *
+     * The obligation names the identity whose drafts it clears, so a run that pays
+     * it cannot wander into the namespace of another profile: the drafts of the
+     * other profile are still there afterwards.
+     */
+    @Test
+    fun `the retry does not touch the drafts of another profile`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            val otherStore =
+                UserScopedDraftStore(
+                    FakeProfileAwareCurrentUser(
+                        authRepository = FakeAuthRepository(Session.Anonymous(bob)),
+                    ),
+                    DataStoreDraftStore(dataStore),
+                )
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+            otherStore.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+            db.profileCleanupObligationDao().insert(draftsObligation(alice.value, 0L))
+
+            resetter(draftStore = store).resumePendingObligations()
+
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the drafts of the profile the obligation is about are gone",
+            )
+            assertNotNull(
+                otherStore.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the drafts of another profile are still there",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * A failing obligation does not hold the other one hostage.
+     *
+     * The obligations are independent: the drafts of one profile must not wait for
+     * the drafts of another. The failure is still reported — the work that is owed
+     * has to be visible — but it is reported after the work that could be done was
+     * done.
+     */
+    @Test
+    fun `a failing obligation does not block the other one`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            val otherStore =
+                UserScopedDraftStore(
+                    FakeProfileAwareCurrentUser(
+                        authRepository = FakeAuthRepository(Session.Anonymous(bob)),
+                    ),
+                    DataStoreDraftStore(dataStore),
+                )
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+            otherStore.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+            db.profileCleanupObligationDao().insert(draftsObligation(alice.value, 0L))
+            db.profileCleanupObligationDao().insert(draftsObligation(bob.value, 1L))
+
+            assertFailsWith<IllegalStateException> {
+                resetter(draftStore = FailingDraftStore(store, alice)).resumePendingObligations()
+            }
+
+            val pending = db.profileCleanupObligationDao().listAll()
+            assertEquals(
+                listOf(ProfileCleanupObligationEntity.draftsObligationId(alice.value)),
+                pending.map { it.id },
+                "only the obligation that failed is still owed: $pending",
+            )
+            assertNotNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the drafts of the profile whose cleanup failed are still there",
+            )
+            assertNull(
+                otherStore.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the other obligation was paid even though the first one failed",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /** The obligation that clears the drafts of one profile-scoped identity. */
+    private fun draftsObligation(
+        scopedUserId: String,
+        createdAt: Long,
+    ) = ProfileCleanupObligationEntity(
+        id = ProfileCleanupObligationEntity.draftsObligationId(scopedUserId),
+        kind = ProfileCleanupObligationEntity.KIND_DRAFTS,
+        scopedUserId = scopedUserId,
+        state = ProfileCleanupObligationEntity.STATE_PENDING,
+        createdAt = createdAt,
+    )
+
+    /**
+     * A draft store that refuses to clear the drafts of one identity.
+     *
+     * The failure is per identity on purpose: a store that failed for everybody
+     * would not say whether one obligation can hold another hostage.
+     */
+    private class FailingDraftStore(private val delegate: DraftStore, private val failing: UserId) :
+        DraftStore by delegate {
+        override suspend fun clearPrefixForUser(
+            userId: UserId,
+            prefix: String,
+        ) {
+            if (userId == failing) {
+                error("the draft store is broken for $userId")
+            }
+            delegate.clearPrefixForUser(userId, prefix)
+        }
+    }
+
+    /**
+     * A failed attachment deletion does not stop the draft cleanup.
+     *
+     * The work that waits for the commit is a set of obligations, and one of them
+     * failing must not leave the others undone: the drafts still have to go when the
+     * attachment files could not. The failure of the files is still reported — and
+     * the journal still keeps the paths, so a later run can finish the cleanup.
+     */
+    @Test
+    fun `a failed attachment deletion does not stop the draft cleanup`(
+        @TempDir dir: File,
+    ) = runTest {
+        val expected = AttachmentDeleteUnavailable()
+        val failingStorage =
+            object : AttachmentStorage(
+                fs = JvmFileSystem(),
+                dir = fixture.directory().absolutePath,
+            ) {
+                override suspend fun deleteFile(path: String): Result<Boolean> = Result.failure(expected)
+            }
+        val path = seedAttachmentFile(failingStorage)
+
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "user_settings.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
+            store.save(TaskDraftKeys.TASK_CREATE, leftoverDraft(), TaskDraft.serializer())
+
+            val thrown =
+                assertFailsWith<AfterCommitFailure> {
+                    resetter(
+                        draftStore = store,
+                        attachmentStorage = failingStorage,
+                    ).resetContent()
+                }
+
+            assertSame(
+                expected,
+                thrown.cause,
+                "the failure of the filesystem must reach the caller, not be swallowed",
+            )
+            assertNull(
+                store.load(TaskDraftKeys.TASK_CREATE, TaskDraft.serializer()),
+                "the draft cleanup ran even though the file cleanup failed — a failure " +
+                    "of one obligation must not leave the others undone",
+            )
+            assertTrue(
+                failingStorage.fileExists(path),
+                "a failed delete must leave the file alone",
+            )
+            assertEquals(
+                1,
+                db.attachmentCleanupDao().listAll().size,
+                "the journal keeps the path, so a later run can finish the cleanup",
+            )
+        } finally {
+            storeScope.cancel()
+        }
+    }
+
+    /**
+     * A failed attachment deletion leaves the file and journal row in place.
+     *
+     * The failure reaches the caller as an [AfterCommitFailure]: the transaction
+     * committed — the rows are gone — and the work that waits for the commit is
+     * still owed. The journal keeps the path, so a later run finishes the cleanup.
+     */
     @Test
     fun `a failed attachment deletion leaves the file and journal row in place`() =
         runTest {
@@ -773,11 +1365,15 @@ class ProfileResetReachesTheWholeProfileTest {
             val path = seedAttachmentFile(failingStorage)
 
             val thrown =
-                assertFailsWith<AttachmentDeleteUnavailable> {
+                assertFailsWith<AfterCommitFailure> {
                     resetter(attachmentStorage = failingStorage).resetContent()
                 }
 
-            assertSame(expected, thrown, "the reset must surface the filesystem failure it met")
+            assertSame(
+                expected,
+                thrown.cause,
+                "the reset must surface the filesystem failure it met",
+            )
 
             assertTrue(
                 failingStorage.fileExists(path),
@@ -894,9 +1490,15 @@ class ProfileResetReachesTheWholeProfileTest {
                 }
             val path = seedAttachmentFile(storage)
 
-            assertFailsWith<AttachmentDeleteUnavailable> {
-                resetter(attachmentStorage = storage).resetContent()
-            }
+            val thrown =
+                assertFailsWith<AfterCommitFailure> {
+                    resetter(attachmentStorage = storage).resetContent()
+                }
+
+            assertIs<AttachmentDeleteUnavailable>(
+                thrown.cause,
+                "the failure of the file store is the cause of the owed work",
+            )
 
             assertFalse(storage.fileExists(path), "the first attempt must really remove the file")
             assertEquals(
@@ -942,11 +1544,11 @@ class ProfileResetReachesTheWholeProfileTest {
                 }
 
             val thrown =
-                assertFailsWith<AttachmentDeleteUnavailable> {
+                assertFailsWith<AfterCommitFailure> {
                     resetter(attachmentStorage = storage).resetContent()
                 }
 
-            assertSame(expected, thrown, "the first ordinary failure must reach the caller")
+            assertSame(expected, thrown.cause, "the first ordinary failure must reach the caller")
             assertTrue(storage.fileExists(firstPath), "the failed job must remain pending")
             assertFalse(storage.fileExists(secondPath), "the later job must still run")
             assertEquals(
@@ -1631,26 +2233,6 @@ class ProfileResetReachesTheWholeProfileTest {
     }
 
     /**
-     * The draft keys the editors write, read from the constants of `TaskDraftKeys`.
-     *
-     * The writers and the cleanup are two different members of the same object: the
-     * editors save under the constants, and the reset clears the prefixes in
-     * `EDITOR_RESTORE_PREFIXES`. Reading the writers from the constants — rather
-     * than from the cleanup list — is what keeps this check from being circular: a
-     * list built from the cleanup list would supply its own expectations, and a
-     * writer that used a key the cleanup did not name would never be noticed.
-     *
-     * The constants are read by reflection, so a key added to the object is picked
-     * up here without the test being edited — and the check below says whether the
-     * cleanup reaches it.
-     */
-    private fun writerDraftKeys(): List<String> =
-        TaskDraftKeys::class.java.fields
-            .filter { it.type == String::class.java }
-            .map { it.get(null) as String }
-            .distinct()
-
-    /**
      * The draft keys the editors write, expanded into the concrete keys a user
      * would have written.
      *
@@ -1659,34 +2241,63 @@ class ProfileResetReachesTheWholeProfileTest {
      * and not the others is a clear that reached the prefix by luck.
      */
     private fun editorScenarioDraftKeys(): List<String> =
-        writerDraftKeys().flatMap { key ->
-            if (key == TaskDraftKeys.AGENDA_SECTION_PREFIX) {
+        TaskDraftKeys.EDITOR_RESTORE_PREFIXES.flatMap { prefix ->
+            if (prefix == TaskDraftKeys.AGENDA_SECTION_PREFIX) {
                 listOf("inbox", "today", "someday", "week-42").map { section ->
                     TaskDraftKeys.agendaSection(section)
                 }
             } else {
-                listOf(key)
+                listOf(prefix)
             }
         }
 
     /**
-     * Every draft key the editors write is inside the namespace the reset clears.
+     * Every declared draft key is taken by the profile reset.
      *
-     * The two lists are independent: the keys come from the writers' constants, the
-     * prefixes from the cleanup. A key the editors write and the cleanup does not
-     * name is a draft that survives the reset — and it is the *editor* that is then
-     * wrong, because it restores a draft the user believes was erased.
+     * The declaration says which keys the editors write and what a reset does with
+     * each of them. This test watches the reset rather than the list it was given:
+     * a draft is written under every declared key, the reset runs, and every key
+     * the declaration clears is empty afterwards.
+     *
+     * A key that the declaration does not clear survives — and that is the decision
+     * the declaration makes, stated in one place.
      */
     @Test
-    fun `every draft key the editors write is inside the namespace the reset clears`() {
-        val prefixes = TaskDraftKeys.EDITOR_RESTORE_PREFIXES
+    fun `every declared draft key is taken by the profile reset`(
+        @TempDir dir: File,
+    ) = runTest {
+        val storeScope = CoroutineScope(SupervisorJob() + testScheduler)
+        try {
+            val dataStore =
+                PreferenceDataStoreFactory.create(scope = storeScope) {
+                    File(dir, "declared_drafts.preferences_pb")
+                }
+            val store = UserScopedDraftStore(currentUser, DataStoreDraftStore(dataStore))
 
-        writerDraftKeys().forEach { key ->
-            assertTrue(
-                prefixes.any { prefix -> key == prefix || key.startsWith(prefix) },
-                "the editors write a draft at $key and the reset does not clear it — " +
-                    "the cleanup's prefixes are $prefixes",
-            )
+            EditorDraftKey.entries.forEach { entry ->
+                store.save(entry.key, leftoverDraft(), TaskDraft.serializer())
+            }
+
+            resetter(draftStore = store).resetContent()
+
+            EditorDraftKey.entries.forEach { entry ->
+                val left = store.load(entry.key, TaskDraft.serializer())
+                if (entry.clearedOnProfileReset) {
+                    assertNull(
+                        left,
+                        "the draft at ${entry.key} is the profile's content and the reset " +
+                            "must take it with it",
+                    )
+                } else {
+                    assertNotNull(
+                        left,
+                        "the declaration says the draft at ${entry.key} is not the profile's " +
+                            "content, so the reset must leave it",
+                    )
+                }
+            }
+        } finally {
+            storeScope.cancel()
         }
     }
 
@@ -1711,6 +2322,7 @@ class ProfileResetReachesTheWholeProfileTest {
                     SavedAgendaViewsRepositoryImpl(
                         agendaViewDao = db.agendaViewDao(),
                         currentUser = currentUser,
+                        unitOfWork = RoomUnitOfWork(db),
                         clock = clock,
                     ),
                 tagsRepository = tagsRepository,
@@ -1723,7 +2335,7 @@ class ProfileResetReachesTheWholeProfileTest {
                         clock = clock,
                         currentUser = currentUser,
                         syncRepository = syncRepository,
-                        unitOfWork = FakeUnitOfWork(),
+                        unitOfWork = RoomUnitOfWork(db),
                     ),
                 reminderDao = db.reminderDao(),
                 projectReminderDao = db.projectReminderDao(),
@@ -1739,14 +2351,22 @@ class ProfileResetReachesTheWholeProfileTest {
                 googleEventShadowDao = db.googleEventShadowDao(),
                 chatConversationDao = db.chatConversationDao(),
                 chatMessageDao = db.chatMessageDao(),
+                profileCleanupObligationDao = db.profileCleanupObligationDao(),
                 attachmentStorage = attachmentStorage,
                 // The real one, so that the reset's own transaction is a real
                 // transaction: a fake would run the block without a transaction and
                 // the rollback this test asks about could not happen.
+                //
+                // The repositories below are bound to the real one for the same
+                // reason: this file claims that a rollback leaves the rows and the
+                // files in step, and a pass-through unit of work is not a
+                // transaction — the block it runs is not undone by a rollback of
+                // the transaction around it.
                 unitOfWork = RoomUnitOfWork(db),
             ),
         draftStore = draftStore,
         currentUser = currentUser,
+        clock = clock,
     )
 
     /** The storage the reset deletes the attachment files through. */
@@ -1790,7 +2410,7 @@ class ProfileResetReachesTheWholeProfileTest {
             currentUser = currentUser,
             syncRepository = syncRepository,
             dependencyValidator = DependencyValidatorImpl(db.taskDao(), currentUser),
-            unitOfWork = FakeUnitOfWork(),
+            unitOfWork = RoomUnitOfWork(db),
         )
 
     private fun tagsRepo(syncRepository: SyncRepository = FakeSyncRepository()) =
@@ -1799,7 +2419,7 @@ class ProfileResetReachesTheWholeProfileTest {
             clock = clock,
             currentUser = currentUser,
             syncRepository = syncRepository,
-            unitOfWork = FakeUnitOfWork(),
+            unitOfWork = RoomUnitOfWork(db),
         )
 
     private fun notesRepo(syncRepository: SyncRepository = FakeSyncRepository()) =
@@ -1809,7 +2429,7 @@ class ProfileResetReachesTheWholeProfileTest {
             clock = clock,
             currentUser = currentUser,
             syncRepository = syncRepository,
-            unitOfWork = FakeUnitOfWork(),
+            unitOfWork = RoomUnitOfWork(db),
         )
 
     private fun projectsRepo(syncRepository: SyncRepository = FakeSyncRepository()) =
@@ -1819,7 +2439,7 @@ class ProfileResetReachesTheWholeProfileTest {
             clock = clock,
             currentUser = currentUser,
             syncRepository = syncRepository,
-            unitOfWork = FakeUnitOfWork(),
+            unitOfWork = RoomUnitOfWork(db),
         )
 }
 

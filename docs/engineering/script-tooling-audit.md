@@ -14,6 +14,48 @@
 > name them describe the `af40cdc` snapshot, not the current tree. CI judges
 > the merge result, and `main` requires it.
 >
+> **#3637 delta.** `scripts/release_version.py` is gone. semantic-release
+> owns the version, the tag and the release notes, so the SemVer parser and
+> the prerelease classifier in that module had no remaining job. The Android
+> version code is no longer a counter in `config/release/version-code.txt`
+> either; it is derived from the commit count by
+> `scripts/release/release-versions.sh`, which replaces the module in the
+> release table below. The row that still names `scripts/release_version.py`
+> describes the `af40cdc` snapshot, not the current tree.
+>
+> **2026-12-17 delta.** The toolchain matrix gate is gone:
+> `scripts/check-build-toolchain-matrix.py` and
+> `scripts/tests/test_check_build_toolchain_matrix.py` are deleted, together
+> with the documentation page they policed,
+> `docs/architecture/build-toolchain-matrix.md`. Nothing replaced them: the
+> pinned toolchain is checked by the build, and the pins live in
+> `gradle.properties`, `gradle/libs.versions.toml` and the Gradle wrapper.
+> The tree now holds 654
+> tracked files under `scripts/` and 197 files matching
+> `scripts/tests/test_*.py`. The row below that still names the deleted script
+> describes the `af40cdc` snapshot, not the current tree. The deletion's own
+> ADR is the record.
+>
+> The same delta removed the `DETEKT_KOTLIN_COMPATIBILITY` table from
+> `scripts/build-version-catalog-gate.py` — a hand-written copy of a fact the
+> analyser itself knows — and added `--compile-tasks` to
+> `scripts/changed-modules.py`, which prints the compile task of every module
+> the build declares. The CI lane that reads it is `Toolchain build` in
+> `.github/workflows/ci.yml`; it is what makes a version bump compile before
+> it merges (ADR
+> `docs/decisions/2026-12-17-a-version-bump-is-compiled-before-it-merges.md`).
+>
+> **Later the same day, the catalog gate went too.** With Kover's version moved
+> to the one place that applies it (`gradle.properties`, through
+> `pluginManagement.plugins`; ADR
+> `docs/decisions/2026-12-17-one-version-one-place.md`), the gate had no
+> duplicated pair left to compare: every version it could compare was in the
+> catalogue by definition, and the catalogue's own versions are read by the
+> build through `libs.*`. So `scripts/build-version-catalog-gate.py` and
+> `scripts/tests/test_build_version_catalog_gate.py` are deleted, and with them
+> the step in `ci.yml` and the gate in `hk.pkl`. The row below that still names
+> the deleted script describes the `af40cdc` snapshot, not the current tree.
+>
 > **#3262 delta at `7ecbfb9a047`.** The current tree has 664 tracked files under
 > `scripts/` and 200 files matching `scripts/tests/test_*.py`; the snapshot
 > below still says 657 and 205. The package manifest is now the one under
@@ -197,11 +239,10 @@ one of:
   outright; the remaining candidate is INVESTIGATE until a human confirms.
 - **INVESTIGATE** — nothing in the tree calls it; either wire it or remove it.
 
-### gate (54)
+### gate (53)
 
 | Entry point | Purpose | I/O | Callers | Test | Disposition |
 |---|---|---|---|---|---|
-| `scripts/check-adr-references.py` | check_adr_references.py — find references to ADRs that no longer exist. | --update-baseline, --baseline, --list-cited | ci.yml; hk.pkl; other ×3; docs ×16; imported by 1 | yes | KEEP |
 | `scripts/check-baseline-ratchet.py` | check-baseline-ratchet.py — a detekt baseline may shrink, never grow. | --baseline, --config, --max-growth, --base, --root | ci.yml; hk.pkl; scripts ×2; other ×2; docs ×12; imported by 1 | yes | KEEP |
 | `scripts/check-build-output-readers.py` | check-build-output-readers.py — a step that reads build output must read it first. | --verbose, --check, --json | ci.yml; hk.pkl; scripts ×1; docs ×10 | yes | KEEP |
 | `scripts/check-build-toolchain-matrix.py` | check-build-toolchain-matrix.py — pinned Kotlin/Gradle/AGP contract is explicit. | --verbose, --json | ci.yml; hk.pkl; docs ×2; imported by 1 | yes | KEEP |
@@ -214,7 +255,6 @@ one of:
 | `scripts/check-dead-settings.py` | Find persisted settings that are collected, displayed, and read by no feature. | --quiet | ci.yml; hk.pkl; docs ×5 | yes | KEEP |
 | `scripts/check-detekt-registrations.py` | check-detekt-registrations.py — validate the custom detekt rule registry. | — | ci.yml; hk.pkl; mod.just; scripts ×1; skills ×3; other ×3; docs ×3 | yes | KEEP |
 | `scripts/check-di-fixture-sync.py` | check-di-fixture-sync.py — the DI fixture table must match the Koin definitions. | — | ci.yml; hk.pkl; scripts ×1; docs ×1; imported by 1 | yes | KEEP |
-| `scripts/check-doc-dead-refs.py` | check-doc-dead-refs.py — find references to files that no longer exist. | --include-adr, --max, --strict, --baseline, --update-baseline, --force, --quiet-generated | ci.yml; hk.pkl; scripts ×3; skills ×3; other ×3; docs ×27; imported by 1 | yes | KEEP |
 | `scripts/check-flaky-tests.py` | check-flaky-tests.py — classify a test run against the previous one. | --current, --previous, --baseline, --summary, --allow-missing-previous | ci.yml, flake.yml; scripts ×1; skills ×2; other ×3; docs ×9; imported by 1 | yes | KEEP |
 | `scripts/check-gate-tooling-origin.py` | check-gate-tooling-origin.py — the gate CLI must serve THIS checkout. | --quiet | scripts ×1; docs ×4 | yes | KEEP |
 | `scripts/check-git-environment.py` | check-git-environment.py — a git command that reads a tree must not inherit GIT_DIR, | --quiet, --root | ci.yml; hk.pkl; scripts ×1; docs ×6; imported by 1 | yes | KEEP |
@@ -228,7 +268,6 @@ one of:
 | `scripts/check-maestro-smoke-suite.py` | check-maestro-smoke-suite.py — the smoke suite is what the doc says it is. | --list, --json, --check | ci.yml, e2e.yml; hk.pkl; docs ×3; imported by 1 | yes | KEEP |
 | `scripts/check-memory-budget.py` | check-memory-budget.py — every test task runs with the heap the record holds. | --quiet, --root, --json | ci.yml; hk.pkl; other ×10; docs ×1; imported by 1 | yes | KEEP |
 | `scripts/check-mobile-isolation.py` | check-mobile-isolation.py — the mobile build carries no external-agent code. | --check, --json, --root | ci.yml; hk.pkl; docs ×1 | yes | KEEP |
-| `scripts/check-openspec-stale.py` | Warn when an active OpenSpec change is older than 14 days. | — | action.yml; docs ×5 | yes | KEEP |
 | `scripts/check-pro-licence-boundary.py` | check-pro-licence-boundary.py — prove the Apache-2.0 half contains no `pro` code. | --self-test, --verify-apk, --expect | ci.yml; hk.pkl; mod.just; scripts ×1; other ×7; docs ×4; imported by 1 | yes | KEEP |
 | `scripts/check-provenance.py` | check-provenance.py — a derivation marker in production code must be registered. | --self-test | ci.yml; hk.pkl; mod.just; docs ×5; imported by 1 | yes | KEEP |
 | `scripts/check-rebase-compiles.py` | Post-rebase compile gate for DI and import-sensitive modules. | --quiet | ci.yml; other ×1; docs ×1 | yes | KEEP |
@@ -242,7 +281,6 @@ one of:
 | `scripts/check-source-roots-fixtures.py` | check-source-roots-fixtures.py — what the build says about the fixtures. | --model, --quiet | other ×1; docs ×2; imported by 1 | yes | KEEP |
 | `scripts/check-source-roots.py` | check-source-roots.py — the source roots inventory against the build. | --model, --quiet | scripts ×3; other ×2; docs ×4; imported by 3 | yes | KEEP |
 | `scripts/check-spec-requirement-traceability.py` | check-spec-requirement-traceability.py — every requirement in a spec is traced, and every check a spec promises exists. | --check, --json, --root | ci.yml; hk.pkl; docs ×1 | yes | KEEP |
-| `scripts/check-supabase-schema-integrity.py` | check-supabase-schema-integrity.py — the versioned sync schema is self-consistent. | --dir | ci.yml; hk.pkl; docs ×4; imported by 1 | yes | KEEP |
 | `scripts/check-suppression-intent.py` | check-suppression-intent.py — a file-level suppression must say what it is hiding. | --list | ci.yml; hk.pkl; docs ×6; imported by 1 | yes | KEEP |
 | `scripts/check-sync-allowlist-regenerated.py` | Gate: fails if the sync field lists and the server's field table disagree. | --self-test | ci.yml; hk.pkl; other ×1; docs ×13 | yes | KEEP |
 | `scripts/check-test-profiles.py` | check-test-profiles.py — the profiles are declared, and the declaration is true. | --verbose, --check, --json | ci.yml; hk.pkl; other ×1; docs ×3; imported by 1 | yes | KEEP |
@@ -275,13 +313,14 @@ one of:
 | `scripts/ci/setup-local-tools.py` | Install the gate suite's Python package and link the external tools. | — | scripts ×8; skills ×5; other ×1; docs ×5 | yes | KEEP |
 | `scripts/ci/validate-maestro-selectors.py` | Validates Maestro flow id: selectors against the TestTags.kt catalogue. | — | ci.yml, e2e.yml; hk.pkl; scripts ×2; other ×3; docs ×14 | yes | KEEP |
 
-### release (8)
+### release (9)
 
 | Entry point | Purpose | I/O | Callers | Test | Disposition |
 |---|---|---|---|---|---|
-| `scripts/release/install-and-smoke-msi.ps1` | install-and-smoke-msi.ps1 — install an MSI-built Singularity and run it. | — | release.yml | no | KEEP |
+| `scripts/release/install-and-smoke-msi.ps1` | install-and-smoke-msi.ps1 — install an MSI-built Singularity and run it. | — | manual (the release workflow stopped building an MSI on 2026-12-19) | no | KEEP |
 | `scripts/release/install-and-smoke.py` | install-and-smoke.py — install a packaged Singularity build and run it. | — | release.yml; docs ×1 | yes | KEEP |
 | `scripts/release/rpm_repository.py` | rpm_repository.py - turn the release RPM into a signed DNF repository. | --dist, --key-id, --gnupg-home, --site, --base-url, --package-base-url, --allow-external-packages | release.yml; docs ×3 | yes | KEEP |
+| `scripts/release/release-versions.sh` | The version facts of a release, derived from its tag: the SemVer string, the Android version code, the MSI-safe base and the Debian/RPM `~` form. | --version-code | release.yml; docs ×2 | yes | KEEP |
 | `scripts/release/smoke-rpm-repository.sh` | Run the Fedora HTTPS clean-install/upgrade smoke against one repository URL. | — | release.yml; docs ×1 | yes | KEEP |
 | `scripts/release/verify-production-rollback.sh` | Prove production is back at the repository tree saved before promotion. | — | release.yml | yes | KEEP |
 | `scripts/release/verify-rpm-prerelease-order.py` | Prove RPM orders prerelease versions below their final release. | — | docs ×2 | no | KEEP |
@@ -299,13 +338,13 @@ one of:
 
 | Entry point | Purpose | I/O | Callers | Test | Disposition |
 |---|---|---|---|---|---|
-| `scripts/build-version-catalog-gate.py` | Build version catalog gate. | — | ci.yml; hk.pkl; scripts ×1; other ×1; docs ×9 | yes | KEEP |
+| `scripts/build-version-catalog-gate.py` | Build version catalog gate. | — | ci.yml; hk.pkl; scripts ×1; other ×1; docs ×9 | yes | DELETE (2026-12-17 — every version it compared was in the catalogue by definition; the catalogue is read by the build through `libs.*`) |
 | `scripts/changed-modules.py` | changed-modules.py — which checks a change makes worth running. | --base, --explain, --detekt-tasks | ci.yml; mod.just; scripts ×6; skills ×2; other ×4; docs ×23; imported by 4 | yes | KEEP |
 | `scripts/ci-verdict.py` | ci-verdict.py — the CI verdict of a commit, a branch or a pull request. | --workflow, --repo, --runs, --json | scripts ×2; docs ×8; imported by 1 | yes | KEEP |
 | `scripts/compare-test-selection.py` | compare-test-selection.py — what the change to the selector changed. | --base, --paths | docs ×2 | yes | KEEP |
 | `scripts/compile-changed.py` | compile-changed.py — compile the modules a change touches, and only those. | --base, --list, --json | hk.pkl; scripts ×1; docs ×4 | no | DELETE (2026-12-15, #3642 — Gradle owns the task graph) |
-| `scripts/dependabot_bump.py` | Какой версиионный бамп несёт pull request Dependabot. | — | dependabot-auto-merge.yml | no | KEEP |
-| `scripts/dependency_decision.py` | Что решено по зависимости. | — | dependabot-auto-merge.yml | no | KEEP |
+| `scripts/dependabot_bump.py` | (deleted 2026-12-17) Dependabot PR bump classifier; removed with Dependabot→Renovate migration. | — | — | no | DELETE |
+| `scripts/dependency_decision.py` | (deleted 2026-12-17) dependency decision table reader for Dependabot auto-merge; removed with Dependabot→Renovate migration. | — | — | no | DELETE |
 | `scripts/doctor.py` | doctor.py — one call that says whether this checkout is sound. | — | scripts ×3; other ×1; docs ×1 | yes | KEEP |
 | `scripts/fetch-ci-failures.py` | fetch-ci-failures.py — the failures of a CI run, read from its artifacts. | --keep, --depth | skills ×1; docs ×2; imported by 1 | yes | KEEP |
 | `scripts/find-unwired-surfaces.py` | Find surfaces that are fully implemented but wired to nothing. | --quiet, --update-floor | scripts ×2; skills ×2; other ×16; docs ×79; imported by 1 | yes | KEEP |
@@ -328,7 +367,7 @@ one of:
 | `scripts/prune-merged-branches.py` | prune-merged-branches.py — remove local branches whose pull request was merged. | --yes, --dry-run, --json, --repo, --owner | docs ×6; imported by 1 | yes | KEEP |
 | `scripts/push.sh` | a push that keeps git's exit code and its connection | — | docs ×2 | yes | KEEP |
 | `scripts/ram-bench.py` | ram-bench.py — JVM/Linux RAM measurement for the Singularity Todo desktop app. | — | mod.just; skills ×1; docs ×1; imported by 1 | yes | KEEP |
-| `scripts/release_version.py` | release_version — the version logic of `.github/workflows/release.yml`. | --version-code, --json, --format, --embedded, --tag, --file, --badging, --package, --previous, --exclude-tag, --ref | release.yml; docs ×5; imported by 2 | yes | KEEP |
+| `scripts/release_version.py` | release_version — the version logic of `.github/workflows/release.yml`. | --version-code, --json, --format, --embedded, --tag, --file, --badging, --package, --previous, --exclude-tag, --ref | release.yml; docs ×5; imported by 2 | yes | REMOVED (#3637) |
 | `scripts/resolve_stale_adr_status.py` | resolve_stale_adr_status.py — verify the one-shot stale-status migration of 2026-10-05. | — | other ×4 | no | INVESTIGATE |
 | `scripts/rumdl-advisory-files.py` | Advisory rumdl check over an explicit newline-delimited file list (pre-push). | --files-from, --advisory | scripts ×1 | yes | KEEP |
 | `scripts/run-evals.py` | Workflow Evals Runner | --task, --verbose, --json | mod.just; skills ×1; docs ×2 | no | KEEP |
@@ -536,8 +575,8 @@ That difference is policy, and each caller still decides it.
 
 Named by hk, CI, Just or a hook, and by no test file:
 `check-coverage-contract.py`, `check-selectable-text-coverage.py`,
-`check_adr_status.py`, `ci/check-tag-entity-normalized.py`,
-`dependabot_bump.py`, `dependency_decision.py`,
+`ci/check-tag-entity-normalized.py`,
+`dependabot_bump.py` (deleted), `dependency_decision.py` (deleted),
 `instrumented-run-summary.py`, `print-source-tree.py`,
 `refresh-issues-snapshot.py`, `release/install-and-smoke-msi.ps1`,
 `run-evals.py`.
@@ -662,7 +701,6 @@ The work this audit implemented was checked at this commit, not by reading:
 | `just scripts::docs-backtest HEAD~2..HEAD` | prints the CSV (`fd46b2e2,10,koin`) |
 | `easement check` | `easement passed: 0 violation(s), 0 stale, 0 legalized; 3441 files` |
 | `rumdl check docs/engineering/script-tooling-audit.md` | no issues |
-| `python3 scripts/check-doc-dead-refs.py` | exit 0 |
 
 Changing `junit_xml.TestCaseResult` is a change to a shared contract, so the
 full suite was re-run rather than only the touched modules.

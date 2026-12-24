@@ -17,7 +17,7 @@ internal fun removalSeedPayload(
     owner: UserId,
 ): BackupPayload =
     BackupPayload(
-        schemaVersion = BackupFormat.SCHEMA_VERSION,
+        schemaVersion = BackupFormat.json_schema_version,
         tasks = removalTaskRows(now),
         notes = removalNoteRows(now),
         projects = removalProjectRows(now),

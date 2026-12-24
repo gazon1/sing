@@ -107,6 +107,7 @@ if _SCRIPTS_SRC not in sys.path:
     sys.path.insert(0, _SCRIPTS_SRC)
 
 import source_roots  # noqa: E402 — the path entry above is the reason for the late import
+import workflow_gradle as wg  # noqa: E402 — one reader for the population contract
 
 #: The directory the arch suite lives in. A test there is a statement about the
 #: TREE, not about one class: `CommonMainJvmApiTest` walks every file of
@@ -281,7 +282,7 @@ TREE_PATHS: dict[str, tuple[str, ...]] = {
 }
 
 
-def _load_reach() -> dict[str, list[str]]:
+def _load_changed_modules():
     """The reach of a change in a module — read from the module graph.
 
     The graph lives in `scripts/changed-modules.py`, and it is READ here and
@@ -296,10 +297,20 @@ def _load_reach() -> dict[str, list[str]]:
     path = pathlib.Path(__file__).resolve().parent / 'changed-modules.py'
     spec = importlib.util.spec_from_file_location('changed_modules', path)
     if spec is None or spec.loader is None:
-        return {}
+        return None
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
-    return dict(module.DOWNSTREAM)
+    return module
+
+
+_CHANGED_MODULES = _load_changed_modules()
+
+
+def _load_reach() -> dict[str, list[str]]:
+    """The reach of a change in a module — read from the module graph."""
+    if _CHANGED_MODULES is None:
+        return {}
+    return dict(_CHANGED_MODULES.DOWNSTREAM)
 
 
 #: What a change in a module can break — the modules that compile against it.
@@ -349,6 +360,17 @@ BUILD_ROOT_FILES: tuple[str, ...] = (
 COVERAGE_OFF = '-Pcoverage.enabled=false'
 
 #: The source sets that hold tests, and the module each belongs to.
+#:
+#: A source set the map does not know is a test file the map cannot place: the
+#: change reads as "this change claims no test class", the CI job is green,
+#: and the tests the change touched never ran. The set is therefore the
+#: repository's, not the map's memory of it — and
+#: `scripts/tests/test_test_impact_map.py` holds it to that: every test
+#: source set of the repository has to be named here.
+#:
+#: The instrumented source sets (`androidTest`) are NOT here: they run on a
+#: device, in their own lane, and the map answers about the tests a developer
+#: runs on the host.
 TEST_SOURCE_DIRS: dict[str, str] = {
     'shared/src/commonTest': 'shared',
     'core-database/src/commonTest': 'core-database',
@@ -361,7 +383,64 @@ TEST_SOURCE_DIRS: dict[str, str] = {
     'desktopApp/src/jvmTest': 'desktopApp',
     'mcp-server/src/test': 'mcp-server',
     'androidApp/src/test': 'androidApp',
+    # The tooling modules carry their own tests, and their tests are the
+    # gates' own: the ADR corpus, the CLI, the importer, the detekt rules.
+    # A change to one of them is a change to a test — and the map that does
+    # not know the source set answers "no test class claims it", which is
+    # the answer that lets a changed test file go unrun.
+    'adr-core/src/jvmTest': 'adr-core',
+    'adr-cli/src/test': 'adr-cli',
+    'import-cli/src/test': 'import-cli',
+    'detekt-rules/src/test': 'detekt-rules',
+    'tools/unwritten-properties/src/test': 'tools:unwritten-properties',
+    # The Protobuf toolchain spike (#3753). It is in the default build, so its
+    # tests are the repository's tests: a change to the spike's schema or to
+    # its test is a change to a test class, and a map that cannot place the
+    # source set answers "no test class claims it" — the answer that lets a
+    # changed test file go unrun.
+    'spike/protobuf/src/commonTest': 'spike:protobuf',
+    # The Protobuf transport's own modules (#3755, #3756, #3757). They are in
+    # the default build, so their tests are the repository's tests: a change
+    # to the contract's Kotlin or to the ingress's suite is a change to a test
+    # class, and a map that cannot place the source set answers "no test class
+    # claims it" — the answer that lets a changed test file go unrun.
+    'sync-proto/src/commonTest': 'sync-proto',
+    'sync-ingress/src/test': 'sync-ingress',
 }
+
+#: The test source sets whose suite the default build does NOT run.
+#:
+#: `:pro` is included only with `-PwithPro=true` — the open-core rule: the
+#: public repository builds and passes every gate without it. A command that
+#: named `:pro:testDebugUnitTest` in the default build would name a task that
+#: does not exist, and the affected-tests job would fail on a task instead of
+#: on a test. The pro lane runs those tests, and the map does not answer for
+#: a build it is not in.
+#:
+#: `:sync-integration` is in the default build, but its suite is not part of
+#: it: the PostgreSQL proof needs a database with this repository's sync
+#: schema applied, it FAILS when the DSN is missing instead of skipping, and
+#: it is run by hand
+#: (`./gw :sync-integration:integrationTest -Psync.postgres.dsn=...`). A map
+#: that named its task would send the affected-tests lane after a database the
+#: lane does not have — and the lane would go red on a suite that is supposed
+#: to be red without one. The map answers for the builds that run the suite,
+#: and this one does not.
+#:
+#: `:integration-tests` is in the default build too, and its suite is not part
+#: of it either: the migrations are applied to a REAL PostgreSQL, so the
+#: suite needs Docker and the Supabase CLI, it is the `migrations` profile
+#: (`config/test-profiles.properties`) and its own lane — the workflow that
+#: judges the merge of `dev` into `main` (ADR
+#: `docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md`). A map
+#: that named `:integration-tests:test` would send the affected-tests lane
+#: after five containers the lane does not have, and the lane would go red on
+#: a suite that is meant to run where a database exists.
+CONDITIONAL_SOURCE_SETS: tuple[str, ...] = (
+    'pro/src/test',
+    'sync-integration/src/test',
+    'integration-tests/src/test',
+)
 
 #: The source roots that hold production code — every root of the
 #: inventory, the platform sets included.
@@ -379,6 +458,27 @@ GATE_AREAS: tuple[str, ...] = (
     'config/',
     '.specify/',
     'openspec/',
+)
+
+#: The configuration directories that are production INPUTS of a module.
+#:
+#: `config/app-config/` holds the Pkl modules of the application
+#: configuration: the build evaluates them, generates the Kotlin of them, and
+#: `commonMain` compiles the result. A change there can break the tests of
+#: `:shared` and of the modules that compile against it, so the map selects
+#: them — a map that selected nothing for a Pkl edit would report a change
+#: that breaks nothing.
+#:
+#: The rule is NARROW on purpose: the other files under `config/` are the
+#: tools' own configuration, and they keep the gate-only routing they have.
+#:
+#: The areas are the EXTERNAL INPUTS of `changed-modules.py`: one fact, read
+#: in two places — the routing of the plan and the ownership of a path — and
+#: not two facts that can drift apart.
+PRODUCTION_CONFIG_AREAS: tuple[str, ...] = (
+    tuple(getattr(_CHANGED_MODULES, 'PRODUCTION_CONFIG_AREAS', ()))
+    if _CHANGED_MODULES is not None
+    else ('config/app-config/',)
 )
 
 #: The gradle task that runs the test classes of each SOURCE SET.
@@ -407,6 +507,19 @@ SOURCE_SET_TASKS: dict[str, str] = {
     'shared/src/androidHostTest': ':shared:testAndroidHostTest',
     'desktopApp/src/jvmTest': ':desktopApp:test',
     'mcp-server/src/test': ':mcp-server:test',
+    'adr-core/src/jvmTest': ':adr-core:jvmTest',
+    'adr-cli/src/test': ':adr-cli:test',
+    'import-cli/src/test': ':import-cli:test',
+    'detekt-rules/src/test': ':detekt-rules:test',
+    'tools/unwritten-properties/src/test': ':tools:unwritten-properties:test',
+    # The spike's tests are common tests: the JVM run is the one that draws
+    # the test cases and takes the `--tests` filter the map puts on it.
+    'spike/protobuf/src/commonTest': ':spike:protobuf:jvmTest',
+    # The Protobuf transport's own modules (#3755, #3756). The contract's
+    # tests are common tests, so the JVM run is the one that draws the test
+    # cases; the ingress is a JVM service, and its suite is its `test` task.
+    'sync-proto/src/commonTest': ':sync-proto:jvmTest',
+    'sync-ingress/src/test': ':sync-ingress:test',
     # `:androidApp:test` is a LIFECYCLE task in the Android Gradle plugin: it
     # depends on `testDebugUnitTest` and `testReleaseUnitTest` and runs
     # neither. Gradle rejects `--tests` on it — "Unknown command-line option
@@ -445,6 +558,14 @@ POPULATIONS_FILE = 'config/test-populations.properties'
 #: avoid — "Parallel git worktrees share `~/.gradle` by default, and sharing it
 #: has two costs that are easy to mistake for something else".
 GRADLE = './gradlew'
+
+#: The branch the change is measured against when no base is named.
+DEFAULT_BASE = 'origin/main'
+
+#: The revision a push event carries when the branch did not exist before the
+#: push: the all-zero SHA. It names no commit, so it is the absence of a
+#: baseline and not a measurement that found nothing wrong.
+ZERO_REVISION = '0' * 40
 
 #: What the map prints on stdout when the change selects no test class.
 #:
@@ -531,25 +652,15 @@ class UnknownPopulation(Exception):
 def populations() -> dict[str, list[str]]:
     """The declared populations: a name -> the tags it selects.
 
-    The file is read the way `config/test-populations.properties` documents
-    itself: `=` separates a population from its tags, `:` separates a
-    population from one of its properties. A line with no `=` is a property
-    and is not a population of its own.
+    The contract and its validation live in `workflow_gradle`, the same reader
+    the build-facing gates use. A malformed or duplicate key is an error, not
+    an empty or partial mapping.
     """
-    declared: dict[str, list[str]] = {}
-    path = ROOT / POPULATIONS_FILE
-    if not path.is_file():
-        return declared
-    for line in path.read_text(encoding='utf-8').splitlines():
-        line = line.split('#', 1)[0].strip()
-        if not line or '=' not in line:
-            continue
-        name, _, tags = line.partition('=')
-        name = name.strip()
-        if not name:
-            continue
-        declared[name] = [tag.strip() for tag in tags.split(',') if tag.strip()]
-    return declared
+    try:
+        declared = wg.load_populations(ROOT / POPULATIONS_FILE)
+    except RuntimeError as error:
+        raise UnknownPopulation(str(error)) from error
+    return {name: list(tags) for name, tags in declared.items()}
 
 
 def default_population() -> str:
@@ -690,6 +801,11 @@ def _scope_from_tail(tail: str) -> str:
                 return f'{marker}.{parts[index + 1]}'
             return marker
     return ''
+
+
+def _is_zero_revision(ref: str) -> bool:
+    """Whether the ref is the all-zero revision — the absence of a commit."""
+    return ref == ZERO_REVISION
 
 
 def changed_paths(base: str) -> list[str]:
@@ -918,6 +1034,22 @@ def map_tests(paths: list[str], tests: list[TestClass]) -> tuple[list[str], list
     tree_wide = [test for test in tests if _is_tree_wide(test)]
 
     for path in paths:
+        if path.startswith(PRODUCTION_CONFIG_AREAS):
+            # The application configuration is a production input of `:shared`,
+            # so the tests that can break are the tests of `:shared` and of
+            # the modules that compile against it, plus every tree-wide gate.
+            reach = _reach_of('shared') or {test.module for test in tests}
+            reason = (
+                f'{path} — the application configuration is a production input of :shared, '
+                'so the tests of :shared and of the modules it reaches can break'
+            )
+            for test in tests:
+                if test.module in reach:
+                    selected.setdefault(test.qualified_name, reason)
+            for test in tree_wide:
+                selected.setdefault(test.qualified_name, reason)
+            continue
+
         if path.startswith(GATE_AREAS):
             reasons.append(f'{path} — a change to the gates, not to the app')
             continue
@@ -1102,7 +1234,7 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
     caller reads has to be the same answer whatever the tree holds.
     """
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    parser.add_argument('--base', default='origin/main',
+    parser.add_argument('--base', default=DEFAULT_BASE,
                         help='What the change is measured against.')
     parser.add_argument('--explain', action='store_true',
                         help='Print why each test class is in the map.')
@@ -1119,6 +1251,20 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
                               'local recipe passes the private wrapper (./gw), '
                               'not the shared ~/.gradle.'))
     args = parser.parse_args(argv)
+
+    # The first push of a branch has no previous revision: the push event
+    # carries the zero SHA, which names no commit. It is the absence of a
+    # baseline, not a measurement that found nothing - so the map falls back
+    # to the default base branch and says so out loud.
+    base = args.base
+    if _is_zero_revision(base):
+        print(
+            'test-impact-map: the base is the zero revision — this push has no '
+            'previous revision, so the change is measured against the default '
+            'base branch instead',
+            file=sys.stderr,
+        )
+        base = DEFAULT_BASE
 
     # The inventory of the production roots is the map's INPUT, and a broken
     # input is not an empty answer: a malformed line, a duplicate or a root
@@ -1143,7 +1289,7 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
         return 2
 
     try:
-        changed = changed_paths(args.base) if paths is None else paths
+        changed = changed_paths(base) if paths is None else paths
     except UnresolvableBaseRef as error:
         print(f'test-impact-map: {error}', file=sys.stderr)
         return 2
@@ -1153,8 +1299,8 @@ def main(argv: list[str], paths: list[str] | None = None) -> int:
     # would answer a different question — and the answer it would give
     # ("this change claims no test class") is the one that reads like a
     # verdict about a change that was already published.
-    if not changed and paths is None and base_contains_head(args.base):
-        report_base_contains_head(args.base)
+    if not changed and paths is None and base_contains_head(base):
+        report_base_contains_head(base)
         return 0
 
     selected: list[str] = []

@@ -1,6 +1,7 @@
 package com.singularity.todo.importer
 
 import com.github.ajalt.clikt.core.parse
+import com.singularity.todo.core.backup.BackupFormat
 import com.singularity.todo.core.backup.JvmBackupCodec
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.JvmFileSystem
@@ -60,6 +61,9 @@ class GenerateCommandTest {
                 )
             }
             val read = JvmBackupCodec().import(output, JvmFileSystem()).getOrThrow()
-            SyntheticBackupArchive.verifyDatasetBytes(read.manifestBytes, read.payloadBytes)
+            SyntheticBackupArchive.verifyDatasetBytes(
+                read.manifestBytes,
+                read.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD),
+            )
         }
 }

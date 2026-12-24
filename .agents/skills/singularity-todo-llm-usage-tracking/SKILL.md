@@ -17,7 +17,7 @@ following it would write against types that do not exist. Verified 2026-10-04:
 | `LlmUsageEntity` | **Real** — `core/database/Entities.kt`, registered in `AppDatabase`, with `LlmUsageDao`. |
 | `AiUsageScreen` | **Real** — `feature/ai/usage/AiUsageScreen.kt`. |
 | `ModelPricing` cost table | **Does not exist.** There is no pricing table and no model→cost mapping. |
-| `UsageExtractor` (reads Koog `metaInfo`) | **Does not exist.** Nothing extracts usage from `metaInfo`. |
+| `UsageExtractor` (reads the provider's usage metadata) | **Does not exist.** Nothing extracts usage from a provider response. |
 
 **Consequence worth knowing:** `ToolUsage.totalCostUsdMicros` and
 `ModelUsage.totalCostUsdMicros` are **nullable** (`Long?`), and they stay null
@@ -26,7 +26,7 @@ because there is no pricing table to populate them. That is not an oversight to
 add a pricing table, those fields become the only place it surfaces.
 
 The sections titled `UsageRecorder Port`, `ModelPricing — Token Cost Table` and
-`UsageExtractor — Reading Koog metaInfo` are kept below as **design intent**, not
+`UsageExtractor — Reading provider usage metadata` are kept below as **design intent**, not
 as instructions. They are marked inline. If you are implementing one of them, treat
 the section as a starting sketch and verify every symbol against the code first.
 
@@ -34,7 +34,7 @@ the section as a starting sketch and verify every symbol against the code first.
 
 AI tools consume tokens (and money). Without tracking, you have no idea which tools, models, or prompts are expensive. This skill provides a complete local-only observability layer:
 
-1. **Capture** — hook into `promptExecutor.execute()` and extract usage from Koog's `metaInfo`
+1. **Capture** — hook into the model transport and extract the usage it reports
 2. **Record** — persist to `LlmUsageEntity` in Room
 3. **Price** — convert tokens to USD via `ModelPricing`
 4. **Visualize** — `Settings → AI Usage` debug screen
@@ -45,7 +45,7 @@ Steps 1 and 3 are **not implemented**; steps 2 and 4 are.
 
 ## When to Use This Skill
 
-- Adding `UsageRecorder` to a new AI tool or `KoogAgentService`.
+- Adding `UsageRecorder` to a new AI tool or `AdkTextGen`.
 - Creating the `LlmUsageEntity` table and DAO.
 - Building the AI Usage debug screen.
 - Debugging why a specific tool call costs too much.
@@ -57,7 +57,7 @@ Skip for: read-only tools that never call the LLM, or one-off experiments.
 ## Architecture
 
 ```
-KoogAgentService / LlmTool.execute()
+AdkTextGen / JsonTool.execute()
         │
         ▼
 UsageExtractor.extract(metaInfo) ──► UsageRecorder.record(ToolUsageEvent)
@@ -80,7 +80,7 @@ ToolUsageEvent                         LlmUsageEntity (Room)
 ## The parts that were never built
 
 Three sections of this skill described a `UsageRecorder` port, a `ModelPricing`
-cost table and a `UsageExtractor` for Koog `metaInfo`. **None of them exist.**
+cost table and a `UsageExtractor` for the provider's usage metadata. **None of them exist.**
 They were moved to `DESIGN-INTENT.md` in this directory on 2026-10-04, so the
 file you are reading contains only code that is actually in the tree.
 
@@ -153,44 +153,39 @@ interface LlmUsageDao {
 
 **Migration v7→v8:** Additive — adds `llm_usage` table only. No schema changes to existing tables. Use `fallbackToDestructiveMigration` for dev, explicit `addMigrations()` for prod.
 
-## Integrating into KoogAgentService
+## Integrating into the agent
+
+The chat turn is recorded by a **decorator**, not by the runtime: `UsageRecordingTextGen` wraps
+the agent (`AdkTextGen`) and records one row per call — `chat_generate` for a whole answer,
+`chat_stream` for a streamed turn.
 
 ```kotlin
-// In KoogAgentService.generate() — after agent.run():
-private val clock = Clock.System
-
-override suspend fun generate(prompt: String, systemPrompt: String?, model: String?): Result<String> {
-    val start = clock.now()
-    return runCatching {
-        val apiKey = requireApiKey()
-            ?: return@runCatching "(AI unavailable: API key not configured.)"
-
-        val effectiveSystemPrompt = systemPrompt ?: settings.aiSystemPrompt.first().ifBlank { Prompts.chatSystem }
-        val effectiveModel = model ?: settings.aiModel.first().ifBlank { OpenAiConfig.DEFAULT_MODEL }
-        val resolvedModel = resolveModel(effectiveModel)
-
-        val agent = createAgent(effectiveSystemPrompt, effectiveModel)
-        try {
-            val response = agent.run(prompt)
-            // Extract usage from response.metaInfo
-            val metaInfo = (response as? Message.Assistant)?.metaInfo
-            val durationMs = (clock.now() - start).inWholeMilliseconds
-
-            usageRecorder.record(UsageExtractor.extract(
-                metaInfo = metaInfo,
-                toolName = "chat.generate",
-                modelId = effectiveModel,
-                durationMs = durationMs,
-                error = null,
-                profileId = currentUser.profileId,
-            ))
-            response.toString()
-        } finally {
-            agent.close()
-        }
+// shared/src/commonMain/.../feature/ai/chat/UsageRecordingTextGen.kt
+class UsageRecordingTextGen(
+    private val delegate: TextGenPort,
+    private val usageRecorder: RoomUsageRecorder,
+    private val currentUser: ProfileAwareCurrentUser,
+    private val clock: Clock,
+) : TextGenPort {
+    override suspend fun generate(prompt: String, systemPrompt: String?, model: String?): Result<String> {
+        val (result, duration) = measureTimedValue { delegate.generate(prompt, systemPrompt, model) }
+        usageRecorder.record(
+            ToolUsageEvent(
+                toolName = "chat_generate",
+                modelId = model ?: "unknown",
+                inputTokens = approximateTokens(prompt),
+                outputTokens = approximateTokens(result.getOrNull().orEmpty()),
+                /* … */
+            ),
+        )
+        return result
     }
 }
 ```
+
+One row per call, and only one: the streamed turn records in `onCompletion`, which runs on
+every ending of the flow — normal, failed and cancelled alike — so the failure path does not
+write a second row for the same call.
 
 ## AI Usage Screen
 
@@ -280,13 +275,13 @@ suspend fun record(event: ToolUsageEvent) {
 ## Common Mistakes
 
 ```kotlin
-// ❌ WRONG — ignoring metaInfo from Koog
-val result = agent.run(prompt)
-// never reads metaInfo
+// ❌ WRONG — ignoring the usage the provider reports
+val answer = completionPort.complete(messages, model, tools)
+// never reads the usage the transport reported
 
-// ✅ CORRECT — extract usage from response
-val response = agent.run(prompt)
-val metaInfo = (response as? Message.Assistant)?.metaInfo
+// ✅ CORRECT — once the contract carries it: `ChatMessage.Assistant` grows a
+// `usage` field, and the recorder reads it. Today the contract does not carry it, and
+// `UsageRecordingTextGen` approximates the counts from the text length.
 
 // ❌ WRONG — storing cost as Double (floating point errors)
 val cost = inputTokens * pricePerMillion / 1_000_000  // Double!
@@ -318,7 +313,8 @@ val priceMicros = ModelPricing.priceOrNull(model, input, output)
 | `shared/src/commonMain/.../feature/ai/usage/AiUsageScreen.kt` | Compose screen |
 | `shared/src/commonMain/.../feature/ai/usage/AiUsageViewModel.kt` | ViewModel with state |
 
-> ⚠️ `ModelPricing` (pricing table) и `UsageExtractor` (Koog `metaInfo` extraction) из примеров
+> ⚠️ `ModelPricing` (pricing table) и `UsageExtractor` (extraction of the provider's usage
+> metadata) из примеров
 > ниже **ещё не реализованы** — `costUsdMicros` всегда `null`. Примеры описывают целевой
 > дизайн, а не существующие файлы. Backlog: `docs/decisions/2026-09-27-doc-and-skills-sprint-findings.md`.
 

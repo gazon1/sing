@@ -1,0 +1,52 @@
+# The Protobuf contract's workspace (#3754).
+#
+# ONE workspace, at the root of the repository, over ONE module: `proto`.
+# The module is the versioned schema directory the contract lives in —
+# `proto/sync/v1/` and `proto/backup/v1/`, with independently versioned packages.
+# The directory is versioned in the PATH, not in a file name, because a file
+# name cannot be changed without the change looking like a deletion.
+#
+# The source of truth is Git, not a registry: the breaking-change gate
+# compares this workspace against the merge-base of the default branch and
+# every distinct schema in the supported release window. No BSR account or service.
+#
+# The CLI version is pinned in `mise.toml`, so the local run and the CI run of
+# the same command use the same bytes.
+version: v2
+modules:
+  - path: proto
+
+# `STANDARD` is the default lint category, and it is written out rather than
+# left implicit: a lint category nobody chose is a lint category nobody can
+# defend when it fails. STANDARD is the one that asks for a version suffix on
+# the package (`sync.v1`), for the directory to match the package, and for
+# lower_snake_case names.
+lint:
+  use:
+    - STANDARD
+
+# `WIRE` is the binary compatibility category: the wire format is Protobuf
+# binary, so the wire is what has to stay compatible. `WIRE_JSON` is NOT
+# enabled: Protobuf JSON is not a supported public representation of this
+# contract, and enabling the category would forbid wire-compatible changes
+# that are only JSON-incompatible.
+#
+# The two reservation rules are added on their own, because `WIRE` does not
+# carry them and the contract's rule is that a deleted field number AND its
+# name are reserved: a number that is reused is a silent data corruption, and
+# a name that is reused is a client reading a different field under the name
+# it knows. The number variant is already in `WIRE`; the name variant is not,
+# so it is named here.
+breaking:
+  use:
+    - WIRE
+    - FIELD_NO_DELETE_UNLESS_NAME_RESERVED
+    - ENUM_VALUE_NO_DELETE_UNLESS_NAME_RESERVED
+    # Backup's strict reader refuses unknown fields, so archived fields must
+    # remain readable even when a field number and name would be reserved.
+    - FIELD_NO_DELETE
+  ignore_only:
+    FIELD_NO_DELETE:
+      - proto/sync
+      # The general WIRE fixture matrix exercises Sync's reservation policy.
+      - buf/fixture/v1

@@ -2,6 +2,7 @@ package com.singularity.todo.importer
 
 import com.singularity.todo.core.backup.BackupFormat
 import com.singularity.todo.core.backup.BackupPayload
+import com.singularity.todo.core.backup.BackupPayloadEncoding
 import com.singularity.todo.core.backup.JvmBackupCodec
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.serialization.StableJson
@@ -159,7 +160,7 @@ class MapperTest {
     fun `the payload carries the app's own schema version`() {
         val result = Mapper.map(LegacyBackup(), markCompleted = false)
 
-        assertEquals(BackupFormat.SCHEMA_VERSION, result.payload.schemaVersion, "the literal is the bug")
+        assertEquals(BackupFormat.json_schema_version, result.payload.schemaVersion, "the literal is the bug")
     }
 
     @Test
@@ -428,12 +429,20 @@ class MapperTest {
                 val codec = JvmBackupCodec()
                 val manifestBytes = """{"formatVersion":1}""".toByteArray()
                 val payloadBytes = StableJson.encodeToString(BackupPayload.serializer(), payload).encodeToByteArray()
-                codec.export(manifestBytes, payloadBytes, emptyList(), tmp.toString(), fs).getOrThrow()
+                codec
+                    .export(
+                        manifestBytes,
+                        payloadBytes,
+                        BackupFormat.payloadEntryFor(BackupPayloadEncoding.JSON),
+                        emptyList(),
+                        tmp.toString(),
+                        fs,
+                    ).getOrThrow()
                 val read = codec.import(tmp.toString(), fs).getOrThrow()
                 val restored =
                     StableJson.decodeFromString(
                         BackupPayload.serializer(),
-                        read.payloadBytes.decodeToString(),
+                        read.payloadEntries.getValue(BackupFormat.ENTRY_JSON_PAYLOAD).decodeToString(),
                     )
 
                 assertEquals(

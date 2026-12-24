@@ -74,7 +74,15 @@ class BackupExporter(
     private val cursors: BackupCursorStore,
     private val backupDir: String,
 ) : ArchiveExporter {
-    private val json = StableJson
+    /**
+     * The entry the payload of an export is written in.
+     *
+     * The payload of a new archive is Protobuf, and it goes into the entry of
+     * the layout that carries it: `payload.pb`. The name of the entry says what
+     * the bytes are, the way `payload.json` said it before — and the manifest
+     * says it too, and is what the reader is routed by.
+     */
+    private val payloadEntryName = BackupFormat.payloadEntryFor(BackupPayloadEncoding.PROTOBUF)
 
     override suspend fun export(options: ExportOptions): Result<BackupResult> =
         runCatchingCancellable {
@@ -109,10 +117,12 @@ class BackupExporter(
             }
 
             // 3. Serialize payload
-            val payloadBytes =
-                json
-                    .encodeToString(BackupPayload.serializer(), payload)
-                    .encodeToByteArray()
+            //
+            // The payload is written in Protobuf: the bytes are the mirror of
+            // the rows in `backup.proto`, and the manifest says so, so the
+            // reader is routed by that name and never by what the bytes look
+            // like.
+            val payloadBytes = BackupPayloadProtobuf.encode(payload)
 
             // 4. Build manifest
             val manifest =
@@ -122,9 +132,10 @@ class BackupExporter(
                     userId = userId,
                     payloadBytes = payloadBytes,
                     counts = BackupDomain.countsOf(payload),
+                    payloadEncoding = BackupPayloadEncoding.PROTOBUF,
                 )
             val manifestBytes =
-                json
+                StableJson
                     .encodeToString(BackupManifest.serializer(), manifest)
                     .encodeToByteArray()
 
@@ -260,8 +271,14 @@ class BackupExporter(
         val temporary = "${options.destPath}$TEMPORARY_SUFFIX"
         try {
             codec
-                .export(manifestBytes, payloadBytes, attachmentEntries, temporary, digesting)
-                .getOrThrow()
+                .export(
+                    manifestBytes,
+                    payloadBytes,
+                    payloadEntryName,
+                    attachmentEntries,
+                    temporary,
+                    digesting,
+                ).getOrThrow()
             // A file that was not read to its end has no digest, and a
             // file whose bytes were never verified must not go into an
             // archive that says it holds the file.
@@ -323,8 +340,14 @@ class BackupExporter(
         val staging = stagingPath()
         try {
             codec
-                .export(manifestBytes, payloadBytes, attachmentEntries, staging, digesting)
-                .getOrThrow()
+                .export(
+                    manifestBytes,
+                    payloadBytes,
+                    payloadEntryName,
+                    attachmentEntries,
+                    staging,
+                    digesting,
+                ).getOrThrow()
             // The refusal happens while the archive is still in the app's own
             // storage: the document is not opened, and nothing is published.
             refuseAFileThatWasNotRead(expectations, copied)
@@ -627,27 +650,45 @@ class BackupExporter(
             )
         }
 
+        // Tables without a defined query order are sets of keyed rows. Order
+        // them by key before encoding; explicit row positions remain in the DTOs.
         val payload =
             BackupPayload(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
-                tasks = tasks.map { it.toDto() },
-                notes = notes.map { it.toDto() },
-                projects = projects.map { it.toDto() },
-                tags = tags.map { it.toDto() },
-                attachments = attachments.map { it.toDto() },
-                attachmentAnnotations = annotations.map { it.toDto() },
-                taskTags = taskTagRefs.map { it.toDto() },
-                taskDependencies = taskDeps.map { it.toDto() },
-                agendaViews = agendaViews.map { it.toDto() },
-                taskReminders = taskReminders.map { it.toDto() },
-                projectReminders = projectReminders.map { it.toDto() },
-                checklistItems = checklistItems.map { it.toDto() },
-                tagGroups = tagGroups.map { it.toDto() },
-                projectTagGroups = projectTagGroups.map { it.toDto() },
-                savedSearches = savedSearches.map { it.toDto() },
-                timeEntries = timeEntries.map { it.toDto() },
-                profiles = profiles.map { it.toDto() },
-                chatConversations = chatConversations.map { it.toDto() },
+                schemaVersion = BackupFormat.json_schema_version,
+                tasks = tasks.sortedBy { it.id }.map { it.toDto() },
+                notes = notes.sortedBy { it.id }.map { it.toDto() },
+                projects = projects.sortedBy { it.id }.map { it.toDto() },
+                tags = tags.sortedBy { it.id }.map { it.toDto() },
+                attachments = attachments.sortedBy { it.id }.map { it.toDto() },
+                attachmentAnnotations = annotations.sortedBy { it.id }.map { it.toDto() },
+                taskTags = taskTagRefs.sortedWith(compareBy({ it.taskId }, { it.tagId })).map { it.toDto() },
+                taskDependencies =
+                    taskDeps
+                        .sortedWith(
+                            compareBy({ it.taskId }, { it.dependsOnTaskId }, { it.verb }),
+                        ).map { it.toDto() },
+                agendaViews = agendaViews.sortedBy { it.id }.map { it.toDto() },
+                taskReminders = taskReminders.sortedBy { it.id }.map { it.toDto() },
+                projectReminders = projectReminders.sortedBy { it.id }.map { it.toDto() },
+                checklistItems = checklistItems.sortedBy { it.id }.map { it.toDto() },
+                tagGroups = tagGroups.sortedBy { it.id }.map { it.toDto() },
+                projectTagGroups =
+                    projectTagGroups
+                        .sortedWith(
+                            compareBy({ it.projectId }, { it.tagGroupId }),
+                        ).map { it.toDto() },
+                savedSearches = savedSearches.sortedBy { it.id }.map { it.toDto() },
+                timeEntries = timeEntries.sortedBy { it.id }.map { it.toDto() },
+                profiles = profiles.sortedWith(compareBy({ it.createdAt }, { it.id })).map { it.toDto() },
+                chatConversations =
+                    chatConversations
+                        .map {
+                            it.toDto()
+                        }.sortedWith(
+                            compareByDescending<ChatConversationDto> {
+                                it.updatedAt
+                            }.thenByDescending { it.createdAt }.thenBy { it.id },
+                        ),
                 chatMessages = chatMessages.map { it.toDto() },
             )
         return payload
@@ -684,7 +725,10 @@ class BackupExporter(
     ) {
         val state = cursors.load(options.userId!!)
         val index = BackupRows.index(payload)
-        val previous = state.rows.takeIf { it.isNotEmpty() }
+        val previous =
+            state.rows.takeIf {
+                it.isNotEmpty() && state.payloadSchemaVersion == BackupFormat.protobuf_schema_version
+            }
 
         when (val plan = BackupDeltaPlanner.plan(previous, index, payload)) {
             is BackupDeltaPlan.FreshBase -> {
@@ -731,11 +775,11 @@ class BackupExporter(
     ) {
         val delta =
             BackupDelta(
-                schemaVersion = BackupFormat.SCHEMA_VERSION,
+                schemaVersion = BackupFormat.json_schema_version,
                 cursor = now,
                 payload = payload,
             )
-        val bytes = json.encodeToString(BackupDelta.serializer(), delta).encodeToByteArray()
+        val bytes = BackupPayloadProtobuf.encodeDelta(delta)
         val deltaPath = "${options.destPath}$DELTA_SUFFIX"
         // The change is written under a temporary name and moved over the real
         // one, like the snapshot: a failure half way leaves the previous change
@@ -794,7 +838,6 @@ class BackupExporter(
         index: BackupRowIndex,
         now: Long,
     ) {
-        state.entries.forEach { fs.delete(it.deltaPath) }
         cursors.save(
             options.userId!!,
             state.copy(
@@ -802,8 +845,11 @@ class BackupExporter(
                 baseArchivePath = options.destPath,
                 entries = emptyList(),
                 rows = index,
+                payloadSchemaVersion = BackupFormat.protobuf_schema_version,
             ),
         )
+        // The previous cursor must remain usable if saving the new base fails.
+        state.entries.forEach { fs.delete(it.deltaPath) }
     }
 
     private fun isAppResolvedDestination(destPath: String): Boolean {

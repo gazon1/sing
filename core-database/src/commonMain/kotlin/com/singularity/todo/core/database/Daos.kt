@@ -2,9 +2,12 @@ package com.singularity.todo.core.database
 
 import androidx.room3.Dao
 import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
 import androidx.room3.Query
 import androidx.room3.Transaction
 import androidx.room3.Upsert
+import com.singularity.todo.core.sync.SyncLifetimeQueries
+import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.feature.notes.KnowledgeArticle
 import kotlinx.coroutines.flow.Flow
 
@@ -2495,7 +2498,8 @@ data class ModelUsageRow(val modelId: String, val totalTokens: Long, val totalCo
 // ─── Profile DAO ───────────────────────────────────────────────────────────────
 
 @Dao
-interface ProfileDao {
+@Suppress("TooManyFunctions")
+interface ProfileDao : SyncLifetimeQueries {
     @Query("SELECT * FROM profiles ORDER BY created_at ASC")
     fun all(): Flow<List<ProfileEntity>>
 
@@ -2516,7 +2520,99 @@ interface ProfileDao {
     suspend fun findByName(name: String): ProfileEntity?
 
     @Upsert
-    suspend fun upsert(profile: ProfileEntity)
+    suspend fun upsertProfileRow(profile: ProfileEntity)
+
+    @Query(
+        "INSERT OR IGNORE INTO profile_incarnations(profile_id, token, legacy_cursor_allowed) " +
+            "VALUES(:id, lower(hex(randomblob(16))), 0)",
+    )
+    suspend fun createIncarnation(id: String)
+
+    @Transaction
+    suspend fun upsert(profile: ProfileEntity) {
+        upsertProfileRow(profile)
+        createIncarnation(profile.id)
+    }
+
+    @Transaction
+    suspend fun upsertInbound(
+        ownerId: String,
+        profile: ProfileEntity,
+    ): Boolean {
+        if (!acceptsInbound(SyncScope.account(ownerId))) return false
+        upsert(profile)
+        return true
+    }
+
+    @Query(
+        "SELECT COUNT(*) FROM sync_dead_letter WHERE owner_id = :ownerId AND profile_id = :profileId AND patch_id NOT LIKE 'pull:%'",
+    )
+    suspend fun countOutboundShelf(
+        ownerId: String,
+        profileId: String,
+    ): Int
+
+    @Query("DELETE FROM sync_state WHERE owner_id = :ownerId AND profile_id = :profileId")
+    suspend fun deleteScopedCursor(
+        ownerId: String,
+        profileId: String,
+    )
+
+    @Query("DELETE FROM sync_shadow WHERE owner_id = :ownerId AND profile_id = :profileId")
+    suspend fun deleteScopedShadow(
+        ownerId: String,
+        profileId: String,
+    )
+
+    @Query("DELETE FROM sync_dead_letter WHERE owner_id = :ownerId AND profile_id = :profileId")
+    suspend fun deleteScopedShelf(
+        ownerId: String,
+        profileId: String,
+    )
+
+    /**
+     * Drops the queued patches of one profile of one account.
+     *
+     * The queue is per scope: a patch is pushed under the scope it was queued
+     * for, and the push takes the rows of the **active** profile only. So the rows
+     * of a deleted profile are rows nobody will ever push again — they belong to
+     * a namespace that no longer exists. Leaving them behind is not a harmless
+     * leftover: the pending snapshot reads the whole owner's queue, so a stranded
+     * row keeps the account reporting pending work that can never be sent, and the
+     * user is shown a stuck state that no amount of syncing can resolve.
+     *
+     * Scoped by both halves of the key, like every other read and write of this
+     * queue: the profile id alone names nothing, since two accounts may hold the
+     * same profile id.
+     */
+    @Query("DELETE FROM sync_outbox WHERE owner_id = :ownerId AND profile_id = :profileId")
+    suspend fun deleteScopedQueue(
+        ownerId: String,
+        profileId: String,
+    )
+
+    /**
+     * Ends the sync history of one profile of one account.
+     *
+     * Everything the profile's scope accumulated in the sync engine goes with it:
+     * the cursor, the shadows, the shelf rows and the queue. The rows of a scope
+     * that no longer exists cannot be written to, cannot be pushed and cannot be
+     * read — keeping them is keeping debris of a namespace that is gone, and the
+     * pending snapshot counts the queue, so the debris is what the user sees.
+     *
+     * One transaction, so the profile cannot be half erased: a scope that keeps
+     * its cursor without its profile is exactly the state a pull must not find.
+     */
+    @Transaction
+    suspend fun eraseSyncHistory(
+        ownerId: String,
+        profileId: String,
+    ) {
+        deleteScopedCursor(ownerId, profileId)
+        deleteScopedShadow(ownerId, profileId)
+        deleteScopedShelf(ownerId, profileId)
+        deleteScopedQueue(ownerId, profileId)
+    }
 
     @Query("DELETE FROM profiles WHERE id = :id")
     suspend fun deleteById(id: String)
@@ -2801,7 +2897,14 @@ interface ProjectInheritedTagGroupDao {
     /**
      * Unscoped upsert for the backup-restore path.
      * The join table carries no `user_id`; the owning project scopes the write.
+     *
+     * The conflict strategy is REPLACE, and the row is the reason why that is
+     * safe: the row carries nothing but the two ends of the link, so a row that
+     * is already there and a row that replaces it are the same row. A plain
+     * insert of a row that is already there is an error instead - and a
+     * restore whose base and whose change both carry the same link row would
+     * fail on the second payload, over a row it had already written.
      */
-    @Insert
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(ref: ProjectInheritedTagGroupCrossRef)
 }

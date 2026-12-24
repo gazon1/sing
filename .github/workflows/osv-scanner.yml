@@ -1,25 +1,25 @@
+# Generated from Pkl. DO NOT EDIT.
 name: OSV-Scanner
-
-on:
-  schedule:
-    - cron: "0 2 * * *"
-  pull_request:
-    branches: [main]
+'on':
   push:
-    branches: [main]
+    branches:
+    - main
+  pull_request:
+    branches:
+    - main
+  schedule:
+  - cron: 0 2 * * *
   workflow_dispatch:
-
 permissions:
   contents: read
   security-events: write
-
 jobs:
   osv:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v7
-      # Advisory: the scanner reports vulnerabilities, it does not gate the build.
-      # A finding opens an issue instead; the step name says so for the next reader.
-      - name: "Advisory: OSV vulnerability scan (non-blocking)"
-        uses: google/osv-scanner-action/osv-scanner-action@v2.7.1
-        continue-on-error: true
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - name: 'Advisory: OSV vulnerability scan (non-blocking)'
+      continue-on-error: true
+      uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0

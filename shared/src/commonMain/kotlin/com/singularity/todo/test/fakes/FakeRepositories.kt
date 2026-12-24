@@ -92,7 +92,9 @@ import com.singularity.todo.feature.checklist.ChecklistItemId
 import com.singularity.todo.feature.checklist.domain.port.ChecklistRepository
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.ProfileDocument
 import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.profile.domain.port.ProfileDeleteOutcome
 import com.singularity.todo.feature.profile.domain.port.ProfileRepository
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectDocument
@@ -121,6 +123,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.domain.usecase.TaskMutationsUseCase
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.BufferOverflow
@@ -239,8 +242,8 @@ class FakeSettingsRepository(initialUserId: String = TestUsers.DEFAULT.value) : 
     // ── AI (flat — AiSettingsStore reads via SettingsReader) ────────────────
 
     private val _aiProvider = MutableStateFlow("openai")
-    private val _aiModel = MutableStateFlow("gpt-4o-mini")
-    private val _aiBaseUrl = MutableStateFlow("https://api.openai.com/v1")
+    private val _aiModel = MutableStateFlow(SettingsDefaults.Ai.MODEL)
+    private val _aiBaseUrl = MutableStateFlow(SettingsDefaults.Ai.BASE_URL)
     private val _aiSystemPrompt = MutableStateFlow(SettingsRepository.DEFAULT_SYSTEM_PROMPT)
 
     override val aiProvider: Flow<String> = _aiProvider
@@ -453,6 +456,9 @@ class FakeBackupRepository : BackupRepository {
 
     /** The password the last cloud restore was given, as text. */
     var lastRestoredPassword: String? = null
+
+    /** What the last cloud restore was told to do about the rows the account already holds. */
+    var lastRestoreFromCloudKeepExisting: Boolean = false
         private set
 
     /** The password the last device authorization was given, as text. */
@@ -537,9 +543,11 @@ class FakeBackupRepository : BackupRepository {
     override suspend fun restoreFromCloud(
         remoteRef: String,
         password: CharArray,
+        keepExistingRows: Boolean,
     ): Result<RestoreResult> {
         lastRestoredRemoteRef = remoteRef
         lastRestoredPassword = password.concatToString()
+        lastRestoreFromCloudKeepExisting = keepExistingRows
         return restoreFromCloudResult
     }
 
@@ -1981,7 +1989,26 @@ open class FakeReminderRepository(private val currentUser: ProfileAwareCurrentUs
 
     // ─── Configurable results (for failure-path tests) ────────────────────
     var upsertOverride: Result<Unit>? = null
+
+    /**
+     * Thrown by [upsert] **before** anything is written.
+     *
+     * The row is left exactly as it was, which is the shape of a write that failed
+     * before it committed.
+     */
+    var upsertException: Throwable? = null
+
+    /**
+     * Thrown by [upsert] **after** the row was written.
+     *
+     * The shape of a write that committed and then failed to report it. A caller that
+     * assumes "the exception means nothing was written" is wrong here, and the repair
+     * after a cancellation has to read the row again rather than trust the exception.
+     */
+    var upsertCommitsThenThrows: Throwable? = null
+
     var deleteOverride: Result<Unit>? = null
+    var deleteException: Throwable? = null
     var deleteWithUserIdOverride: Result<Unit>? = null
     var deleteByTaskOverride: Result<Unit>? = null
     var markFiredOverride: Result<Unit>? = null
@@ -2012,17 +2039,20 @@ open class FakeReminderRepository(private val currentUser: ProfileAwareCurrentUs
         return reminders.value.values.firstOrNull { it.id == id && it.userId == uid }
     }
 
+    override suspend fun get(
+        id: ReminderId,
+        userId: UserId,
+    ): Reminder? = reminders.value.values.firstOrNull { it.id == id && it.userId == userId }
+
     override suspend fun upsert(reminder: Reminder): Result<Unit> {
         upsertOverride?.let { return it }
+        upsertException?.let { throw it }
+        upsertCommitsThenThrows?.let { error ->
+            reminders.value += (reminder.id.value to reminder)
+            throw error
+        }
         return runCatchingCancellable {
             reminders.value += (reminder.id.value to reminder)
-        }
-    }
-
-    override suspend fun delete(id: ReminderId): Result<Unit> {
-        deleteOverride?.let { return it }
-        return runCatchingCancellable {
-            reminders.value = reminders.value.filterKeys { it != id.value }
         }
     }
 
@@ -2030,6 +2060,8 @@ open class FakeReminderRepository(private val currentUser: ProfileAwareCurrentUs
         id: ReminderId,
         userId: UserId,
     ): Result<Unit> {
+        deleteException?.let { throw it }
+        deleteOverride?.let { return it }
         deleteWithUserIdOverride?.let { return it }
         return runCatchingCancellable {
             reminders.value = reminders.value.filterKeys { it != id.value }
@@ -2188,6 +2220,21 @@ class FakeAuthRepository(initialSession: Session = Session.Anonymous(TestUsers.D
             return Result.failure(error)
         }
         return runCatchingCancellable { _currentSession.value = signedInAs(currentUserId, email) }
+    }
+
+    /**
+     * Signs the fake in as [userId] — an account other than the one it holds.
+     *
+     * [signIn] keeps the current identity on purpose: a sign-in that swapped
+     * the owner would orphan every row a test had already seeded. This is the
+     * explicit opposite — a test that needs two accounts on one device says
+     * so here, and nothing else in this fake changes identity.
+     */
+    fun signInAs(
+        userId: UserId,
+        email: String,
+    ) {
+        _currentSession.value = signedInAs(userId, email)
     }
 
     override suspend fun startLocalSession(): Result<Unit> =
@@ -3851,15 +3898,128 @@ class FakeProfileRepository : ProfileRepository {
         }
 
     override suspend fun delete(id: ProfileId): Result<Unit> {
-        if (_profiles.value.size <= 1) {
-            return Result.failure(IllegalStateException("Cannot delete the last remaining profile"))
-        }
-        _profiles.value = _profiles.value.filter { it.id != id }
-        if (_activeProfileId.value == id) {
-            _activeProfileId.value = _profiles.value.first().id
+        val outcome = deleteWithUnsentChanges(id, expectedUnsentChanges = 0).getOrThrow()
+        if (outcome is ProfileDeleteOutcome.UnsentChangesChanged) {
+            return Result.failure(
+                IllegalStateException(
+                    "The profile ${id.value} still holds ${outcome.unsentChanges} unsent changes",
+                ),
+            )
         }
         return Result.success(Unit)
     }
+
+    /**
+     * Deletes the profile only while its queue still holds what the caller expected.
+     *
+     * The check happens here, where the delete happens — the same place the real
+     * repository makes it, and for the same reason: a count that is read in the
+     * ViewModel and a delete that happens later are two moments, and a change
+     * that lands between them is a change nobody warned about.
+     */
+    override suspend fun deleteWithUnsentChanges(
+        profileId: ProfileId,
+        expectedUnsentChanges: Int,
+    ): Result<ProfileDeleteOutcome> {
+        deleteAttempts++
+        deleteEntered?.complete(Unit)
+        deleteFailure?.let { return Result.failure(it) }
+        deleteGate?.await()
+        // The hook runs before the queue is counted, so a test can make the queue
+        // move in the window between the caller's count and this one.
+        deleteCheckHook?.invoke(profileId)
+        val unsent = unsentChangeCounts[profileId] ?: 0
+        if (unsent != expectedUnsentChanges) {
+            return Result.success(ProfileDeleteOutcome.UnsentChangesChanged(unsent))
+        }
+        if (_profiles.value.size <= 1) {
+            return Result.failure(IllegalStateException("Cannot delete the last remaining profile"))
+        }
+        _profiles.value = _profiles.value.filter { it.id != profileId }
+        if (_activeProfileId.value == profileId) {
+            _activeProfileId.value = _profiles.value.first().id
+        }
+        return Result.success(ProfileDeleteOutcome.Deleted)
+    }
+
+    /**
+     * Applies a profile document that arrived from the server.
+     *
+     * The same decision the real repository makes: a document without a tombstone
+     * creates or updates the profile, and a document with one removes it. The
+     * default profile is not applied — it does not travel.
+     */
+    override suspend fun applyRemote(document: ProfileDocument): Result<Unit> =
+        runCatchingCancellable {
+            if (document.isDefault || document.id == ProfileId.default) {
+                return@runCatchingCancellable
+            }
+            if (document.deletedAt != null) {
+                _profiles.value = _profiles.value.filter { it.id != document.id }
+                if (_activeProfileId.value == document.id) {
+                    _activeProfileId.value = _profiles.value.first().id
+                }
+            } else {
+                val profile =
+                    Profile(
+                        id = document.id,
+                        name = document.name,
+                        emoji = document.emoji,
+                        colorIdx = document.colorIdx,
+                        isDefault = document.isDefault,
+                        createdAt = document.createdAt,
+                        updatedAt = document.updatedAt,
+                    )
+                _profiles.value =
+                    _profiles.value
+                        .filter { it.id != document.id } + profile
+            }
+        }
+
+    /**
+     * Runs just before the queue is counted at delete time.
+     *
+     * A test that needs the queue to move between the count the ViewModel made and
+     * the count the repository makes hangs its change here.
+     */
+    var deleteCheckHook: (suspend (ProfileId) -> Unit)? = null
+
+    /**
+     * Makes the delete fail, leaving the profile where it is.
+     *
+     * A fake that can only delete hides the half of the contract that matters
+     * to the caller: a delete that is refused must be *reported* as refused, and
+     * a caller that treats a refusal as a success has thrown the profile away
+     * in its own head while the row is still there.
+     */
+    var deleteFailure: Throwable? = null
+
+    /**
+     * How many times the delete was asked for.
+     *
+     * A caller that asks twice must be told apart from a caller that asked
+     * once: the count is what says "one delete happened" rather than "the
+     * profile is gone", which is a very different claim.
+     */
+    var deleteAttempts: Int = 0
+
+    /**
+     * Holds the delete until the gate is completed.
+     *
+     * A delete that takes time is what makes a second request a *second*
+     * delete rather than a repeat of the same one: the second request arrives
+     * while the first is still in the repository, and the caller can see which
+     * one the ViewModel kept.
+     */
+    var deleteGate: CompletableDeferred<Unit>? = null
+
+    /**
+     * Completes when the delete is entered.
+     *
+     * The signal that the delete has started, so a test can hold it there
+     * without a delay and without guessing how long the delete takes.
+     */
+    var deleteEntered: CompletableDeferred<Unit>? = null
 
     // ─── Profile-specific observers ────────────────────────────────────────────
 
@@ -3909,6 +4069,39 @@ class FakeProfileRepository : ProfileRepository {
                 )
         }
     }
+
+    /**
+     * How many changes each profile reports as still waiting to be sent.
+     *
+     * The fake holds no queue of its own, so the number a test needs is the
+     * one it sets. A profile that is not named here has nothing unsent.
+     */
+    var unsentChangeCounts: Map<ProfileId, Int> = emptyMap()
+
+    /**
+     * Makes the count of unsent changes fail.
+     *
+     * Without this a fake can only ever answer "zero", and a caller that reads
+     * a zero as "there is nothing queued" never learns the difference between
+     * an empty queue and a queue it could not read — which is the difference
+     * between a profile that may go and a profile that must not.
+     */
+    var unsentChangeCountFailure: Throwable? = null
+
+    override suspend fun unsentChangeCount(profileId: ProfileId): Int {
+        unsentChangeCountGate?.await()
+        unsentChangeCountFailure?.let { throw it }
+        return unsentChangeCounts[profileId] ?: 0
+    }
+
+    /**
+     * Holds the count until the gate is completed.
+     *
+     * A count that takes time is what makes two requests for the same profile
+     * two requests rather than one: the second arrives while the first is
+     * still waiting, and the caller can see which one the ViewModel kept.
+     */
+    var unsentChangeCountGate: CompletableDeferred<Unit>? = null
 }
 
 /**
@@ -4226,6 +4419,7 @@ private val NoOpBackupCodec =
         override suspend fun export(
             manifestBytes: ByteArray,
             payloadBytes: ByteArray,
+            payloadEntryName: String,
             attachments: List<Pair<String, String>>,
             destPath: String,
             fs: FileSystem,

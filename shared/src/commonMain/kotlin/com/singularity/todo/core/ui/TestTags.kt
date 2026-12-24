@@ -86,6 +86,7 @@ object TestTags {
     const val AUTH_BACK_BUTTON = "auth_back_button"
     const val AUTH_SERVER_URL_INPUT = "auth_server_url_input"
     const val AUTH_SERVER_KEY_INPUT = "auth_server_key_input"
+    const val AUTH_SERVER_INGRESS_URL_INPUT = "auth_server_ingress_url_input"
     const val AUTH_SAVE_SERVER_BUTTON = "auth_save_server_button"
 
     // ─── Attach Account (local session → signed-in) ─────────────────────────
@@ -1018,6 +1019,24 @@ object TestTags {
     const val NOTE_EDITOR_BACK = "note_editor_back"
     const val NOTE_EDITOR_NOTIFICATION_HOST = "note_editor_notification_host"
 
+    /** The button that opens the find bar of the note editor. */
+    const val NOTE_EDITOR_FIND = "note_editor_find"
+
+    /** The query field of the find bar. */
+    const val NOTE_EDITOR_FIND_FIELD = "note_editor_find_field"
+
+    /** The count of the matches, in the find bar. */
+    const val NOTE_EDITOR_FIND_COUNT = "note_editor_find_count"
+
+    /** The button that moves to the previous match. */
+    const val NOTE_EDITOR_FIND_PREVIOUS = "note_editor_find_previous"
+
+    /** The button that moves to the next match. */
+    const val NOTE_EDITOR_FIND_NEXT = "note_editor_find_next"
+
+    /** The button that closes the find bar. */
+    const val NOTE_EDITOR_FIND_CLOSE = "note_editor_find_close"
+
     /**
      * The "Saved" pill of the note editor.
      *
@@ -1533,6 +1552,18 @@ object TestTags {
         const val ATTACHMENTS_SWITCH = "sync_attachments_switch"
         const val TEST_CONNECTION_ROW = "sync_test_connection_row"
         const val SYNC_NOW_ROW = "sync_now_row"
+        const val DEVICES_SECTION = "sync_devices_section"
+        const val DEVICES_UPDATE_WARNING = "sync_devices_update_warning"
+        const val DEVICES_LEGACY_NOTICE = "sync_devices_legacy_notice"
+        const val DEVICES_ERROR = "sync_devices_error"
+        const val DEVICES_STALE_NOTICE = "sync_devices_stale_notice"
+        const val DEVICES_RETRY = "sync_devices_retry"
+
+        fun deviceRow(deviceId: String) = "sync_device_row_${slug(deviceId)}"
+
+        fun deviceStatus(deviceId: String) = "sync_device_status_${slug(deviceId)}"
+
+        fun deviceDelete(deviceId: String) = "sync_device_delete_${slug(deviceId)}"
     }
 
     // ─── Refresh ─────────────────────────────────────────────────────────────
@@ -1880,6 +1911,27 @@ object TestTags {
      * moment it was made.
      */
     const val BACKUP_PUSH_BUTTON = "backup_push"
+
+    /**
+     * The two modes of a restore, and the button that confirms the choice.
+     *
+     * The mode is the choice the person makes about the rows the account
+     * already holds, and it is a dialog of its own: a flow that cannot reach
+     * the choice cannot test it.
+     */
+    const val BACKUP_RESTORE_MODE_REPLACE = "backup_restore_mode_replace"
+
+    const val BACKUP_RESTORE_MODE_KEEP = "backup_restore_mode_keep"
+
+    const val BACKUP_RESTORE_MODE_CONFIRM = "backup_restore_mode_confirm"
+
+    /** The card that says what the last restore did. */
+    const val BACKUP_RESTORE_REPORT = "backup_restore_report"
+
+    /** The restore action of one archive in the list. */
+    const val BACKUP_RESTORE_ITEM_PREFIX = "backup_restore_item_"
+
+    fun backupRestoreItem(id: String) = "${BACKUP_RESTORE_ITEM_PREFIX}${slug(id)}"
 
     // ─── Profile ────────────────────────────────────────────────────────────
     const val PROFILE_CREATE_BUTTON = "profile_create_button"

@@ -60,11 +60,6 @@ hooks {
         check = "ruff check scripts"
       }
 
-      ["gate: version catalog has no literals"] {
-        exclusive = true
-        check = "python3 scripts/build-version-catalog-gate.py --quiet ."
-      }
-
       ["gate: the edge functions' own tests"] {
         exclusive = true
         check = "deno test infra/supabase/functions/google-oauth-exchange/"
@@ -78,11 +73,6 @@ hooks {
       ["gate: the memory budget is one record"] {
         exclusive = true
         check = "python3 scripts/check-memory-budget.py"
-      }
-
-      ["gate: the build toolchain matrix is declared"] {
-        exclusive = true
-        check = "python3 scripts/check-build-toolchain-matrix.py"
       }
 
       ["gate: gradle invocations keep one test population"] {
@@ -185,11 +175,6 @@ hooks {
         check = "python3 scripts/check-traceability-ratchet.py"
       }
 
-      ["gate: supabase schema is self-consistent"] {
-        exclusive = true
-        check = "python3 scripts/check-supabase-schema-integrity.py"
-      }
-
       ["gate: sync allowlist seed matches contract"] {
         exclusive = true
         check = "python3 scripts/check-sync-allowlist-regenerated.py"
@@ -200,9 +185,29 @@ hooks {
         check = "python3 scripts/check-workflow-exit-status.py"
       }
 
+      ["gate: the evidence names the commit of the event"] {
+        exclusive = true
+        check = "python3 scripts/check-evidence-commit.py"
+      }
+
       ["gate: releases describe themselves"] {
         exclusive = true
         check = "python3 scripts/check-release-tags.py"
+      }
+
+      // The release policy: the rules that turn a commit history into a
+      // version. The test runs the real semantic-release against fixture
+      // repositories, so the locked toolchain has to be on disk — `npm ci`
+      // puts exactly the versions package-lock.json names into node_modules.
+      //
+      // The Node version is mise's, the same one the release workflows use:
+      // `mise where node` reads the pin from mise.toml instead of repeating
+      // it here, so the local loop and the release pipeline cannot disagree
+      // about the toolchain.
+      ["gate: the release policy is the one semantic-release applies"] {
+        exclusive = true
+        profiles = List("!fast")
+        check = "mise install node && node_bin=\"$(mise where node)/bin\" && { test -d node_modules || PATH=\"$node_bin:$PATH\" npm ci --ignore-scripts --no-audit --no-fund; } && PATH=\"$node_bin:$PATH\" python3 -m unittest scripts.tests.test_release_policy"
       }
 
       ["gate: maestro selectors valid"] {
@@ -230,9 +235,25 @@ hooks {
         check = "python3 scripts/ci/check-profile-reset-inventory.py"
       }
 
-      ["gate: doc dead refs"] {
+      // The Protobuf contract's structural gate (#3754).
+      //
+      // The same command CI runs, with the same pinned Buf and the same
+      // rules: `mise install` puts the pinned Buf on PATH, and the script
+      // falls back to `mise exec -- buf` when it is not there. The comparison
+      // is against the merge-base of the base branch — a branch that rewrites
+      // the contract and checks the rewrite against itself proves nothing.
+      ["gate: the Protobuf contract breaks no schema"] {
         exclusive = true
-        check = "python3 scripts/check-doc-dead-refs.py --strict"
+        check = "python3 scripts/check-buf-breaking.py"
+      }
+
+      // The JSON sync client leaves the tree only after the Protobuf wire
+      // has proven itself: the traffic share, the failure rate and the end
+      // of the support window for the old clients are read from
+      // `config/sync-rollout-state.json`. A missing number fails the gate.
+      ["gate: the JSON sync client may go"] {
+        exclusive = true
+        check = "python3 scripts/check-sync-json-removal.py"
       }
 
       ["gate: shell entries have a disposition"] {
@@ -270,14 +291,43 @@ hooks {
         check = "python3 scripts/check-provenance.py"
       }
 
-      ["gate: adr references are valid"] {
-        exclusive = true
-        check = "python3 scripts/check-adr-references.py"
-      }
-
       ["gate: compose stability contract"] {
         exclusive = true
         check = "python3 scripts/check-compose-stability-config.py"
+      }
+
+      // The application configuration. Three checks, and they answer three
+      // questions about the same build step:
+      //
+      //   the policy  — what the evaluation may read, proven against fixtures
+      //                 that must succeed and fixtures that must fail;
+      //   the fingerprint — that an approved value is an input of the
+      //                 evaluation, proven by real builds;
+      //   the runtime — the graphs that must not carry a Pkl artifact, read
+      //                 as the reports the build produces.
+      //
+      // Both need Gradle, so both are steps and not part of a script that
+      // resolves the build on its own.
+      ["gate: the application configuration policy holds"] {
+        exclusive = true
+        check = "./gw :shared:checkAppConfigPolicy --quiet"
+      }
+
+      // The fingerprint of the approved environment: a value that is approved
+      // is an INPUT of the evaluation, and a build that ran with another
+      // value must not reuse the result of the build before it.
+      //
+      // The check runs real builds, so it is not a step of the fast lane
+      // alone — it is the build that decides, and the build is what the
+      // contract is about.
+      ["gate: the fingerprint of the approved environment holds"] {
+        exclusive = true
+        check = "python3 scripts/check-app-config-env-fingerprint.py --gradle ./gw"
+      }
+
+      ["gate: no Pkl artifact reaches a runtime"] {
+        exclusive = true
+        check = "python3 scripts/check-app-config-runtime-deps.py"
       }
 
       ["gate: the mobile build carries no external-agent code"] {
@@ -381,6 +431,35 @@ hooks {
         check = "./gw :mvi-consumer:verifyConsumerBoundary --quiet"
       }
 
+      // The Protobuf toolchain spike (#3753). Its suite is five contract
+      // tests over generated code, and it is the evidence that the generated
+      // code behaves the same on the two targets the product ships — the
+      // Android host test is not a formality, it is the second half of the
+      // claim.
+      ["spike:protobuf:jvmTest"] {
+        exclusive = true
+        profiles = List("full")
+        check = "./gw :spike:protobuf:jvmTest --quiet -Pcoverage.enabled=false"
+      }
+
+      ["spike:protobuf:testAndroidHostTest"] {
+        exclusive = true
+        profiles = List("!fast")
+        check = "./gw :spike:protobuf:testAndroidHostTest --quiet -Pcoverage.enabled=false"
+      }
+
+      ["sync-proto:jvmTest"] {
+        exclusive = true
+        profiles = List("full")
+        check = "./gw :sync-proto:jvmTest --quiet -Pcoverage.enabled=false"
+      }
+
+      ["sync-proto:testAndroidHostTest"] {
+        exclusive = true
+        profiles = List("!fast")
+        check = "./gw :sync-proto:testAndroidHostTest --quiet -Pcoverage.enabled=false"
+      }
+
       // The source roots inventory against the build that declares them. The
       // check needs the model of the build, and the model comes from Gradle —
       // so this step runs the Gradle task that writes the model and judges the
@@ -440,6 +519,23 @@ hooks {
         check = "./gw :adr-cli:test :adr-core:jvmTest --quiet -Pcoverage.enabled=false"
       }
 
+      // The migrations, applied to a real PostgreSQL. It needs Docker, it
+      // pulls a 2.9 GB image and it starts five containers — so it belongs to
+      // the full loop and not to the fast one. The impact map cannot select
+      // it (it selects by Kotlin source, and this suite applies SQL files),
+      // which is why the step is named here and not derived.
+      //
+      // In CI this suite is the MERGE lane: it runs when `dev` is merged into
+      // `main`, and nowhere else (ADR
+      // docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md).
+      // This step is the local rehearsal of that lane — the way to find out
+      // what the merge will find out, before the merge.
+      ["integration-tests:test"] {
+        exclusive = true
+        profiles = List("full")
+        check = "./gw :integration-tests:test --quiet -Pcoverage.enabled=false"
+      }
+
       ["androidApp:assembleDebug"] {
         exclusive = true
         profiles = List("!fast")
@@ -460,7 +556,7 @@ hooks {
         // actually refused. Static assertions cannot prove a guard's condition, and this
         // hook is where a warm daemon already exists.
         // ADR_CLI_DISTRIBUTION_GRADLE arms the other Gradle-backed control: that the ADR
-        // CLI distribution builds from a clean checkout and validates the corpus with it.
+        // CLI distribution builds from a clean checkout and reads the corpus with it.
         check = "env INSPECTOR_RELEASE_BOUNDARY_GRADLE=1 ADR_CLI_DISTRIBUTION_GRADLE=1 python3 -m unittest discover -s scripts/tests"
       }
 
@@ -491,7 +587,7 @@ hooks {
       ["detekt"] {
         exclusive = true
         profiles = List("full")
-        check = "./gw :shared:detekt :core-database:detekt :core-domain:detekt :core-base:detekt :desktopApp:detekt :androidApp:detekt :detekt-rules:detekt :import-cli:detekt :mvi:detekt :mvi-consumer:detekt --quiet"
+        check = "./gw :shared:detekt :core-database:detekt :core-domain:detekt :core-base:detekt :desktopApp:detekt :androidApp:detekt :detekt-rules:detekt :import-cli:detekt :mvi:detekt :mvi-consumer:detekt :spike:protobuf:detekt --quiet"
       }
 
       ["detekt (changed files only)"] {

@@ -10,8 +10,16 @@ import com.singularity.todo.core.error.toAppError
 import com.singularity.todo.core.ids.IdGenerator
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.sync.work.SyncWorkScheduler
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
 import kotlin.time.Clock
 
 /**
@@ -52,6 +60,8 @@ data class PushSummary(
     val discarded: Int = 0,
     val lost: Int = 0,
     val superseded: Int = 0,
+    /** Outgoing changes still queued or shelved for this owner after the cycle. */
+    val pending: Int = 0,
 )
 
 /**
@@ -131,8 +141,8 @@ sealed interface SyncOutcome {
 /**
  * Status of the sync engine.
  *
- * [NoConnection] is an operational state — the device is offline, not failed.
- * All other errors are wrapped in [Failure].
+ * [NoConnection] identifies an unreachable server. [ChangeRejected] and [Pending]
+ * preserve the fact that outgoing work remains unsent. Other errors use [Failure].
  */
 sealed interface SyncEngineStatus {
     data object Idle : SyncEngineStatus
@@ -143,11 +153,15 @@ sealed interface SyncEngineStatus {
 
     data object NoConnection : SyncEngineStatus
 
+    data object ChangeRejected : SyncEngineStatus
+
+    data object Pending : SyncEngineStatus
+
     data class Failure(val error: AppError) : SyncEngineStatus
 
     fun isRunning(): Boolean = this is Pushing || this is Pulling
 
-    fun isSuccess(): Boolean = this is Idle || this is NoConnection
+    fun isSuccess(): Boolean = this is Idle
 }
 
 /**
@@ -172,17 +186,27 @@ sealed interface SyncEngineStatus {
  * makes that possible lives on the push side. If a version comparison is ever added
  * here, the arm comes back with it — and `ApplyOutcomeArmsTest` fails until someone
  * explains why.
+ *
+ * ## Unreadable events
+ *
+ * [Unsupported] describes an event written with a protocol this build cannot read.
+ * [Corrupt] describes an absent or malformed document in a supported protocol.
+ * Both hold the cursor and are redelivered on the next pull. Corrupt additionally
+ * records a diagnostic on the shelf. The shelf result reports diagnostic storage
+ * and does not acknowledge the event (#3760, #3793).
  */
 sealed interface ApplyOutcome {
     data object Applied : ApplyOutcome
 
     /**
-     * This event cannot be applied and never will be — a payload that is absent or is
-     * not a document. Retrying re-delivers the same bytes, so the cursor advances past
-     * it and the event is counted as dropped.
+     * This event cannot be applied, and the sender will send it again — a document that
+     * predates the series model, whose sender repairs and re-pushes it. Retrying
+     * re-delivers the same bytes, so the cursor advances past it and the event is counted
+     * as dropped.
      *
-     * Advancing is the whole point. A permanently unusable event that blocked the cursor
-     * would stop the account syncing anything else, forever, over one bad row.
+     * Advancing is safe here and only here: the change is not lost, because the device
+     * that made it is going to make it again. A permanently unusable event whose sender
+     * will *not* repeat it is [Unsupported], not this.
      */
     data class Skipped(val reason: String) : ApplyOutcome
 
@@ -192,6 +216,28 @@ sealed interface ApplyOutcome {
      * event is delivered again on the next cycle.
      */
     data class Failed(val reason: String) : ApplyOutcome
+
+    /**
+     * This event was delivered and this build cannot read it — a protocol version
+     * above the one this build speaks.
+     *
+     * The cursor stays where it is. The event is not consumed and not discarded: the
+     * server still holds it, the next pull is offered it again, and a build that can
+     * read it applies it then. Nothing re-sends it in the meantime — the client that
+     * wrote it believes it succeeded — so advancing past it would lose the change for
+     * this device for good.
+     *
+     * The pull stops here rather than skipping the event and carrying on: the events
+     * after it are newer than it, and applying them while this one is missing would
+     * put the device in a state that no ordering of the feed could explain.
+     */
+    data class Unsupported(val reason: String) : ApplyOutcome
+
+    /**
+     * A document is absent or malformed. The pull records it on the diagnostic shelf
+     * and holds the cursor before the event, independently of the shelf write result.
+     */
+    data class Corrupt(val reason: String) : ApplyOutcome
 }
 
 /**
@@ -278,7 +324,7 @@ internal class SyncEngine(
      */
     private val writerProvider: () -> SyncDocumentWriter,
     private val scheduler: SyncWorkScheduler,
-    private val retryPolicy: PatchRetryPolicy = PatchRetryPolicy(),
+    private val retryPolicy: PatchRetryPolicy = SyncWorkBudget.patchRetryPolicy,
     /**
      * Wall-clock time, injected.
      *
@@ -294,6 +340,14 @@ internal class SyncEngine(
     private val scope: AutoCloseableCoroutineScope,
     private val crashReporter: CrashReportingPort,
     private val hlcFactory: HlcFactory,
+    /**
+     * Registers this installation and refreshes its heartbeat as part of a sync cycle.
+     *
+     * Optional so test engines constructed without it stay lightweight. A failure is
+     * logged and reported as `sync.device_registration_failed`; it never stops push/pull,
+     * and it is not remembered as a success, so the next cycle retries.
+     */
+    private val deviceRegistration: DeviceRegistrationService? = null,
     /**
      * Per-entity pull handlers (registered by TasksDiModule, NotesDiModule, etc.).
      *
@@ -350,6 +404,7 @@ internal class SyncEngine(
             scope = scope,
             hlcFactory = hlcFactory,
             shadowDao = shadowDao,
+            deadLetterDao = _deadLetterDao,
         ),
 ) : AutoCloseable {
     private class CompositeCloseable(
@@ -368,6 +423,17 @@ internal class SyncEngine(
 
     /** Exposes the shared [SyncEngineState.status]. */
     val status: StateFlow<SyncEngineStatus> = state.status
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val pendingSync: Flow<PendingSyncSnapshot> =
+        scopeProvider.current
+            .flatMapLatest { active ->
+                if (active == null) {
+                    flowOf(PendingSyncSnapshot())
+                } else {
+                    _outboxDao.watchPendingDocuments(active.ownerId).map { rows -> rows.forScope(active) }
+                }
+            }.distinctUntilChanged()
 
     /** Exposes the shared [SyncEngineState.lastPush]. */
     val lastPush: StateFlow<Result<PushSummary>?> = state.lastPush
@@ -456,6 +522,29 @@ internal class SyncEngine(
         }
 
     /**
+     * Enqueues an entity change for sync, under an explicit scope.
+     *
+     * The same contract as [enqueue], with the scope named rather than read: the
+     * entity may not belong to the profile the device is working in. A profile
+     * document belongs to the account, and it is queued in the account scope.
+     *
+     * @see REQ-OS-028
+     */
+    suspend fun enqueue(
+        entity: SyncableEntity,
+        scope: SyncScope,
+    ): Result<Unit> =
+        runCatchingResult { outboxService.enqueue(entity, scope).getOrThrow() }.also { result ->
+            val error = result.exceptionOrNull() ?: return@also
+            val appError = error as? AppError ?: error.toAppError()
+            log.e(appError.original()) {
+                "enqueue failed for ${entity.docType.key} ${entity.syncId} under $scope: " +
+                    "the change is saved locally and will never be pushed"
+            }
+            crashReporter.report(appError.original(), "sync.enqueue_failed")
+        }
+
+    /**
      * Enqueues many entities for sync in one batch.
      *
      * The same contract as [enqueue] — one patch per entity, each replacing that
@@ -504,58 +593,117 @@ internal class SyncEngine(
                 }.getOrElse { return state.phases.cycleFailed(it.toAppError()) }
                 ?: return SyncOutcome.NothingToDo
 
-        val cursor =
-            state.phases
-                .localStorage("sync.cursor.read", "read the download cursor") {
-                    stateRepository.get(active).lastLsn
-                }.getOrElse { return state.phases.cycleFailed(it.toAppError()) }
+        val start = prepareCycle(active).getOrElse { return state.phases.cycleFailed(it.toAppError()) }
+        registerDeviceIfDue()
 
-        val pushResult = pushPhase.push()
-        val pullResult = pullPhase.pull(active, sinceLsn = cursor)
-        val push =
-            when (pushResult) {
-                is PhaseResult.Ok -> {
-                    Result.success(pushResult.getOrThrow())
-                }
-
-                // NotRun is unreachable: push() returns Ok/Failed or throws; it never returns NotRun.
-                // Suppressed instead of removed so a future caller that adds NotRun gets a
-                // compile warning rather than a silent missing-arm crash.
-                is PhaseResult.NotRun -> {
-                    @Suppress("UNREACHABLE_CODE")
-                    Result.failure(IllegalStateException("Phase did not run"))
-                }
-
-                is PhaseResult.Failed -> {
-                    Result.failure(pushResult.error)
-                }
-
-                is PhaseResult.Superseded -> {
-                    Result.success(PushSummary(0, 0, 0, superseded = 0))
-                }
+        val pushResult = start.withLifetime { pushPhase.push(finishStatus = false) }
+        val pendingBeforePull = readPendingSummary(active.ownerId)
+        val markSuccessful =
+            pushResult.getOrNull()?.let { it.failed == 0 && it.discarded == 0 } == true &&
+                pendingBeforePull.getOrNull()?.count == 0
+        val pullResult =
+            start.withLifetime {
+                pullPhase.pull(active, sinceLsn = start.lastLsn, markSuccessful = markSuccessful, finishStatus = false)
             }
+        val push = pushResult.toResult()
         val pull =
             when (pullResult) {
-                is PhaseResult.Ok -> {
-                    Result.success(pullResult.getOrThrow())
-                }
-
-                // NotRun is unreachable: pull() returns NotRun only when !SignedIn, but
-                // `active ?: return NothingToDo` guards this call before it is reached.
-                is PhaseResult.NotRun -> {
-                    @Suppress("UNREACHABLE_CODE")
-                    Result.success(PullSummary(0, 0, 0))
-                }
-
-                is PhaseResult.Failed -> {
-                    Result.failure(pullResult.error)
-                }
-
-                is PhaseResult.Superseded -> {
-                    Result.success(PullSummary(0, 0, 0))
-                }
+                is PhaseResult.Ok -> Result.success(pullResult.value)
+                is PhaseResult.Failed -> Result.failure(pullResult.error)
+                PhaseResult.NotRun, PhaseResult.Superseded -> Result.success(PullSummary(0, 0, 0))
             }
-        return SyncOutcome.Completed(push = push, pull = pull)
+        return finishCycle(active.ownerId, push, pull, pendingBeforePull.exceptionOrNull())
+    }
+
+    private suspend fun finishCycle(
+        ownerId: String,
+        push: Result<PushSummary>,
+        pull: Result<PullSummary>,
+        pendingReadFailure: Throwable?,
+    ): SyncOutcome.Completed {
+        val pending = readPendingSummary(ownerId)
+        val readFailure = pendingReadFailure ?: pending.exceptionOrNull()
+        if (readFailure != null) state.phases.pushFailed(readFailure.toAppError(), 0)
+        val finalPush =
+            when {
+                push.isFailure -> push
+                readFailure != null -> Result.failure(readFailure)
+                else -> push.map { summary -> summary.copy(pending = pending.getOrThrow().count) }
+            }
+        state.phases.recordPushResult(finalPush)
+        val error = pull.exceptionOrNull() ?: finalPush.exceptionOrNull()
+        // A rejection is what the server refused for good, and only the shelf knows
+        // that: the `reject:` prefix is the single source of truth about it. A failed
+        // push is not the same thing — a change that could not be sent yet stays
+        // queued, or on the shelf where a reachable cycle may return it, and it will
+        // be offered again. Reporting it as refused would tell the user that the
+        // server rejected a change it never refused.
+        val rejected = pending.getOrNull()?.hasRejected == true
+        val status =
+            when {
+                error != null -> error.toAppError().syncStatus()
+                rejected -> SyncEngineStatus.ChangeRejected
+                (pending.getOrNull()?.count ?: 0) > 0 -> SyncEngineStatus.Pending
+                else -> SyncEngineStatus.Idle
+            }
+        state.phases.setStatus(status)
+        return SyncOutcome.Completed(push = finalPush, pull = pull)
+    }
+
+    private suspend fun readPendingSummary(ownerId: String): Result<PendingSyncSummary> =
+        state.phases.localStorage("sync.pending.read", "read the remaining outgoing changes") {
+            _deadLetterDao.pendingSummary(ownerId, _outboxDao)
+        }
+
+    private suspend fun prepareCycle(active: SyncScope): Result<PullStart> {
+        val start =
+            state.phases
+                .localStorage("sync.cursor.read", "read the download cursor") {
+                    stateRepository.capturePull(active)
+                }.getOrElse { return Result.failure(it) }
+
+        val shelfCount =
+            state.phases
+                .localStorage("sync.shelf.read", "read the outbound shelf") {
+                    // Only the patches that may be returned are counted: a shelf that
+                    // holds nothing but terminally rejected patches has nothing to
+                    // return, so it must not make the cycle probe the server for
+                    // nothing. A rejection waits for the user, not for the network.
+                    _deadLetterDao.countReturnableForOwner(active.ownerId)
+                }.getOrElse { return Result.failure(it) }
+        val reachable =
+            shelfCount > 0 &&
+                api.testConnection().fold(
+                    onSuccess = { true },
+                    onFailure = { failure ->
+                        if (failure is CancellationException) throw failure
+                        false
+                    },
+                )
+        if (reachable) {
+            state.phases
+                .localStorage("sync.shelf.return", "return shelved changes to the outbox") {
+                    start.withLifetime {
+                        _deadLetterDao.restoreOutboundForOwner(active.ownerId, _outboxDao)
+                    }
+                }.getOrElse { return Result.failure(it) }
+        }
+        return Result.success(start)
+    }
+
+    /**
+     * Registers the device and refreshes its heartbeat without letting a registry
+     * failure affect push or pull.
+     */
+    private suspend fun registerDeviceIfDue() {
+        val registration = deviceRegistration ?: return
+        val outcome = runCatchingResult { registration.registerIfDue().getOrThrow() }
+        val failure = outcome.exceptionOrNull() ?: return
+        val error = failure as? AppError ?: failure.toAppError()
+        log.w(error.original()) {
+            "Device registration failed; sync continues and will retry next cycle: ${error.message}"
+        }
+        crashReporter.report(error.original(), "sync.device_registration_failed")
     }
 
     /**
@@ -564,4 +712,19 @@ internal class SyncEngine(
      * Production callers should use [syncOnce] which coordinates push and pull.
      */
     internal suspend fun push(): Result<PushSummary> = pushPhase.push().toResult()
+}
+
+/** Preserve a fatal error's identity across coroutine stack-trace recovery. */
+private suspend fun <T> PullStart.withLifetime(block: suspend () -> T): T {
+    val captured = lifetime ?: return block()
+    return withContext(captured) {
+        try {
+            Result.success(block())
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (fatal: Error) {
+            // Carry the original object across the context boundary and rethrow it immediately.
+            Result.failure(fatal)
+        }
+    }.getOrThrow()
 }

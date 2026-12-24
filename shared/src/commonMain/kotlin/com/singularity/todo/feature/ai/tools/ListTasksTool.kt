@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.ai.tools
 
-import ai.koog.agents.core.tools.SimpleTool
-import ai.koog.serialization.TypeToken
+import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.ai.TaskPageCursor
 import com.singularity.todo.core.ai.ToolOutputJson
 import com.singularity.todo.core.ai.decodeTaskPageCursor
@@ -78,7 +77,7 @@ class ListTasksTool(
     private val clock: Clock,
     private val timeZoneProvider: TimeZoneProvider,
     private val tasksSettingsRepository: TasksSettingsRepository,
-) : SimpleTool<ListTasksInput>(TypeToken.of(ListTasksInput::class.java), NAME, DESCRIPTION) {
+) : JsonTool<ListTasksInput>(ListTasksInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: ListTasksInput): String {
         val request =
             TaskSelectionRequest(

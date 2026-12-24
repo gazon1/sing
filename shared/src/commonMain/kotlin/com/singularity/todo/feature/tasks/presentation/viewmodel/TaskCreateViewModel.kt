@@ -39,7 +39,7 @@ data class TaskCreateDeps(
     val writer: TaskDraftWriter,
 ) {
     companion object {
-        const val DRAFT_KEY = TaskDraftKeys.TASK_CREATE
+        val DRAFT_KEY = TaskDraftKeys.TASK_CREATE
     }
 }
 
@@ -62,11 +62,26 @@ class TaskCreateViewModel(
     initialProjectId: ProjectId? = null,
     initialTagIds: Set<TagId> = emptySet(),
     crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
+    /**
+     * The draft store this editing session writes into.
+     *
+     * The session owns the namespace it was opened in: it restored its draft from
+     * that namespace, and every write it makes — the autosave, the discard cleanup —
+     * belongs to it. The store the editor holds is therefore bound to the identity
+     * that was active when the editor opened, and a profile switch that happens while
+     * the editor is alive does not move the draft into the new profile's namespace
+     * (#3615).
+     *
+     * The default binds the store the dependencies carry; it is a parameter because the
+     * autosave and the restore below capture it, and a captured property would be read
+     * before the class body is initialised.
+     */
+    private val sessionStore: DraftStore = deps.draftStore.bindToSession(),
     scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
 ) : DraftMviViewModel<TaskDraft, TaskCreateIntent, TaskCreateUiEvent>(
         initialDraft = taskDraftSeed(initialDueDate, initialProjectId, initialTagIds),
         autosave = { draft ->
-            deps.draftStore.save(
+            sessionStore.save(
                 taskDraftStorageKey(draftKey, initialProjectId, initialTagIds),
                 draft,
                 TaskDraft.serializer(),
@@ -74,7 +89,7 @@ class TaskCreateViewModel(
         },
         crashReporter = crashReporter,
         restore = {
-            deps.draftStore.load(
+            sessionStore.load(
                 taskDraftStorageKey(draftKey, initialProjectId, initialTagIds),
                 TaskDraft.serializer(),
             )
@@ -395,7 +410,7 @@ class TaskCreateViewModel(
     private suspend fun clearDrafts(): List<Throwable> {
         val failures = mutableListOf<Throwable>()
         listOfNotNull(storageKey, draftKey, TaskCreateDeps.DRAFT_KEY).distinct().forEach { key ->
-            runCatchingCancellable { deps.draftStore.clear(key) }
+            runCatchingCancellable { sessionStore.clear(key) }
                 .onFailure { failure ->
                     failures += failure
                     deps.logger.e(failure, tag = "TaskCreate") { "draft clear failed for $key" }

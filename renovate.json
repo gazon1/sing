@@ -1,0 +1,222 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended"
+  ],
+  "timezone": "UTC",
+  "schedule": [
+    "before 6am on monday"
+  ],
+  "prConcurrentLimit": 10,
+  "prHourlyLimit": 4,
+  "labels": [
+    "dependencies"
+  ],
+  "enabledManagers": [
+    "gradle",
+    "gradle-wrapper",
+    "github-actions",
+    "custom.regex",
+    "npm",
+    "pep621",
+    "mise"
+  ],
+  "ignorePaths": [
+    ".github/workflows/*.yml"
+  ],
+  "github-actions": {
+    "managerFilePatterns": [
+      "/^\\.github\\/pkl\\/actions\\.lock\\.yml$/"
+    ]
+  },
+  "packageRules": [
+    {
+      "description": "The GitHub Actions the workflows run are pinned in the lock file. The generated workflows are a projection of it, so Renovate edits the lock file and the generator does the rest.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchFileNames": [
+        "/^\\.github\\/pkl\\/actions\\.lock\\.yml$/"
+      ],
+      "groupName": "github actions"
+    },
+    {
+      "description": "Keep the Kotlin/Compose/Detekt/Gradle-wrapper toolchain moving as one reviewed change.",
+      "matchManagers": [
+        "gradle",
+        "gradle-wrapper"
+      ],
+      "groupName": "build toolchain",
+      "matchPackageNames": [
+        "/^org\\.jetbrains\\.kotlin($|[.:_-])/",
+        "/^org\\.jetbrains\\.compose($|[.:_-])/",
+        "/^dev\\.detekt($|[.:_-])/",
+        "/^gradle$/"
+      ]
+    },
+    {
+      "description": "Detekt 2.0.0-alpha.8 is compiled with Kotlin 2.5.0; newer Kotlin breaks detekt until detekt ships a matching build. Drop when detekt supports a newer Kotlin.",
+      "matchManagers": [
+        "gradle"
+      ],
+      "allowedVersions": "<2.5.1",
+      "matchPackageNames": [
+        "/^org\\.jetbrains\\.kotlin($|[.:_-])/"
+      ]
+    },
+    {
+      "description": "Gradle plugin versions stored in gradle.properties are updated as separate PRs (not grouped with the Kotlin toolchain and not cross-grouped).",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchFileNames": [
+        "gradle.properties"
+      ],
+      "groupName": null
+    },
+    {
+      "description": "Node.js dependency updates (release toolchain) are grouped separately from Gradle/Kotlin updates.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchDepTypes": [
+        "dependencies",
+        "devDependencies",
+        "optionalDependencies",
+        "peerDependencies",
+        "engines",
+        "packageManager"
+      ],
+      "groupName": "node dependencies",
+      "separateMajorMinor": true
+    },
+    {
+      "description": "Python dependency updates (scripts/src uv project) are grouped separately from Gradle/Kotlin and Node.js updates.",
+      "matchManagers": [
+        "pep621"
+      ],
+      "matchFileNames": [
+        "scripts/src/pyproject.toml"
+      ],
+      "groupName": "python scripts dependencies",
+      "separateMajorMinor": true
+    },
+    {
+      "description": "Node.js major updates are isolated from non-major updates.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "node dependencies (major)"
+    },
+    {
+      "description": "Python major updates are isolated from non-major updates.",
+      "matchManagers": [
+        "pep621"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "groupName": "python scripts dependencies (major)"
+    },
+    {
+      "description": "Only the Node.js runtime and the Pkl CLI are managed from mise.toml; other tool pins are handled by repo tooling policy.",
+      "matchManagers": [
+        "mise"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Node.js runtime version in mise.toml is tracked.",
+      "matchManagers": [
+        "mise"
+      ],
+      "matchDepNames": [
+        "node"
+      ],
+      "enabled": true,
+      "groupName": "node runtime"
+    },
+    {
+      "description": "The Pkl CLI in mise.toml is tracked: it generates the workflows, so a new version has to arrive with the regenerated YAML in the same change.",
+      "matchManagers": [
+        "mise"
+      ],
+      "matchDepNames": [
+        "pkl"
+      ],
+      "enabled": true,
+      "groupName": "pkl cli"
+    },
+    {
+      "description": "Node runtime is pinned in mise.toml (mise manager); disable duplicate npm engines node update.",
+      "matchManagers": [
+        "npm"
+      ],
+      "matchDepNames": [
+        "node"
+      ],
+      "enabled": false
+    }
+  ],
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Android Gradle Plugin version (agpVersion in gradle.properties)",
+      "matchStrings": [
+        "(?m)^agpVersion=(?<currentValue>[^\\s#]+)\\s*$"
+      ],
+      "depNameTemplate": "com.android.application:com.android.application.gradle.plugin",
+      "datasourceTemplate": "maven",
+      "registryUrlTemplate": "https://dl.google.com/dl/android/maven2",
+      "versioningTemplate": "gradle",
+      "fileMatch": [
+        "(^|/)gradle\\.properties$"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "KSP plugin version (kspVersion in gradle.properties)",
+      "matchStrings": [
+        "(?m)^kspVersion=(?<currentValue>[^\\s#]+)\\s*$"
+      ],
+      "depNameTemplate": "com.google.devtools.ksp:com.google.devtools.ksp.gradle.plugin",
+      "datasourceTemplate": "maven",
+      "versioningTemplate": "gradle",
+      "fileMatch": [
+        "(^|/)gradle\\.properties$"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Koin compiler Gradle plugin version (koinCompilerPluginVersion in gradle.properties)",
+      "matchStrings": [
+        "(?m)^koinCompilerPluginVersion=(?<currentValue>[^\\s#]+)\\s*$"
+      ],
+      "depNameTemplate": "io.insert-koin:koin-compiler-gradle-plugin",
+      "datasourceTemplate": "maven",
+      "versioningTemplate": "gradle",
+      "fileMatch": [
+        "(^|/)gradle\\.properties$"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Kover aggregation plugin version (koverVersion in gradle.properties)",
+      "matchStrings": [
+        "(?m)^koverVersion=(?<currentValue>[^\\s#]+)\\s*$"
+      ],
+      "depNameTemplate": "org.jetbrains.kotlinx.kover.aggregation:org.jetbrains.kotlinx.kover.aggregation.gradle.plugin",
+      "datasourceTemplate": "maven",
+      "versioningTemplate": "gradle",
+      "fileMatch": [
+        "(^|/)gradle\\.properties$"
+      ]
+    }
+  ],
+  "baseBranches": [
+    "dev"
+  ]
+}

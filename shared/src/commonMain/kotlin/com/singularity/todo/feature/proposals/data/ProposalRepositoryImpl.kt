@@ -2,12 +2,14 @@ package com.singularity.todo.feature.proposals.data
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.database.SyncColumns
+import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.ProposalItemId
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
+import com.singularity.todo.core.repository.assertScopeAlive
 import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.proposals.domain.logic.ProposalFingerprint
@@ -38,6 +40,20 @@ import kotlin.time.Clock
  * The `scopedUserId.value` snapshot inside `save` is intentional: a proposal is
  * written and decided within a single request and must not observe a profile
  * switch halfway through.
+ *
+ * ## The scope of every write
+ *
+ * The writes that name their own user id are the ones the stale-writer guard
+ * has to cover, and the guard is the same one everywhere: the scope has to be
+ * alive, read inside the write's own transaction
+ * ([assertScopeAlive]).
+ *
+ * - [save] **creates rows**, so it checks the scope first: a proposal written
+ *   into a profile that is gone is a set of rows nobody reads and no sync cycle
+ *   ever pushes.
+ * - [updatePendingItem], [claim], [release], [refreshStatus] and [retract]
+ *   change rows that are **already there**. A row that exists in a profile that
+ *   is gone was already unreachable; changing it strands nothing new.
  */
 @Suppress("TooManyFunctions")
 @OptIn(ExperimentalCoroutinesApi::class)
@@ -46,6 +62,7 @@ class ProposalRepositoryImpl(
     private val items: ProposalItemDao,
     private val clock: Clock,
     private val currentUser: ProfileAwareCurrentUser,
+    private val unitOfWork: UnitOfWork,
     private val log: Logger = Logger.withTag("ProposalRepositoryImpl"),
     private val crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
 ) : ProposalRepository {
@@ -93,21 +110,28 @@ class ProposalRepositoryImpl(
 
     override suspend fun save(proposal: AiProposal): Result<Unit> =
         runCatchingCancellable {
-            val now = clock.now().toEpochMilliseconds()
-            dao.upsertProposal(
-                AiProposalEntity(
-                    id = proposal.id.value,
-                    userId = proposal.userId.value,
-                    source = proposal.source.name,
-                    status = proposal.status.name,
-                    targetKind = proposal.targetKind.storageValue,
-                    targetId = proposal.targetId,
-                    createdAt = proposal.createdAt.toEpochMilliseconds(),
-                    updatedAt = now,
-                    sync = SyncColumns(),
-                ),
-            )
-            proposal.items.forEach { item -> insertIfAbsent(item) }
+            // The guard and the row are one transaction: the guard reads the
+            // profile row, and a delete that commits between the read and the
+            // write would leave the proposal in a profile that is gone — rows
+            // nobody reads and no sync cycle ever pushes.
+            unitOfWork.write {
+                currentUser.assertScopeAlive(proposal.userId)
+                val now = clock.now().toEpochMilliseconds()
+                dao.upsertProposal(
+                    AiProposalEntity(
+                        id = proposal.id.value,
+                        userId = proposal.userId.value,
+                        source = proposal.source.name,
+                        status = proposal.status.name,
+                        targetKind = proposal.targetKind.storageValue,
+                        targetId = proposal.targetId,
+                        createdAt = proposal.createdAt.toEpochMilliseconds(),
+                        updatedAt = now,
+                        sync = SyncColumns(),
+                    ),
+                )
+                proposal.items.forEach { item -> insertIfAbsent(item) }
+            }
         }
 
     override suspend fun getItem(id: ProposalItemId): ProposalItem? = items.getItem(id.value)?.toDomain()

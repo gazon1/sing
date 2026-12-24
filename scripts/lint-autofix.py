@@ -59,11 +59,22 @@ GRADLE_ARGS = ('--no-daemon', '--console=plain')
 FINDING = re.compile(r'^\s+[A-Za-z][A-Za-z0-9]* - ')
 
 #: The paths whose change reaches every module: the build itself changed.
+#:
+#: The list is about DETEKT: the tool this script corrects with. A change of
+#: the ROOT build file, of the settings, of the version catalog or of the
+#: detekt configuration reaches the findings of every module. A change of
+#: anything else does NOT: the build file of a MODULE is an input of that
+#: module, the application configuration is an input of the one module that
+#: consumes it, the compose contract is an input of the compose gate, and the
+#: test populations are an input of the test tasks. Treating every `config/`
+#: path and every module build file as a change of the build made the auto-fix
+#: run over EVERY module, one no-daemon Gradle invocation each — and the job
+#: that runs it timed out on a pull request that changed one module and one
+#: configuration file.
 BUILD_CONFIG_PATTERNS = (
     'settings.gradle.kts',
     'build.gradle.kts',
-    '*/build.gradle.kts',
-    'config/*',
+    'config/detekt/*',
     'gradle/*',
 )
 
@@ -203,6 +214,12 @@ def load_module_graph(root: pathlib.Path):
 
 def modules_for_paths(root: pathlib.Path, paths: Sequence[str]) -> list[str]:
     """The modules the changed files belong to.
+
+    The ownership is read from the module graph, and the graph knows the
+    EXTERNAL inputs too: the application configuration lives outside every
+    module directory and is an input of `:shared`, so a change of it belongs
+    to that module — and not to no module at all, which would make the run
+    correct nothing and read as a tree nobody touched.
 
     @param root the checkout the paths belong to.
     @param paths the changed paths.

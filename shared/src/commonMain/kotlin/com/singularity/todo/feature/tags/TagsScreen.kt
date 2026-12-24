@@ -33,11 +33,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.refresh.RefreshableContent
 import com.singularity.todo.core.serialization.StableJson
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ContentState
 import com.singularity.todo.core.ui.components.DeleteActionButton
@@ -45,6 +47,7 @@ import com.singularity.todo.core.ui.components.OverlayCodec
 import com.singularity.todo.core.ui.components.OverlayEncoding
 import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.OverlayVariant
+import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.core.ui.components.StatefulContent
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
 import com.singularity.todo.core.ui.components.decodePayload
@@ -348,7 +351,7 @@ fun TagCard(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable(onClick = onOpen)
+                .clickable(onClick = onOpen, role = Role.Button)
                 .testTag(TestTags.tagOpen(tag.name)),
         colors =
             androidx.compose.material3.CardDefaults.cardColors(
@@ -371,6 +374,7 @@ fun TagCard(
                 style = MaterialTheme.typography.bodyLarge,
                 modifier = Modifier.weight(1f).padding(start = 12.dp),
             )
+            PendingSyncMarker(DocType.Tag, tag.id.value)
             IconButton(
                 onClick = onRename,
                 modifier = Modifier.testTag(TestTags.tagRename(tag.name)),

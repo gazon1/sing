@@ -6,16 +6,22 @@ import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.observability.reportingScope
 import com.singularity.todo.core.sync.ConnectionTestResult
+import com.singularity.todo.core.sync.DeviceRegistryRepository
 import com.singularity.todo.core.sync.SyncEngineStatus
 import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.core.sync.SyncScopeProvider
 import com.singularity.todo.core.sync.SyncStateRepository
+import com.singularity.todo.core.sync.withPending
 import com.singularity.todo.core.ui.AppMviDiagnostics
 import com.singularity.todo.core.ui.MviIntent
 import com.singularity.todo.core.ui.MviViewModel
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -37,6 +43,14 @@ sealed interface SyncIntent : MviIntent {
     data object AcknowledgeError : SyncIntent
 
     data object TestConnection : SyncIntent
+
+    data object RefreshDevices : SyncIntent
+
+    data class RequestDeviceDeletion(val deviceId: String) : SyncIntent
+
+    data object ConfirmDeviceDeletion : SyncIntent
+
+    data object CancelDeviceDeletion : SyncIntent
 }
 
 /**
@@ -63,6 +77,8 @@ data class SyncState(
      * dispatched by something real.
      */
     val attachmentsSyncEnabled: Boolean = false,
+    /** Device registry slice: registered devices, legacy observation and its errors. */
+    val devices: DevicesUiState = DevicesUiState(),
 )
 
 /**
@@ -96,7 +112,8 @@ data class SyncState(
 class SyncViewModel(
     private val repository: SyncRepository,
     private val stateRepository: SyncStateRepository,
-    scopeProvider: SyncScopeProvider,
+    private val scopeProvider: SyncScopeProvider,
+    private val deviceRegistry: DeviceRegistryRepository? = null,
     private val crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
     scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
 ) : MviViewModel<SyncState, SyncIntent, Nothing>(
@@ -126,30 +143,34 @@ class SyncViewModel(
     init {
         // Observe sync engine status
         vmScope.launch {
-            repository.status.collect { status ->
-                val previous = currentState.status
-                updateState { it.copy(status = status) }
+            combine(repository.status, repository.pendingSync) { status, pending -> status.withPending(pending) }
+                .collect { status ->
+                    val previous = currentState.status
+                    updateState { it.copy(status = status) }
 
-                // Enable snackbar after first transition away from running state
-                if (previous.isRunning() && !status.isRunning()) {
-                    allowSnackbarOnFailure = true
-                }
-                if (status.isRunning()) {
-                    allowSnackbarOnFailure = false
-                }
-
-                // Show error as snackbar after non-running completion
-                if (!status.isRunning() && allowSnackbarOnFailure) {
-                    val err = (status as? SyncEngineStatus.Failure)?.error
-                    if (err != null) {
-                        // Only set errorMessage if not already showing a connection-test result
-                        if (currentState.connectionTestResult == null) {
-                            updateState { it.copy(errorMessage = err.message ?: "Sync failed") }
+                    // Enable snackbar after first transition away from running state
+                    if (previous.isRunning() && !status.isRunning()) {
+                        allowSnackbarOnFailure = true
+                        if (status !is SyncEngineStatus.Failure && !currentState.isLoading && deviceRegistry != null) {
+                            vmScope.launch { loadDevices() }
                         }
                     }
-                    // else: successful completion — no error to show
+                    if (status.isRunning()) {
+                        allowSnackbarOnFailure = false
+                    }
+
+                    // Show error as snackbar after non-running completion
+                    if (!status.isRunning() && allowSnackbarOnFailure) {
+                        val err = (status as? SyncEngineStatus.Failure)?.error
+                        if (err != null) {
+                            // Only set errorMessage if not already showing a connection-test result
+                            if (currentState.connectionTestResult == null) {
+                                updateState { it.copy(errorMessage = err.message ?: "Sync failed") }
+                            }
+                        }
+                        // else: successful completion — no error to show
+                    }
                 }
-            }
         }
 
         // Observe the settings of whichever scope is current.
@@ -172,7 +193,7 @@ class SyncViewModel(
                     val settings = pair?.second
                     syncMutex.withLock { currentScope = active }
                     if (settings == null) {
-                        updateState { SyncState(status = it.status) }
+                        updateState { SyncState(status = it.status, devices = it.devices) }
                     } else {
                         updateState {
                             it.copy(
@@ -185,16 +206,133 @@ class SyncViewModel(
                     }
                 }
         }
+
+        if (deviceRegistry != null) {
+            vmScope.launch {
+                scopeProvider.current.filterNotNull().first()
+                loadDevices()
+            }
+        }
     }
 
     override fun onIntent(intent: SyncIntent) {
         when (intent) {
-            is SyncIntent.SyncNow -> syncNow()
-            is SyncIntent.SetAutoSync -> setAutoSync(intent.enabled)
-            is SyncIntent.SetInterval -> setInterval(intent.minutes)
-            SyncIntent.AcknowledgeError -> acknowledgeError()
-            SyncIntent.TestConnection -> testConnection()
+            is SyncIntent.SyncNow -> {
+                syncNow()
+            }
+
+            is SyncIntent.SetAutoSync -> {
+                setAutoSync(intent.enabled)
+            }
+
+            is SyncIntent.SetInterval -> {
+                setInterval(intent.minutes)
+            }
+
+            SyncIntent.AcknowledgeError -> {
+                acknowledgeError()
+            }
+
+            SyncIntent.TestConnection -> {
+                testConnection()
+            }
+
+            SyncIntent.RefreshDevices -> {
+                vmScope.launch { loadDevices() }
+            }
+
+            is SyncIntent.RequestDeviceDeletion -> {
+                requestDeviceDeletion(intent.deviceId)
+            }
+
+            SyncIntent.ConfirmDeviceDeletion -> {
+                confirmDeviceDeletion()
+            }
+
+            SyncIntent.CancelDeviceDeletion -> {
+                updateState { it.copy(devices = it.devices.copy(pendingDeletion = null)) }
+            }
         }
+    }
+
+    private fun requestDeviceDeletion(deviceId: String) {
+        val device = currentState.devices.devices.firstOrNull { it.deviceId == deviceId } ?: return
+        updateState { it.copy(devices = it.devices.copy(pendingDeletion = device)) }
+    }
+
+    private fun confirmDeviceDeletion() {
+        val registry = deviceRegistry ?: return
+        val pending = currentState.devices.pendingDeletion ?: return
+        if (currentState.devices.deletingDeviceId != null) return
+        vmScope.launch {
+            updateState { it.copy(devices = it.devices.copy(deletingDeviceId = pending.deviceId)) }
+            registry.delete(pending.deviceId).fold(
+                onSuccess = {
+                    updateState { state ->
+                        state.copy(
+                            devices =
+                                state.devices.copy(
+                                    devices =
+                                        state.devices.devices
+                                            .filterNot { it.deviceId == pending.deviceId }
+                                            .toImmutableList(),
+                                    pendingDeletion = null,
+                                    deletingDeviceId = null,
+                                    errorMessage = null,
+                                ),
+                        )
+                    }
+                },
+                onFailure = { failure ->
+                    updateState { state ->
+                        state.copy(
+                            devices =
+                                state.devices.copy(
+                                    pendingDeletion = null,
+                                    deletingDeviceId = null,
+                                    errorMessage = failure.message.orEmpty(),
+                                ),
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    private suspend fun loadDevices() {
+        val registry = deviceRegistry ?: return
+        if (currentState.devices.isLoading) return
+        updateState { it.copy(devices = it.devices.copy(isLoading = true, errorMessage = null)) }
+        registry.load().fold(
+            onSuccess = { snapshot ->
+                updateState { state ->
+                    state.copy(
+                        devices =
+                            state.devices.copy(
+                                devices = snapshot.devices.toImmutableList(),
+                                legacyObservation = snapshot.legacyObservation,
+                                isLoading = false,
+                                isStale = false,
+                                errorMessage = null,
+                            ),
+                    )
+                }
+            },
+            onFailure = { failure ->
+                updateState { state ->
+                    val hasKnownStatus =
+                        state.devices.devices.isNotEmpty() || state.devices.legacyObservation != null
+                    state.copy(
+                        devices =
+                            state.devices.copy(
+                                isLoading = false,
+                                isStale = hasKnownStatus,
+                                errorMessage = failure.message.orEmpty(),
+                            ),
+                    )
+                }
+            },
+        )
     }
 
     private fun syncNow() {
@@ -210,6 +348,7 @@ class SyncViewModel(
                 updateState { it.copy(isLoading = true, errorMessage = null, connectionTestResult = null) }
                 try {
                     repository.syncOnce()
+                    if (deviceRegistry != null) loadDevices()
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Throwable) {

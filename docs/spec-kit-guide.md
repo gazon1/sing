@@ -18,7 +18,7 @@
            ▼                                  ▼
 ┌──────────────────────┐           ┌─────────────────────────────┐
 │  .specify/issues/    │           │   hooks (extensions.yml)    │
-│  issue records        │◄──────────│   singularity-adr validate   │
+│  issue records        │◄──────────│   refresh-decisions-digest   │
 │  (AI-регистратура)   │           │   refresh-decisions-digest   │
 └──────────┬──────────┘           └─────────────────────────────┘
            │
@@ -122,16 +122,15 @@ specify workflow run openspec-change \
 1. proposal   ── [gate: review] ──►
 2. specs      ── [gate: review] ──►
 3. design     ── [gate: review] ──►
-4. adr        ── [gate: singularity-adr validate] ──►
-5. tasks      ── [gate: singularity-adr validate] ──►
-6. implement  ── [gate: singularity-adr validate + refresh DIGEST] ──►
+4. adr        ── [gate: refresh DIGEST] ──►
+5. tasks      ── [gate: refresh DIGEST] ──►
+6. implement  ── [gate: refresh DIGEST] ──►
 7. converge   ── [final review]
 ```
 
 После каждого `implement` автоматически:
 
-1. `singularity-adr validate` — валидирует корпус ADR
-2. `python3 scripts/refresh-decisions-digest.py` — обновляет DIGEST.md
+1. `python3 scripts/refresh-decisions-digest.py` — обновляет DIGEST.md
 
 ---
 
@@ -144,7 +143,7 @@ specify workflow run adr-create \
   --input slug=koin-4-migration,title="Koin 4.x migration"
 ```
 
-Гейт после создания ADR: `singularity-adr validate`.
+Гейт после создания ADR: `python3 scripts/refresh-decisions-digest.py`.
 
 ---
 
@@ -158,7 +157,7 @@ specify workflow run adr-ci --input ci_mode=true
 
 Проверяет:
 
-- Корпус ADR валиден (`singularity-adr validate`)
+- Нет просроченных решений (`singularity-adr stale`)
 - Реестр issue консистентен
 
 ---
@@ -254,11 +253,7 @@ python3 scripts/openspec-import-all.py --replace
 ```yaml
 hooks:
   after_tasks:
-    - singularity-adr validate          # после генерации tasks
-  before_implement:
-    - singularity-adr validate         # перед implement
   after_implement:
-    - singularity-adr validate         # после implement
     - python3 scripts/refresh-decisions-digest.py  # обновить DIGEST.md
 ```
 
@@ -270,20 +265,19 @@ hooks:
 
 ### Где прописано
 
-- `.github/workflows/ci.yml`, джоба `adr-gate` — фильтр путей
-  (`.specify/**`, `docs/decisions/**`, `openspec/**`) считается в джобе `changes`
-  и передаётся как `needs.changes.outputs.adr`. Раньше это был отдельный workflow
-  `adr-gate.yml` с `paths:`; GitHub применяет `paths:` ко всему workflow, а не к
-  джобе, поэтому при переносе фильтр переехал в условие джобы.
+- Гейта корпуса ADR в CI больше нет: скрипты
+  `scripts/check-adr-references.py` и `scripts/check_adr_status.py` и команда
+  `singularity-adr validate` удалены, вместе с ними удалены шаги
+  `adr references are valid` и `adr status vocabulary holds`.
 - Гейты — шаги джобы `static` в `.github/workflows/ci.yml` (каждый гейт —
-  отдельный шаг) и шаги `gate: …` в `hk.pkl`. Реестра нет: `openspec stale`
-  проверяет джоба `adr-gate`.
+  отдельный шаг) и шаги `gate: …` в `hk.pkl`. Реестра нет: корпус ADR
+  проверяет джоба `static`, корпус OpenSpec — её же шаг `Speckit validate`.
 
-### Джобы ADR (в ci.yml)
+### Гейты ADR (в ci.yml)
 
-| Джоб | Триггер | Что делает |
+| Гейт | Триггер | Что делает |
 |---|---|---|
-| `adr-gate` | push/PR с ADR-путями либо `main` | ADR validation, stale (advisory), refresh DIGEST, `adr-ci` workflow |
+| `Speckit validate` | push/PR с OpenSpec-путями либо `main` | строгая валидация корпуса OpenSpec |
 
 Джоба `spec-create` в CI больше нет: он запускал `openspec-change` — воркфлоу с
 тремя шагами-approvals, которые ждут человека, — не мог дойти до конца без
@@ -340,7 +334,7 @@ TTY, а его ошибку глотал `|| echo`. Создание change ос
 ```
 
 Агент итеритивно выполняет задачи. После каждого implement срабатывает hook:
-`singularity-adr validate` + `refresh-digest`.
+`refresh-digest`.
 
 ### 4. Верификация
 
@@ -369,7 +363,6 @@ Workflow создаст:
 
 Агент напишет ADR, задаст вопросы. После завершения:
 
-- Hook: `singularity-adr validate`
 - Hook: `refresh-digest`
 
 ---
@@ -498,9 +491,6 @@ specify workflow list
 
 # Посмотреть статус конкретного issue
 cat .specify/issues/<slug>.yaml
-
-# Валидировать ADR корпус вручную
-singularity-adr validate
 
 # Проверить registry на консистентность
 python3 scripts/check-speckit-issue-registry.py

@@ -13,6 +13,7 @@ import com.singularity.todo.core.files.JvmFileSourceFactory
 import com.singularity.todo.core.files.JvmFileSystem
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.serialization.StableJson
+import com.singularity.todo.core.sync.SyncStateEntity
 import com.singularity.todo.test.fakes.FakeTasksSettingsRepository
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
@@ -20,6 +21,9 @@ import java.io.File
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 
@@ -120,7 +124,7 @@ class BackupRemovalPathTest {
                 restore(
                     writeArchive(
                         BackupPayload(
-                            schemaVersion = BackupFormat.SCHEMA_VERSION,
+                            schemaVersion = BackupFormat.json_schema_version,
                             removals = mapOf(kind to keys),
                         ),
                         "removal-${kind.name}.zip",
@@ -148,6 +152,40 @@ class BackupRemovalPathTest {
 
     // ── the fixture ───────────────────────────────────────────────────────────
 
+    @Test
+    fun `restoring a removed profile from its original archive creates a new incarnation`() =
+        runTest {
+            val original = removalProfileRows(1_000L, owner).single().copy(isDefault = false)
+            val payload = BackupPayload(schemaVersion = BackupFormat.json_schema_version, profiles = listOf(original))
+            val archive = writeArchive(payload, "profile.zip")
+            restore(archive)
+            val first = assertNotNull(db.profileDao().profileIncarnation(original.id))
+            db.syncStateDao().insertIfAbsent(SyncStateEntity(owner.value, original.id, lastLsn = 42L))
+            val removed =
+                BackupRows
+                    .index(payload)
+                    .getValue(BackupEntityKind.PROFILES)
+                    .keys
+                    .toList()
+            restore(
+                writeArchive(
+                    BackupPayload(
+                        schemaVersion = BackupFormat.json_schema_version,
+                        removals =
+                            mapOf(BackupEntityKind.PROFILES to removed),
+                    ),
+                    "profile-removed.zip",
+                ),
+            )
+            assertNull(db.profileDao().getById(original.id))
+            assertNull(db.profileDao().profileIncarnation(original.id))
+            assertNull(db.syncStateDao().get(owner.value, original.id))
+            restore(archive)
+            assertEquals(original.createdAt, assertNotNull(db.profileDao().getById(original.id)).createdAt)
+            assertNotEquals(first.token, assertNotNull(db.profileDao().profileIncarnation(original.id)).token)
+            assertNull(db.syncStateDao().get(owner.value, original.id))
+        }
+
     // ── the archive ───────────────────────────────────────────────────────────
 
     /** The archive that carries [payload], written at [name], and its path. */
@@ -166,13 +204,22 @@ class BackupRemovalPathTest {
                 userId = owner,
                 payloadBytes = payloadBytes,
                 counts = BackupDomain.countsOf(payload),
+                payloadEncoding = BackupPayloadEncoding.JSON,
             )
         val manifestBytes =
             StableJson
                 .encodeToString(BackupManifest.serializer(), manifest)
                 .encodeToByteArray()
         val path = File(fixture.directory(), name).absolutePath
-        val written = JvmBackupCodec().export(manifestBytes, payloadBytes, emptyList(), path, fs)
+        val written =
+            JvmBackupCodec().export(
+                manifestBytes,
+                payloadBytes,
+                BackupFormat.ENTRY_JSON_PAYLOAD,
+                emptyList(),
+                path,
+                fs,
+            )
         assertTrue(written.isSuccess, "the archive was not written: ${written.exceptionOrNull()}")
         return path
     }

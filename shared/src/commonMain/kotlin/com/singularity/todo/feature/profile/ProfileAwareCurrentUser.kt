@@ -62,7 +62,7 @@ fun syncScopeForScopedUserId(scopedUserId: UserId): SyncScope {
  */
 open class ProfileAwareCurrentUser(
     currentUser: CurrentUser,
-    profileRepository: ProfileRepository,
+    private val profileRepository: ProfileRepository,
     private val scope: CoroutineScope,
 ) : CurrentUserContext {
     /** Computes the scoped userId from the current upstreams — synchronous, no dispatch. */
@@ -155,6 +155,16 @@ open class ProfileAwareCurrentUser(
         combine(currentUser.liveUserId, profileRepository.activeProfileId) { userId, profileId ->
             computeScopedUserId(userId, profileId)
         }
+
+    /**
+     * Whether the profile that [scopedUserId] names still exists.
+     *
+     * The default profile is the account's own namespace — its scoped id is the
+     * account id, with no profile in front of it — so it is alive as long as
+     * the account is. A named profile is alive as long as its row is.
+     */
+    override suspend fun isScopeAlive(scopedUserId: UserId): Boolean =
+        profileRepository.isScopeAlive(syncScopeForScopedUserId(scopedUserId))
 
     /**
      * The **un-scoped** userId, derived from the session.

@@ -32,7 +32,7 @@ import java.util.Properties
  */
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidMultiplatformLibrary)
+    id("com.android.kotlin.multiplatform.library")
     alias(libs.plugins.detekt)
 }
 
@@ -44,7 +44,7 @@ kotlin {
     android {
         namespace = "com.singularity.mvi.consumer"
         compileSdk =
-            libs.versions.sdk.compile
+            libs.versions.sdk.compile.major
                 .get()
                 .toInt()
         minSdk =

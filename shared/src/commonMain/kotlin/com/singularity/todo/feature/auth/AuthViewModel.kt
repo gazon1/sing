@@ -65,7 +65,20 @@ sealed interface AuthIntent : MviIntent {
      * asking for it here would be asking the user for a secret that has no place
      * on a device.
      */
-    data class SaveServerConfig(val url: String, val anonKey: String) : AuthIntent
+    data class SaveServerConfig(
+        val url: String,
+        val anonKey: String,
+        /**
+         * The address of the project's binary sync ingress, when it has one.
+         *
+         * Optional: a project without an ingress syncs over the JSON wire,
+         * and the app must not ask for an address it does not need. An empty
+         * string means the same as no address - it is stored as "no ingress",
+         * so a user who clears the field takes the project back to the JSON wire
+         * instead of keeping a stale address.
+         */
+        val ingressUrl: String? = null,
+    ) : AuthIntent
 
     /**
      * Verifies the [token] from a magic link sent to [email].
@@ -375,8 +388,10 @@ class AuthViewModel(
                 emit(AuthUiEvent.Error("Both the project URL and the anon key are required"))
                 return@launch
             }
-            runCatchingCancellable { clients.configure(SupabaseConfig(url = url, anonKey = key)) }
-                .onSuccess { updateState { AuthUiState.Idle } }
+            val ingress = intent.ingressUrl?.trim()?.takeIf { it.isNotEmpty() }
+            runCatchingCancellable {
+                clients.configure(SupabaseConfig(url = url, anonKey = key, ingressUrl = ingress))
+            }.onSuccess { updateState { AuthUiState.Idle } }
                 .onFailure { emit(AuthUiEvent.Error(it.message ?: "Could not save the server settings")) }
         }
     }

@@ -61,9 +61,7 @@ object AdrSurface {
             AdrCommandSpec("read", "read <slug>", "one decision, with its body"),
             AdrCommandSpec("search", "search <query>", "find decisions by title, tags or body"),
             AdrCommandSpec("update", "update <slug> <status> [by]", "change status, never the body (#509)"),
-            AdrCommandSpec("stale", "stale [--days N] [--status S]", "what the gate will reject next (#521)"),
-            AdrCommandSpec("prune", "prune [--keep slug]", "uncited decisions, never deleted (#525)"),
-            AdrCommandSpec("validate", "validate", "run the repository's ADR status gate"),
+            AdrCommandSpec("stale", "stale [--days N] [--status S]", "decisions past the review threshold (#521)"),
             AdrCommandSpec("version", "version [--check]", "which build this is, and does it match the checkout"),
         )
 

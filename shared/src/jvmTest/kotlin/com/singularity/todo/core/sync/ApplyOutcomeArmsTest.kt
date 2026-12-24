@@ -28,7 +28,7 @@ import kotlin.test.assertFalse
  * be lost to a newer field here — the per-field HLC merge that makes that possible lives on
  * the push side.
  *
- * So this asserts the shape rather than a behaviour: three arms, `Conflict` not among
+ * So this asserts the shape rather than a behaviour: the arms, `Conflict` not among
  * them, and a summary that carries no conflict count. If someone adds a version comparison
  * to the pull path, this fails and makes them say why — which is the moment the arm should
  * come back.
@@ -121,14 +121,12 @@ class ApplyOutcomeArmsTest {
     }
 
     @Test
-    fun `ApplyOutcome has exactly the three arms that describe the cursor decision`() {
+    fun `ApplyOutcome has exactly the arms that describe the cursor decision`() {
         assertEquals(
-            listOf("Applied", "Failed", "Skipped"),
+            listOf("Applied", "Corrupt", "Failed", "Skipped", "Unsupported"),
             arms,
-            "The arms are not a list of outcomes to report — they are the answer to " +
-                "'could trying again ever help', which is what decides the cursor. A new " +
-                "arm has to answer that question, and a fourth one means one of the three " +
-                "no longer means what this test says it means.",
+            "Corrupt holds the cursor and records a diagnostic; Unsupported holds it without " +
+                "classifying a future protocol as malformed. Skipped is a deliberate consumption.",
         )
     }
 

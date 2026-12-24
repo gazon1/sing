@@ -19,12 +19,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.emoji.Emoji
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.AiActionButton
 import com.singularity.todo.core.ui.components.DeleteActionButton
+import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.core.ui.components.ReopenActionButton
 import com.singularity.todo.core.ui.contrastingForeground
 import com.singularity.todo.feature.projects.domain.model.Project
@@ -47,7 +50,7 @@ fun ProjectCard(
             modifier
                 .fillMaxWidth()
                 .testTag(TestTags.projectCard(project.name))
-                .clickable(onClick = onClick),
+                .clickable(onClick = onClick, role = Role.Button),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
     ) {
         Row(
@@ -80,6 +83,7 @@ fun ProjectCard(
                     }
                 }
             }
+            PendingSyncMarker(DocType.Project, project.id.value)
             if (project.closedAt != null) {
                 // A closed project is finished: the review and the delete are
                 // not what the user came for. The way back is.

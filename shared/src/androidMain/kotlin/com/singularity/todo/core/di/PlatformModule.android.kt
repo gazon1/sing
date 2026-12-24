@@ -7,6 +7,8 @@ import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
 import com.singularity.todo.core.backup.AndroidBackupCodec
 import com.singularity.todo.core.backup.BackupCodec
+import com.singularity.todo.core.config.AndroidBuildProfile
+import com.singularity.todo.core.config.BuildProfilePort
 import com.singularity.todo.core.coroutines.createBackgroundScope
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.AppDatabaseFactory
@@ -39,7 +41,9 @@ import com.singularity.todo.core.observability.FileCrashReportingPort
 import com.singularity.todo.core.observability.ToolCallLog
 import com.singularity.todo.core.observability.ToolCallRecorder
 import com.singularity.todo.core.observability.crashReportingFailureHandler
+import com.singularity.todo.core.platform.AndroidDeviceMetadata
 import com.singularity.todo.core.platform.AndroidHostEnvironment
+import com.singularity.todo.core.platform.DeviceMetadata
 import com.singularity.todo.core.platform.HostEnvironmentPort
 import com.singularity.todo.core.platform.haptics.AndroidHaptic
 import com.singularity.todo.core.platform.haptics.Haptic
@@ -79,6 +83,8 @@ import com.singularity.todo.feature.pomodoro.PomodoroTaskListProvider
 import com.singularity.todo.feature.pomodoro.PomodoroTimer
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.reminders.AlarmManagerReminderScheduler
+import com.singularity.todo.feature.reminders.CrossProcessReminderLock
+import com.singularity.todo.feature.reminders.ProcessLocalReminderLock
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.settings.AiApiKeyMigration
 import kotlinx.coroutines.CoroutineDispatcher
@@ -161,6 +167,10 @@ actual fun platformModule(): Module =
         single { get<AppDatabase>().remoteConfigCacheDao() }
         single { get<AppDatabase>().attachmentDao() }
         single { get<AppDatabase>().attachmentCleanupDao() }
+        // The journal of the work a profile wipe owes outside the database. Bound
+        // here for the same reason as the cleanup journal above: the wipe resolves
+        // it by type.
+        single { get<AppDatabase>().profileCleanupObligationDao() }
         single { get<AppDatabase>().annotationDao() }
         single { get<AppDatabase>().reminderDao() }
         single { get<AppDatabase>().projectReminderDao() }
@@ -182,6 +192,12 @@ actual fun platformModule(): Module =
         // ─── Platform Ports (registered early — needed by koinBridge migrations) ────
 
         single<SecureStoragePort> { AndroidSecureStorage(get()) }
+
+        // Which Supabase project this build talks to (#3850). The Android
+        // application reads it from the manifest of its variant: the debug
+        // manifest declares the development profile and the release manifest
+        // declares the production one.
+        single<BuildProfilePort> { AndroidBuildProfile(get<Context>()) }
 
         // The cryptography of the encrypted backup archive: the same JDK providers the
         // desktop uses, so an archive written by one is read by the other — see
@@ -269,6 +285,8 @@ actual fun platformModule(): Module =
 
         single<HostEnvironmentPort> { AndroidHostEnvironment(get()) }
 
+        single<DeviceMetadata> { AndroidDeviceMetadata(get()) }
+
         // The tool-call records, in the app's private storage. The platform already keeps
         // that directory away from other applications, so there is nothing to lock down
         // here that the platform has not already done.
@@ -344,6 +362,11 @@ actual fun platformModule(): Module =
         single<NotificationSettingsPort> { AndroidNotificationSettingsPort(get()) }
 
         // ─── Reminder Scheduler ────────────────────────────────────────────
+
+        // The app owns its reminders and fires them itself, so the in-process mutex of
+        // the reminder coordinator is the whole guarantee: there is no second process
+        // that could deliver a reminder behind the app's back.
+        single<CrossProcessReminderLock> { ProcessLocalReminderLock }
 
         single<ReminderScheduler> {
             AlarmManagerReminderScheduler(get(), get(), get())

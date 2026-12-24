@@ -1,14 +1,19 @@
 package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 
+import co.touchlab.kermit.Logger
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.feature.agenda.SavedAgendaViewId
 import com.singularity.todo.feature.checklist.ChecklistItem
 import com.singularity.todo.feature.checklist.ChecklistItemId
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.reminders.Reminder
+import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderScheduler
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.logic.Blocking
 import com.singularity.todo.feature.tasks.domain.logic.RecurrenceCalculator
 import com.singularity.todo.feature.tasks.domain.model.BlockedCloseRequest
@@ -60,6 +65,69 @@ private val SLOT_NOW: Instant = Instant.parse("2026-01-15T12:00:00Z")
 
 internal val TEST_USER = UserId("test-user")
 
+// ─── Reminder slot fixtures ──────────────────────────────────────────────────
+//
+// Shared by the thematic TaskRemindersSlot*Test classes. The fixed clock is
+// [SLOT_NOW] (2026-01-15T12:00:00Z, UTC); `TEST_TZ` is UTC.
+
+internal val DUE = kotlinx.datetime.LocalDate(2026, 10, 1)
+internal val AT_NINE = kotlinx.datetime.LocalTime(9, 0)
+
+// Fixed near-now values relative to SLOT_NOW (2026-01-15T12:00:00Z, UTC).
+internal val PAST_DUE_DATE = kotlinx.datetime.LocalDate(2020, 1, 1)
+internal val NEAR_DUE_DATE = kotlinx.datetime.LocalDate(2026, 1, 15)
+internal val NOON_THIRTY = kotlinx.datetime.LocalTime(12, 30)
+internal val TWELVE_FIFTEEN = kotlinx.datetime.LocalTime(12, 15)
+internal val TWELVE_SIXTEEN = kotlinx.datetime.LocalTime(12, 16)
+
+/** Must match the private `PAST_DUE_MESSAGE` in `TaskRemindersSlot`. */
+internal const val PAST_DUE_ERROR = "That reminder time is already in the past"
+
+/** Must match the private `UNSUPPORTED_MESSAGE` in `TaskRemindersSlot`. */
+internal const val UNSUPPORTED_ERROR =
+    "Reminders are not available on this desktop (requires a systemd user session and notification support)."
+
+/** Must match the private `NOTIFICATIONS_OFF_MESSAGE` in `TaskRemindersSlot`. */
+internal const val NOTIFICATIONS_OFF_ERROR = "A reminder needs notifications to be on"
+
+/**
+ * Builds the reminders slot under test.
+ *
+ * Distinct name (`reminderSlot`, not `slot`) because [slot] below already builds the
+ * children slot with the same first three parameters and all-defaulted remaining ones;
+ * a top-level `slot` overload here would make three-argument calls ambiguous.
+ */
+internal fun reminderSlot(
+    fakes: SlotFakes,
+    source: TaskSource,
+    scope: CoroutineScope,
+    sourceViewId: SavedAgendaViewId? = null,
+) = reminderSlotCapturingErrors(fakes, source, scope, sourceViewId) {}
+
+/** The reminders slot with the user-facing error callback wired to a recorder. */
+internal fun reminderSlotCapturingErrors(
+    fakes: SlotFakes,
+    source: TaskSource,
+    scope: CoroutineScope,
+    sourceViewId: SavedAgendaViewId? = null,
+    onError: (String) -> Unit,
+) = TaskRemindersSlot(
+    taskId = TaskId("t1"),
+    sourceViewId = sourceViewId,
+    core = fakes.core(),
+    scheduling = fakes.scheduling(),
+    context = fakes.context(),
+    scope = testSlotScope(scope),
+    onError = onError,
+).also {
+    // The slot reads the task from the repository, inside the reminder lock: a
+    // snapshot taken before the wait can describe a due moment that is already gone
+    // (a calendar sync moves the task while the slot waits for the lock). So the
+    // repository is seeded with the task the screen shows — the fixture puts the two
+    // in the same state a live screen keeps them in.
+    source.state.value?.let { task -> fakes.taskRepo.seed(task) }
+}
+
 /**
  * Records reminder scheduling so a test can assert that an alarm was (or was not) set.
  *
@@ -71,27 +139,69 @@ internal val TEST_USER = UserId("test-user")
  * capability gate needs a scheduler that says no. Asserting the gate against a fake that
  * always says yes would pass whether or not the gate exists.
  */
-internal class RecordingReminderScheduler(override val isSupported: Boolean = true) : ReminderScheduler {
+internal class RecordingReminderScheduler(isSupported: Boolean = true) : ReminderScheduler {
+    /**
+     * Whether the platform claims it can arm alarms.
+     *
+     * A `var` because the host can change its mind while the app runs: a Desktop whose
+     * systemd user manager goes away stops being able to arm a reminder. A test that has
+     * to reproduce that refusal has to be able to say so *after* the capability gate has
+     * already let the write through.
+     */
+    override var isSupported: Boolean = isSupported
+
     val scheduled = mutableListOf<Reminder>()
     val cancelledIds = mutableListOf<ReminderId>()
     val cancelledTasks = mutableListOf<TaskId>()
+    var scheduleError: Throwable? = null
+    var scheduleErrors: List<Throwable?> = emptyList()
+    var onSchedule: (suspend (Reminder) -> Unit)? = null
+    var cancelError: Throwable? = null
+
+    /**
+     * What a cancellation reports.
+     *
+     * [ReminderCancelOutcome.Unconfirmed] reproduces a host whose scheduler could not
+     * confirm the alarm was stopped — the case where the row is still the user's to
+     * delete, and the alarm may still fire.
+     */
+    var cancelOutcome: ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
 
     override suspend fun schedule(reminder: Reminder) {
+        val configured = scheduleErrors.firstOrNull()
+        if (scheduleErrors.isNotEmpty()) scheduleErrors = scheduleErrors.drop(1)
         scheduled += reminder
+        onSchedule?.invoke(reminder)
+        val error = configured ?: scheduleError
+        if (error != null) throw error
     }
 
     override suspend fun cancel(
         id: ReminderId,
         userId: UserId,
-    ) {
+    ): ReminderCancelOutcome {
         cancelledIds += id
+        // Production cancels after the commit, by reminder id: the cleanup read the rows
+        // before deleting them and no longer calls the task-scoped `cancelByTask`. Recover
+        // the task id the slot assertions record from the armed reminder, or from the slot
+        // tests' deterministic `r-<taskId>` id for a reminder seeded straight into the repo.
+        val taskId =
+            scheduled.firstOrNull { it.id == id }?.taskId
+                ?: id.value
+                    .removePrefix("r-")
+                    .takeIf { it != id.value }
+                    ?.let { TaskId(it) }
+        if (taskId != null) cancelledTasks += taskId
+        cancelError?.let { throw it }
+        return cancelOutcome
     }
 
     override suspend fun cancelByTask(
         taskId: TaskId,
         userId: UserId,
-    ) {
+    ): ReminderCancelOutcome {
         cancelledTasks += taskId
+        return cancelOutcome
     }
 }
 
@@ -128,7 +238,38 @@ internal class SlotFakes(
      * to another, so a repository with a different one would read an empty store.
      */
     taskRepository: (ProfileAwareCurrentUser) -> FakeTaskRepository = { FakeTaskRepository(explicitCurrentUser = it) },
+    /**
+     * The reminder repository the fakes read and write through.
+     *
+     * A factory for the same reason as [taskRepository]: a test that needs a reminder
+     * store that fails for one task and not for the next supplies its own. The user
+     * has to be the fakes' own, or a row seeded for one user is invisible to it.
+     */
+    reminderRepository: (
+        ProfileAwareCurrentUser,
+    ) -> FakeReminderRepository = { FakeReminderRepository(currentUser = it) },
+    /**
+     * The logger the shared reminder cleanup writes its diagnostics to.
+     *
+     * The cleanup is where the rule about an unconfirmed cancellation lives, and one of
+     * the facts it records is that the platform and the database disagree. A test that
+     * wants to see that fact needs the logger it is written to.
+     */
+    reminderCleanupLogger: Logger? = null,
+    /**
+     * The coordinator the slot and the cleanup share.
+     *
+     * One coordinator for the whole fixture, so the slot and everything else that
+     * changes a reminder in the same test serialize against each other.
+     *
+     * A test that has to observe the lock itself — a platform test that checks the
+     * cross-process lock is really held while the platform alarm is armed — needs the
+     * coordinator that production uses, not a fresh one: a second coordinator is a
+     * second lock, and the observation would be about the wrong lock.
+     */
+    val reminderMutationCoordinator: ReminderMutationCoordinator = ReminderMutationCoordinator(),
 ) {
+    private val cleanupLogger: Logger = reminderCleanupLogger ?: Logger.withTag("TaskReminderCleanup")
     val scheduler = RecordingReminderScheduler(isSupported = remindersSupported)
     val notifier = FakeNotifier(supported = notificationsSupported)
 
@@ -140,7 +281,8 @@ internal class SlotFakes(
     val projectsRepo = FakeProjectsRepository(currentUser = currentUser)
     val tagsRepo = FakeTagsRepository(currentUser = currentUser)
     val checklistRepo = FakeChecklistRepository()
-    val reminderRepo = FakeReminderRepository(currentUser = currentUser)
+    val reminderRepo = reminderRepository(currentUser)
+
     val attachmentsRepo = FakeAttachmentRepository(currentUser = currentUser)
     val notesRepo = FakeNotesRepository(currentUser = currentUser)
     val timeTrackingRepo = FakeTimeTrackingRepository(FakeClock(SLOT_NOW))
@@ -199,6 +341,15 @@ internal class SlotFakes(
         TaskSchedulingDeps(
             reminderRepo = reminderRepo,
             reminderScheduler = scheduler,
+            reminderMutationCoordinator = reminderMutationCoordinator,
+            reminderCleanup =
+                TaskReminderCleanup(
+                    scheduler = scheduler,
+                    reminderRepo = reminderRepo,
+                    unitOfWork = FakeUnitOfWork(),
+                    coordinator = reminderMutationCoordinator,
+                    logger = cleanupLogger,
+                ),
             timeZoneProvider = TEST_TZ,
             notifier = notifier,
         )
@@ -213,6 +364,22 @@ internal class SlotFakes(
     fun ai() = TaskAiDeps()
 
     fun context() = TaskContextDeps(clock = FakeClock(SLOT_NOW), debounceMs = 300L)
+
+    /**
+     * The screen shows [task]: the flow and the repository move together.
+     *
+     * The reminders slot reads the task from the repository, inside the reminder lock, so
+     * a test that changes what the screen shows has to change what the repository holds.
+     * A flow that moves alone is a state the production app never has: the repository is
+     * where the task comes from, and the flow is only what the screen last loaded.
+     */
+    fun showTask(
+        source: TaskSource,
+        task: Task?,
+    ) {
+        source.emit(task)
+        task?.let { taskRepo.seed(it) }
+    }
 
     /**
      * The recurring completion the slot asked for — the call, not the write.
@@ -292,6 +459,7 @@ internal fun slot(
     taskId = TaskId("t1"),
     core = fakes.core(),
     children = fakes.children(),
+    scheduling = fakes.scheduling(),
     context = fakes.context(),
     scope = testSlotScope(scope),
     taskFlow = source.state,
@@ -322,6 +490,30 @@ internal class TaskSource(initial: Task? = null) {
     fun emit(task: Task?) {
         _state.value = task
     }
+}
+
+/**
+ * The reminders slot, driven with a caller-supplied coordinator and a schedule probe.
+ *
+ * Public on purpose: the platform tests live in the platform source sets, and they have
+ * to observe the *platform* lock — the Desktop one is a file the kernel holds — while the
+ * production slot arms an alarm. The fixture that builds the slot is shared, so the
+ * platform test does not have to rebuild the whole dependency bundle, and does not have to
+ * reach into the internals of the fixture either.
+ *
+ * [onSchedule] runs inside the platform call, which is inside the coordinator's critical
+ * section: whatever it observes about the lock is observed *while the lock is held*.
+ */
+fun reminderSlotWithScheduleProbe(
+    coordinator: ReminderMutationCoordinator,
+    onSchedule: suspend (Reminder) -> Unit,
+    scope: CoroutineScope,
+    onError: (String) -> Unit = {},
+): TaskRemindersSlot {
+    val fakes = SlotFakes(reminderMutationCoordinator = coordinator)
+    fakes.scheduler.onSchedule = onSchedule
+    val source = TaskSource(task("t1").copy(dueDate = DUE, dueTime = AT_NINE))
+    return reminderSlotCapturingErrors(fakes, source, scope, onError = onError)
 }
 
 internal fun task(

@@ -20,6 +20,7 @@ import com.singularity.todo.feature.calendarSync.domain.model.GoogleEvent
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventId
 import com.singularity.todo.feature.calendarSync.domain.model.GoogleEventStatus
 import com.singularity.todo.feature.calendarSync.domain.model.isAllDay
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderScheduler
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -28,8 +29,6 @@ import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import kotlinx.coroutines.flow.first
 import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
-import kotlinx.datetime.atTime
-import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 import kotlin.time.Clock
 import kotlin.time.Instant
@@ -54,7 +53,7 @@ import kotlin.time.Instant
  */
 class GoogleTaskApplier(
     private val taskRepository: TaskRepository,
-    private val reminderRepository: ReminderRepository,
+    reminderRepository: ReminderRepository,
     /**
      * Re-arms the OS alarm for a reminder whose time moved.
      *
@@ -65,7 +64,18 @@ class GoogleTaskApplier(
      * had no alarm at all. Correct data, no user-visible effect, which is the hardest kind to
      * notice. Both platforms implement the port, so there is no desktop path to stub out.
      */
-    private val reminderScheduler: ReminderScheduler,
+    reminderScheduler: ReminderScheduler,
+    /**
+     * The lock every change to a reminder takes.
+     *
+     * The applier moves reminders that the task detail screen also changes, and the two
+     * used to hold different locks — the slot's own mutex and the scheduler's mutex around
+     * the `systemctl` calls — so nothing stopped them from interleaving: the sync could
+     * read a row, the user could change it, and the sync could then write its own row and
+     * alarm over the user's change. With one lock the move is a single mutation of the
+     * reminder, from the row as it is when the lock was taken.
+     */
+    private val reminderMutationCoordinator: ReminderMutationCoordinator,
     private val shadowDao: GoogleEventShadowDao,
     private val importDao: CalendarImportEventDao,
     private val userId: UserId,
@@ -338,11 +348,45 @@ class GoogleTaskApplier(
         remote: GoogleEvent,
     ): ApplyResult {
         val edits = editsToApply(merge, remote) ?: return ApplyResult()
-        return when (val outcome = writeEdits(taskId, edits)) {
+        // The task write and the move of its reminders are **one** mutation, and they
+        // happen under one lock.
+        //
+        // The order inside the mutation is not free: the task write is what decides the
+        // new due moment, and the reminder rows are read after it. If the task write
+        // happened outside the lock, the task detail screen could change the reminder in
+        // between — it would write a row computed from the *new* due moment, and the move
+        // would then shift that row by the same delta a second time, landing the
+        // notification a whole delta away from the moment the user picked.
+        //
+        // The lock is taken only when the change actually moves the task: a rename does
+        // not touch reminders and does not wait for one. It is not held for the whole
+        // import either — the rest of the pass does not touch reminders.
+        if (!edits.movesTime) {
+            return applyEdits(taskId, edits, moveRemindersWithTask = false)
+        }
+        return reminderMutationCoordinator.mutate {
+            applyEdits(taskId, edits, moveRemindersWithTask = true)
+        }
+    }
+
+    /**
+     * Writes the edits and, when the task moved, moves its reminders with it.
+     *
+     * The reminder move is the caller's decision to make under the lock: [applyRemoteChange]
+     * decides whether the lock is taken at all, and takes it around this call when the
+     * task moved.
+     */
+    private suspend fun applyEdits(
+        taskId: TaskId,
+        edits: GoogleEventTaskMapper.TaskEdits,
+        moveRemindersWithTask: Boolean,
+    ): ApplyResult =
+        when (val outcome = writeEdits(taskId, edits)) {
             is WriteOutcome.Written -> {
                 // Only a move drags the reminders. Rescheduling on a rename would shift a
                 // notification by however many characters the new title happens to have.
-                val moved = if (edits.movesTime) moveReminders(outcome.before, outcome.after) else 0
+                val moved =
+                    if (moveRemindersWithTask) mover.move(outcome.before, outcome.after) else 0
                 ApplyResult(updated = 1, remindersMoved = moved)
             }
 
@@ -357,7 +401,6 @@ class GoogleTaskApplier(
                 ApplyResult()
             }
         }
-    }
 
     /**
      * The edits the merge asks for, or null when there is nothing to write.
@@ -447,75 +490,19 @@ class GoogleTaskApplier(
     }
 
     /**
-     * Moves a task's one-shot reminders to follow its new due time.
+     * The move of a task's reminders, and the compensation for every way it can fail.
      *
-     * The offset is preserved rather than recomputed: the user chose "10 minutes before",
-     * and a task that moved from Tuesday to Thursday should still be "10 minutes before".
-     *
-     * Recurring reminders are left alone. Their `fireAt` is the next occurrence of a
-     * pattern the app recomputes, not a single point in time, and rewriting it from a new
-     * due date would corrupt the series rather than move it.
-     *
-     * A reminder that lands in the past is still written. The alternative — dropping it —
-     * would delete something the user asked for on the strength of a scheduling detail they
-     * never saw, and the notification layer already has a defined behaviour for a
-     * past-due reminder.
+     * A class of its own because the compensation is as much code as the move, and
+     * because it is about the *pair* — the row and the alarm — rather than about the
+     * calendar sync that started it.
      */
-    private suspend fun moveReminders(
-        before: Task,
-        after: Task,
-    ): Int {
-        val tz = timeZone()
-        val oldDue =
-            before.dueDate
-                ?.atTime(before.dueTime ?: MIDNIGHT)
-                ?.toInstant(tz)
-                ?.toEpochMilliseconds()
-        val newDue =
-            after.dueDate
-                ?.atTime(after.dueTime ?: MIDNIGHT)
-                ?.toInstant(tz)
-                ?.toEpochMilliseconds()
-        if (oldDue == null || newDue == null || oldDue == newDue) return 0
-
-        val deltaMs = newDue - oldDue
-        val taskId = before.id
-        var moved = 0
-        reminderRepository
-            .watchByTask(taskId)
-            .first()
-            .filter { it.recurringPattern == null }
-            .forEach { reminder ->
-                val shifted = reminder.copy(fireAt = reminder.fireAt + deltaMs)
-                val result = runCatchingResult { reminderRepository.upsert(shifted) }
-                if (result.isSuccess) {
-                    // The row write above is not the reschedule. The alarm is armed once, at
-                    // creation, and nothing observes the table; without this the notification
-                    // fires at the *old* time and the new time is never armed at all.
-                    // Cancel first because Android's alarm is keyed by reminder id, and
-                    // re-scheduling without cancelling leaves the old one in place.
-                    val rescheduled =
-                        runCatchingResult {
-                            reminderScheduler.cancel(shifted.id, userId)
-                            reminderScheduler.schedule(shifted)
-                        }
-                    if (rescheduled.isFailure) {
-                        // Counted, not thrown: a failed alarm leaves the notification late,
-                        // which is recoverable, whereas throwing here would abandon the rest
-                        // of the import and the task edits already applied.
-                        logger.w(rescheduled.exceptionOrNull()) {
-                            "Moved reminder ${shifted.id.value} in the database but could not re-arm its alarm"
-                        }
-                    }
-                    moved++
-                } else {
-                    logger.w(result.exceptionOrNull()) {
-                        "Could not move reminder ${reminder.id.value} with task $taskId"
-                    }
-                }
-            }
-        return moved
-    }
+    private val mover =
+        ReminderMover(
+            reminderRepository = reminderRepository,
+            reminderScheduler = reminderScheduler,
+            userId = userId,
+            timeZone = timeZone,
+        )
 
     private fun Task.withEdits(edits: GoogleEventTaskMapper.TaskEdits): Task =
         copy(

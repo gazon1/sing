@@ -1,5 +1,6 @@
 package com.singularity.todo.core.network
 
+import com.singularity.todo.core.config.AppConfigValues
 import io.ktor.client.HttpClient
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.HttpTimeout
@@ -12,7 +13,7 @@ import io.ktor.client.plugins.HttpTimeout
  * `docs/PLATFORM-REFERENCE.md` has documented a `createHttpClient()` for some time, and
  * `core/database/contract/SqlDriverFactory.kt` even references
  * `com.singularity.todo.core.network.createHttpClient` — but no such thing existed. The
- * only `HttpClient` in `shared` was a `by lazy` local inside `KoogAgentService`, built for
+ * only `HttpClient` in `shared` was a `by lazy` local inside the AI service, built for
  * one caller with one caller's timeouts.
  *
  * That combination is a trap: the next network caller copies the `by lazy` block, invents
@@ -37,21 +38,41 @@ import io.ktor.client.plugins.HttpTimeout
  *
  * Callers that want something else — a bulk import that legitimately takes minutes — build
  * their own client and say why. They do not widen this one for everybody.
+ *
+ * ## Why the retry policy is a parameter
+ *
+ * The retry plugin is installed on a client, so a policy that reached every
+ * request of a shared client would also reach the OAuth form submissions and
+ * the calendar writes that travel over it. The policy is therefore chosen
+ * here, and the only one that exists besides "no retry" is
+ * [HttpRetryPolicy.SafeRead], whose predicates replay a `GET` and
+ * nothing else.
  */
-expect fun createHttpClient(): HttpClient
+expect fun createHttpClient(retry: HttpRetryPolicy = HttpRetryPolicy.None): HttpClient
 
-/** Timeouts shared by every client this project builds. */
+/**
+ * Timeouts shared by every client this project builds.
+ *
+ * The numbers are the application's budget and live in the application
+ * configuration (`config/app-config/parts/Sync.pkl`); they are read here
+ * through the generated constants, so that the budget has one owner.
+ */
 internal object NetworkTimeouts {
     /** How long to wait for the connection itself. */
-    const val CONNECT_MILLIS = 10_000L
+    val CONNECT_MILLIS: Long = AppConfigValues.SYNC_HTTP_CONNECT_TIMEOUT_MILLIS
 
     /**
      * An upper bound on the whole exchange, not just the socket read.
      *
      * Ktor's `requestTimeoutMillis` is the latter; a caller waiting on a calendar refresh
      * is waiting on the former.
+     *
+     * The timeout plugin is installed before the retry policy, and in Ktor the
+     * timeout then wraps the retry: the bound covers the retries and the waits
+     * between them too. A read that is attempted three times is still one
+     * thirty-second exchange, not three.
      */
-    const val REQUEST_MILLIS = 30_000L
+    val REQUEST_MILLIS: Long = AppConfigValues.SYNC_HTTP_REQUEST_TIMEOUT_MILLIS
 }
 
 /** Applies the shared timeout policy. Extracted so both actuals stay in step. */

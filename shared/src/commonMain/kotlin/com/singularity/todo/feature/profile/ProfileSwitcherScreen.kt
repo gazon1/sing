@@ -29,9 +29,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -40,13 +43,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.refresh.RefreshableContent
+import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.LoadingIndicator
+import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
@@ -93,6 +99,17 @@ private fun ProfileSwitcherContent(
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
     var showCreateDialog by remember { mutableStateOf(false) }
     var profileToDelete by remember { mutableStateOf<Profile?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    // A failure the user has to be told about: the delete that was stopped
+    // because its queue could not be counted, a profile that could not be
+    // deleted, a switch that did not happen. The ViewModel puts the message in
+    // its state; this is where the user reads it.
+    LaunchedEffect(state.errorMessage) {
+        val message = state.errorMessage ?: return@LaunchedEffect
+        snackbarHostState.showSnackbar(message)
+        viewModel.onIntent(ProfileSwitcherIntent.DismissError)
+    }
 
     if (state.isLoading) {
         LoadingIndicator(modifier = modifier)
@@ -100,6 +117,7 @@ private fun ProfileSwitcherContent(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(snackbarHostState) },
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(Res.string.profile_profiles)) },
@@ -146,6 +164,49 @@ private fun ProfileSwitcherContent(
             },
         )
     }
+
+    // The delete that is held back: the profile holds changes the server has
+    // not seen, and they go with it. The user is told how many, and decides.
+    state.deleteWarning?.let { warning ->
+        UnsentChangesDialog(
+            warning = warning,
+            onDismiss = { viewModel.onIntent(ProfileSwitcherIntent.DismissDeleteWarning) },
+            onConfirm = { viewModel.onIntent(ProfileSwitcherIntent.ConfirmDelete(warning.profileId)) },
+        )
+    }
+}
+
+/**
+ * The warning that stands between a profile and its deletion.
+ *
+ * It says what would be lost — the changes that are still waiting to be sent —
+ * and offers both answers: keep the profile, or delete it and lose them.
+ */
+@Composable
+private fun UnsentChangesDialog(
+    warning: ProfileDeleteWarning,
+    onDismiss: () -> Unit,
+    onConfirm: () -> Unit,
+) {
+    val changes = warning.unsentChanges
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Unsent changes") },
+        text = {
+            Text(
+                "\"${warning.profileName}\" has $changes change${if (changes == 1) "" else "s"} " +
+                    "that have not been sent yet. Deleting the profile now loses ${if (changes == 1) "it" else "them"}.",
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text("Delete anyway", color = MaterialTheme.colorScheme.error)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Keep profile") }
+        },
+    )
 }
 
 @Composable
@@ -236,7 +297,7 @@ private fun ProfileCard(
             Modifier
                 .fillMaxWidth()
                 .testTag(TestTags.profileItem(profile.name))
-                .clickable { onSelect() },
+                .clickable(role = Role.Button) { onSelect() },
         colors =
             if (isActive) {
                 androidx.compose.material3.CardDefaults.cardColors(
@@ -278,6 +339,7 @@ private fun ProfileCard(
                 }
             }
 
+            PendingSyncMarker(DocType.Profile, profile.id.value)
             if (isActive) {
                 Icon(
                     Icons.Default.Check,

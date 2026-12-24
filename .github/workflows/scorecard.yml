@@ -1,62 +1,40 @@
-# Scorecard supply-chain security.
-#
-# Adapted from the official template:
-#   https://github.com/actions/starter-workflows/blob/main/code-scanning/scorecard.yml
-# The template is the maintained one; this file is that file with the
-# placeholders resolved, the action versions pinned to a release, and the
-# trigger set written down.
-#
-# Scorecard answers "how trustworthy is this repository's supply chain":
-# branch protection, pinned dependencies, signed releases, fuzzing, and the
-# rest. It reads the repository and the workflow definitions — it does not
-# build the project, so it does not duplicate the test pipeline.
-name: "Scorecard supply-chain security"
-
-on:
-  schedule:
-    # After the nightly chain (01:00–04:00 UTC) and after CodeQL's Monday
-    # slot (05:00), so a supply-chain scan never competes with a build.
-    - cron: "0 6 * * 1"
+# Generated from Pkl. DO NOT EDIT.
+name: Scorecard supply-chain security
+'on':
   push:
-    branches: [ main ]
+    branches:
+    - main
+  schedule:
+  - cron: 0 6 * * 1
   workflow_dispatch:
-
-# Declare default permissions as read only.
 permissions: read-all
-
 jobs:
   analysis:
     name: Scorecard analysis
     runs-on: ubuntu-24.04
     permissions:
-      # Needed to upload the results to the code-scanning dashboard.
-      security-events: write
-      # Needed to publish results and get a badge.
-      id-token: write
       contents: read
+      id-token: write
+      security-events: write
     steps:
-      - name: "Checkout code"
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: "Run analysis"
-        uses: ossf/scorecard-action@v2.5.0
-        with:
-          results_file: results.sarif
-          results_format: sarif
-          # Public repositories: publish results to the OpenSSF REST API, which
-          # is what lets the repository carry the Scorecard badge.
-          publish_results: true
-
-      - name: "Upload artifact"
-        uses: actions/upload-artifact@v7
-        with:
-          name: SARIF file
-          path: results.sarif
-          retention-days: 5
-
-      - name: "Upload to code-scanning"
-        uses: github/codeql-action/upload-sarif@v4
-        with:
-          sarif_file: results.sarif
+    - name: Checkout code
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - name: Run analysis
+      uses: ossf/scorecard-action@56eaeac26fc540dfface1f07f79b9426f1956b4d # v2.6.0
+      with:
+        results_file: results.sarif
+        results_format: sarif
+        publish_results: true
+    - name: Upload artifact
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: SARIF file
+        path: results.sarif
+        if-no-files-found: warn
+        retention-days: 5
+    - name: Upload to code-scanning
+      uses: github/codeql-action/upload-sarif@1ae25a2e63a270ed588caaa7e9f2d4e9e29179c2 # v4
+      with:
+        sarif_file: results.sarif

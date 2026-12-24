@@ -7,7 +7,7 @@ import com.singularity.todo.core.schedule.WorkScheduleSettingsRepository
 import com.singularity.todo.feature.agenda.domain.port.DateGroupingSettingsRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
-import com.singularity.todo.feature.reminders.ReminderScheduler
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.domain.usecase.MergeTaskSeriesUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.TaskMutationsUseCase
@@ -20,7 +20,8 @@ import com.singularity.todo.feature.tasks.domain.usecase.TaskReopenUseCase
  * @param clock The time source for [kotlin.time.Clock.System.now].
  * @param logger For structured logging.
  * @param draftStore User-scoped draft store for pre-filling task creation from section headers.
- * @param reminderScheduler For cancelling reminders when a task is deleted (undo delete).
+ * @param reminderCleanup Removes the reminders of a task that is deleted, under the shared
+ *   reminder lock, together with the task itself.
  * @param currentUser For obtaining the scoped user id (for reminder cancellation).
  * @param taskMutations Bulk operations (delete, complete) for multi-selection.
  * @param workScheduleSettings For reading work-day hours to build work-block sections.
@@ -36,7 +37,19 @@ data class AgendaDeps(
     val timeZone: com.singularity.todo.core.platform.TimeZoneProvider,
     val logger: Logger,
     val draftStore: DraftStore,
-    val reminderScheduler: ReminderScheduler,
+    /**
+     * The reminders of a task that is deleted.
+     *
+     * A soft delete of a task touches the task row and nothing else: the reminders of
+     * that task stay in the table, armed and deliverable, and a reminder whose task is
+     * gone is a reminder the user can neither see nor remove. The rows therefore go with
+     * the task — and the cleanup and the delete are one critical section under the
+     * shared reminder lock, so a calendar sync cannot re-arm an alarm for a task that is
+     * on its way out while the delete is running.
+     *
+     * The collaborator owns that lock: a caller must not take it itself.
+     */
+    val reminderCleanup: TaskReminderCleanup,
     val currentUser: ProfileAwareCurrentUser,
     val taskMutations: TaskMutationsUseCase,
     /**

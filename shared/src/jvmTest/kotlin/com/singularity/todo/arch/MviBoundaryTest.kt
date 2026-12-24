@@ -152,7 +152,7 @@ class MviBoundaryTest {
                 "kotlinx.serialization" to "serialization — nothing here is serialized",
                 "kotlinx.collections.immutable" to "immutable collections — not needed by the loop",
                 "io.ktor" to "networking — not the runtime's",
-                "ai.koog" to "Koog — feature/AI, never the core",
+                "ai.koog" to "Koog — removed in #3569; the runtime never had it",
             )
 
         val found =

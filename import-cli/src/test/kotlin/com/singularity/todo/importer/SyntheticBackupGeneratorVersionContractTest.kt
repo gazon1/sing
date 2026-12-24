@@ -1,5 +1,7 @@
 package com.singularity.todo.importer
 
+import com.singularity.todo.core.process.StandardProcessRunner
+import java.time.Duration
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -42,7 +44,7 @@ class SyntheticBackupGeneratorVersionContractTest {
         val payload = dataset.payload
 
         assertEquals(3, dataset.manifest.generatorVersion)
-        assertEquals(com.singularity.todo.core.backup.BackupFormat.SCHEMA_VERSION, dataset.manifest.schemaVersion)
+        assertEquals(com.singularity.todo.core.backup.BackupFormat.json_schema_version, dataset.manifest.schemaVersion)
 
         // Stable dependency selection/order for this fixed fixture.
         assertEquals(
@@ -238,32 +240,20 @@ class SyntheticBackupGeneratorVersionContractTest {
         val javaHome = System.getProperty("java.home")
         val javaBin = "$javaHome/bin/java"
         val classpath = System.getProperty("synthetic.test.classpath", System.getProperty("java.class.path"))
-        val process =
-            ProcessBuilder(
-                javaBin,
-                "-cp",
-                classpath,
-                "com.singularity.todo.importer.SyntheticBackupCrossProcessMainKt",
-                seed,
-                mode,
-            ).redirectErrorStream(true)
-                .start()
-        val output = StringBuilder()
-        val reader = process.inputStream.bufferedReader()
-        val thread =
-            Thread {
-                reader.forEachLine { line -> output.appendLine(line) }
-            }
-        thread.start()
-        val finished = process.waitFor(60, java.util.concurrent.TimeUnit.SECONDS)
-        if (!finished) {
-            process.destroyForcibly()
-            thread.join(5_000)
-            error("generator process timed out")
-        }
-        thread.join(5_000)
-        val text = output.toString().trim()
-        assertEquals(0, process.exitValue(), "generator process failed: $text")
+        val result =
+            StandardProcessRunner(mergeError = true).run(
+                listOf(
+                    javaBin,
+                    "-cp",
+                    classpath,
+                    "com.singularity.todo.importer.SyntheticBackupCrossProcessMainKt",
+                    seed,
+                    mode,
+                ),
+                Duration.ofSeconds(60),
+            )
+        val text = result.stdout.trim()
+        assertEquals(0, result.exitCode, "generator process failed: $text")
         return text.lines().last()
     }
 }

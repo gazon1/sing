@@ -1,11 +1,16 @@
 package com.singularity.todo.core.sync
 
 import com.singularity.todo.core.ids.TimeEntryId
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.ProfileDocument
+import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.profile.domain.port.ProfileRepository
+import com.singularity.todo.feature.profile.scopedUserIdFor
 import com.singularity.todo.feature.projects.domain.model.INHERITED_TAG_GROUP_IDS_WIRE_NAME
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectDocument
@@ -66,6 +71,7 @@ internal class SyncDocumentWriter(
     private val tagRepo: TagsRepository,
     private val tagGroupRepo: TagGroupRepository,
     private val timeTrackingRepo: TimeTrackingRepository,
+    private val profileRepo: ProfileRepository,
     private val currentUser: ProfileAwareCurrentUser,
 ) {
     /** The types this writer can store — the dispatch table, read as data. */
@@ -77,6 +83,7 @@ internal class SyncDocumentWriter(
             DocType.Tag,
             DocType.TagGroup,
             DocType.TimeEntry,
+            DocType.Profile,
         )
 
     /**
@@ -94,16 +101,47 @@ internal class SyncDocumentWriter(
      *
      * A document that carries either of them keeps it. The owner of a document is
      * never overwritten from the session when the document states one — see [upsert].
+     *
+     * The [type] decides **whose** owner the row belongs to. A row of an ordinary
+     * type belongs to the profile this device is working in, so its owner is the
+     * scoped id — `profile/user`. A profile document belongs to the **account**, so
+     * its owner is the raw account id: a device working in `work` still receives the
+     * profiles of the account, and the row they arrive in says the account they
+     * belong to.
      */
     fun documentFromRow(
+        type: DocType,
         entityId: String,
         row: JsonObject,
+        scope: SyncScope? = null,
     ): JsonObject {
         val completed = LinkedHashMap(row)
         completed.putIfAbsent(ID_WIRE_NAME, JsonPrimitive(entityId))
-        completed.putIfAbsent(OWNER_WIRE_NAME, JsonPrimitive(currentUser.scopedUserId.value.value))
+        val owner =
+            scope?.let {
+                if (type.isAccountScoped) {
+                    UserId(it.ownerId)
+                } else {
+                    scopedUserIdFor(ProfileId.fromString(it.profileId), UserId(it.ownerId))
+                }
+            } ?: ownerOf(type)
+        completed.putIfAbsent(OWNER_WIRE_NAME, JsonPrimitive(owner.value))
         return JsonObject(completed)
     }
+
+    /**
+     * The owner a row of [type] belongs to.
+     *
+     * The scoped id for an ordinary row, and the raw account id for an account-scoped
+     * one. The two are the same account and different namespaces, and the namespace a
+     * profile document lives in is the account itself.
+     */
+    private fun ownerOf(type: DocType): UserId =
+        if (type.isAccountScoped) {
+            currentUser.userId.value
+        } else {
+            currentUser.scopedUserId.value
+        }
 
     /**
      * Decodes [document] as [type] and upserts it.
@@ -162,9 +200,44 @@ internal class SyncDocumentWriter(
             }
 
             DocType.TimeEntry -> {
-                timeTrackingRepo.upsert(timeEntryDocument(document))
+                timeTrackingRepo.upsert(timeEntryDocument(document)).getOrThrow()
+            }
+
+            DocType.Profile -> {
+                // A profile document carries its own tombstone, so the write is one
+                // decision rather than two: a document without a tombstone creates or
+                // updates the profile, and a document with one removes it. The
+                // repository owns that difference, because the removal of a profile
+                // is a removal of a namespace — with its content — and not the write
+                // of a row.
+                // The failure is thrown rather than returned: the pull path reads a
+                // thrown write as "not applied, and maybe later" and holds the cursor
+                // there, and a profile that was not written is exactly that.
+                profileRepo.applyRemote(profileDocument(document)).getOrThrow()
             }
         }
+    }
+
+    /**
+     * The document as a profile document.
+     *
+     * The server's row carries the fields the server writes and the two the model
+     * cannot do without, and the model reads them as they are. A profile's own row
+     * is **not** merged with the local one: a profile is a namespace, and a namespace
+     * is either there or not — there is no half a profile, and no field of it that a
+     * device may fill in from the row it already holds.
+     */
+    private fun profileDocument(document: JsonObject): ProfileDocument {
+        // Legacy profile rows could have a NULL emoji, which the migrated document
+        // preserves as JSON null. The local entity stores a non-null string, so
+        // normalize only at the decode boundary instead of changing server data.
+        val normalized =
+            if (document["emoji"] is kotlinx.serialization.json.JsonNull) {
+                document + ("emoji" to JsonPrimitive(""))
+            } else {
+                document
+            }
+        return StableJson.decodeFromString(serializer<ProfileDocument>(), normalized.toString())
     }
 
     /**
@@ -348,6 +421,12 @@ internal class SyncDocumentWriter(
      * type whose `delete` were a genuine hard delete would silently remove the row,
      * trash and all, on every other device. `SyncedEntityDeleteIsSoftTest` reads
      * [supportedTypes] and checks each repository it names. See #195.
+     *
+     * The one exception is the **profile**: a profile is a namespace of the account,
+     * and a namespace has no trash — there is nothing to restore it from and no row
+     * of it that may be kept under a tombstone. Its delete removes the profile and
+     * its content, and the gate is taught that exception by name rather than left to
+     * pass by accident.
      */
     suspend fun delete(
         type: DocType,
@@ -355,11 +434,22 @@ internal class SyncDocumentWriter(
     ): Result<Unit> =
         when (type) {
             DocType.Task -> taskRepo.delete(TaskId.fromString(id))
+
             DocType.Note -> noteRepo.delete(NoteId.fromString(id))
+
             DocType.Project -> projectRepo.delete(ProjectId.fromString(id))
+
             DocType.Tag -> tagRepo.delete(TagId.fromString(id))
+
             DocType.TagGroup -> tagGroupRepo.delete(TagGroupId.fromString(id))
+
             DocType.TimeEntry -> timeTrackingRepo.delete(TimeEntryId.fromString(id))
+
+            // A profile is a namespace, not a document: there is no trash for a
+            // namespace, so the delete is a real one — with the profile's content.
+            // The gate `SyncedEntityDeleteIsSoftTest` knows this one exception and
+            // says so.
+            DocType.Profile -> profileRepo.delete(ProfileId.fromString(id))
         }
 }
 

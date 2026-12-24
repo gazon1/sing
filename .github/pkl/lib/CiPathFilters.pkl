@@ -1,0 +1,147 @@
+//===----------------------------------------------------------------------===//
+// The path filters of the CI workflow.
+//
+// The filters are the question "which part of the repository changed?", and
+// the answer decides which lanes of a run happen at all. They live here as
+// data, not as text: the YAML that the action reads is rendered from this
+// table, so a filter is a list of globs in the source and never a string
+// somebody has to keep in sync with a comment.
+//
+// The rendering is the one that the action expects: a YAML mapping of a
+// filter name to the list of paths that select it. The name of a filter is
+// also the name of the output of the filter step, so the table and the
+// outputs of the changes job have to agree.
+//===----------------------------------------------------------------------===//
+module sing.workflows.CiPathFilters
+
+/// The filters, as the action reads them.
+filters: Mapping<String, Listing<String>> = new {
+  ["scripts"] = new Listing {
+    "scripts/**"
+    ".github/**"
+    ".githooks/**"
+    "docs/**"
+  }
+  ["gates"] = new Listing {
+    "scripts/**"
+    "config/**"
+    ".github/**"
+    ".githooks/**"
+    // The migration corpus is an input of the gates that read it:
+    // the allowlist gate reads the table the migrations create out
+    // of it, and the seed beside it says what the table holds. A
+    // change to a migration file has to reach the lane that reads
+    // them.
+    "infra/supabase/migrations/**"
+  }
+  ["android"] = new Listing {
+    "androidApp/**"
+    "shared/src/android*/**"
+    // `jvmAndroidMain` is compiled into the Android target too, so a change
+    // there has to select the Android lane. The glob above does not match it:
+    // `android*` anchors at the start of the source-set name.
+    "shared/src/jvmAndroidMain/**"
+    "core-domain/**"
+    "core-database/**"
+    "gradle.properties"
+  }
+  ["shared"] = new Listing {
+    "shared/src/commonMain/**"
+    "shared/src/androidMain/**"
+    "shared/src/jvmAndroidMain/**"
+    "shared/src/jvmMain/**"
+    // The application configuration is a PRODUCTION input of
+    // `commonMain`: the build evaluates the Pkl modules under it,
+    // generates the Kotlin of them, and every compilation of
+    // `commonMain` compiles the result. A Pkl edit that does not
+    // select this lane would change the application and be checked
+    // by nothing. The `gates` filter above covers `config/**` as
+    // well, and the two answer two different questions: the gates
+    // check the tree, this lane checks the consumers of the
+    // configuration.
+    "config/app-config/**"
+    "core-domain/**"
+    "core-database/**"
+    // The build itself: the version catalogue, the wrapper, the build
+    // scripts and the build logic. A change in any of them is a change
+    // to WHAT compiles, and the ordinary lanes cannot see it: they
+    // select by source path, and a catalogue entry is not a source
+    // file. This filter is what puts the toolchain lane to work.
+  }
+  ["build"] = new Listing {
+    "gradle/**"
+    "gradle.properties"
+    "build.gradle.kts"
+    "settings.gradle.kts"
+    "**/build.gradle.kts"
+    "build-logic/**"
+    // The Protobuf spike is a build input of its own: its Kotlin
+    // sources and its .proto file are compiled and tested like any
+    // other module, and a change to them is a change to WHAT is
+    // tested. `**/build.gradle.kts` above only covers the module's
+    // build script, so a change to the spike's own sources would
+    // select nothing and reach `dev` untested.
+    "spike/protobuf/**"
+    "proto/**"
+  }
+  ["release"] = new Listing {
+    "config/docs/releases-snapshot.json"
+  }
+  ["release_policy"] = new Listing {
+    "package.json"
+    "package-lock.json"
+    ".releaserc.json"
+    "mise.toml"
+    ".github/workflows/release.yml"
+    ".github/workflows/semantic-release.yml"
+    ".github/workflows/ci.yml"
+    "scripts/tests/test_release_policy.py"
+  }
+  ["openspec"] = new Listing {
+    "openspec/**"
+    ".specify/**"
+  }
+  ["maestro"] = new Listing {
+    "Maestro/**"
+    "config/docs/e2e-shards.txt"
+    "config/docs/maestro-flow-timings.txt"
+    "scripts/check-maestro-smoke-suite.py"
+    "scripts/e2e-shard-plan.py"
+    "scripts/maestro-flow-timings.py"
+    // The modules the check imports. A change in them is a change in
+    // what the check reads, so the filter has to name them too: the
+    // check reads the flows through the runner's own reader, and the
+    // runner's reader lives here.
+    "scripts/src/emulator/**"
+    "scripts/src/scanners/**"
+    "scripts/src/sgate/**"
+    // The Protobuf contract and the rules that judge it. The schema
+    // tree is the contract; a change to it has to reach the gate that
+    // compares it with the base branch's contract.
+  }
+  ["proto"] = new Listing {
+    "proto/**"
+    "buf.yaml"
+    "scripts/check-buf-breaking.py"
+    "scripts/tests/test_check_buf_breaking.py"
+    // The fixtures are the proof that the rules work: they are
+    // schemas that exist to be broken, and the gate runs them on
+    // every invocation. Changing or deleting one changes what the
+    // gate proves, so it has to reach the gate that runs it.
+    "tools/buf-fixtures/**"
+  }
+}
+
+/// The filters as the YAML text the action reads.
+///
+/// The text is written by hand rather than rendered by the YAML library,
+/// because the library writes a glob that starts with `*` unquoted and the
+/// action reads the text as YAML: `**/build.gradle.kts` would be an alias
+/// then, and the step would fail on a filter that looks fine in the source.
+rendered: String = renderFilters(filters)
+
+/// The YAML text of the filters, one filter per line.
+local function renderFilters(table: Mapping<String, Listing<String>>): String =
+  table.keys.map((name) ->
+    name + ":\n" + table[name].toList().map((glob) -> "  - '" + glob + "'\n").join("")
+  ).join("")

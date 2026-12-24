@@ -5,6 +5,8 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.notes.NoteKind
+import com.singularity.todo.feature.profile.ProfileDocument
+import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tags.Tag
@@ -153,6 +155,28 @@ class SyncableEntitySerializationTest {
         )
     }
 
+    /**
+     * The profile is a document now, so its tombstone travels like every other
+     * one: `deletedAt` on the wire is what tells the other device that the
+     * profile is gone.
+     */
+    @Test
+    fun `Profile serialises`() {
+        assertRoundTrips(
+            ProfileDocument(
+                id = ProfileId("p1"),
+                name = "Work",
+                emoji = "🏠",
+                colorIdx = 0,
+                isDefault = false,
+                createdAt = now,
+                updatedAt = now,
+                userId = user,
+            ),
+            "p1",
+        )
+    }
+
     @Test
     fun `every DocType has a serialisable entity`() {
         val docTypes = DocType.entries.toSet()
@@ -164,6 +188,7 @@ class SyncableEntitySerializationTest {
                 DocType.Tag,
                 DocType.TagGroup,
                 DocType.TimeEntry,
+                DocType.Profile,
             )
         assertEquals(
             docTypes,

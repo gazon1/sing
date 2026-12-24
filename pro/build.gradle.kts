@@ -29,8 +29,9 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     // `id()`, not `alias(...)`, and deliberately without a version. AGP arrives on the
-    // buildscript classpath from `:androidApp`, which pins it through the catalog
-    // (`libs.plugins.androidApplication`); asking for `com.android.library` *with* a
+    // buildscript classpath from `:androidApp`, which pins it through the default
+    // version of the plugin id (settings.gradle.kts reads it from gradle.properties);
+    // asking for `com.android.library` *with* a
     // version then fails with "the plugin is already on the classpath with an unknown
     // version". One AGP version for the whole build is the correct outcome — the
     // alternative, two independently-versioned AGPs, is not something Gradle supports.
@@ -158,7 +159,15 @@ tasks.register<Exec>("assertTracerBuildUuid") {
 android {
     namespace = "com.singularity.todo.pro"
     compileSdk =
-        libs.versions.sdk.compile
+        libs.versions.sdk.compile.major
+            .get()
+            .toInt()
+    // The minor version travels with the major one: compose 1.13.0 refuses to
+    // be consumed by a module that compiles against 37.0, and a module that
+    // sets only `compileSdk` fails on its dependencies instead of on its own
+    // code. :pro consumes :shared and compose, so it needs the same pair.
+    compileSdkMinor =
+        libs.versions.sdk.compile.minor
             .get()
             .toInt()
 

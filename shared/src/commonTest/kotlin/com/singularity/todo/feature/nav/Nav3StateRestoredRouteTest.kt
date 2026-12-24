@@ -1,7 +1,5 @@
 package com.singularity.todo.feature.nav
 
-import androidx.compose.runtime.mutableStateOf
-import androidx.navigation3.runtime.NavBackStack
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -22,12 +20,7 @@ class Nav3StateRestoredRouteTest {
 
     @Test
     fun `a restored route other than the start route is accepted`() {
-        val state =
-            Nav3State(
-                startRoute = today,
-                topLevelRouteState = mutableStateOf(inbox),
-                backStacks = mapOf(today to NavBackStack(today), inbox to NavBackStack(inbox)),
-            )
+        val state = Nav3StateBuilder(startRoute = today).tab(inbox).active(inbox).build()
 
         assertEquals(inbox, state.topLevelRoute)
     }
@@ -35,11 +28,10 @@ class Nav3StateRestoredRouteTest {
     @Test
     fun `a route without a back stack is refused`() {
         assertFailsWith<IllegalArgumentException> {
-            Nav3State(
-                startRoute = today,
-                topLevelRouteState = mutableStateOf(AppDestination.Settings),
-                backStacks = mapOf(today to NavBackStack(today), inbox to NavBackStack(inbox)),
-            )
+            Nav3StateBuilder(startRoute = today)
+                .tab(inbox)
+                .active(AppDestination.Settings)
+                .build()
         }
     }
 }

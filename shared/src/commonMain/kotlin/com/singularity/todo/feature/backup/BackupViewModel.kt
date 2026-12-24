@@ -50,6 +50,16 @@ data class BackupUiState(
      * device holds a key and the daily run can push without anyone there.
      */
     val scheduledBackupAuthorized: Boolean = false,
+    /**
+     * What the last restore did, once it finished.
+     *
+     * A restore that says "done" and nothing else leaves two outcomes
+     * looking the same: an archive that brought nothing new because the
+     * account already held all of it, and a restore that did not happen. The
+     * report is what tells them apart, so the screen shows it until the next
+     * restore replaces it.
+     */
+    val lastRestore: RestoreReport? = null,
 )
 
 data class BackupSummary(val destPath: String, val byteSize: Long, val entityCount: Int)
@@ -108,7 +118,7 @@ class BackupViewModel(
         when (intent) {
             BackupIntent.CreateBackup -> vmScope.launch { runCreateBackup() }
             is BackupIntent.CreateBackupTo -> vmScope.launch { runCreateBackupTo(intent.destPath) }
-            is BackupIntent.Restore -> vmScope.launch { runRestore(intent.sourcePath) }
+            is BackupIntent.Restore -> vmScope.launch { runRestore(intent.sourcePath, intent.keepExistingRows) }
             is BackupIntent.Delete -> vmScope.launch { runDelete(intent.id) }
             is BackupIntent.Push -> vmScope.launch { runPush(intent.id, intent.password) }
             BackupIntent.LoadRemoteBackups -> vmScope.launch { runLoadRemoteBackups() }
@@ -158,18 +168,30 @@ class BackupViewModel(
             }
     }
 
-    private suspend fun runRestore(sourcePath: String) {
+    /**
+     * Restores an archive, in the mode the person chose.
+     *
+     * The mode travels with the path: the screen asked the question and
+     * answered it, and the answer is what the importer is told. What the
+     * restore kept comes back with the result, and the state carries it so
+     * that the screen can say what happened rather than only that it is over.
+     */
+    private suspend fun runRestore(
+        sourcePath: String,
+        keepExistingRows: Boolean,
+    ) {
         updateState { it.copy(isWorking = true) }
         repository
-            .import(sourcePath)
-            .onSuccess {
-                updateState { it.copy(isWorking = false) }
+            .import(sourcePath, keepExistingRows)
+            .onSuccess { result ->
+                val report = RestoreReport.of(RestoreMode.of(keepExistingRows), result)
+                updateState { it.copy(isWorking = false, lastRestore = report) }
                 tryEmit(BackupUiEvent.ShowSnackbar("Restore complete"))
             }.onFailure { e ->
                 updateState { it.copy(isWorking = false) }
                 val failure = failure(e, BACKUP_RESTORE_FAILED, "Import failed")
                 crashReporter.report(e, failure.code)
-                emit(Error(failure.message))
+                emit(Error(failure.message, failure.code))
             }
     }
 
@@ -321,14 +343,15 @@ class BackupViewModel(
     private suspend fun runRestoreFromCloud(intent: BackupIntent.RestoreFromCloud) {
         updateState { it.copy(isWorking = true) }
         repository
-            .restoreFromCloud(intent.remoteRef, intent.password)
+            .restoreFromCloud(intent.remoteRef, intent.password, intent.keepExistingRows)
             .onFailure { e ->
                 updateState { it.copy(isWorking = false) }
                 val failure = failure(e, BACKUP_RESTORE_FAILED, "Restore from the cloud failed")
                 crashReporter.report(e, failure.code)
-                emit(Error(failure.message))
-            }.onSuccess {
-                updateState { it.copy(isWorking = false) }
+                emit(Error(failure.message, failure.code))
+            }.onSuccess { result ->
+                val report = RestoreReport.of(RestoreMode.of(intent.keepExistingRows), result)
+                updateState { it.copy(isWorking = false, lastRestore = report) }
                 tryEmit(BackupUiEvent.ShowSnackbar("Restore complete"))
             }
     }

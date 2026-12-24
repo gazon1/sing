@@ -30,9 +30,17 @@ import kotlinx.serialization.json.jsonObject
  *
  * ## D2 — Captured scope for dead-letter
  *
- * `deferOrDeadLetter` receives the `active` scope from the plan rather than re-reading
- * `scopeProvider.current`. A profile switch between the response and this call would
- * otherwise file the dead-letter under the wrong owner.
+ * The dead-letter is filed under the **row's** owner rather than under the scope that
+ * happens to be active when the answer arrives: a profile switch between the request
+ * and the answer would otherwise file the dead-letter under the wrong owner.
+ *
+ * ## Two scopes in one request
+ *
+ * One request carries the active profile's rows and the account's rows — the profile
+ * documents, which belong to the account rather than to one of its profiles. Each patch
+ * says which scope its row lives in, and the shadow of each row is settled under that
+ * scope: the plan's scope names only the active profile, so settling a profile
+ * document's shadow under it would leave a marker that nothing ever clears.
  */
 const val PUSH_BATCH_SIZE = 100
 
@@ -50,6 +58,11 @@ internal class PushPhase(
     private val writerProvider: () -> SyncDocumentWriter,
     private val retryPolicy: PatchRetryPolicy,
     private val scope: AutoCloseableCoroutineScope,
+    /**
+     * Stable installation id for the wire request. Null keeps older test constructions
+     * generating the per-request id they were written against.
+     */
+    private val deviceIdProvider: DeviceIdProvider? = null,
 ) {
     private val log = Logger.withTag("PushPhase")
 
@@ -59,13 +72,13 @@ internal class PushPhase(
     /**
      * Pushes all pending patches to the server.
      */
-    internal suspend fun push(): PhaseResult<PushSummary> {
+    internal suspend fun push(finishStatus: Boolean = true): PhaseResult<PushSummary> {
         val session = authRepository.currentSession.value
         val signedIn = session is Session.SignedIn
         if (signedIn) phases.setPushStatus(isPushing = true)
 
         if (!signedIn) {
-            phases.setPushStatus(isPushing = false)
+            if (finishStatus) phases.setPushStatus(isPushing = false)
             return PhaseResult.Ok(PushSummary(0, 0, 0))
         }
 
@@ -153,7 +166,7 @@ internal class PushPhase(
                     discarded = discarded,
                 )
             phases.recordPushResult(Result.success(summary))
-            phases.setPushStatus(isPushing = false)
+            if (finishStatus) phases.setPushStatus(isPushing = false)
             return PhaseResult.Ok(summary)
         } finally {
             // The rows this cycle claimed go back onto the queue.
@@ -193,6 +206,7 @@ internal class PushPhase(
      * patches in this plan — it is captured at plan-building time and used throughout
      * response processing rather than re-reading the current scope.
      */
+    @Suppress("TooGenericExceptionCaught") // a push may fail in many ways; the fatal ones must escape
     private suspend fun pushWithPlan(
         ready: PushPlan.Ready,
         session: Session,
@@ -206,7 +220,13 @@ internal class PushPhase(
             PhaseResult.Ok(counts.toSummary())
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Throwable) {
+        } catch (e: Exception) {
+            // Only recoverable failures are converted. A fatal `Error` — an
+            // `OutOfMemoryError`, a `StackOverflowError` — is not a transport
+            // failure and must not become an ordinary failed push: it would be
+            // reported, retried and shelved like a patch the server refused.
+            // Such an error escapes this boundary and takes the process down,
+            // which is the correct outcome for a fatal runtime failure.
             val error = e.toAppError()
             phases.pushFailed(error, pending.size)
             PhaseResult.Failed(error)
@@ -278,14 +298,54 @@ internal class PushPhase(
                 // as `ok: true`. Branching on `ok` first is the original defect #203.
                 result.ok && result.lost -> {
                     outboxDao.delete(result.patchId)
-                    resolveLostRace(patch, scope = activeScope)
+                    resolveLostRace(patch, scope = scopeOf(patch, pending, activeScope))
                     lost++
                 }
 
                 result.ok -> {
                     outboxDao.delete(result.patchId)
-                    settleShadow(patch, applied = true, scope = activeScope, serverVersion = result.newVersion)
+                    val settledScope = scopeOf(patch, pending, activeScope)
+                    settleShadow(
+                        patch,
+                        applied = true,
+                        scope = settledScope,
+                        serverVersion = result.newVersion,
+                    )
+                    // The server holds this document now, and this patch carried the
+                    // user's newer edit of it. A rejection of an *older* edit of the
+                    // same document is therefore answered by the user's own action —
+                    // the newer edit replaced it — and the record of the old refusal
+                    // goes with it. Nothing else clears a rejection: a successful
+                    // cycle on its own does not.
+                    deadLetterDao.deleteRejectedForEntity(
+                        settledScope.ownerId,
+                        settledScope.profileId,
+                        patch.entityType.key,
+                        patch.entityId,
+                    )
                     succeeded++
+                }
+
+                // The profile this patch belongs to is gone on the server, and the
+                // server's tombstone is final: the id is never given back, so the
+                // patch can never be delivered. Retrying it would ask the same
+                // question and get the same answer, so the patch is set aside in the
+                // dead letter store — visible to a human, not destroyed — instead of
+                // being retried until the budget runs out.
+                //
+                // The change itself is the user's, and the profile it belongs to is
+                // not there any more. What the device does with that is the product
+                // question of #3550; what this does is stop the patch from haunting
+                // the outbox forever.
+                result.error == SyncProtocol.PROFILE_DELETED -> {
+                    // A terminal refusal, filed the way every terminal refusal is
+                    // filed: under the `reject:` key, in one transaction with the
+                    // queue, and never offered to the server again. A plain-keyed
+                    // shelf row would be **returnable** — the next reachable cycle
+                    // would put it back on the queue and the server would refuse it
+                    // again, for as long as the profile stays gone.
+                    shelveTerminalRejection(result, patch, pending, activeScope, claimToken)
+                    failed++
                 }
 
                 result.isRetriable -> {
@@ -303,21 +363,69 @@ internal class PushPhase(
                             row.patchId == result.patchId
                         },
                         result,
-                        activeScope,
                         claimToken,
                     )
                     failed++
                 }
 
                 else -> {
-                    outboxDao.delete(result.patchId)
-                    settleShadow(patch, applied = false, scope = activeScope)
+                    shelveTerminalRejection(result, patch, pending, activeScope, claimToken)
                     failed++
                 }
             }
         }
 
         return PushCounts(succeeded, failed, lost, superseded, discarded = 0)
+    }
+
+    /**
+     * Files a terminally rejected patch on the shelf, and releases the shadow marker
+     * if there was nothing to keep.
+     *
+     * A terminal rejection: the server said this change will not be accepted as it
+     * stands (`too_old`, `not_found`, `shadow_mismatch`, `too_large`,
+     * `field_not_writable`, `row_unavailable`, `profile_deleted`). It is not retried — the same bytes
+     * would be refused again — and it is not thrown away either: the payload, the
+     * owner, the profile and the reason are filed on the shelf, where the user can
+     * find the change and decide what to do with it. The row is not returned to the
+     * queue by a later cycle; only the user's next edit of this document replaces it.
+     * See ADR `2026-12-21-a-terminally-rejected-change-is-kept-and-never-resent`.
+     */
+    private suspend fun shelveTerminalRejection(
+        result: PatchResult,
+        patch: DeltaPatch,
+        pending: List<SyncOutboxEntity>,
+        activeScope: SyncScope,
+        claimToken: String,
+    ) {
+        val row = pending.firstOrNull { it.patchId == result.patchId }
+        val shelved =
+            row != null &&
+                deadLetterDao.shelveRejected(
+                    failed =
+                        SyncDeadLetterEntity(
+                            patchId = row.patchId,
+                            ownerId = row.ownerId,
+                            profileId = row.profileId,
+                            entityId = row.entityId,
+                            entityType = row.entityType,
+                            payload = row.payload,
+                            createdAt = row.createdAt,
+                            failedAt = now(),
+                            attempts = row.attempts + 1,
+                            lastError = result.error,
+                        ),
+                    claimToken = claimToken,
+                    outboxDao = outboxDao,
+                    shadowDao = shadowDao,
+                )
+        if (!shelved) {
+            // Nothing to keep: the row was already gone (a newer edit replaced it) or
+            // the shelf refused it. The marker still has to go, so the next edit
+            // re-diffs from what the server holds.
+            outboxDao.delete(result.patchId)
+            settleShadow(patch, applied = false, scope = scopeOf(patch, pending, activeScope))
+        }
     }
 
     private data class PushCounts(
@@ -369,13 +477,17 @@ internal class PushPhase(
             activeScope
                 ?.let { s ->
                     phases.localStorage("sync.outbox.read", "read the pending changes") {
-                        outboxDao.getPending(nowMillis, s.ownerId, s.profileId)
+                        // Two scopes, one request. The active profile's rows and the
+                        // account's rows — the profile documents, which belong to the
+                        // account rather than to one of its profiles — travel together,
+                        // and every patch says which scope its row lives in.
+                        outboxDao.getPending(nowMillis, s.ownerId, s.profileId) +
+                            outboxDao.getPendingAccountScope(nowMillis, s.ownerId)
                     }
                 }?.getOrElse { error ->
                     phases.pushFailed(error.toAppError(), 0)
                     return Result.failure(error)
-                }
-                ?: emptyList()
+                }.orEmpty()
 
         val batched = pending.take(PUSH_BATCH_SIZE)
         if (batched.isEmpty()) return Result.success(null)
@@ -384,13 +496,14 @@ internal class PushPhase(
             phases
                 .localStorage("sync.outbox.decode", "assemble the queued changes") {
                     val patches = batched.map { entity -> StableJson.decodeFromString<DeltaPatch>(entity.payload) }
+                    val stableDeviceId = deviceIdProvider?.getOrInitStableDeviceId()
                     PushPlan.Ready(
                         scope = activeScope!!,
                         pending = batched,
                         patches = patches,
                         request =
                             BatchPushRequest(
-                                deviceId = idGenerator.next(),
+                                deviceId = stableDeviceId ?: idGenerator.next(),
                                 profileId = activeScope.profileId,
                                 patches = patches,
                             ),
@@ -423,18 +536,12 @@ internal class PushPhase(
     /**
      * Backs a rejected patch off, or gives up on it.
      *
-     * D2 fix: receives the [activeScope] scope as a parameter rather than re-reading
-     * `scopeProvider.current`. The scope the patch was built under is the scope it
-     * belongs to — a different scope here would file the dead-letter under the wrong owner.
-     *
      * @param entity  the outbox row. May be null if it was already removed (superseded).
      * @param result  the server's decision on this patch.
-     * @param activeScope  the sync scope captured at plan-building time.
      */
     private suspend fun deferOrDeadLetter(
         entity: SyncOutboxEntity?,
         result: PatchResult,
-        activeScope: SyncScope,
         claimToken: String?,
     ) {
         if (entity == null) return
@@ -443,38 +550,29 @@ internal class PushPhase(
         val reason = result.error ?: "Unknown error"
 
         if (retryPolicy.isExhausted(attempts)) {
-            // The patch is set aside, not destroyed. Its in-flight shadow marker is
-            // released so the confirmed state stays at what the server really has.
-            StableJson.decodeFromString<DeltaPatch>(entity.payload).let { patch ->
-                shadowDao.release(
-                    ownerId = activeScope.ownerId,
-                    profileId = activeScope.profileId,
-                    entityType = patch.entityType.key,
-                    entityId = patch.entityId,
-                    patchId = patch.patchId,
+            val moved =
+                deadLetterDao.shelveOutbound(
+                    failed =
+                        SyncDeadLetterEntity(
+                            patchId = entity.patchId,
+                            ownerId = entity.ownerId,
+                            profileId = entity.profileId,
+                            entityId = entity.entityId,
+                            entityType = entity.entityType,
+                            payload = entity.payload,
+                            createdAt = entity.createdAt,
+                            failedAt = now(),
+                            attempts = attempts,
+                            lastError = reason,
+                        ),
+                    claimToken = claimToken,
+                    outboxDao = outboxDao,
+                    shadowDao = shadowDao,
                 )
-            }
-            deadLetterDao.insert(
-                SyncDeadLetterEntity(
-                    patchId = entity.patchId,
-                    // Carried from the row being shelved, not re-read from scope:
-                    // the patch is set aside because of what happened to it, so it
-                    // stays that patch's. A profile that moved in between must not
-                    // file it under the wrong account.
-                    ownerId = entity.ownerId,
-                    entityId = entity.entityId,
-                    entityType = entity.entityType,
-                    payload = entity.payload,
-                    createdAt = entity.createdAt,
-                    failedAt = now(),
-                    attempts = attempts,
-                    lastError = reason,
-                ),
-            )
-            outboxDao.delete(entity.patchId)
-            log.e {
-                "Patch ${entity.patchId} failed $attempts times; moved to the dead letter " +
-                    "store [error=$reason]"
+            if (moved) {
+                log.e {
+                    "Patch ${entity.patchId} failed $attempts times; moved to the dead letter store [error=$reason]"
+                }
             }
             return
         }
@@ -524,6 +622,33 @@ internal class PushPhase(
         if (reverted) {
             settleShadow(patch, applied = false, scope = scope)
         }
+    }
+
+    /**
+     * The scope one patch's row lives in.
+     *
+     * The row is the authority: the outbox holds the scope each patch was queued
+     * under, and that is where the shadow of the row was written. The patch's own
+     * `profileId` is the second answer — it says the same thing, and it is what the
+     * server reads — and the plan's scope is the last resort, for a patch whose row
+     * is gone already.
+     *
+     * The plan's scope alone would be wrong: one request carries the active profile's
+     * rows **and** the account's, and a profile document's shadow lives in the account
+     * scope. Settling it under the plan's scope would release a marker that was never
+     * written, and leave the real one behind.
+     */
+    private fun scopeOf(
+        patch: DeltaPatch,
+        pending: List<SyncOutboxEntity>,
+        planScope: SyncScope,
+    ): SyncScope {
+        val row = pending.firstOrNull { it.patchId == patch.patchId }
+        val ownerId = row?.ownerId ?: planScope.ownerId
+        // An empty profile id is the account scope, and it is a value rather than an
+        // absence: `?:` would take the plan's scope for a row that has no profile.
+        val profileId = row?.profileId ?: patch.profileId ?: planScope.profileId
+        return SyncScope(ownerId = ownerId, profileId = profileId)
     }
 
     private suspend fun settleShadow(

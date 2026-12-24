@@ -6,7 +6,7 @@ plugins {
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
     alias(libs.plugins.detekt)
-    alias(libs.plugins.koin.compiler)
+    id("io.insert-koin.compiler.plugin")
     `maven-publish`
 }
 
@@ -162,9 +162,6 @@ sourceSets {
             // itself cannot see (#3433).
             implementation(libs.junit.platform.launcher)
             testImplementation(libs.kotlinx.coroutines.debug)
-            // The toolbox-wiring test resolves the real Koin tool list, whose type
-            // is Koog's. Without it the test cannot name what it is checking.
-            testImplementation(libs.koog.agents)
             // Allure test reporting — generates JSON results for CI integration
             implementation(libs.allure.kotlin.junit5)
             // The database classes moved out of :shared into :core-database, which
@@ -180,6 +177,11 @@ sourceSets {
 
 dependencies {
     implementation(project(":shared"))
+
+    // The shared sync server (#2686) — the double the two-instance harness drives.
+    // It is a test dependency and nothing else: the shipped desktop artefact must
+    // not carry a fake sync server.
+    testImplementation(project(":shared-test-fixtures"))
 
     implementation(compose.desktop.currentOs)
     implementation(libs.kotlinx.coroutines.swing)

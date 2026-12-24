@@ -93,6 +93,9 @@ class MigrationRoundTripTest {
             55,
             56,
             57,
+            58,
+            59,
+            60,
         ],
     )
     fun `the upgrade lands on the head schema`(version: Int) {

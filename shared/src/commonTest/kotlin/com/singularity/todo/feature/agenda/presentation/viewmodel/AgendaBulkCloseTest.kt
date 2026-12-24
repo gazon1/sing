@@ -9,8 +9,11 @@ import com.singularity.todo.feature.agenda.domain.logic.AgendaPresets
 import com.singularity.todo.feature.agenda.domain.model.AgendaIntent
 import com.singularity.todo.feature.agenda.presentation.state.AgendaUiState
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.reminders.ReminderCancelOutcome
 import com.singularity.todo.feature.reminders.ReminderId
+import com.singularity.todo.feature.reminders.ReminderMutationCoordinator
 import com.singularity.todo.feature.reminders.ReminderScheduler
+import com.singularity.todo.feature.reminders.TaskReminderCleanup
 import com.singularity.todo.feature.tasks.domain.model.DependencyVerb
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -20,6 +23,7 @@ import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeDateGroupingSettingsRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeProjectsRepository
+import com.singularity.todo.test.fakes.FakeReminderRepository
 import com.singularity.todo.test.fakes.FakeSettingsRepository
 import com.singularity.todo.test.fakes.FakeTaskMutationsUseCase
 import com.singularity.todo.test.fakes.FakeTaskRepository
@@ -69,12 +73,12 @@ class AgendaBulkCloseTest {
             override suspend fun cancel(
                 id: ReminderId,
                 userId: UserId,
-            ) = Unit
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
 
             override suspend fun cancelByTask(
                 taskId: TaskId,
                 userId: UserId,
-            ) = Unit
+            ): ReminderCancelOutcome = ReminderCancelOutcome.Cancelled
         }
     private val fakeProjectsRepo = FakeProjectsRepository()
     private val completion = TaskReopenUseCase(fakeRepo, fakeProjectsRepo, FakeClock(now))
@@ -111,7 +115,15 @@ class AgendaBulkCloseTest {
                         timeZone = TEST_TZ,
                         logger = Logger,
                         draftStore = FakeDraftStore(),
-                        reminderScheduler = fakeReminderScheduler,
+                        reminderCleanup =
+                            TaskReminderCleanup(
+                                scheduler = fakeReminderScheduler,
+                                reminderRepo = FakeReminderRepository(),
+                                unitOfWork =
+                                    com.singularity.todo.test.fakes
+                                        .FakeUnitOfWork(),
+                                coordinator = ReminderMutationCoordinator(),
+                            ),
                         currentUser = fakeCurrentUser,
                         taskMutations = fakeTaskMutations,
                         completion = completion,

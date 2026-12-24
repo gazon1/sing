@@ -210,7 +210,7 @@ that the code review kept missing. The ones that bite most often:
 | When | What runs | Scope |
 |---|---|---|
 | On commit | `.githooks/pre-commit` | ktlint over the staged Kotlin files and an advisory markdown check over the staged Markdown files — seconds, and no Gradle. The compile of the modules a change touches is Gradle's job, not the commit's (ADR `2026-12-15-the-commit-runs-only-cheap-staged-checks`). |
-| On pull request | `.github/workflows/ci.yml` | The static gates, detekt and the test lanes, on the merge result. The merge is blocked while `CI gate` or `easement` is red. |
+| On pull request | `.github/workflows/ci.yml` | A `dev` PR runs the fast signal (affected tests, path-filtered static gates and minimal Android compilation); a `dev -> main` PR runs the full static, test, detekt, Android and concurrency verdict on the merge result. The merge is blocked while `CI gate` or `easement` is red. |
 | Locally, on demand | `./gw :shared:detekt` | The whole module. |
 | Everywhere | `hk check --all` | Every gate of the local loop — one line per step. |
 

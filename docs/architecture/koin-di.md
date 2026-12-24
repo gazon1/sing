@@ -6,7 +6,9 @@
 
 ## DI-валидация
 
-**`koin-compiler-plugin` 1.2.1** (`gradle/libs.versions.toml`, подключение в `build.gradle.kts`)
+**`koin-compiler-plugin`** (версия — в `gradle.properties`, свойство
+`koinCompilerPluginVersion`; подключение — `id("io.insert-koin.compiler.plugin")` в
+`build.gradle.kts` без версии)
 даёт compile-time проверку графа: опечатка в `get()` или незарегистрированная зависимость
 валится на компиляции, а не в рантайме.
 

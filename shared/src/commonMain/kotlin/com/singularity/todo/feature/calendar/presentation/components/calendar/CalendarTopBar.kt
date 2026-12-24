@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -281,7 +282,7 @@ private fun CalendarControls(
                     .touchTarget()
                     .size(20.dp)
                     .testTag(TestTags.CALENDAR_MINI_TOGGLE)
-                    .clickable { onIntent(CalendarIntent.ToggleMiniCalendar) },
+                    .clickable(role = Role.Button) { onIntent(CalendarIntent.ToggleMiniCalendar) },
         )
 
         Icon(
@@ -292,7 +293,7 @@ private fun CalendarControls(
                 Modifier
                     .touchTarget()
                     .size(20.dp)
-                    .clickable { onIntent(CalendarIntent.GoPrevious) },
+                    .clickable(role = Role.Button) { onIntent(CalendarIntent.GoPrevious) },
         )
         Text(
             text = "Today",
@@ -310,7 +311,7 @@ private fun CalendarControls(
                 Modifier
                     .testTag(TestTags.CALENDAR_TODAY)
                     .touchTarget()
-                    .clickable { onIntent(CalendarIntent.GoToday) },
+                    .clickable(role = Role.Button) { onIntent(CalendarIntent.GoToday) },
         )
         Icon(
             Icons.AutoMirrored.Filled.KeyboardArrowRight,
@@ -320,7 +321,7 @@ private fun CalendarControls(
                 Modifier
                     .touchTarget()
                     .size(20.dp)
-                    .clickable { onIntent(CalendarIntent.GoNext) },
+                    .clickable(role = Role.Button) { onIntent(CalendarIntent.GoNext) },
         )
 
         // The "Filter" icon + label that used to close the bar were removed for the

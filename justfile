@@ -18,6 +18,7 @@ mod tests    '.just/tests'
 mod ci       '.just/ci'
 mod scripts  '.just/scripts'
 mod traceability '.just/traceability'
+mod pkl-workflows '.just/pkl-workflows'
 
 set shell := ["bash", "-uc"]
 set unstable
@@ -126,6 +127,68 @@ alias trace-carrier  := traceability::trace-carrier
 alias bench  := scripts::bench
 alias rd     := scripts::refresh-decisions
 alias baseline := scripts::baseline-composition
+
+# ----- Workflow shortcuts -----
+# The workflows under .github/workflows/ are generated from .github/pkl/. The
+# generate recipe writes them; the check recipe only reports that they are
+# stale, and that is the one CI runs.
+alias workflows       := pkl-workflows::generate
+alias workflows-check := pkl-workflows::check
+alias workflows-test  := pkl-workflows::test
+alias actions-lock    := pkl-workflows::lock
+
+# ==============================================================================
+# 🚀 Release — the promotion of dev into main, and what it starts
+# ==============================================================================
+
+# The promotion is a reviewed pull request with head `dev` and base `main`,
+# merged with a MERGE COMMIT — never with a squash and never with a rebase.
+# The reason is ancestry: the `dev` tip stays a parent of `main`, so the next
+# promotion carries only what was added to `dev` after this one, and `dev` is
+# never reset, rebased or deleted.
+#
+# There is deliberately no recipe that publishes, tags or creates a release by
+# hand: the version belongs to semantic-release, and a person who can allocate
+# a version by hand can also publish one that nobody planned. The normal
+# sequence is:
+#
+#   just release-promote          # open (or show) the promotion pull request
+#   just release-promote-merge N  # merge it — with a merge commit, after a confirmation
+#   just release-watch <run-id>   # follow the run the merge started
+#   just release-status           # or: read the state of the pipeline
+
+[doc('Create or show the promotion pull request (dev -> main); it never merges')]
+[group('release')]
+release-promote:
+    python3 scripts/release/promote.py promote
+
+# The second argument is how the irreversible step is confirmed. It is empty
+# by default, and then the recipe asks: `just release-promote-merge 42`. The
+# unattended form is explicit: `just release-promote-merge 42 --yes`.
+[doc('Merge the promotion pull request with a merge commit (asks before it merges)')]
+[group('release')]
+release-promote-merge pr confirm="":
+    python3 scripts/release/promote.py merge "{{pr}}" {{confirm}}
+
+[doc('Run the release policy without publishing it (no tag, no release)')]
+[group('release')]
+release-dry-run:
+    python3 scripts/release/promote.py dry-run
+
+[doc('Build the packages for a version without publishing them (e.g. 1.2.3)')]
+[group('release')]
+release-build-dry-run version:
+    python3 scripts/release/promote.py build-dry-run "{{version}}"
+
+[doc('Show the state of the release pipeline (read-only)')]
+[group('release')]
+release-status:
+    python3 scripts/release/promote.py status
+
+[doc('Follow one workflow run to the end')]
+[group('release')]
+release-watch run_id:
+    python3 scripts/release/promote.py watch "{{run_id}}"
 
 # ==============================================================================
 # 🔧 Setup

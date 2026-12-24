@@ -2,7 +2,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.kotlinMultiplatform)
-    alias(libs.plugins.androidMultiplatformLibrary)
+    id("com.android.kotlin.multiplatform.library")
     alias(libs.plugins.detekt)
 }
 
@@ -18,7 +18,7 @@ plugins {
  * build-graph change and nothing else. Renaming would have turned a five-file move into
  * a 52-file diff, and the size of that diff is what makes review give up.
  *
- * **No Compose, no Room, no Koin, no Koog.** That is the entire point: `:shared` brings
+ * **No Compose, no Room, no Koin, no model client.** That is the entire point: `:shared` brings
  * all four, so anything wanting a clock without an application pays for an application.
  */
 kotlin {
@@ -27,7 +27,7 @@ kotlin {
     android {
         namespace = "com.singularity.todo.corebase"
         compileSdk =
-            libs.versions.sdk.compile
+            libs.versions.sdk.compile.major
                 .get()
                 .toInt()
         minSdk =
@@ -48,6 +48,9 @@ kotlin {
         commonMain.dependencies {
             implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.datetime)
+        }
+        jvmMain.dependencies {
+            implementation(libs.zt.exec)
         }
     }
 }

@@ -1,13 +1,19 @@
 package com.singularity.todo.core.di
 
-import ai.koog.prompt.llm.LLModel
 import co.touchlab.kermit.Logger
-import com.singularity.todo.core.llm.KnownModels
+import com.singularity.todo.core.adk.AdkCompletionPort
+import com.singularity.todo.core.adk.AdkModelCatalog
+import com.singularity.todo.core.adk.AdkProvider
+import com.singularity.todo.core.adk.AdkSessionService
+import com.singularity.todo.core.adk.AdkTextGen
+import com.singularity.todo.core.ai.AppTool
+import com.singularity.todo.core.llm.ModelCatalogPort
+import com.singularity.todo.core.llm.ModelResolver
+import com.singularity.todo.core.llm.SettingsModelResolver
+import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.core.observability.RoomUsageRecorder
 import com.singularity.todo.core.security.ProfileAwareSecureStorage
-import com.singularity.todo.core.security.SecureStoragePort
 import com.singularity.todo.core.settings.SettingsRepository
-import com.singularity.todo.feature.ai.KoogAgentService
 import com.singularity.todo.feature.ai.TextGenPort
 import com.singularity.todo.feature.ai.chat.ChatViewModel
 import com.singularity.todo.feature.ai.chat.UsageRecordingTextGen
@@ -77,6 +83,7 @@ import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsViewModel
 import com.singularity.todo.feature.proposals.domain.port.ProposalRepository
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
+import kotlinx.coroutines.flow.first
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.factoryOf
 import org.koin.core.module.dsl.singleOf
@@ -88,7 +95,7 @@ import kotlin.time.Clock
  * JVM actual for [aiToolsModule].
  *
  * Combines all shared AI bindings with the JVM-specific
- * Koog executor and LLM into a single module (no `includes()` to avoid child-scope
+ * model transport and LLM into a single module (no `includes()` to avoid child-scope
  * isolation in Koin 4).
  */
 actual fun aiToolsModule(): Module =
@@ -106,14 +113,16 @@ actual fun aiToolsModule(): Module =
         // ─── AI Service ───
 
         single<TextGenPort> {
+            val currentUser = get<ProfileAwareCurrentUser>()
             val delegate =
-                KoogAgentService(
-                    secureStorage = get<ProfileAwareSecureStorage>(),
+                AdkTextGen(
+                    modelCatalog = get(),
+                    provider = get(),
                     settings = get(),
-                    promptExecutor = get<PromptExecutorPort>().executor,
-                    streamingExecutor = get(),
                     allTools = get(),
                     remoteConfigPort = get(),
+                    sessions = get(),
+                    conversationOwner = { currentUser.liveScopedUserId.first().value },
                     // The recorder is optional so that a graph without a platform module — the
                     // shared test harness — still resolves. In the application the platform
                     // module binds it, and the in-app agent records every tool it calls.
@@ -122,10 +131,25 @@ actual fun aiToolsModule(): Module =
             UsageRecordingTextGen(
                 delegate = delegate,
                 usageRecorder = get<RoomUsageRecorder>(),
-                currentUser = get<ProfileAwareCurrentUser>(),
+                currentUser = currentUser,
                 clock = get<Clock>(),
             )
         }
+
+        // ─── Model transport ───────────────────────────────────────────────────────
+
+        // The transport is ADK's own OpenAI-compatible integration. The provider
+        // resolves its configuration per call: the API key belongs to the active
+        // profile, the URL and the model to the settings, and both change while the
+        // app runs.
+        single<AdkProvider> {
+            AdkProvider(
+                secureStorage = get<ProfileAwareSecureStorage>(),
+                settings = get<SettingsRepository>(),
+            )
+        }
+
+        single<CompletionPort> { AdkCompletionPort(provider = get()) }
 
         // ─── Token Usage Tracking ───
 
@@ -220,9 +244,9 @@ actual fun aiToolsModule(): Module =
         factory { SearchDocsTool(get()) }
         factory { ListOpenDeferredTool(get()) }
 
-        // ─── AI tools list for KoogAgentService ───
+        // ─── AI tools list for the agent ───
 
-        single<List<ai.koog.agents.core.tools.Tool<*, *>>> {
+        single<List<AppTool>> {
             listOf(
                 get<RefineTaskTool>(),
                 get<SmartRewriteTool>(),
@@ -285,22 +309,14 @@ actual fun aiToolsModule(): Module =
             )
         }
 
+        single<ModelResolver> { SettingsModelResolver(settings = get<SettingsRepository>(), remoteConfig = get()) }
+
+        // The catalogue is asked of the same endpoint the agent talks to, over the app's own
+        // HTTP client: one transport, one endpoint, one set of credentials.
+        single<ModelCatalogPort> { AdkModelCatalog(get()) }
+
+        // The runtime's memory of the conversations: one store for the whole app.
+        single { AdkSessionService(conversations = get(), scope = get()) }
+
         // ─── JVM-specific bindings ───────────────────────────────────────────────
-
-        // Default LLM. Built via the public LLModel constructor rather than
-        // OpenAIModels.Chat.GPT4oMini to avoid triggering OpenAIModels.<clinit>
-        // in the JVM-test classpath.
-        single<LLModel> { KnownModels.GPT4oMini }
-
-        // Real Koog executor on JVM
-        single<PromptExecutorPort> {
-            koinBridge {
-                createKoogPromptExecutor(get<SecureStoragePort>(), get<SettingsRepository>())
-            }
-        }
-
-        // Raw Koog executor for AI tools
-        single<ai.koog.prompt.executor.model.PromptExecutor> {
-            get<PromptExecutorPort>().executor
-        }
     }

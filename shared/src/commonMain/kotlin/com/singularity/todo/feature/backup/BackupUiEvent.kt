@@ -23,7 +23,7 @@ import com.singularity.todo.core.ui.MviEvent
  * `LaunchedEffect` may subscribe.
  */
 sealed interface BackupUiEvent : MviEvent {
-    data class Error(val message: String) : BackupUiEvent
+    data class Error(val message: String, val code: String? = null) : BackupUiEvent
 
     /** Transient success message — rendered as a plain snackbar. */
     data class ShowSnackbar(val message: String) : BackupUiEvent

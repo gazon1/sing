@@ -35,6 +35,7 @@ import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.task
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProposalRepository
 import com.singularity.todo.test.fakes.RecordingCrashReportingPort
+import com.singularity.todo.test.fakes.testReminderCleanup
 import io.qameta.allure.Epic
 import io.qameta.allure.Feature
 import kotlinx.coroutines.CoroutineScope
@@ -378,6 +379,7 @@ class TaskDetailCoordinatorTest {
                             projectsRepo,
                             DeleteProjectUseCase(projectsRepo, taskRepo),
                             clock,
+                            testReminderCleanup(),
                         ),
                 ),
             editProposal = EditProposalItemUseCase(proposals),
