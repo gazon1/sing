@@ -323,6 +323,18 @@ called workflow the `github` context is the caller's, so `github.sha` is the
 commit the gate verified — the SHA the release is cut from is the SHA CI
 tested, by construction rather than by comparison.
 
+**The release job says `always()`, and it still waits for the gate.** A push to
+`main` skips the pull-request lanes (`detekt`, `toolchain`, `quick`,
+`pr-title`), and GitHub propagates a skip through the `needs` graph: a job
+whose ancestor was skipped is skipped too unless its own condition says
+`always()`. The gate escapes those skips with its own `always()`; the release
+job has to do the same, or it inherits the skip of lanes it never sees and
+never runs — with the gate green next to it. That is not a softening of the
+verdict: the condition is `always() && !cancelled() && needs.ci-gate.result ==
+'success'`, so a red gate still publishes nothing, and `always()` alone would
+have published from a red gate. ADR
+`2026-12-24-the-release-job-survives-the-skipped-lanes.md`.
+
 The gate itself is one job with the stable check name `CI gate`. It runs with
 `if: always()` — a gate that only runs when everything else succeeded would
 say nothing at all when something failed — and it aggregates the lanes with
