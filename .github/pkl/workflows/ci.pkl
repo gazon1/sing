@@ -2547,9 +2547,22 @@ jobs {
   //
   // The job runs only for a push to `main` — never for a pull request, never
   // for `dev`, never for a schedule, never for a manual run — and it runs
-  // only after `ci-gate` succeeded: `success()` is the implicit condition of
-  // every job with `needs`, and it is written down here so that the gate
-  // cannot be read as "the release happens, whatever the gate said".
+  // only after `ci-gate` succeeded, and the gate's own conclusion is the
+  // condition: `needs.ci-gate.result == 'success'`.
+  //
+  // `success()` was the condition here, and it is not the gate's conclusion:
+  // GitHub answers it with the status of EVERY job of the workflow, and a job
+  // that was SKIPPED is not a success. On a push to `main` the jobs that only
+  // run for a pull request (`detekt`, `toolchain`, `quick`, `pr-title`) are
+  // skipped by their own conditions, so `success()` was false on every push to
+  // `main` — and the release of the first promotion never ran. Measured on the
+  // push of 2026-12-24 (run 51551987351): every job was green or skipped,
+  // `ci-gate` concluded success, and the release job was skipped.
+  //
+  // The verdict about a commit is the gate's, and the gate is the one thing
+  // that judges a skipped job on its merits (`ci-gate` reads every job of its
+  // `needs` with an explicit per-event skip policy). A second opinion, taken
+  // from GitHub's aggregate, is exactly what ADR `2026-12-17` removed.
   //
   // The called workflow is the one in THIS commit — `uses: ./.github/...` is
   // the repository at the commit of the caller, never the current `main` — and
@@ -2557,7 +2570,7 @@ jobs {
   // the gate verified.
   ["release"] {
     name = "Semantic release"
-    `if` = "${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
+    `if` = "${{ needs.ci-gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
     needs {
       "ci-gate"
     }

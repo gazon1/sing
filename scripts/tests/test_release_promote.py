@@ -120,6 +120,10 @@ class PromotionTest(unittest.TestCase):
     def _promoter(self, runner: FakeRunner) -> _promote.Promoter:
         return _promote.Promoter(run=runner, out=self.out)
 
+    def _promoter_without_sleeping(self, runner: FakeRunner) -> _promote.Promoter:
+        """A promoter whose waiting for GitHub costs the test nothing."""
+        return _promote.Promoter(run=runner, out=self.out, sleep=lambda _seconds: None)
+
     def _merge_answers(self, pull_request: dict | None = None) -> list:
         import json
 
@@ -283,7 +287,16 @@ class PromotionTest(unittest.TestCase):
         runner = FakeRunner([
             (("gh", "auth", "status"), _ok()),
             (("gh", "workflow", "run"), _ok()),
-            (("gh", "run", "list"), _ok('[{"databaseId": 5, "url": "u", "status": "queued"}]')),
+            (
+                ("gh", "run", "list", "--workflow", "semantic-release.yml",
+                 "--event", "workflow_dispatch", "--limit", "50"),
+                _ok("[]"),
+            ),
+            (
+                ("gh", "run", "list", "--workflow", "semantic-release.yml",
+                 "--event", "workflow_dispatch", "--limit", "10"),
+                _ok('[{"databaseId": 5, "url": "u", "status": "queued"}]'),
+            ),
         ])
         code = self._promoter(runner).dry_run()
         self.assertEqual(code, 0)
@@ -303,7 +316,16 @@ class PromotionTest(unittest.TestCase):
         runner = FakeRunner([
             (("gh", "auth", "status"), _ok()),
             (("gh", "workflow", "run"), _ok()),
-            (("gh", "run", "list"), _ok('[{"databaseId": 6, "url": "u", "status": "queued"}]')),
+            (
+                ("gh", "run", "list", "--workflow", "release.yml",
+                 "--event", "workflow_dispatch", "--limit", "50"),
+                _ok("[]"),
+            ),
+            (
+                ("gh", "run", "list", "--workflow", "release.yml",
+                 "--event", "workflow_dispatch", "--limit", "10"),
+                _ok('[{"databaseId": 6, "url": "u", "status": "queued"}]'),
+            ),
         ])
         code = self._promoter(runner).build_dry_run("1.2.3")
         self.assertEqual(code, 0)
@@ -315,6 +337,58 @@ class PromotionTest(unittest.TestCase):
         for command in runner.commands():
             self.assertNotIn("gh release create", command)
             self.assertNotIn("gh tag", command)
+
+    def test_the_dry_run_reports_the_run_it_started_and_not_the_previous_one(self) -> None:
+        # GitHub lists a run a moment after the dispatch that started it, so
+        # the newest run of the workflow is the *previous* one for a while.
+        # Reporting it sends the operator to watch a run that has nothing to
+        # do with the dry run.
+        runner = FakeRunner([
+            (("gh", "auth", "status"), _ok()),
+            (("gh", "workflow", "run"), _ok()),
+            (
+                ("gh", "run", "list", "--workflow", "release.yml",
+                 "--event", "workflow_dispatch", "--limit", "50"),
+                _ok('[{"databaseId": 6, "url": "u6", "status": "completed"}]'),
+            ),
+            (
+                ("gh", "run", "list", "--workflow", "release.yml",
+                 "--event", "workflow_dispatch", "--limit", "10"),
+                _ok(
+                    '[{"databaseId": 7, "url": "u7", "status": "queued"},'
+                    ' {"databaseId": 6, "url": "u6", "status": "completed"}]'
+                ),
+            ),
+        ])
+        code = self._promoter(runner).build_dry_run("1.2.3")
+        self.assertEqual(code, 0)
+        spoken = self.out.getvalue()
+        self.assertIn("run 7", spoken)
+        self.assertNotIn("run 6", spoken)
+
+    def test_the_dry_run_says_so_when_the_run_it_started_is_not_listed_yet(self) -> None:
+        # The wrong run id is worse than none: it looks like an answer. So the
+        # tool waits, and then it says that the run is not listed — it never
+        # reports a run that existed before the dispatch.
+        runner = FakeRunner([
+            (("gh", "auth", "status"), _ok()),
+            (("gh", "workflow", "run"), _ok()),
+            (
+                ("gh", "run", "list", "--workflow", "release.yml",
+                 "--event", "workflow_dispatch", "--limit", "50"),
+                _ok('[{"databaseId": 6, "url": "u6", "status": "completed"}]'),
+            ),
+            (
+                ("gh", "run", "list", "--workflow", "release.yml",
+                 "--event", "workflow_dispatch", "--limit", "10"),
+                _ok('[{"databaseId": 6, "url": "u6", "status": "completed"}]'),
+            ),
+        ])
+        code = self._promoter_without_sleeping(runner).build_dry_run("1.2.3")
+        self.assertEqual(code, 0)
+        spoken = self.out.getvalue()
+        self.assertNotIn("run 6", spoken)
+        self.assertIn("not listed yet", spoken)
 
     def test_the_status_reads_and_writes_nothing(self) -> None:
         runner = FakeRunner([
