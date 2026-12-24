@@ -14,6 +14,23 @@ name = "CI"
 // -F required_status_checks='{"contexts":["CI gate","easement"]}'
 // Who owns which check is written down in docs/architecture/registering-a-gate.md.
 //
+// The state below was READ, not assumed (2026-12-24, #3879):
+//   dev  -> ["CI gate", "easement"]
+//   main -> ["CI gate", "easement", "Migrations"]   (Migrations: supabase-migrations.yml)
+// both: strict, enforce_admins, no force push, no deletion; no rulesets, no merge
+// queue; the repository deletes no merged branch (delete_branch_on_merge: false)
+// and allows all three merge methods — the merge method of the PROMOTION is
+// chosen by the promotion recipe, not by a repository-wide switch.
+// Every context of both branches is bound to the GitHub Actions app (15368),
+// so a check run from any other source cannot satisfy it.
+//
+// The promotion pull request (dev -> main) is merged with a MERGE COMMIT, not
+// with a squash: only a merge commit keeps the dev tip an ancestor of main, so
+// the next promotion carries only what was added to dev after this one and the
+// release notes do not repeat the promoted work. The subject of that commit is
+// fixed by scripts/release/promote.py and is a chore, so the promotion releases
+// nothing and adds no entry to the notes.
+//
 // ubuntu-24.04 is pinned deliberately; history and the exit plan live in
 // docs/decisions/2026-10-05-ci-action-versions-and-runner-image-pin.md.
 // Incident history for individual gates lives in their ADRs and `git log`, not here.
@@ -2304,6 +2321,14 @@ jobs {
       // is what makes the TITLE the thing being linted: the branch's own
       // commits are deliberately not constrained (a feature branch may carry
       // any history it likes; only the squashed subject ships).
+      //
+      // The promotion pull request (dev -> main) is merged with a MERGE
+      // COMMIT, so its title is not a release subject either — the subject of
+      // that merge is fixed by scripts/release/promote.py and is a chore. The
+      // check still runs for it: the title of the promotion is a Conventional
+      // Commit (the recipe that opens it says so), and a pull request whose
+      // title is not a Conventional Commit is a pull request nobody can read
+      // at a glance. There is no second linter and no second grammar.
       new {
         name = "The pull request title must be a Conventional Commit"
         env {
@@ -2362,6 +2387,9 @@ jobs {
   // the gate waits for is a check that blocks nothing. The lane runs for
   // every pull request and is never a skip the gate forgives (ADR
   // `docs/decisions/2026-12-18-the-pr-title-check-is-part-of-the-merge-gate.md`).
+  // The promotion pull request (dev -> main) is merged with a merge commit,
+  // so its title is not the subject that releases; the title check still runs
+  // for it, and the promotion recipe titles it as a Conventional Commit.
   ["ci-gate"] {
     name = "CI gate"
     `if` = "${{ always() }}"

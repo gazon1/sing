@@ -22,6 +22,33 @@
 `docs/architecture/registering-a-gate.md`. Состав workflow'ев, частей A–G
 мета-гейта и рецепты — скилл `singularity-todo-quality-tools`.
 
+**Фактическое состояние проверено 2026-12-24** (#3879), а не взято из
+комментария: `gh api repos/gazon1/sing/branches/dev/protection` отвечает
+`contexts: ["CI gate", "easement"]` (оба — app id 15368, то есть
+`github-actions`), `strict: true`, `enforce_admins: true`,
+`allow_force_pushes: false`, `allow_deletions: false`;
+`gh api repos/gazon1/sing/branches/main/protection` отвечает
+`["CI gate", "easement", "Migrations"]` — `Migrations` приходит из
+`supabase-migrations.yml` (лейн работает только для PR `dev -> main` из
+этого репозитория). Источник всех трёх контекстов на `main` привязан к
+приложению: `app_id: 15368` (`github-actions`) — до 2026-12-24
+`easement` и `Migrations` были записаны без app id, то есть контекст
+удовлетворял любой check run; теперь привязка такая же, как на `dev`;
+`gh api repos/gazon1/sing/rulesets` отвечает `[]` — ruleset'ов нет,
+merge queue не настроен. `gh api repos/gazon1/sing` отвечает
+`delete_branch_on_merge: false` (автоудаление слитых веток выключено),
+а `allow_merge_commit`, `allow_squash_merge` и
+`allow_rebase_merge` — все `true`.
+
+**Обязательного review нет — и это не пропуск.** У репозитория один maintainer,
+поэтому ни `required_pull_request_reviews` (минимальный счётчик — 1), ни
+ruleset с approve-требованием не включаются: правило self-review было бы
+неисполнимо. Прямой пуш при этом всё равно закрыт: `required_status_checks`
+с `strict` и `enforce_admins` отклоняет пуш прямо в `dev`/`main`
+(«Required status check … is expected»), поэтому изменение ветки приходит только
+через PR. Обход для аварии — только администраторский, и он требует back-merge в
+`dev`; отдельного правила обхода в репозитории нет (`rulesets` — `[]`).
+
 Пятидесятым гейтом стал структурный гейт Protobuf-контракта
 (`the Protobuf contract breaks no schema`, #3754): он добавлен после замера, и
 замерные числа выше — с прогона, где гейтов было сорок девять.
@@ -31,6 +58,18 @@ default branch, `main` как production/release. Обычные изменен�
 `main` получает их через PR `dev -> main`. Аварийный hotfix прямо в `main` — узкое
 исключение с обязательным back-merge в `dev`. Обязательный approval не требуется:
 у репозитория один maintainer, и правило self-review было бы невозможно исполнить.
+
+**Метод слияния у PR'а разный.** Обычные feature-PR в `dev` идут squash'ем
+(subject коммита берётся из заголовка PR — поэтому заголовок и проверяется).
+Промоция `dev -> main` идёт **merge-коммитом**: только он сохраняет tip
+`dev` предком `main`, и только тогда следующая промоция несёт лишь то,
+что добавили в `dev` после предыдущей, а релиз-ноты не повторяют старую
+работу. Репозиторийные переключатели всех трёх методов не меняются — это свойство
+промоции, а не репозитория; выбор делает рецепт
+(`just release-promote-merge`), и он никогда не передаёт `--squash`,
+`--rebase` или `--delete-branch`. Контракт, команда оператора и
+эквивалент в UI — `docs/how-to/release.md`, раздел «The promotion: dev into
+main».
 
 **Маршрутизация CI по событиям.**
 
