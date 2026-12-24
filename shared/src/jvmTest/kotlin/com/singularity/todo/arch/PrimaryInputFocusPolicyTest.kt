@@ -17,8 +17,8 @@ import kotlin.test.assertTrue
  *
  * The desktop tests prove that the screens which *should* take the focus do.
  * This test holds the other half: that no screen takes the focus without being
- * recorded for it. A policy that only says "these four do" and nothing about the
- * rest is a policy a fifth screen can break by accident — and a focus request is
+ * recorded for it. A policy that only says "these four do" and nothing about
+ * the rest is a policy a fifth screen can break by accident — and a focus request is
  * the kind of change nobody notices until the keyboard opens on the wrong screen.
  *
  * ## Where the inventory is
@@ -28,6 +28,22 @@ import kotlin.test.assertTrue
  * with the decision that applies to it. This test *is* that table's reader: it
  * holds no second copy of it, so a call site that is in the code and not in the
  * table fails the build, and a table row whose screen stopped asking fails too.
+ *
+ * ## The inventory is read per call site, not per file
+ *
+ * The table's rows are call sites, and the reader counts calls. A comparison of
+ * *file paths* cannot see the difference the table makes: a second
+ * `RequestPrimaryInputFocus()` inside `SearchScreen.kt` — a screen that is already
+ * in the table — leaves the set of paths unchanged, and the extra request ships
+ * with a green build. The same blind spot hides a second `.tabMovesFocus()` in the
+ * title, and a `.requestFocus()` in a file the table names for a *different*
+ * reason.
+ *
+ * So the counts are compared: how many times a file asks for the focus, how many
+ * times it clears it, and how many times it takes the Tab key away. A request and
+ * a `clearFocus()` are counted apart — giving the focus back is not taking it —
+ * and the expected numbers come from the ADR's rows, never from a list held in
+ * this file.
  *
  * ## What it cannot see
  *
@@ -56,6 +72,15 @@ class PrimaryInputFocusPolicyTest {
      */
     private val traversalHelper = "core/ui/focus/TabTraversal.kt"
 
+    /**
+     * The one component allowed to take the Tab key away from the document.
+     *
+     * The ADR's traversal table names the *workflow* ("Task capture form") and
+     * not the file, so the file is named here; the *number* of overrides comes
+     * from the ADR, which marks exactly one workflow as overridden.
+     */
+    private val titleComponent = "feature/tasks/presentation/components/detail/TaskTitleRow.kt"
+
     @Test
     fun `every production file that asks for the focus is in the inventory`() {
         val asking = askingForFocus()
@@ -83,11 +108,11 @@ class PrimaryInputFocusPolicyTest {
 
     @Test
     fun `the autofocus call sites are the ones the inventory marks as autofocus`() {
-        val viaHelper = helperCallers
+        val viaHelper = helperCallers()
 
         val marked =
             inventoryRows()
-                .filter { it.decision.startsWith("**Autofocus") }
+                .filter { it.kind == Kind.AUTOFOCUS }
                 .flatMap { it.files }
                 .toSet()
 
@@ -102,7 +127,7 @@ class PrimaryInputFocusPolicyTest {
     fun `a screen marked as taking no focus does not ask for it`() {
         val none =
             inventoryRows()
-                .filter { it.decision.startsWith("**No autofocus") }
+                .filter { it.kind == Kind.NONE }
                 .flatMap { it.files }
                 .toSet()
 
@@ -117,39 +142,340 @@ class PrimaryInputFocusPolicyTest {
 
     @Test
     fun `the tab key is overridden in the title and nowhere else`() {
-        val overriding =
-            SourceScan.productionSources
-                .filter { it.text.contains(".tabMovesFocus()") }
-                .map { relativePath(it.file) }
-                .filter { it != traversalHelper }
-                .sorted()
+        val counts = tabOverrideCounts()
 
-        assertEquals(
-            listOf("feature/tasks/presentation/components/detail/TaskTitleRow.kt"),
-            overriding,
-            "the Tab key is overridden in a component other than the task title. The " +
+        val problems = tabOverrideProblems(counts)
+
+        assertTrue(
+            problems.isEmpty(),
+            problems.joinToString("\n") { "  - $it" } +
+                "\n\nThe Tab key is overridden in a component other than the task title. The " +
                 "override belongs to the component whose own contract says the key means " +
                 "something else; a global one would take the key away from the rich " +
                 "editor, where it indents.",
         )
+
+        assertEquals(
+            overriddenWorkflows(),
+            counts.values.sum(),
+            "the number of Tab overrides in the production code does not match the number " +
+                "of workflows the ADR marks as overridden",
+        )
     }
+
+    @Test
+    fun `every inventory row is matched by the call it describes`() {
+        val problems = inventoryViolations(inventoryRows(), callSites())
+
+        assertTrue(
+            problems.isEmpty(),
+            "the ADR's inventory and the production focus call sites disagree:\n" +
+                problems.joinToString("\n") { "  - $it" } +
+                "\n\nEach row of the table is one call site. A file that asks for the focus " +
+                "twice has two call sites, and the table has to say so — an extra request " +
+                "in a file that is already listed is exactly what a list of file paths " +
+                "cannot see.",
+        )
+    }
+
+    // ── the blind spot a comparison of file paths had ──────────────────────────
+
+    @Test
+    fun `an extra call in a registered file is invisible to a comparison of file paths`() {
+        val rows =
+            listOf(
+                Row(listOf("feature/search/SearchScreen.kt"), "**Autofocus**", Kind.AUTOFOCUS),
+            )
+        val sites =
+            mapOf(
+                "feature/search/SearchScreen.kt" to CallSites(autofocus = 2, requests = 0, clears = 0),
+            )
+
+        // The old comparison: a set of file paths. The extra call leaves it unchanged.
+        val filesAsPaths = sites.filterValues { it.autofocus > 0 }.keys.toSet()
+        val markedAsPaths = rows.flatMap { it.files }.toSet()
+
+        assertEquals(
+            markedAsPaths,
+            filesAsPaths,
+            "the fixture must keep the file-path comparison blind, or it proves nothing: " +
+                "the extra call is in a file the table already names",
+        )
+
+        // The count-based comparison sees it.
+        val problems = inventoryViolations(rows, sites)
+
+        assertTrue(
+            problems.any { it.contains("RequestPrimaryInputFocus") },
+            "an extra autofocus call in a registered file must be reported; the problems " +
+                "were: $problems",
+        )
+    }
+
+    @Test
+    fun `an extra focus request in a registered file is reported`() {
+        val rows =
+            listOf(
+                Row(
+                    listOf("feature/tasks/presentation/components/detail/TaskDescriptionField.kt"),
+                    "**User action only**",
+                    Kind.REQUEST,
+                ),
+            )
+        val sites =
+            mapOf(
+                "feature/tasks/presentation/components/detail/TaskDescriptionField.kt" to
+                    CallSites(autofocus = 0, requests = 2, clears = 0),
+            )
+
+        val problems = inventoryViolations(rows, sites)
+
+        assertTrue(
+            problems.any { it.contains("request") },
+            "an extra focus request in a registered file must be reported; the problems " +
+                "were: $problems",
+        )
+    }
+
+    @Test
+    fun `a call in a file the inventory does not name is reported`() {
+        val rows =
+            listOf(
+                Row(listOf("feature/search/SearchScreen.kt"), "**Autofocus**", Kind.AUTOFOCUS),
+            )
+        val sites =
+            mapOf(
+                "feature/search/SearchScreen.kt" to CallSites(autofocus = 1, requests = 0, clears = 0),
+                "feature/notes/presentation/screen/NotesListScreen.kt" to
+                    CallSites(autofocus = 1, requests = 0, clears = 0),
+            )
+
+        val problems = inventoryViolations(rows, sites)
+
+        assertTrue(
+            problems.any { it.contains("NotesListScreen.kt") },
+            "a call in a file the inventory does not name must be reported; the problems " +
+                "were: $problems",
+        )
+    }
+
+    @Test
+    fun `a removed call site is reported`() {
+        val rows =
+            listOf(
+                Row(listOf("feature/search/SearchScreen.kt"), "**Autofocus**", Kind.AUTOFOCUS),
+            )
+        val sites =
+            mapOf(
+                "feature/search/SearchScreen.kt" to CallSites(autofocus = 0, requests = 0, clears = 0),
+            )
+
+        val problems = inventoryViolations(rows, sites)
+
+        assertTrue(
+            problems.any { it.contains("SearchScreen.kt") },
+            "a removed call site must be reported; the problems were: $problems",
+        )
+    }
+
+    @Test
+    fun `a cleared focus is not a request for the focus`() {
+        val rows =
+            listOf(
+                Row(
+                    listOf("feature/projects/presentation/screen/ProjectDetailBody.kt"),
+                    "**User action only**",
+                    Kind.CLEAR,
+                ),
+            )
+        val sites =
+            mapOf(
+                "feature/projects/presentation/screen/ProjectDetailBody.kt" to
+                    CallSites(autofocus = 0, requests = 0, clears = 1),
+            )
+
+        assertEquals(
+            emptyList(),
+            inventoryViolations(rows, sites),
+            "a file that only gives the focus back is not a file that asks for it",
+        )
+    }
+
+    @Test
+    fun `an extra tab override in the title is reported`() {
+        val problems = tabOverrideProblems(mapOf(titleComponent to 2))
+
+        assertTrue(
+            problems.any { it.contains("2 time(s)") },
+            "a second Tab override in the title must be reported; the problems were: $problems",
+        )
+    }
+
+    // ── the readers ───────────────────────────────────────────────────────────
+
+    /** What a production file asks of the focus system. */
+    private data class CallSites(val autofocus: Int, val requests: Int, val clears: Int)
+
+    /** The kind of focus call an inventory row records. */
+    private enum class Kind { AUTOFOCUS, REQUEST, CLEAR, NONE }
+
+    /** One row of the ADR's inventory table. */
+    private data class Row(val files: List<String>, val decision: String, val kind: Kind)
+
+    /** The focus calls every production file makes, keyed by path. */
+    private fun callSites(): Map<String, CallSites> =
+        SourceScan.productionSources
+            .map { relativePath(it.file) to it.text }
+            .filter { (path, _) -> path != policyHelper }
+            .mapNotNull { (path, text) ->
+                val sites = callSitesIn(text)
+                if (sites.autofocus == 0 && sites.requests == 0 && sites.clears == 0) null else path to sites
+            }.toMap()
 
     /** The production files that ask for the focus, as paths relative to the package root. */
     private fun askingForFocus(): List<String> =
-        SourceScan.productionSources
-            .filter {
-                it.text.contains(".requestFocus()") ||
-                    it.text.contains("RequestPrimaryInputFocus(")
-            }.map { relativePath(it.file) }
-            .filter { it != policyHelper }
+        callSites()
+            .filterValues { it.autofocus > 0 || it.requests > 0 }
+            .keys
+            .sorted()
 
     /** The files that call the policy helper. */
-    private val helperCallers: Set<String> =
+    private fun helperCallers(): Set<String> =
+        callSites()
+            .filterValues { it.autofocus > 0 }
+            .keys
+
+    /** The files that take the Tab key away from the document, with the number of overrides. */
+    private fun tabOverrideCounts(): Map<String, Int> =
         SourceScan.productionSources
-            .filter { it.text.contains("RequestPrimaryInputFocus(") }
-            .map { relativePath(it.file) }
-            .filter { it != policyHelper }
-            .toSet()
+            .map { relativePath(it.file) to it.text }
+            .filter { (path, _) -> path != traversalHelper }
+            .mapNotNull { (path, text) ->
+                val count = countOf(text, ".tabMovesFocus()")
+                if (count == 0) null else path to count
+            }.toMap()
+
+    /** The focus calls a source makes: a request, a user action and a hand-back apart. */
+    private fun callSitesIn(text: String): CallSites =
+        CallSites(
+            autofocus = countOf(text, "RequestPrimaryInputFocus("),
+            requests = countOf(text, ".requestFocus()"),
+            clears = countOf(text, ".clearFocus()"),
+        )
+
+    /** How many times [needle] occurs in [text]. */
+    private fun countOf(
+        text: String,
+        needle: String,
+    ): Int {
+        var count = 0
+        var index = text.indexOf(needle)
+        while (index >= 0) {
+            count++
+            index = text.indexOf(needle, index + needle.length)
+        }
+        return count
+    }
+
+    /**
+     * What does not add up between the ADR's inventory and the production code.
+     *
+     * An empty list means the two agree: every row is matched by the call it
+     * describes, and every call is named by a row.
+     */
+    private fun inventoryViolations(
+        rows: List<Row>,
+        sites: Map<String, CallSites>,
+    ): List<String> {
+        val problems = mutableListOf<String>()
+        val named = rows.flatMap { it.files }.toSet()
+
+        sites
+            .filterValues { it.autofocus > 0 || it.requests > 0 }
+            .filterKeys { it !in named }
+            .forEach { (file, counts) ->
+                problems +=
+                    "$file asks for the focus (${counts.autofocus} autofocus, " +
+                    "${counts.requests} request) and no inventory row names it"
+            }
+
+        rows.forEach { row ->
+            row.files.forEach { file ->
+                val counts = sites[file] ?: CallSites(autofocus = 0, requests = 0, clears = 0)
+                problems += countProblems(rows, row, file, counts)
+            }
+        }
+
+        return problems.distinct()
+    }
+
+    /** The mismatch between one inventory row and the calls in the file it names. */
+    private fun countProblems(
+        rows: List<Row>,
+        row: Row,
+        file: String,
+        counts: CallSites,
+    ): List<String> =
+        when (row.kind) {
+            Kind.AUTOFOCUS -> {
+                val expected = rows.count { it.kind == Kind.AUTOFOCUS && file in it.files }
+                if (counts.autofocus == expected) {
+                    emptyList()
+                } else {
+                    listOf(
+                        "$file makes ${counts.autofocus} RequestPrimaryInputFocus() call(s) " +
+                            "and the inventory records $expected",
+                    )
+                }
+            }
+
+            Kind.REQUEST -> {
+                val expected = rows.count { it.kind == Kind.REQUEST && file in it.files }
+                if (counts.requests == expected) {
+                    emptyList()
+                } else {
+                    listOf(
+                        "$file makes ${counts.requests} focus request(s) and the inventory " +
+                            "records $expected",
+                    )
+                }
+            }
+
+            Kind.CLEAR -> {
+                if (counts.clears > 0) {
+                    emptyList()
+                } else {
+                    listOf("$file clears no focus, and the inventory records a hand-back")
+                }
+            }
+
+            Kind.NONE -> {
+                val asksSomewhere =
+                    rows.any { (it.kind == Kind.AUTOFOCUS || it.kind == Kind.REQUEST) && file in it.files }
+                if (!asksSomewhere && (counts.autofocus > 0 || counts.requests > 0)) {
+                    listOf("$file is marked as taking no focus and asks for it anyway")
+                } else {
+                    emptyList()
+                }
+            }
+        }
+
+    /** What does not add up between the ADR's traversal table and the production code. */
+    private fun tabOverrideProblems(counts: Map<String, Int>): List<String> {
+        val problems = mutableListOf<String>()
+        counts.forEach { (file, count) ->
+            if (file != titleComponent) {
+                problems += "$file overrides the Tab key; only the task title may"
+            }
+            if (count != 1) {
+                problems += "$file overrides the Tab key $count time(s); the title overrides it once"
+            }
+        }
+        if (counts.keys.isNotEmpty() && titleComponent !in counts) {
+            problems += "the task title no longer overrides the Tab key"
+        }
+        return problems
+    }
 
     /** The path of [file] relative to the `com/singularity/todo` package root. */
     private fun relativePath(file: File): String {
@@ -161,16 +487,9 @@ class PrimaryInputFocusPolicyTest {
         return path.removePrefix(root.path.replace(File.separatorChar, '/')).removePrefix("/")
     }
 
-    /** One row of the ADR's inventory table. */
-    private data class Row(val files: List<String>, val decision: String)
-
     /** The rows of the ADR's inventory table, read from the ADR itself. */
     private fun inventoryRows(): List<Row> {
-        val adr =
-            File(
-                repoRoot(),
-                "docs/decisions/2026-12-24-desktop-primary-input-focus-policy.md",
-            )
+        val adr = adrFile()
         assertTrue(
             adr.isFile,
             "the focus policy's ADR is not at " + adr.path + " — the inventory this test " +
@@ -190,9 +509,47 @@ class PrimaryInputFocusPolicyTest {
                         .map { it.groupValues[1] }
                         .toList()
                 if (files.isEmpty()) return@mapNotNull null
-                Row(files = files, decision = cells[3])
+                Row(
+                    files = files,
+                    decision = cells[3],
+                    kind = kindOf(cells[1], cells[3], cells.getOrElse(4) { "" }),
+                )
             }
     }
+
+    /** The kind of call an inventory row records: a request, a hand-back, or neither. */
+    private fun kindOf(
+        callSite: String,
+        decision: String,
+        why: String,
+    ): Kind =
+        when {
+            decision.startsWith("**Autofocus") -> Kind.AUTOFOCUS
+
+            decision.startsWith("**No autofocus") -> Kind.NONE
+
+            callSite.contains("clearFocus") ||
+                why.contains("clear the focus") ||
+                why.contains("clears the focus") -> Kind.CLEAR
+
+            else -> Kind.REQUEST
+        }
+
+    /** The number of workflows the ADR's traversal table marks as overridden. */
+    private fun overriddenWorkflows(): Int =
+        adrFile()
+            .readLines()
+            .map { it.trim() }
+            .filter { it.startsWith("| ") && !it.startsWith("| `") }
+            .map { it.split('|').map { cell -> cell.trim() } }
+            .count { cells -> cells.size == 5 && cells[3].startsWith("**Yes") }
+
+    /** The ADR that holds the inventory. */
+    private fun adrFile(): File =
+        File(
+            repoRoot(),
+            "docs/decisions/2026-12-24-desktop-primary-input-focus-policy.md",
+        )
 
     /** The repository root, one level above the `shared` module. */
     private fun repoRoot(): File =

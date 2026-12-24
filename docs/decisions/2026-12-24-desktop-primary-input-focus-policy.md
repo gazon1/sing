@@ -29,8 +29,8 @@ Two bodies of work arrived together:
 What the tree actually contains today, before this change:
 
 - Five places ask for the focus: the search field, the tags picker sheet's
-  search, the related-task picker sheet's search, the task title (capture only)
-  and the task description (after a tap).
+  search, the related-task picker sheet's search, the task title (capture only,
+  and once more after a tap) and the task description (after a tap).
 - Several places *clear* the focus: the search screen when the field is left,
   the notes quick-add row after it submits, the project detail, and the rich
   text's own dialogs.
@@ -102,6 +102,7 @@ it is the answer to "does every autofocus have a decision behind it?".
 | `feature/tags/components/TagsPickerSheet.kt` | Tags picker sheet | **Autofocus** | The sheet's purpose is to narrow a list by typing; the list is behind the field. |
 | `feature/tasks/presentation/components/detail/RelatedTaskPickerSheet.kt` | Related-task picker sheet | **Autofocus** | The same sheet, with the same purpose. |
 | `feature/tasks/presentation/components/detail/TaskTitleRow.kt` — `TitleFieldRow` | Task capture (create) | **Autofocus, capture only** | The create screen exists to take a title. The detail passes `autoFocus = false`, and the request is guarded by `autoFocus && editing` so the detail's title — text until it is tapped — is never asked for. |
+| `feature/tasks/presentation/components/detail/TaskTitleRow.kt` — `TitleFieldRow` — on tap | Task detail | **User action only** | The same title, asked for the focus when it is tapped: the detail's title is text until then, and the tap is what turns it into a field. A second request in the same file, and the table says so. |
 | `feature/tasks/presentation/components/detail/TaskDescriptionField.kt` | Task description | **User action only** | The request follows a tap on the description; a detail's description is rendered text until it is tapped. |
 | `feature/tasks/presentation/components/ProjectPickerSheet.kt` — `ProjectPickerSearchField` | Project picker sheet | **No autofocus** | The sheet opens on the list of projects; the query is an optional narrowing of it, not the reason the sheet was opened. |
 | `feature/notes/presentation/screen/NotesListScreen.kt` — `NoteSearchField` | Notes list | **No autofocus** | The notes list is a browse screen with two inputs competing for the same first keystroke. The person who opened it came to read it. |
@@ -225,6 +226,11 @@ nodes and that the traversal still works afterwards.
 - The two focus behaviours are documented in one place and can be changed in
   one place. The next screen that needs a different rule changes this file and
   this helper, not four call sites.
+- The inventory is read per call site, not per file. A screen that asks for the
+  focus twice has two rows, and the architecture gate counts the calls in the
+  production code against the rows: an extra request in a screen that is
+  already listed is a change the table has to record, and a request that
+  disappears is a change the table has to lose.
 
 # Links
 
