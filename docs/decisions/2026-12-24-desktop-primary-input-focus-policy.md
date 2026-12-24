@@ -126,9 +126,11 @@ override stays in that component.**
   character into the text. The title says so itself, with
   `Modifier.tabMovesFocus()` (`core/ui/focus/TabTraversal.kt`), which routes Tab
   and Shift+Tab to `FocusManager.moveFocus` for that field only.
-- A **rich editor** is the opposite case: there the Tab key means "indent", and
-  that meaning is the product's. The editor does not apply the modifier, and a
-  test proves the key still indents there.
+- A **rich editor** is the opposite case: there the Tab key belongs to the
+  document. Measured on the desktop app, the editor writes a tab character at
+  the cursor and keeps the focus where the person is typing — the key is the
+  editor's own action, not a traversal. The editor does not apply the modifier,
+  and a test proves the character still lands in the document there.
 - Nothing intercepts Tab globally. There is no window-level key handler, no
   focus registry, and no traversal engine of our own.
 
@@ -137,12 +139,12 @@ override stays in that component.**
 | Workflow | Default order | Overridden? |
 |---|---|---|
 | Task capture form | title → description (rich editor) | **Yes — on the title only.** The title is one logical line drawn over three, and a multiline field swallows the key. |
-| Rich text editor | the key stays in the editor and indents | **No.** The meaning is the product's; Shift+Tab still walks the focus out. |
+| Rich text editor | the key stays in the editor and writes a tab character into the document | **No.** The meaning is the editor's; Shift+Tab still walks the focus out. |
 | Search | field → "Word" → "Contains" → save chip → out of the window | **No.** The default is the order the screen is drawn in. |
 | Notes list | shell chrome → sort → filter chips → search field → quick add | **No.** |
 | Settings | shell chrome → the tab rail → the panel's controls | **No.** The walk does not trap: several controls are visited. |
 | Task detail | shell menu → window menu bar → back → AI → overflow | **No.** |
-| Search save dialog | nothing focused on open; the first Tab enters the modal; the traversal stays inside it | **No.** See below. |
+| Search save dialog | nothing focused on open; the first Tab enters the modal; the traversal stays inside it; after it closes the focus is dropped and the next Tab restarts at the top of the window | **No.** See below. |
 | Search save dialog, empty name | the name field → the cancel button — the disabled confirm is skipped | **No.** A disabled control is not a place the focus can go. |
 
 ## 3. Dialogs
@@ -157,6 +159,15 @@ behind the dialog. So the desktop answer — focus the field the person is
 about to type into — is wrong on the platform that shares this code. The dialog
 therefore takes no focus on its own; the first Tab key walks the focus in, and
 the modal keeps what is inside it.
+
+What happens to the focus when the dialog closes is the measured fact, and it
+is not the one a reader might hope for: Compose does not hand the focus back to
+the control that opened the dialog. That control is in the window behind the
+modal, and the modal took the focus with it — so the focus is dropped, and the
+next Tab key starts the traversal again at the top of the window. The
+limitation is recorded rather than papered over with a focus manager of our
+own; what must hold is that the focus is not left on the dialog's destroyed
+nodes and that the traversal still works afterwards.
 
 # Rationale
 
