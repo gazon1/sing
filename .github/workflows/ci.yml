@@ -1117,7 +1117,7 @@ jobs:
         jobs: ${{ toJSON(needs) }}
   release:
     name: Semantic release
-    if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+    if: ${{ needs.ci-gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
     needs:
     - ci-gate
     permissions:
