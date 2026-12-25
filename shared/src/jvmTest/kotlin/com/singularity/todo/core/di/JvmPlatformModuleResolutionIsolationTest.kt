@@ -5,7 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.settings.SettingsDataStoreMigration
 import com.singularity.todo.core.settings.SettingsMigrationGate
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
@@ -79,8 +79,10 @@ class JvmPlatformModuleResolutionIsolationTest {
             val state = app.koin.get<DataStore<Preferences>>(named("state"))
             // The wait is in real time: the migration writes on the IO dispatcher, which
             // is not the scheduler of the test, so a virtual deadline would expire before
-            // the write it waits for.
-            withContext(Dispatchers.Default) {
+            // the write it waits for. The dispatcher is the one the graph was given — the
+            // platform module owns the choice of it, and the test asks the graph for it
+            // rather than naming one of its own.
+            withContext(app.koin.get<CoroutineDispatcher>()) {
                 withTimeout(30_000) {
                     state.data.first { SettingsDataStoreMigration.SCHEMA_VERSION_KEY in it }
                 }
