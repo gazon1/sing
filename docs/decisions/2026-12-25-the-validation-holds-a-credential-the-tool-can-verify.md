@@ -1,11 +1,21 @@
 ---
 title: "The validation holds a credential the tool can verify a push with"
 date: 2026-12-25
-status: accepted
+status: superseded
+superseded-by: 2026-12-25-the-rehearsal-owns-the-invocation-it-makes
 tags: ['release', 'tooling', 'security']
 ---
 
 # The validation holds a credential the tool can verify a push with
+
+> **Superseded (2026-12-25).** The credential of the rehearsal is still the
+> token of the run, and the verification before and after the analysis is
+> still what makes it a rehearsal. What changed is the shape: the rehearsal
+> is no longer a *caller* of the reusable workflow, because the
+> supply-chain scan reads each workflow file on its own and flags a file that
+> asks for a write it does not use — a caller of a workflow that runs the
+> release tool is such a file. The replacement is
+> `2026-12-25-the-rehearsal-owns-the-invocation-it-makes`.
 
 ## Context
 
