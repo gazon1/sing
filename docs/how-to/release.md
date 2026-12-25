@@ -585,6 +585,13 @@ Some things follow from the table:
   a read-only token fails that check with EGITNOPERMISSION and the validation
   computes nothing. The token that reaches it is the token of the run: it
   expires with the job and it reads no secret.
+- **The write is at the job, not at the workflow.** `semantic-release-dry-run.yml`
+  declares `contents: read` for the workflow and `contents: write` for the
+  `dry-run` job, and the job-level declaration wins. The rehearsal is the only
+  path that writes, and the file that says so is the file that runs it: a
+  workflow-level write would hand the write to every future job of that
+  workflow, and the code-scanning gate treats a workflow-level write together
+  with a job-level write as a finding.
 - **A build job cannot publish.** `android` and `desktop` have `contents: read`
 and no release environment. They cannot create a release, push a tag, attest an
   artifact or touch the package repository.

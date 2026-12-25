@@ -284,7 +284,11 @@ class SecurityBoundaryTest(unittest.TestCase):
         self.assertNotIn("permissions", self.semantic["jobs"]["release"])
         job = self.dry_run["jobs"]["dry-run"]
         self.assertEqual("write", job["permissions"].get("contents"))
-        self.assertEqual("write", self.dry_run.get("permissions", {}).get("contents"))
+        # The workflow itself reads the repository; the job that has to prove
+        # that its credential may push a tag is the one that writes. The
+        # job-level permission overrides the workflow-level one, and the
+        # called workflow inherits the job's permission.
+        self.assertEqual("read", self.dry_run.get("permissions", {}).get("contents"))
         # The rehearsal passes no secret to the called workflow: it holds no
         # production credential.
         self.assertNotIn("secrets", job)
