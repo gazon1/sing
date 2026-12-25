@@ -1,7 +1,6 @@
 # Generated from Pkl. DO NOT EDIT.
 name: Semantic release
 'on':
-  workflow_dispatch:
   workflow_call:
     inputs:
       publish:
@@ -10,20 +9,16 @@ name: Semantic release
         type: boolean
     secrets:
       RELEASE_APP_PRIVATE_KEY:
-        required: true
+        required: false
       RELEASE_APP_ID:
         required: false
 concurrency:
   group: semantic-release-${{ github.ref }}
   cancel-in-progress: false
-permissions:
-  contents: read
 jobs:
   release:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    permissions:
-      contents: read
     steps:
     - name: Only a push to main may publish
       if: inputs.publish == true
@@ -90,4 +85,13 @@ jobs:
       if: inputs.publish != true
       env:
         GITHUB_TOKEN: ${{ github.token }}
-      run: npx semantic-release --dry-run --no-ci
+      run: |
+        set -euo pipefail
+        tags_before="$(git ls-remote --tags origin | sort)"
+        releases_before="$(gh release list --limit 100 --json tagName | sort)"
+        npx semantic-release --dry-run --no-ci
+        tags_after="$(git ls-remote --tags origin | sort)"
+        releases_after="$(gh release list --limit 100 --json tagName | sort)"
+        [ "$tags_before" = "$tags_after" ]   || { echo "::error::the validation run changed the tags of the repository"; exit 1; }
+        [ "$releases_before" = "$releases_after" ]   || { echo "::error::the validation run changed the releases of the repository"; exit 1; }
+        echo "the validation run wrote nothing: the tags and the releases are the ones it found"

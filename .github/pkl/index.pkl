@@ -22,6 +22,7 @@ import "workflows/prune-stale-branches.pkl" as Wprune_stale_branches
 import "workflows/release.pkl" as Wrelease
 import "workflows/scorecard.pkl" as Wscorecard
 import "workflows/semantic-release.pkl" as Wsemantic_release
+import "workflows/semantic-release-dry-run.pkl" as Wsemantic_release_dry_run
 import "workflows/store-screenshots.pkl" as Wstore_screenshots
 import "workflows/supabase-migrations.pkl" as Wsupabase_migrations
 
@@ -43,6 +44,7 @@ output {
     ["workflows/release.yml"] = Wrelease.output
     ["workflows/scorecard.yml"] = Wscorecard.output
     ["workflows/semantic-release.yml"] = Wsemantic_release.output
+    ["workflows/semantic-release-dry-run.yml"] = Wsemantic_release_dry_run.output
     ["workflows/store-screenshots.yml"] = Wstore_screenshots.output
     ["workflows/supabase-migrations.yml"] = Wsupabase_migrations.output
   }

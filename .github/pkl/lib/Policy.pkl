@@ -385,6 +385,28 @@ function readOnlyPermissions(): PantryWorkflow.Permissions =
     contents = "read"
   }
 
+/// The permissions of a workflow that may write to the repository.
+///
+/// The narrow exception to the least privilege, and it exists for one
+/// reason: the tool that computes the release verifies that its credential
+/// may push the tag BEFORE it looks at whether it is a dry run, so a
+/// read-only token fails the validation with EGITNOPERMISSION and the run
+/// computes nothing at all. A workflow whose tool pushes something needs a
+/// credential that tool can verify, and the way to have one without giving
+/// the tool the credentials of a secret is the token of the run.
+///
+/// The token of the run is the narrowest credential that can do this: it
+/// expires with the job and it reads no secret.
+///
+/// It belongs to a CALLER, never to a called workflow: a called workflow may
+/// only narrow what its caller granted, and a called workflow that asks for
+/// more does not run degraded — it does not start at all. So the workflow
+/// that owns the write is the one that declares it.
+function contentsWritePermissions(): PantryWorkflow.Permissions =
+  new PantryWorkflow.Permissions {
+    contents = "write"
+  }
+
 /// The concurrency of a workflow that runs once per ref.
 ///
 /// The group is the prefix and the ref, so two runs of the same workflow on

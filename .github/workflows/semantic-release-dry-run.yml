@@ -1,0 +1,14 @@
+# Generated from Pkl. DO NOT EDIT.
+name: Semantic release dry run
+'on':
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  dry-run:
+    name: Validate the release without publishing it
+    permissions:
+      contents: write
+    uses: ./.github/workflows/semantic-release.yml
+    with:
+      publish: false

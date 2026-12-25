@@ -102,6 +102,7 @@ jobs:
             - 'mise.toml'
             - '.github/workflows/release.yml'
             - '.github/workflows/semantic-release.yml'
+            - '.github/workflows/semantic-release-dry-run.yml'
             - '.github/workflows/ci.yml'
             - 'scripts/tests/test_release_policy.py'
           openspec:
