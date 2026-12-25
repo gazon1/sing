@@ -265,6 +265,43 @@ fun AgendaScreen(definition: AgendaDefinition, ...) {
 
 ---
 
+## Two Sanctioned Navigation Paths
+
+A screen navigates one of exactly two ways. Both are supported; nothing else is.
+
+| Path | How | What it is for |
+|---|---|---|
+| **Intra-feature** | the feature's own typed navigator — `LocalTasksNavigator.current.openDetail(taskId)`, `LocalProjectsNavigator`, `LocalNotesNavigator`, `LocalAgendaNavigator`, … | moving inside the feature's own nested graph |
+| **Cross-feature** | the app-level callback — `LocalAppNavigator.current.navigate(AppDestination.…)` | opening another feature's destination |
+
+**What a screen may not do:** hold a `NavBackStack`, push onto it, or read
+`Nav3State`. The stack belongs to the graph; the graph's stack is what Back, the
+policy and the entry lifecycle are written against.
+
+This is a gate, not a convention:
+`shared/src/jvmTest/kotlin/com/singularity/todo/arch/NavigationBoundaryTest.kt`
+refuses any *use* of the `androidx.navigation3` runtime — an import, an aliased
+import, or a name written in full (`androidx.navigation3.runtime.NavBackStack`) —
+and the app's `Nav3State`, `LocalNav3State`, `Navigator`, `AppNavStacks` — in a
+feature file outside the navigation packages. The rule reads the syntax tree, so a
+comment or a string that names a type is not a use of it, and a star import
+(`import …feature.nav.*`) does not hide a use either: the rule reads the names the
+file uses out of the package the star names. A declaration of the same name
+shadows the import only where the declaration is visible, so a class declared
+inside a function cannot hide a use elsewhere in the file. The navigation packages
+are exempt, because a graph *is* navigation infrastructure:
+
+- `feature/nav/**` — route keys, state, policy, entry contributors;
+- `feature/<feature>/presentation/nav/**` — the graph, its typed navigator, and
+  the feature's deep-link matcher (`AuthDeepLink`, `AgendaDeepLink`,
+  `TaskDeepLink` — a deep link is navigation infrastructure, so it is filed there,
+  not next to the screens).
+
+The app shell (`App.kt`, `shell/**`, the platform shells) owns the outer display
+and is outside the rule.
+
+---
+
 ## Outer Wiring — the entry contributors
 
 The app's entry provider is built by the platform's **assembler**, which collects
