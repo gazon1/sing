@@ -921,8 +921,9 @@ jobs:
           echo false > "$previous_site/existed"
         fi
         echo "previous_site=$previous_site" >> "$GITHUB_OUTPUT"
-        mkdir -p gh-pages/rpm
-        cp -a "$staging_site/rpm/." gh-pages/rpm/
+        python3 scripts/release/rpm_repository.py promote-repository \
+          --staging "$staging_site/rpm" \
+          --production gh-pages/rpm
         python3 scripts/release/rpm_repository.py render-repo \
           --site gh-pages \
           --base-url "$production_base"
