@@ -22,7 +22,7 @@ function truncate(notes, limit) {
   return `${cut.slice(0, boundary)}${MARKER}`;
 }
 
-// The plugin semantic-release calls between the notes and the publication.
+// The plugin that writes the notes of a release.
 //
 // semantic-release reads every commit since the last release and writes them
 // all into the body of the draft. A release that carries thousands of commits
@@ -35,26 +35,47 @@ function truncate(notes, limit) {
 // cut is stated in the body so that a reader knows the list is shorter than
 // the release.
 //
+// The cut is a `generateNotes` step, and not a `prepare` step, because the
+// body of a release is exactly what this step returns. semantic-release hands
+// every plugin a COPY of the context (`@semantic-release/core`, in
+// `plugins/normalize.js`), so a step that changes `context.nextRelease.notes`
+// changes its own copy and nothing else: the cut is lost, and the body
+// reaches GitHub whole. A `prepare` step is skipped in a dry run as well,
+// and a dry run is where the cut has to be proved.
+//
+// The notes are the ones the standard generator writes: this plugin is the
+// only `generateNotes` step of the configuration, so the notes are written
+// once — two `generateNotes` steps are joined together, and the standard
+// generator alongside this one would write the notes twice.
+//
 // semantic-release calls a step of a plugin as `step(pluginConfig, context)`:
 // the context is the SECOND argument, and the first one is the configuration
 // of the plugin. A plugin that reads the context from the first argument reads
 // the configuration instead, and does nothing at all — silently, because a
-// plugin that does nothing is a plugin that is not there.
+// plugin that does nothing is a plugin that is not there. A plugin that
+// writes the body of a release is not allowed to be silent about it: it says
+// what is wrong and stops the release.
 module.exports = {
-  prepare(pluginConfig, context) {
-    const release = context && context.nextRelease;
-    if (!release || typeof release.notes !== "string") {
-      return;
-    }
-    if (release.notes.length <= SAFE_LIMIT) {
-      return;
-    }
-    release.notes = truncate(release.notes, SAFE_LIMIT);
-    if (context.logger) {
-      context.logger.warn(
-        `The notes of ${release.gitTag} are longer than the body GitHub accepts (${BODY_LIMIT} characters); the body was cut and says so.`
+  async generateNotes(pluginConfig, context) {
+    if (!context || !context.nextRelease || !Array.isArray(context.commits)) {
+      throw new Error(
+        "The release notes limit plugin is called the way semantic-release calls a step of a plugin: step(pluginConfig, context). The context is the SECOND argument, and it is missing here."
       );
     }
+
+    const { generateNotes } = await import("@semantic-release/release-notes-generator");
+    const notes = await generateNotes(pluginConfig, context);
+    if (notes.length <= SAFE_LIMIT) {
+      return notes;
+    }
+
+    const body = truncate(notes, SAFE_LIMIT);
+    if (context.logger) {
+      context.logger.warn(
+        `The notes of ${context.nextRelease.gitTag} are longer than the body GitHub accepts (${BODY_LIMIT} characters); the body was cut and says so.`
+      );
+    }
+    return body;
   },
 };
 

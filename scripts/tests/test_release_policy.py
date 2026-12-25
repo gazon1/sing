@@ -35,6 +35,12 @@ SEMANTIC_RELEASE = ROOT / "node_modules" / ".bin" / "semantic-release"
 # — and a fixture that runs semantic-release needs the file to be there.
 NOTES_LIMIT_PLUGIN = "./scripts/release/semantic-release-notes-limit.cjs"
 NOTES_LIMIT_FILE = ROOT / "scripts" / "release" / "semantic-release-notes-limit.cjs"
+# The plugin writes the notes of the standard generator, so the toolchain
+# (npm ci) is what makes the plugin runnable at all. Without it the tests
+# that call the plugin skip and say so.
+NOTES_GENERATOR = (
+    ROOT / "node_modules" / "@semantic-release" / "release-notes-generator"
+)
 
 # The promotion merge commit is written down in one place — the script the
 # operator runs — and the release policy reads it from there. A second copy of
@@ -226,29 +232,71 @@ def _link_release_scripts(repo: pathlib.Path) -> None:
         shutil.copy2(source, destination)
 
 
-def _plugin_script(notes: str) -> str:
-    """A node script that runs the plugin over `notes` and reports the body.
-
-    The notes travel into the script through a file, so that a body with
-    newlines in it does not have to be escaped by hand and a body of a
-    megabyte does not have to fit into a command line.
+def _notes_script(wrong_shape: bool = False) -> str:
+    """A node script that runs the plugin over a history of commits.
 
     The plugin is called the way semantic-release calls a step of a plugin:
-    `prepare(pluginConfig, context)`. The context is the second argument, and
-    a plugin that reads it from the first one reads the configuration instead
-    — and does nothing at all, silently.
+    `generateNotes(pluginConfig, context)`. The context is the second
+    argument, and a plugin that reads it from the first one reads the
+    configuration instead — and writes nothing at all, silently.
+
+    The history is built in the script, so that a release with thousands of
+    commits does not have to travel through a command line. The script also
+    writes the notes of the standard generator, so that a test can say what
+    the plugin did to them: the body of a release that fits is the notes of
+    the generator, and the body of a release that does not fit is those notes
+    with a cut.
+
+    With `wrong_shape` the plugin is called the way it is NOT called — the
+    context in the first argument — and the script fails with the message of
+    the plugin.
     """
+    call = (
+        "plugin.generateNotes(context)"
+        if wrong_shape
+        else "plugin.generateNotes({}, context)"
+    )
     return (
-        "const plugin = require(process.argv[1]);"
-        "const notes = require('fs').readFileSync(process.argv[2], 'utf8');"
-        "const context = {nextRelease: {notes, gitTag: 'v1.0.0'}};"
-        "plugin.prepare({}, context);"
-        "process.stdout.write(JSON.stringify({"
-        "length: context.nextRelease.notes.length,"
-        "head: context.nextRelease.notes.slice(0, 8),"
-        "tail: context.nextRelease.notes.slice(-400),"
-        "body: context.nextRelease.notes"
-        "}));"
+        "const {createRequire} = require('node:module');"
+        "const {pathToFileURL} = require('node:url');"
+        "const pluginPath = process.argv[1];"
+        "const count = Number(process.argv[2]);"
+        "const scopedRequire = createRequire(pluginPath);"
+        "const plugin = scopedRequire(pluginPath);"
+        "const warnings = [];"
+        "const commits = [];"
+        "for (let index = 0; index < count; index += 1) {"
+        "  commits.push({hash: String(index).padStart(40, '0'),"
+        "    message: 'feat(scope): the change number ' + index + ' does a thing',"
+        "    author: {name: 'Max', email: 'max@example.invalid'},"
+        "    committer: {name: 'Max', email: 'max@example.invalid',"
+        "      date: '2026-01-01T00:00:00.000Z'}});"
+        "}"
+        "const context = {commits,"
+        "  lastRelease: {gitTag: 'v0.2.2', gitHead: 'a'.repeat(40), version: '0.2.2'},"
+        "  nextRelease: {gitTag: 'v0.3.0', gitHead: 'b'.repeat(40), version: '0.3.0'},"
+        "  options: {repositoryUrl: 'https://github.com/gazon1/sing'},"
+        "  cwd: process.cwd(),"
+        "  logger: {log() {}, warn(message) { warnings.push(message); },"
+        "    error() {}, success() {}}};"
+        "(async () => {"
+        f"  const body = await {call};"
+        "  const generator = await import(pathToFileURL("
+        "    scopedRequire.resolve('@semantic-release/release-notes-generator')"
+        "  ).href);"
+        "  const notes = await generator.generateNotes({}, context);"
+        "  process.stdout.write(JSON.stringify({"
+        "    length: body.length,"
+        "    head: body.slice(0, 8),"
+        "    tail: body.slice(-400),"
+        "    body: body,"
+        "    notes: notes,"
+        "    warnings: warnings"
+        "  }));"
+        "})().catch((error) => {"
+        "  process.stderr.write(String((error && error.message) || error));"
+        "  process.exit(1);"
+        "});"
     )
 
 
@@ -994,7 +1042,16 @@ class ReleaseConfigurationTest(unittest.TestCase):
         plugins = [p[0] if isinstance(p, list) else p for p in _config()["plugins"]]
         self.assertNotIn("@semantic-release/changelog", plugins)
         self.assertNotIn("@semantic-release/git", plugins)
-        self.assertIn("@semantic-release/release-notes-generator", plugins)
+        # The notes are written by the plugin that cuts them, and by it alone:
+        # two `generateNotes` steps are joined together, so the standard
+        # generator next to ours would write the notes twice.
+        self.assertNotIn("@semantic-release/release-notes-generator", plugins)
+        self.assertIn(NOTES_LIMIT_PLUGIN, plugins)
+        # The notes are the ones the standard generator writes.
+        self.assertIn(
+            "@semantic-release/release-notes-generator",
+            NOTES_LIMIT_FILE.read_text(),
+        )
 
     def test_the_release_rules_are_the_documented_ones(self) -> None:
         rules = _plugin("@semantic-release/commit-analyzer")["releaseRules"]
@@ -1121,83 +1178,97 @@ class ReleaseNotesLimitTest(unittest.TestCase):
     the cut is stated in the body.
     """
 
+    @unittest.skipUnless(NOTES_GENERATOR.is_dir(), "the release toolchain is not installed (npm ci)")
     @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
     def test_a_long_body_is_cut_at_a_line_and_says_so(self) -> None:
-        notes = "# 1.0.0\n\n" + ("x" * 300000)
-        script = _plugin_script(notes)
-        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as handle:
-            handle.write(notes)
-            notes_file = handle.name
-        self.addCleanup(os.unlink, notes_file)
+        script = _notes_script()
         completed = subprocess.run(
-            [shutil.which("node"), "-e", script, str(NOTES_LIMIT_FILE), notes_file],
+            [shutil.which("node"), "-e", script, str(NOTES_LIMIT_FILE), "1500"],
             capture_output=True,
             text=True,
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         result = json.loads(completed.stdout)
         self.assertLessEqual(result["length"], 125000)
-        self.assertTrue(result["body"].startswith("# 1.0.0\n\n"), result["head"])
+        self.assertTrue(result["body"].startswith("# [0.3.0]"), result["head"])
         self.assertIn("compare link", result["tail"])
+        # The notes of the generator are longer than the body GitHub accepts:
+        # the body that is written is the cut of those notes, and the cut is
+        # said out loud.
+        self.assertGreater(len(result["notes"]), 125000)
+        self.assertNotEqual(result["body"], result["notes"])
+        self.assertTrue(result["warnings"], result["warnings"])
         # The cut is at a line boundary: the body never ends in half a line.
-        self.assertNotIn("x\n_", result["tail"])
+        cut = result["body"].split("\n\n_The list of the commits")[0]
+        self.assertTrue(cut.rstrip().endswith(")"), repr(cut[-40:]))
+        # The marker is a paragraph of its own.
+        self.assertIn("\n\n_The list of the commits", result["body"])
 
+    @unittest.skipUnless(NOTES_GENERATOR.is_dir(), "the release toolchain is not installed (npm ci)")
     @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
     def test_a_short_body_is_left_alone(self) -> None:
-        notes = "# 1.0.0\n\n### Features\n\n* one thing\n"
-        script = _plugin_script(notes)
-        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as handle:
-            handle.write(notes)
-            notes_file = handle.name
-        self.addCleanup(os.unlink, notes_file)
+        script = _notes_script()
         completed = subprocess.run(
-            [shutil.which("node"), "-e", script, str(NOTES_LIMIT_FILE), notes_file],
+            [shutil.which("node"), "-e", script, str(NOTES_LIMIT_FILE), "3"],
             capture_output=True,
             text=True,
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertEqual(json.loads(completed.stdout)["body"], notes)
+        result = json.loads(completed.stdout)
+        # The body of a release that fits is the notes of the generator, whole:
+        # the plugin cuts nothing and says nothing.
+        self.assertEqual(result["body"], result["notes"])
+        self.assertNotIn("compare link above", result["body"])
+        self.assertEqual(result["warnings"], [])
 
+    @unittest.skipUnless(NOTES_GENERATOR.is_dir(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
+    def test_the_notes_are_the_notes_of_the_commits(self) -> None:
+        """The body of a release is the notes of the commits of the release.
+
+        The cut is a cut and nothing else: the commits are still analysed, and
+        the body still tells what the release carries.
+        """
+        script = _notes_script()
+        completed = subprocess.run(
+            [shutil.which("node"), "-e", script, str(NOTES_LIMIT_FILE), "3"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        body = json.loads(completed.stdout)["body"]
+        self.assertIn("the change number 0 does a thing", body)
+        self.assertIn("the change number 2 does a thing", body)
+        # The compare link is the way to the whole list of the commits.
+        self.assertIn("compare/v0.2.2...v0.3.0", body)
+
+    @unittest.skipUnless(NOTES_GENERATOR.is_dir(), "the release toolchain is not installed (npm ci)")
     @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
     def test_the_plugin_reads_the_context_from_the_second_argument_the_way_semantic_release_calls_it(self) -> None:
         """semantic-release calls a step of a plugin as `step(pluginConfig, context)`.
 
         The context is the second argument. A plugin that reads it from the
         first one reads the configuration instead, finds no release there, and
-        does nothing at all — silently, and without a word of warning: a
-        plugin that does nothing is a plugin that is not there. The body then
-        reaches GitHub whole, and GitHub refuses it.
+        writes nothing at all — silently, and without a word of warning: a
+        plugin that writes nothing is a plugin that is not there. The body
+        then reaches GitHub whole, and GitHub refuses it.
 
-        The test calls the plugin both ways, so that the shape that semantic-
-        release uses is the one that cuts the body, and the shape that does
-        not is proved to be inert.
+        The plugin that writes the body of a release is not allowed to be
+        silent about it: it says what is wrong and stops the release.
         """
-        notes = "# 1.0.0\n\n" + ("x" * 300000)
-        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as handle:
-            handle.write(notes)
-            notes_file = handle.name
-        self.addCleanup(os.unlink, notes_file)
-
-        script = _plugin_script(notes)
-        wrong = script.replace(
-            "plugin.prepare({}, context);", "plugin.prepare({});"
+        completed = subprocess.run(
+            [
+                shutil.which("node"),
+                "-e",
+                _notes_script(wrong_shape=True),
+                str(NOTES_LIMIT_FILE),
+                "3",
+            ],
+            capture_output=True,
+            text=True,
         )
-        self.assertNotEqual(script, wrong, "the call of the plugin was not found")
-
-        def run(source: str) -> dict:
-            completed = subprocess.run(
-                [shutil.which("node"), "-e", source, str(NOTES_LIMIT_FILE), notes_file],
-                capture_output=True,
-                text=True,
-            )
-            self.assertEqual(completed.returncode, 0, completed.stderr)
-            return json.loads(completed.stdout)
-
-        # The way semantic-release calls it: the body is cut.
-        self.assertLessEqual(run(script)["length"], 125000)
-        # The way it does NOT call it: the body stays whole — and that is the
-        # bug this test is about, spelled out so that it cannot come back.
-        self.assertEqual(run(wrong)["length"], len(notes))
+        self.assertNotEqual(completed.returncode, 0, completed.stdout)
+        self.assertIn("step(pluginConfig, context)", completed.stderr)
 
     def test_the_plugin_is_part_of_the_release_configuration(self) -> None:
         plugins = [p[0] if isinstance(p, list) else p for p in _config()["plugins"]]
