@@ -633,6 +633,32 @@ class AgendaViewModelTest {
         }
 
     @Test
+    fun `the undo offer outlives a slow tap`() =
+        withVm { vm ->
+            fakeRepo.seed(task("t1", "SlowTap"))
+            runCurrent()
+            vm.onIntent(AgendaIntent.TaskDeleteClicked(TaskId("t1")))
+            runCurrent()
+
+            // The tap that answers the offer costs three to nine seconds on a
+            // loaded host (ADR `2026-11-26-the-undo-offer-outlives-the-tap.md`),
+            // so the offer has to still be addressable after nine of them. A
+            // five-second window was gone before the tap arrived, and the tap
+            // landed on whatever the snackbar had been covering — the row was
+            // deleted and never came back.
+            advanceTimeBy(9_000)
+            runCurrent()
+            assertNotNull(
+                vm.pendingDelete.value,
+                "the undo offer must outlive the tap that answers it",
+            )
+
+            vm.onIntent(AgendaIntent.UndoDeleteTapped)
+            runCurrent()
+            assertNull(archivedAt("t1"), "the undo that did arrive restores the task")
+        }
+
+    @Test
     fun `a new delete supersedes the previous offer`() =
         withVm { vm ->
             fakeRepo.seed(task("t1", "First"), task("t2", "Second"))

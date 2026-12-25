@@ -91,6 +91,7 @@ filters: Mapping<String, Listing<String>> = new {
     "package.json"
     "package-lock.json"
     ".releaserc.json"
+    "scripts/release/semantic-release-notes-limit.cjs"
     "mise.toml"
     ".github/workflows/release.yml"
     ".github/workflows/semantic-release.yml"

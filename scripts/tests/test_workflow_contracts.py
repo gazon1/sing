@@ -432,6 +432,34 @@ class ReleaseContractTest(unittest.TestCase):
         self.assertEqual(["meta", "publish"], cleanup.get("needs"))
 
 
+class ReleaseCallerContractTest(unittest.TestCase):
+    """The caller of the release: the job of `ci.yml` that starts it.
+
+    A push to `main` skips the pull-request lanes, and GitHub propagates a
+    skip through the `needs` graph. A job whose ancestor was skipped is
+    skipped too unless its own condition says `always()` — so the release job
+    has to say it, or it inherits the skip of lanes it never sees and never
+    runs. The gate's conclusion stays in the same condition: `always()` alone
+    would publish from a red gate. ADR
+    `2026-12-24-the-release-job-survives-the-skipped-lanes.md`.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.ci = workflow_document(WORKFLOWS_DIR / "ci.yml")
+
+    def test_the_release_job_survives_the_skipped_lanes_of_the_gate(self) -> None:
+        condition = self.ci["jobs"]["release"].get("if") or ""
+        self.assertIn("always()", condition)
+        self.assertIn("!cancelled()", condition)
+
+    def test_the_release_job_still_waits_for_the_gates_conclusion(self) -> None:
+        condition = self.ci["jobs"]["release"].get("if") or ""
+        self.assertIn("needs.ci-gate.result == 'success'", condition)
+        self.assertIn("github.event_name == 'push'", condition)
+        self.assertIn("github.ref == 'refs/heads/main'", condition)
+
+
 class ArtifactContractTest(unittest.TestCase):
     """The artifacts: their names, their paths and who consumes them."""
 
