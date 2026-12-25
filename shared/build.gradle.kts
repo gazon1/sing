@@ -790,6 +790,11 @@ kotlin {
             // Kermit Koin integration (JVM-only)
             implementation(libs.kermit.koin)
 
+            // KMP WorkManager JVM backend (JitPack). Retained only in jvmMain; common/android
+            // source sets must not acquire it. Sync policy stays in Sing.
+            implementation(libs.kmpworkmanager.core)
+            implementation(libs.kmpworkmanager.jvm)
+
             // Koin
             implementation(libs.koin.core)
 
