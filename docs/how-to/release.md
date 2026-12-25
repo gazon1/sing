@@ -265,7 +265,7 @@ where that grammar is written down.
 | `branches` | `["main"]` | Only `main` publishes. A feature branch, a hotfix branch, a pull request and a manual run never allocate a version. |
 | `tagFormat` | `v${version}` | The tag of a release is `v` + the SemVer version. |
 | `commit-analyzer` | `angular` preset plus the rules above | One grammar, one rule set — the same one the PR title check uses. |
-| `release-notes-generator` | default | The notes are the GitHub Release body. |
+| `scripts/release/semantic-release-notes-limit.cjs` | local plugin | The notes are the GitHub Release body. The plugin writes the notes of `@semantic-release/release-notes-generator` and cuts the body at the limit GitHub puts on it. |
 | `@semantic-release/github` | `draftRelease: true` | The draft is created with the notes and published by the publisher, after the artifacts are verified. |
 | comments and labels | off | The release job needs no pull-request write permission. |
 | `@semantic-release/changelog`, `@semantic-release/git` | **not used** | The GitHub Release is the changelog. There is no generated file and no commit that writes one. |
@@ -280,6 +280,13 @@ commits writes such a body — the notes of the 2081 commits between `v0.2.2` an
 cut says in the body that the whole list of the commits is in the compare link.
 The notes themselves are not shortened: the commits are still analysed, still
 counted and still listed, and only the body that GitHub reads is cut.
+
+The cut is a `generateNotes` step — the step that writes the notes — and not a
+`prepare` step: semantic-release hands every plugin a copy of the context, so
+a step that shortens `context.nextRelease.notes` shortens its own copy and
+nothing else. The plugin is therefore the only writer of the notes, and the
+standard generator is not a step of the configuration: the notes of two
+`generateNotes` steps are joined together.
 
 **The previous release** is the highest **stable** tag. A release candidate
 (`v0.2.3-rc.7`) is not a stable release: it does not move the version forward, so
@@ -1026,7 +1033,7 @@ opinion.
 | The publisher | `.github/workflows/release.yml` |
 | The title check | `.github/workflows/ci.yml` — the `pr-title` job, inside the `ci-gate` verdict |
 | The version facts of a tag | `scripts/release/release-versions.sh` |
-| The cut of the release body | `scripts/release/semantic-release-notes-limit.cjs` |
+| The notes of the release, and the cut of the body | `scripts/release/semantic-release-notes-limit.cjs` |
 | The wait for the release draft | `scripts/release/wait-for-release-draft.sh` |
 | The policy's own tests | `scripts/tests/test_release_policy.py` |
 | The version facts' own tests | `scripts/tests/test_release_versions.py` |
