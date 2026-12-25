@@ -999,6 +999,19 @@ val archTest =
                 .withPropertyName("archScannedRoot$index")
                 .withPathSensitivity(PathSensitivity.RELATIVE)
         }
+        // The desktop shell's production sources, declared with a literal path.
+        //
+        // The loop above declares the same tree, but through a variable, and
+        // `scripts/check-test-task-inputs.py` reads this file as text: it recognises a
+        // path it can resolve and nothing else. A root the gate cannot see is a root the
+        // gate does not check, and the check it makes — that a path-valued system property
+        // pointing outside the module is declared as an input — was failing on
+        // `desktopApp.root`, the root the focus inventory reads. The property names the
+        // tree the gates walk; this input is what makes a change to it re-run them.
+        inputs
+            .dir(rootProject.layout.projectDirectory.dir("desktopApp/src/main/kotlin"))
+            .withPropertyName("archDesktopAppProductionRoot")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
         // `commonMain` is read by the gates as well — the rich-text boundary
         // gate walks it for the adapter's own files — so it is an input here.
         inputs
