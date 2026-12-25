@@ -3,9 +3,16 @@ package com.singularity.todo.core.di
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import com.singularity.todo.core.database.AppDatabase
+import com.singularity.todo.core.settings.SettingsDataStoreMigration
 import com.singularity.todo.core.settings.SettingsMigrationGate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.io.TempDir
+import org.koin.core.qualifier.named
 import org.koin.dsl.koinApplication
 import java.nio.file.Files
 import java.nio.file.Path
@@ -49,7 +56,7 @@ class JvmPlatformModuleResolutionIsolationTest {
     @Test
     fun `the settings migration starts on first use, not at construction`(
         @TempDir tempRoot: Path,
-    ) {
+    ) = runTest {
         val app = koinApplication { modules(listOf(jvmPlatformModule(tempRoot.toFile()))) }
         try {
             assertFalse(
@@ -63,6 +70,21 @@ class JvmPlatformModuleResolutionIsolationTest {
                 app.koin.get<SettingsMigrationGate>().isStarted,
                 "resolving the settings did not start the settings migration",
             )
+
+            // The migration runs in the background and writes the settings files under
+            // the root it was given. The temporary directory is deleted when the test
+            // ends, so the test waits for the write: a migration that lands after the
+            // cleanup puts the directory back, and the cleanup then fails with
+            // "Failed to delete temp directory".
+            val state = app.koin.get<DataStore<Preferences>>(named("state"))
+            // The wait is in real time: the migration writes on the IO dispatcher, which
+            // is not the scheduler of the test, so a virtual deadline would expire before
+            // the write it waits for.
+            withContext(Dispatchers.Default) {
+                withTimeout(30_000) {
+                    state.data.first { SettingsDataStoreMigration.SCHEMA_VERSION_KEY in it }
+                }
+            }
         } finally {
             app.close()
         }
