@@ -39,6 +39,10 @@ build.
   workflow_dispatch (a manual run) ── meta ── android-dry-run
         (no environment, no signing credential, unsigned artifacts,
          nothing published)
+
+  workflow_dispatch (a manual run) ── dry-run
+        semantic-release-dry-run.yml (its own workflow): the version and the
+        notes the next release would have, written nowhere
 ```
 
 There is one chain and one chain only. The push to `main` starts `ci.yml`; the
@@ -560,8 +564,8 @@ the default for everything that does not say otherwise.
 | Workflow | Job | `permissions` | Environment | Secrets it can read | What it may do |
 |---|---|---|---|---|---|
 | `ci.yml` | `release` | `contents: read` | — | the App key, passed to the called workflow | call the release workflow after the gate |
-| `semantic-release-dry-run.yml` | `dry-run` | `contents: write` | — | **none** | call the release workflow as a rehearsal, with the token of the run |
-| `semantic-release.yml` | `release` | inherited from the caller | — | none (the App token is minted before the checkout and IS the credential of the checkout) | read the history, push the tag, create the draft |
+| `semantic-release-dry-run.yml` | `dry-run` | `contents: write` | — | **none** | run the release policy as a rehearsal, with the token of the run |
+| `semantic-release.yml` | `release` | `contents: read` (the workflow's own; its only caller grants the same) | — | none (the App token is minted before the checkout and IS the credential of the checkout) | read the history, push the tag, create the draft |
 | `release.yml` | `meta` | `checks: read`, `contents: read` | — | **none** | read the tag, compute the version facts, check that the tag is on `main` and that the `CI gate` of this SHA is green, and ask once what the release of the tag is |
 | `release.yml` | `android` | `contents: read` | `android-signing` | `ANDROID_KEYSTORE_*`, `GOOGLE_CLIENT_ID` | build and verify the APK, sign it — a tag push only |
 | `release.yml` | `android-dry-run` | `contents: read` | — | `GOOGLE_CLIENT_ID` | build the same APK and verify its identity, unsigned — a manual run only |
@@ -573,13 +577,14 @@ the default for everything that does not say otherwise.
 
 Some things follow from the table:
 
-- **The permissions live with the callers, not with the called workflow.**
-  `semantic-release.yml` declares none: a called workflow may only narrow what
-  its caller granted, and a called workflow that asks for more does not run
-  degraded — it does not start at all (`The workflow is requesting 'contents:
-  write', but is only allowed 'contents: read'`). So the two callers say what
-  their own path needs: the publication (`ci.yml`) grants `contents: read`,
-  and the rehearsal (`semantic-release-dry-run.yml`) grants `contents: write`.
+- **The two paths do not share a workflow, and each one declares its own
+  permission.** `semantic-release.yml` is the publication and declares
+  `contents: read` — the permission its only caller (`ci.yml`) grants. The
+  rehearsal is a workflow of its own (`semantic-release-dry-run.yml`) and grants
+  `contents: write`. They cannot be one workflow with a switch: a called
+  workflow may only narrow what its caller granted, and a called workflow that
+  asks for more does not run degraded — it does not start at all (`The workflow
+  is requesting 'contents: write', but is only allowed 'contents: read'`).
   The rehearsal needs the write because semantic-release verifies that its
   credential may push the tag *before* it looks at whether it is a dry run —
   a read-only token fails that check with EGITNOPERMISSION and the validation
@@ -588,10 +593,13 @@ Some things follow from the table:
 - **The write is at the job, not at the workflow.** `semantic-release-dry-run.yml`
   declares `contents: read` for the workflow and `contents: write` for the
   `dry-run` job, and the job-level declaration wins. The rehearsal is the only
-  path that writes, and the file that says so is the file that runs it: a
-  workflow-level write would hand the write to every future job of that
+  path that writes, and the file that says so is the file that runs the tool:
+  a workflow-level write would hand the write to every future job of that
   workflow, and the code-scanning gate treats a workflow-level write together
-  with a job-level write as a finding.
+  with a job-level write as a finding. The same gate reads every workflow file
+  on its own: a file whose job asks for `contents: write` is a finding unless
+  the file itself runs a release tool — which is why the rehearsal runs
+  semantic-release itself instead of calling a workflow that runs it.
 - **A build job cannot publish.** `android` and `desktop` have `contents: read`
 and no release environment. They cannot create a release, push a tag, attest an
   artifact or touch the package repository.
@@ -605,10 +613,11 @@ and no release environment. They cannot create a release, push a tag, attest an
   because there was no key to sign it with. The signed jobs
   (`android`) and the `publish` job run for a tag push and
   for nothing else, so the credentials they hold are reachable only from the
-  tag that `semantic-release` created. The rehearsal of `semantic-release.yml`
-  runs `--dry-run --no-ci` with the `GITHUB_TOKEN` of the run, and it is the only
-  mode a manual run can reach: the manual dispatch has no input that turns it
-  into a publication, so it never holds the App token at all. The token of the
+  tag that `semantic-release` created. The rehearsal
+  (`semantic-release-dry-run.yml`) runs `--dry-run --no-ci` with the
+  `GITHUB_TOKEN` of the run, and it is the only mode a manual run can reach:
+  the manual dispatch has no input that turns it into a publication, so it
+  never holds the App token at all. The token of the
   run may write the repository, and the step proves that it did not: the tags
   and the releases are read before and after the analysis, and a difference
   fails the run.
@@ -758,13 +767,17 @@ reusable workflow cannot read the caller's secrets on its own, so the
 passing is an explicit grant — the caller decides which credential the
 called workflow holds.
 
-The rehearsal passes **no secret at all**: `semantic-release-dry-run.yml`
-calls the same reusable workflow with `publish = false` and hands it nothing
-but the token of the run. The App key is therefore not required at the call
-site — a workflow that demands the key of a caller that deliberately holds
-none cannot be called by that caller — and the publication still fails closed
-without it: the App token step refuses an empty token, and minting the token
-without the key fails.
+The rehearsal passes **no secret at all**: `semantic-release-dry-run.yml` is a
+workflow of its own, it runs the release tool itself, and it holds nothing but
+the token of the run. It is not a caller of the reusable workflow any more, so
+there is no call site that could demand the App key — and the publication still
+fails closed without it: the App token step refuses an empty token, and
+minting the token without the key fails. The two paths stay apart for another
+reason as well: the code-scanning gate reads each workflow file on its own and
+flags a job that asks for `contents: write` unless that file itself runs the
+release tool — a caller that only calls a workflow that runs it is flagged.
+ADR
+`docs/decisions/2026-12-25-the-rehearsal-owns-the-invocation-it-makes.md`.
 
 ## The tag ruleset
 
@@ -974,8 +987,8 @@ moved: a release that was published stays published, and the history stays the
 history.
 
 1. **Stop the caller.** The `release` job of `ci.yml` is the only caller that
-   publishes — the rehearsal in `semantic-release-dry-run.yml` is the other
-   one, and it publishes nothing by construction. Remove that job — or make
+   publishes — the rehearsal in `semantic-release-dry-run.yml` is a workflow
+   of its own and publishes nothing by construction. Remove that job — or make
    its condition false — and merge the change. From that moment no push to
    `main` allocates a version, creates a tag or creates a draft.
 2. **Leave the tag ruleset in place.** A ruleset that refuses a hand-made

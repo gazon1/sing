@@ -298,6 +298,11 @@ class SecurityContractTest(unittest.TestCase):
             ("prune-stale-branches.yml", "prune"),
             ("ops-3827-production-release.yml", "probe"),
             ("semantic-release.yml", "release"),
+            # The rehearsal keeps the credential because the tool has to ask
+            # the remote whether it may push the tag before it computes
+            # anything: a read-only token fails that check and the rehearsal
+            # computes nothing at all.
+            ("semantic-release-dry-run.yml", "dry-run"),
         }
         for name, document in self.documents.items():
             for job, body in (document.get("jobs") or {}).items():
@@ -384,19 +389,31 @@ class ReusableWorkflowContractTest(unittest.TestCase):
         self.assertFalse(call["inputs"]["device"]["required"])
 
     def test_the_semantic_release_declares_its_publish_boundary(self) -> None:
-        """The publication is opt-in, and the token is a declared secret.
+        """The publication is a workflow of its own, and the token is a declared secret.
 
         The key is not REQUIRED at the call site: the rehearsal holds no
         secret, and a workflow that demands the key of a caller that holds
         none cannot be called by that caller. The publication still fails
         closed without the key — the App token step refuses an empty token.
+
+        The reusable workflow has no input: it publishes, and the only way
+        into it is the CI pipeline on a push to main. The rehearsal is a
+        workflow of its own and never reaches it.
         """
         release = workflow_document(WORKFLOWS_DIR / "semantic-release.yml")
         call = triggers(release)["workflow_call"]
-        self.assertEqual(["publish"], list(call["inputs"]))
-        self.assertFalse(call["inputs"]["publish"]["default"])
+        self.assertNotIn("inputs", call)
         self.assertEqual(["RELEASE_APP_PRIVATE_KEY", "RELEASE_APP_ID"], list(call["secrets"]))
         self.assertFalse(call["secrets"]["RELEASE_APP_PRIVATE_KEY"]["required"])
+        # The only way in is the CI pipeline, on a push to main, after the
+        # gate succeeded.
+        ci = workflow_document(WORKFLOWS_DIR / "ci.yml")
+        caller = ci["jobs"]["release"]
+        self.assertEqual("./.github/workflows/semantic-release.yml", caller["uses"])
+        condition = str(caller.get("if"))
+        self.assertIn("needs.ci-gate.result == 'success'", condition)
+        self.assertIn("github.event_name == 'push'", condition)
+        self.assertIn("github.ref == 'refs/heads/main'", condition)
 
 
 class ReleaseContractTest(unittest.TestCase):
