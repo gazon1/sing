@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Tag
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
@@ -26,6 +27,42 @@ import kotlin.test.assertTrue
  */
 @Tag("fast")
 class PrimaryInputFocusScanScopeTest {
+    /**
+     * The production roots the gate reads, by source set.
+     *
+     * The list is written down here on purpose: it is the scope the gate is expected to
+     * cover, and a scope nobody wrote down is a scope that can shrink in silence. A root
+     * that stops being declared — a source set that moved, a module that stopped being
+     * configured — fails here instead of quietly disappearing from the scan.
+     */
+    private val expectedRoots =
+        listOf(
+            "shared.commonMain",
+            "shared.androidMain",
+            "shared.jvmMain",
+            "shared.jvmAndroidMain",
+            "coreDomain.commonMain",
+            "coreDatabase.commonMain",
+            "coreDatabase.androidMain",
+            "coreDatabase.jvmMain",
+            "mvi.commonMain",
+            "desktopApp.main",
+            "androidApp.main",
+        )
+
+    @Test
+    fun `the scan reads every production source set of the build`() {
+        val declared = SourceScan.productionRootList().map { it.id }.sorted()
+
+        assertEquals(
+            expectedRoots.sorted(),
+            declared,
+            "the roots the gate reads are not the roots it is expected to read. A source " +
+                "set that holds production code and is not read is a hole in the gate, and " +
+                "a hole in the gate reports green about the code it never read",
+        )
+    }
+
     @Test
     fun `the scan reads the app shells' production sources`() {
         val shells =
@@ -68,7 +105,12 @@ class PrimaryInputFocusScanScopeTest {
     fun `a focus call in a desktop production source is detected`() {
         val sites =
             FocusCallSiteReader.callSites(
-                listOf(FocusCallSiteReader.fixtureRoot("arch/focus/desktopApp/main/kotlin")),
+                listOf(
+                    FocusCallSiteReader.fixtureProductionRoot(
+                        "desktopApp.main",
+                        "arch/focus/desktopApp/main/kotlin",
+                    ),
+                ),
             )
 
         assertTrue(
@@ -83,10 +125,136 @@ class PrimaryInputFocusScanScopeTest {
     }
 
     @Test
+    fun `a focus call in a platform production source is detected`() {
+        val platforms =
+            listOf(
+                "shared.androidMain" to "arch/focus/shared/androidMain/kotlin",
+                "shared.jvmMain" to "arch/focus/shared/jvmMain/kotlin",
+                "shared.jvmAndroidMain" to "arch/focus/shared/jvmAndroidMain/kotlin",
+            )
+
+        platforms.forEach { (id, path) ->
+            val sites =
+                FocusCallSiteReader.callSites(
+                    listOf(FocusCallSiteReader.fixtureProductionRoot(id, path)),
+                )
+
+            assertTrue(
+                sites.values.any { it.requests == 1 },
+                "the focus request of the $id production source was not counted: $sites. The " +
+                    "platform source sets are production code, and a gate that reads only the " +
+                    "common code reports green about the code it never read",
+            )
+        }
+    }
+
+    @Test
+    fun `a file of the same name in two roots keeps both call sites`() {
+        val sites =
+            FocusCallSiteReader.callSites(
+                listOf(
+                    FocusCallSiteReader.fixtureProductionRoot(
+                        "shared.commonMain",
+                        "arch/focus/shared/commonMain/kotlin",
+                    ),
+                    FocusCallSiteReader.fixtureProductionRoot(
+                        "shared.androidMain",
+                        "arch/focus/shared/androidMain/kotlin",
+                    ),
+                ),
+            )
+
+        assertEquals(
+            2,
+            sites.size,
+            "the two source sets hold a file of the same name, and one of the two call sites " +
+                "is gone: $sites. An inventory keyed by the path alone lets the second root " +
+                "overwrite the first, and a call site that disappears from the inventory is a " +
+                "call site nobody wrote down",
+        )
+
+        assertEquals(
+            listOf("shared.androidMain::App.kt", "shared.commonMain::App.kt"),
+            sites.keys.sorted(),
+            "the two call sites must name the source set they are in: $sites",
+        )
+    }
+
+    // ── the roots the gate reads ───────────────────────────────────────────────
+
+    @Test
+    fun `a root the build does not give a path is not ignored`() {
+        val failure =
+            assertFailsWith<IllegalStateException> {
+                SourceScan.resolveProductionRoots(listOf("shared.commonMain")) { null }
+            }
+
+        assertTrue(
+            failure.message.orEmpty().contains("shared.commonMain"),
+            "the failure must name the source set whose root is missing: ${failure.message}",
+        )
+    }
+
+    @Test
+    fun `a root whose directory is missing is not ignored`() {
+        val missing = FocusCallSiteReader.fixtureRoot("arch/focus/roots/thereIsNoSuchRoot")
+
+        val failure =
+            assertFailsWith<IllegalStateException> {
+                SourceScan.resolveProductionRoots(listOf("shared.commonMain")) { missing.path }
+            }
+
+        val message = failure.message.orEmpty()
+        assertTrue(
+            message.contains("shared.commonMain") && message.contains(missing.path),
+            "the failure must name the source set and the path it expected: $message",
+        )
+    }
+
+    @Test
+    fun `a root without the package directory is not ignored`() {
+        val withoutPackage = FocusCallSiteReader.fixtureRoot("arch/focus/roots/withoutPackage")
+
+        val failure =
+            assertFailsWith<IllegalStateException> {
+                SourceScan.resolveProductionRoots(listOf("shared.commonMain")) { withoutPackage.path }
+            }
+
+        assertTrue(
+            failure.message.orEmpty().contains("shared.commonMain"),
+            "the failure must name the source set whose package is missing: ${failure.message}",
+        )
+    }
+
+    @Test
+    fun `a root the build declares is resolved`() {
+        val roots =
+            SourceScan.resolveProductionRoots(listOf("fixture.withPackage")) { _ ->
+                FocusCallSiteReader.fixtureRoot("arch/focus/roots/withPackage").path
+            }
+
+        assertEquals(1, roots.size, "the declared root was not resolved: $roots")
+        assertEquals(
+            "fixture.withPackage",
+            roots.single().id,
+            "the resolved root must keep the identity of the source set it belongs to",
+        )
+        assertTrue(
+            roots.single().root.isDirectory,
+            "the resolved root must be the directory the gate walks: ${roots.single().root}",
+        )
+    }
+
+    @Test
     fun `a focus call in an android production source is detected`() {
         val sites =
             FocusCallSiteReader.callSites(
-                listOf(FocusCallSiteReader.fixtureRoot("arch/focus/androidApp/main/kotlin")),
+                listOf(
+                    FocusCallSiteReader.fixtureProductionRoot(
+                        "androidApp.main",
+                        "arch/focus/androidApp/main/kotlin",
+                    ),
+                ),
             )
 
         assertTrue(
@@ -104,7 +272,12 @@ class PrimaryInputFocusScanScopeTest {
     fun `a focus call in a test source is not counted`() {
         val sites =
             FocusCallSiteReader.callSites(
-                listOf(FocusCallSiteReader.fixtureRoot("arch/focus/desktopApp/jvmTest/kotlin")),
+                listOf(
+                    FocusCallSiteReader.fixtureProductionRoot(
+                        "desktopApp.jvmTest",
+                        "arch/focus/desktopApp/jvmTest/kotlin",
+                    ),
+                ),
             )
 
         assertEquals(

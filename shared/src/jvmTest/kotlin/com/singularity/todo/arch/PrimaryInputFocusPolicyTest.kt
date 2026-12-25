@@ -8,6 +8,16 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
+ * The path of a call site key: the file's path, without the source set it is in.
+ *
+ * The key of a call site names the source set it belongs to and the path of the
+ * file in it, and the two are separated by `::`. A key that names no source set
+ * is a path already — the fixtures the tests read are paths — and it is
+ * returned as it is.
+ */
+private fun pathOf(key: String): String = FocusCallSiteReader.pathOf(key)
+
+/**
  * The focus policy is enforced, not merely written down.
  *
  * ## What the policy is
@@ -114,8 +124,7 @@ class PrimaryInputFocusPolicyTest {
                 "check that SourceScan.productionSources still covers commonMain",
         )
 
-        val recorded = inventoryRows().flatMap { it.files }.toSet()
-        val unrecorded = asking.filterNot { it in recorded }.sorted()
+        val unrecorded = asking.filterNot { key -> inventoryRows().any { it.names(key) } }.sorted()
 
         assertTrue(
             unrecorded.isEmpty(),
@@ -141,7 +150,7 @@ class PrimaryInputFocusPolicyTest {
 
         assertEquals(
             marked.sorted(),
-            viaHelper.sorted(),
+            viaHelper.map { pathOf(it) }.distinct().sorted(),
             "the screens that take the focus and the table's autofocus rows disagree",
         )
     }
@@ -154,7 +163,10 @@ class PrimaryInputFocusPolicyTest {
                 .flatMap { it.files }
                 .toSet()
 
-        val offending = askingForFocus().filter { it in none }.sorted()
+        val offending =
+            askingForFocus()
+                .filter { key -> none.any { file -> pathOf(file) == pathOf(key) } }
+                .sorted()
 
         assertTrue(
             offending.isEmpty(),
@@ -557,10 +569,20 @@ class PrimaryInputFocusPolicyTest {
      * the number the reader compares the production code against, so a row that says one and a
      * file that makes two is a mismatch the build reports.
      */
-    private data class Row(val files: List<String>, val decision: String, val kind: Kind, val count: Int)
+    private data class Row(val files: List<String>, val decision: String, val kind: Kind, val count: Int) {
+        /**
+         * Whether this row names the call site [key].
+         *
+         * A row names a file by its path — `feature/search/SearchScreen.kt` — and a call site
+         * carries the source set it is in as well. The two are compared by the path, and a row
+         * that names the source set too (`shared.commonMain::feature/search/SearchScreen.kt`)
+         * names exactly one call site.
+         */
+        fun names(key: String): Boolean = files.any { file -> file == key || pathOf(file) == pathOf(key) }
+    }
 
-    /** The focus calls every production file makes, keyed by path. */
-    private fun callSites(): Map<String, CallSites> = FocusCallSiteReader.callSites(SourceScan.productionRoots())
+    /** The focus calls every production file makes, keyed by source set and path. */
+    private fun callSites(): Map<String, CallSites> = FocusCallSiteReader.callSites(SourceScan.productionRootList())
 
     /** The production files that ask for the focus, as paths relative to the package root. */
     private fun askingForFocus(): List<String> =
@@ -586,11 +608,11 @@ class PrimaryInputFocusPolicyTest {
     /** The files that take the Tab key away from the document, with the number of overrides. */
     private fun tabOverrideCounts(): Map<String, Int> =
         SourceScan.productionSources
-            .map { FocusCallSiteReader.relativePath(it.file, SourceScan.productionRoots()) to it.text }
-            .filter { (path, _) -> path != traversalHelper }
-            .mapNotNull { (path, text) ->
+            .map { FocusCallSiteReader.keyOf(it.file, SourceScan.productionRootList()) to it.text }
+            .filter { (key, _) -> pathOf(key) != traversalHelper }
+            .mapNotNull { (key, text) ->
                 val count = FocusCallSiteReader.countCalls(KotlinText.stripCode(text), tabOverrideCall)
-                if (count == 0) null else path to count
+                if (count == 0) null else key to count
             }.toMap()
 
     /**
@@ -604,14 +626,13 @@ class PrimaryInputFocusPolicyTest {
         sites: Map<String, CallSites>,
     ): List<String> {
         val problems = mutableListOf<String>()
-        val named = rows.flatMap { it.files }.toSet()
 
         sites
             .filterValues { it.autofocus > 0 || it.requests > 0 || it.clears > 0 }
-            .filterKeys { it !in named }
-            .forEach { (file, counts) ->
+            .filterKeys { key -> rows.none { it.names(key) } }
+            .forEach { (key, counts) ->
                 problems +=
-                    "$file touches the focus (${counts.autofocus} autofocus, " +
+                    "$key touches the focus (${counts.autofocus} autofocus, " +
                     "${counts.requests} request, ${counts.clears} clear) and no inventory " +
                     "row names it"
             }
@@ -619,10 +640,10 @@ class PrimaryInputFocusPolicyTest {
         // A file that gives the focus back has to be described by a hand-back row. A row
         // that says the screen takes no focus cannot stand in for one: the file would
         // clear the focus behind the mark and the table would say nothing about it.
-        sites.forEach { (file, counts) ->
-            if (counts.clears > 0 && rows.none { it.kind == Kind.CLEAR && file in it.files }) {
+        sites.forEach { (key, counts) ->
+            if (counts.clears > 0 && rows.none { it.kind == Kind.CLEAR && it.names(key) }) {
                 problems +=
-                    "$file clears the focus, and the inventory records no hand-back for it"
+                    "$key clears the focus, and the inventory records no hand-back for it"
             }
         }
 
@@ -630,13 +651,33 @@ class PrimaryInputFocusPolicyTest {
         // checked: the table's numbers against the code's numbers, kind by kind. A file the table
         // does not name is reported above; a file it names too often, too rarely or not at all
         // is reported here.
-        (sites.keys + rows.flatMap { it.files }).distinct().forEach { file ->
-            val counts = sites[file] ?: CallSites(autofocus = 0, requests = 0, clears = 0)
+        rows.flatMap { it.files }.distinct().forEach { file ->
+            val matching = sitesOf(file, sites)
+            if (matching.size > 1) {
+                // Two source sets hold a file of the same name, and the table names the
+                // file. Which of the two the row is about is not something the table can
+                // say by path alone, so the row has to name the source set.
+                problems +=
+                    "the inventory names $file, but ${matching.size} source sets hold it: " +
+                    matching.keys.sorted().joinToString(", ") +
+                    " — name the source set in the row"
+                return@forEach
+            }
+            val counts = matching.values.firstOrNull() ?: CallSites(autofocus = 0, requests = 0, clears = 0)
             problems += countProblems(rows, file, counts)
         }
 
         return problems.distinct()
     }
+
+    /**
+     * The call sites a file names: the ones whose path is the file's path, and the one whose
+     * key is the file itself when the row names the source set as well.
+     */
+    private fun sitesOf(
+        file: String,
+        sites: Map<String, CallSites>,
+    ): Map<String, CallSites> = sites.filterKeys { key -> key == file || pathOf(key) == pathOf(file) }
 
     /** The mismatch between one inventory row and the calls in the file it names. */
     private fun countProblems(
@@ -700,15 +741,16 @@ class PrimaryInputFocusPolicyTest {
     /** What does not add up between the ADR's traversal table and the production code. */
     private fun tabOverrideProblems(counts: Map<String, Int>): List<String> {
         val problems = mutableListOf<String>()
-        counts.forEach { (file, count) ->
+        counts.forEach { (key, count) ->
+            val file = pathOf(key)
             if (file != titleComponent) {
-                problems += "$file overrides the Tab key; only the task title may"
+                problems += "$key overrides the Tab key; only the task title may"
             }
             if (count != 1) {
-                problems += "$file overrides the Tab key $count time(s); the title overrides it once"
+                problems += "$key overrides the Tab key $count time(s); the title overrides it once"
             }
         }
-        if (counts.keys.isNotEmpty() && titleComponent !in counts) {
+        if (counts.keys.isNotEmpty() && counts.keys.none { pathOf(it) == titleComponent }) {
             problems += "the task title no longer overrides the Tab key"
         }
         return problems

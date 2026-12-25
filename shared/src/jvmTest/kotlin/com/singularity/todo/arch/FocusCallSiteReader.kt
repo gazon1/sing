@@ -27,17 +27,57 @@ internal object FocusCallSiteReader {
     const val POLICY_HELPER = "core/ui/focus/PrimaryInputFocus.kt"
 
     /**
-     * The focus calls the files under [roots] make, keyed by path relative to their root.
+     * The focus calls the files under [roots] make, keyed by the source set they are in and
+     * the path relative to their root.
+     *
+     * The key names the source set because the path alone is not an identity: `App.kt` is in
+     * `commonMain`, in `androidMain` and in `jvmMain`, and a map keyed by the path lets the
+     * second of them overwrite the first. A call site that disappears from the inventory is a
+     * call site nobody wrote down.
      */
-    fun callSites(roots: List<File>): Map<String, CallSites> =
+    fun callSites(roots: List<SourceScan.ProductionRoot>): Map<String, CallSites> =
         SourceScan
-            .sourcesUnder(roots)
-            .map { relativePath(it.file, roots) to it.text }
-            .filter { (path, _) -> path != POLICY_HELPER }
-            .mapNotNull { (path, text) ->
+            .sourcesUnder(roots.map { it.root })
+            .map { source -> keyOf(source.file, roots) to source.text }
+            .filter { (key, _) -> pathOf(key) != POLICY_HELPER }
+            .mapNotNull { (key, text) ->
                 val sites = callSitesIn(text)
-                if (sites.autofocus == 0 && sites.requests == 0 && sites.clears == 0) null else path to sites
+                if (sites.autofocus == 0 && sites.requests == 0 && sites.clears == 0) null else key to sites
             }.toMap()
+
+    /**
+     * The key of a file: the source set it is in, and its path relative to the root.
+     *
+     * The two are separated by `::`, which no path holds: the path part of a key is read
+     * back with [pathOf], and a path that held the separator would make that read ambiguous.
+     */
+    fun keyOf(
+        file: File,
+        roots: List<SourceScan.ProductionRoot>,
+    ): String {
+        val root =
+            roots
+                .filter { file.path.startsWith(it.root.path) }
+                .maxByOrNull { it.root.path.length }
+                ?: error("the file ${file.path} is not under any production root")
+        val path =
+            file.path
+                .removePrefix(root.root.path)
+                .trimStart('/')
+                .replace(File.separatorChar, '/')
+        return "${root.id}::$path"
+    }
+
+    /**
+     * The path of a key: everything after the source set it names.
+     *
+     * A key that names no source set is a path already, and it is returned as it is —
+     * the rule is the same whether the key comes from a scan or from a fixture.
+     */
+    fun pathOf(key: String): String = key.substringAfter(KEY_SEPARATOR)
+
+    /** What separates the source set of a key from the path in it. */
+    const val KEY_SEPARATOR = "::"
 
     /**
      * The autofocus call: the policy helper, asked for the focus.
@@ -88,19 +128,6 @@ internal object FocusCallSiteReader {
         call: Regex,
     ): Int = call.findAll(code).count()
 
-    /** The path of [file] relative to the `com/singularity/todo` package root. */
-    fun relativePath(
-        file: File,
-        roots: List<File> = SourceScan.productionRoots(),
-    ): String {
-        val path = file.path.replace(File.separatorChar, '/')
-        val root =
-            roots.firstOrNull {
-                path.startsWith(it.path.replace(File.separatorChar, '/'))
-            } ?: error("the file $path is not under any production root")
-        return path.removePrefix(root.path.replace(File.separatorChar, '/')).removePrefix("/")
-    }
-
     /**
      * A fixture tree that stands for a source set of a shell.
      *
@@ -118,4 +145,17 @@ internal object FocusCallSiteReader {
                 ),
             path,
         )
+
+    /**
+     * A fixture tree that stands for a source set, as a production root of its own.
+     *
+     * The fixtures live outside the Kotlin source path, so they never compile: a tree that
+     * exists to be read has to stay out of the build, or the control becomes a real failing
+     * test. They are read by the same rule the product's sources are read by, which is the
+     * whole point of a control.
+     */
+    fun fixtureProductionRoot(
+        id: String,
+        path: String,
+    ): SourceScan.ProductionRoot = SourceScan.ProductionRoot(id, fixtureRoot(path))
 }

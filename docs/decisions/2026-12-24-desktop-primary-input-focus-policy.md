@@ -97,13 +97,32 @@ that is not in this table does not exist: the table is the whole inventory, and
 it is the answer to "does every autofocus have a decision behind it?".
 
 **What the scan reads.** The production sources of every module the app is
-built from: `:shared`'s `commonMain`, the desktop shell's JVM sources
-(`:desktopApp`'s `src/main` — the module has no `jvmMain`; it is a JVM module,
-so `main` *is* its JVM source set) and the Android shell's `main`. A focus call
-in a shell is a focus call like any other, and a scan that stops at `:shared`
-reports green about code it never read. The test source sets are not read: a
-test asks for the focus on purpose — to prove that a screen does *not* take it —
-and a test's own setup is not a call site of this policy.
+built from, and of every *production source set* of `:shared`: its `commonMain`,
+its `androidMain`, its `jvmMain` and its `jvmAndroidMain`. The platform source
+sets are production code of the module — a focus call in one is a focus call
+like any other, and a scan that reads only the common code reports green about
+code it never read. The other roots are `:core-domain`'s `commonMain`,
+`:core-database`'s `commonMain`, `androidMain` and `jvmMain`, `:mvi`'s
+`commonMain`, the desktop shell's JVM sources (`:desktopApp`'s `src/main` — the
+module has no `jvmMain`; it is a JVM module, so `main` *is* its JVM source set)
+and the Android shell's `main`.
+
+The roots are the build's answer, not the gate's guess: `:shared`'s own source
+sets are the ones the build configures for production, and a source set the
+build does not configure for a platform is neither a root nor an error. Every
+declared root is resolved or the gate fails, naming the source set and the path
+it expected — a root that is left out in silence is a scan of less code, and a
+scan of less code reports green exactly like a scan of all of it.
+
+A call site is recorded with the source set it is in. Two source sets may hold
+a file of the same name — `App.kt` is in `commonMain`, in `androidMain` and in
+`jvmMain` — and an inventory keyed by the path alone lets the second of them
+overwrite the first. A call site that disappears from the inventory is a call
+site nobody wrote down.
+
+The test source sets are not read: a test asks for the focus on purpose — to
+prove that a screen does *not* take it — and a test's own setup is not a call
+site of this policy.
 
 **What counts as a call.** A call is recognised by its name and its
 parenthesis, not by one exact spelling: `clearFocus(force = true)`,

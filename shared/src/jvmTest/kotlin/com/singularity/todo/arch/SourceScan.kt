@@ -37,6 +37,17 @@ import java.io.File
  */
 internal object SourceScan {
     /**
+     * A production root: the source set it belongs to, and the directory the gates walk.
+     *
+     * The source set is part of the root's identity, not a detail of it. Two source
+     * sets of the same module may hold a file of the same name — `App.kt` is in
+     * `commonMain`, in `androidMain` and in `jvmMain` — and an inventory keyed by
+     * the path alone lets the second of them overwrite the first. The gate that
+     * reads the focus calls keeps both, and says which source set each is in.
+     */
+    data class ProductionRoot(val id: String, val root: File)
+
+    /**
      * The production root of every module the source-reading gates judge.
      *
      * The database, the pure domain models and the MVI runtime each moved out of `:shared`,
@@ -50,33 +61,92 @@ internal object SourceScan {
      * The roots come from the build, so a module that stops being configured shows up
      * as a missing root rather than as a silently narrower scan.
      */
-    fun productionRoots(): List<File> = productionRootList
+    fun productionRoots(): List<File> = productionRootList().map { it.root }
 
-    private val productionRootList: List<File> by lazy {
-        listOfNotNull(
-            sourceSetRoot("commonMain.root"),
-            sourceSetRoot("coreDomain.root"),
-            sourceSetRoot("coreDatabase.root"),
-            sourceSetRoot("mvi.root"),
-            sourceSetRoot("desktopApp.root"),
-            sourceSetRoot("androidApp.root"),
-        ).filterNot { it.isTestSourceRoot() }
-            .map { File(it, PACKAGE_PATH) }
-            .filter { it.isDirectory }
-            .distinct()
+    /**
+     * The production roots, with the source set each of them belongs to.
+     *
+     * The same roots [productionRoots] returns, with the identity that a list of
+     * paths cannot carry: which source set a root is, so that a file of the same
+     * name in two of them does not overwrite the other.
+     */
+    fun productionRootList(): List<ProductionRoot> = productionRootList
+
+    private val productionRootList: List<ProductionRoot> by lazy {
+        resolveProductionRoots(declaredRootIds()) { id -> System.getProperty(ROOT_PROPERTY_PREFIX + id) }
     }
+
+    /**
+     * The roots the build declares, read from the property that names them.
+     *
+     * The declaration is the build's answer to "which production source sets are
+     * there": one id per line, the id of a source set being the source set's name
+     * and the module's. A root that is not declared is a root the gate does not
+     * read, and a gate that reads less code reports green exactly like a gate
+     * that reads all of it.
+     */
+    private fun declaredRootIds(): List<String> {
+        val declared =
+            System.getProperty(ROOTS_PROPERTY)
+                ?: error(
+                    "$ROOTS_PROPERTY system property is not set — see the archTest task config " +
+                        "in shared/build.gradle.kts",
+                )
+        return declared.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    }
+
+    /**
+     * The roots the gates read, resolved from the build's declaration.
+     *
+     * Every declared root is resolved or the gate fails: a root without a path is
+     * a root the build did not declare, and a root whose directory is not there
+     * is a root the gate cannot read. Both were silent before — the scan simply
+     * read less code and reported green — and a silent narrowing of the scope is
+     * the failure mode that costs the most to notice.
+     *
+     * [pathOf] is a parameter so that the resolution can be exercised without a
+     * build: the rule is the same whether the paths come from the build or from
+     * a test.
+     */
+    fun resolveProductionRoots(
+        declaredIds: List<String>,
+        pathOf: (String) -> String?,
+    ): List<ProductionRoot> =
+        declaredIds.map { id ->
+            val path =
+                pathOf(id)
+                    ?: error(
+                        "the production root $id has no path — the build did not declare " +
+                            "$ROOT_PROPERTY_PREFIX$id, and a root without a path is a root the " +
+                            "gate cannot read",
+                    )
+            val sourceSetRoot = File(path)
+            if (!sourceSetRoot.isDirectory) {
+                error(
+                    "the production root $id is missing at $path — the gate cannot read a root " +
+                        "that is not there, and a scan of less code reports green exactly like a " +
+                        "scan of all of it",
+                )
+            }
+            val packageRoot = File(sourceSetRoot, PACKAGE_PATH)
+            if (!packageRoot.isDirectory) {
+                error(
+                    "the production root $id holds no $PACKAGE_PATH package at $packageRoot — the " +
+                        "gate reads the package directory, and a root without one is a root the " +
+                        "gate cannot read",
+                )
+            }
+            ProductionRoot(id, packageRoot)
+        }
+
+    /** The property that names the production roots the gates read. */
+    private const val ROOTS_PROPERTY = "focusRoots.list"
+
+    /** The prefix of the property that carries the path of one root. */
+    private const val ROOT_PROPERTY_PREFIX = "focusRoot."
 
     /** The path of the package every module's production sources live under. */
     private const val PACKAGE_PATH = "com/singularity/todo"
-
-    /**
-     * The source-set roots of every module the source-reading gates judge.
-     *
-     * A *source set* root — `src/<set>/kotlin` — rather than the package root under it: the
-     * source set is what says whether the sources below it are the product's or a test's, and
-     * the package root cannot say it (a test source set has the same package path).
-     */
-    private fun sourceSetRoot(property: String): File? = System.getProperty(property)?.let { File(it) }
 
     /**
      * Whether the root holds the sources of a *test* rather than of the product.
@@ -85,13 +155,14 @@ internal object SourceScan {
      * because a test may ask for the focus: the desktop tests do it on purpose, to prove that
      * a screen does not. A root that is not exempt is production code, and the gates judge it.
      *
-     * The name is read from the root's own path — the directory above `kotlin` — so a root
-     * that is declared as a test source set is refused whatever it contains.
+     * The name is read from the root's own path — the `src/<set>/kotlin` directory below it —
+     * so a root that is declared as a test source set is refused whatever it contains. The
+     * rule is the same one [isTestSource] applies to a file: the package directory under the
+     * source set says nothing, and the source set above it says everything.
      */
     private fun File.isTestSourceRoot(): Boolean {
-        val segments = path.replace(File.separatorChar, '/').trimEnd('/').split('/')
-        val sourceSet = segments.getOrNull(segments.size - 2) ?: return false
-        return sourceSet in TEST_SOURCE_SETS
+        val path = path.replace(File.separatorChar, '/')
+        return TEST_SOURCE_SETS.any { set -> path.contains("/$set/kotlin") }
     }
 
     /** The source sets whose sources are a test's, not the product's. */
