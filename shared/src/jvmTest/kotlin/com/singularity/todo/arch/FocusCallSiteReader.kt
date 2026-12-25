@@ -39,27 +39,54 @@ internal object FocusCallSiteReader {
                 if (sites.autofocus == 0 && sites.requests == 0 && sites.clears == 0) null else path to sites
             }.toMap()
 
-    /** The focus calls a source makes: a request, a user action and a hand-back apart. */
-    fun callSitesIn(text: String): CallSites =
-        CallSites(
-            autofocus = countOf(text, "RequestPrimaryInputFocus("),
-            requests = countOf(text, ".requestFocus()"),
-            clears = countOf(text, ".clearFocus()"),
-        )
+    /**
+     * The autofocus call: the policy helper, asked for the focus.
+     *
+     * The name and the parenthesis are what make it a call — the spacing between them is
+     * Kotlin's, not the code's, and `RequestPrimaryInputFocus (requester)` is the same call.
+     */
+    private val AUTOFOCUS_CALL = Regex("""\bRequestPrimaryInputFocus\s*\(""")
 
-    /** How many times [needle] occurs in [text]. */
-    fun countOf(
-        text: String,
-        needle: String,
-    ): Int {
-        var count = 0
-        var index = text.indexOf(needle)
-        while (index >= 0) {
-            count++
-            index = text.indexOf(needle, index + needle.length)
-        }
-        return count
+    /**
+     * The focus request: `focusManager.requestFocus()` and every spelling of it.
+     *
+     * A receiver is required, so that a declaration of a `requestFocus` is not read as a
+     * call to it.
+     */
+    private val REQUEST_CALL = Regex("""\.\s*requestFocus\s*\(""")
+
+    /**
+     * The hand-back: `focusManager.clearFocus()`, with or without arguments.
+     *
+     * A receiver is required, for the same reason as the request's.
+     */
+    private val CLEAR_CALL = Regex("""\.\s*clearFocus\s*\(""")
+
+    /**
+     * The focus calls a source makes: a request, a user action and a hand-back apart.
+     *
+     * The calls are found by their name and their parenthesis, not by one exact spelling:
+     * `clearFocus(force = true)`, `clearFocus(true)` and `clearFocus ()` are the same call
+     * site, and a gate that counts only one of them counts only the code that happens to be
+     * written that way.
+     *
+     * The text is read as code: the comments and the literal contents are blanked out first,
+     * so a call quoted in a KDoc or in a string is not a call the code makes.
+     */
+    fun callSitesIn(text: String): CallSites {
+        val code = KotlinText.stripCode(text)
+        return CallSites(
+            autofocus = countCalls(code, AUTOFOCUS_CALL),
+            requests = countCalls(code, REQUEST_CALL),
+            clears = countCalls(code, CLEAR_CALL),
+        )
     }
+
+    /** How many times [call] matches in [code]. */
+    fun countCalls(
+        code: String,
+        call: Regex,
+    ): Int = call.findAll(code).count()
 
     /** The path of [file] relative to the `com/singularity/todo` package root. */
     fun relativePath(

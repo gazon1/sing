@@ -105,6 +105,13 @@ reports green about code it never read. The test source sets are not read: a
 test asks for the focus on purpose — to prove that a screen does *not* take it —
 and a test's own setup is not a call site of this policy.
 
+**What counts as a call.** A call is recognised by its name and its
+parenthesis, not by one exact spelling: `clearFocus(force = true)`,
+`clearFocus(true)` and `clearFocus ()` are the same call site, and a gate
+that counts only one of them counts only the code that happens to be written
+that way. A call quoted in a comment or in a string is text, not a call the
+code makes.
+
 **What a row records.** A row is one call site, and it says how many calls of
 that kind the file it names holds. The number is exact: a file that clears the
 focus twice is a row with the number two, and a second `clearFocus()` in a file

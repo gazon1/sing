@@ -575,13 +575,21 @@ class PrimaryInputFocusPolicyTest {
             .filterValues { it.autofocus > 0 }
             .keys
 
+    /**
+     * The Tab override: the modifier that takes the Tab key away from the document.
+     *
+     * The name and the parenthesis make it the modifier — the spacing between them is
+     * Kotlin's, and `tabMovesFocus ()` is the same modifier.
+     */
+    private val tabOverrideCall = Regex("""\.\s*tabMovesFocus\s*\(""")
+
     /** The files that take the Tab key away from the document, with the number of overrides. */
     private fun tabOverrideCounts(): Map<String, Int> =
         SourceScan.productionSources
             .map { FocusCallSiteReader.relativePath(it.file, SourceScan.productionRoots()) to it.text }
             .filter { (path, _) -> path != traversalHelper }
             .mapNotNull { (path, text) ->
-                val count = FocusCallSiteReader.countOf(text, ".tabMovesFocus()")
+                val count = FocusCallSiteReader.countCalls(KotlinText.stripCode(text), tabOverrideCall)
                 if (count == 0) null else path to count
             }.toMap()
 

@@ -18,6 +18,11 @@ import kotlin.test.assertTrue
  * These controls hold the scope: the app shells' production sources are read, the test
  * source sets are not, and the rule that finds a focus call in a shell's production source
  * is the rule the scan uses.
+ *
+ * They hold the other half too: what counts as a call. A gate that recognises one exact
+ * spelling of a call recognises the code that happens to be written that way — a
+ * `clearFocus(force = true)` or a `clearFocus ()` is the same call site as a `clearFocus()`,
+ * and a gate that counts only the last of them lets the first two through unwritten.
  */
 @Tag("fast")
 class PrimaryInputFocusScanScopeTest {
@@ -108,6 +113,151 @@ class PrimaryInputFocusScanScopeTest {
             "the scan counted a focus call from a test source set — the desktop tests ask for " +
                 "the focus on purpose, and a test's own setup is not a call site of the " +
                 "product's focus policy",
+        )
+    }
+
+    // ── what counts as a call ────────────────────────────────────────────────────
+
+    @Test
+    fun `a clear call with a named argument is counted`() {
+        val sites =
+            FocusCallSiteReader.callSitesIn(
+                "fun close(focusManager: FocusManager) { focusManager.clearFocus(force = true) }",
+            )
+
+        assertEquals(
+            1,
+            sites.clears,
+            "a clearFocus() that takes an argument is the same hand-back as one that does " +
+                "not: $sites",
+        )
+    }
+
+    @Test
+    fun `a clear call with a positional argument is counted`() {
+        val sites =
+            FocusCallSiteReader.callSitesIn(
+                "fun close(focusManager: FocusManager) { focusManager.clearFocus(true) }",
+            )
+
+        assertEquals(
+            1,
+            sites.clears,
+            "a clearFocus(true) is a hand-back like any other: $sites",
+        )
+    }
+
+    @Test
+    fun `a clear call with a space before the parenthesis is counted`() {
+        val sites =
+            FocusCallSiteReader.callSitesIn(
+                "fun close(focusManager: FocusManager) { focusManager.clearFocus () }",
+            )
+
+        assertEquals(
+            1,
+            sites.clears,
+            "the space before the parenthesis is Kotlin's, not the call's: $sites",
+        )
+    }
+
+    @Test
+    fun `a request call with a space before the parenthesis is counted`() {
+        val sites =
+            FocusCallSiteReader.callSitesIn(
+                "fun ask(focusRequester: FocusRequester) { focusRequester.requestFocus () }",
+            )
+
+        assertEquals(
+            1,
+            sites.requests,
+            "a request written with a space before the parenthesis is still a request: $sites",
+        )
+    }
+
+    @Test
+    fun `an autofocus call with a space before the parenthesis is counted`() {
+        val sites = FocusCallSiteReader.callSitesIn("fun ask() { RequestPrimaryInputFocus (requester) }")
+
+        assertEquals(
+            1,
+            sites.autofocus,
+            "the policy helper asked for the focus, whatever the spacing: $sites",
+        )
+    }
+
+    @Test
+    fun `the three focus calls stay apart`() {
+        val sites =
+            FocusCallSiteReader.callSitesIn(
+                """
+                fun ask(focusManager: FocusManager, requester: FocusRequester) {
+                    RequestPrimaryInputFocus (requester)
+                    requester.requestFocus ()
+                    focusManager.clearFocus (force = true)
+                }
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            CallSites(autofocus = 1, requests = 1, clears = 1),
+            sites,
+            "asking for the focus, asking for it again and giving it back are three " +
+                "categories, and a reader that merges them counts a screen that does all " +
+                "three as one: $sites",
+        )
+    }
+
+    @Test
+    fun `every occurrence of a call is counted`() {
+        val sites =
+            FocusCallSiteReader.callSitesIn(
+                """
+                fun close(focusManager: FocusManager) {
+                    focusManager.clearFocus()
+                    focusManager.clearFocus (force = true)
+                }
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            2,
+            sites.clears,
+            "two hand-backs are two call sites, and a reader that counts the first one only " +
+                "lets the second one through unwritten: $sites",
+        )
+    }
+
+    @Test
+    fun `a focus call in a string is not counted`() {
+        val sites =
+            FocusCallSiteReader.callSitesIn(
+                """
+                val hint = "focusManager.clearFocus() and requester.requestFocus()"
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            CallSites(autofocus = 0, requests = 0, clears = 0),
+            sites,
+            "a call quoted in a string is text, not a call the code makes: $sites",
+        )
+    }
+
+    @Test
+    fun `a focus call in a comment is not counted`() {
+        val sites =
+            FocusCallSiteReader.callSitesIn(
+                """
+                // focusManager.clearFocus() and requester.requestFocus()
+                /* RequestPrimaryInputFocus (requester) */
+                """.trimIndent(),
+            )
+
+        assertEquals(
+            CallSites(autofocus = 0, requests = 0, clears = 0),
+            sites,
+            "a call mentioned in a comment is not a call the code makes: $sites",
         )
     }
 }
