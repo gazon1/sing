@@ -145,7 +145,11 @@ class ResponsibilityTest(unittest.TestCase):
         # The release itself is a reusable workflow call with read-only rights.
         release = self.ci["jobs"]["release"]
         self.assertEqual("read", release["permissions"].get("contents"))
-        self.assertEqual(True, release["with"]["publish"])
+        # The reusable workflow has no input to switch it on: the publication
+        # is the only path that reaches it, and the caller says nothing but
+        # the credentials it passes.
+        self.assertNotIn("with", release)
+        self.assertNotIn("inputs", triggers(self.semantic)["workflow_call"])
 
     def test_the_publisher_uses_the_draft_that_semantic_release_created(self):
         publish = self.release["jobs"]["publish"]
@@ -160,6 +164,7 @@ class SecurityBoundaryTest(unittest.TestCase):
     def setUp(self) -> None:
         self.release = load("release.yml")
         self.semantic = load("semantic-release.yml")
+        self.dry_run = load("semantic-release-dry-run.yml")
         self.jobs = self.release["jobs"]
 
     def test_meta_names_no_environment_and_reads_no_secret(self):
@@ -206,15 +211,25 @@ class SecurityBoundaryTest(unittest.TestCase):
         self.assertEqual("read", self.jobs["android-dry-run"]["permissions"].get("contents"))
 
     def test_a_manual_run_creates_no_tag_and_no_release(self):
-        manual = triggers(self.semantic)["workflow_dispatch"]
+        # The manual path is a workflow of its own: the reusable workflow has
+        # no dispatch trigger at all, so there is exactly one way in by hand
+        # and that way is a dry run.
+        self.assertNotIn("workflow_dispatch", triggers(self.semantic))
+        manual = triggers(self.dry_run)["workflow_dispatch"]
         inputs = manual.get("inputs", {}) if isinstance(manual, dict) else {}
         self.assertNotIn("publish", inputs)
-        # The dry run is the only path a manual run can take.
-        for step in steps_of(self.semantic["jobs"]["release"]):
+        # The dry run is the only path a manual run can take: every
+        # invocation of the tool in it is a dry run.
+        for step in steps_of(self.dry_run["jobs"]["dry-run"]):
             text = step_text(step)
             if "semantic-release" in text and "--dry-run" not in text:
-                self.assertIn("inputs.publish == true", str(step.get("if")))
-        self.assertIn("npx semantic-release --dry-run", job_text(self.semantic["jobs"]["release"]))
+                self.fail(f"the rehearsal runs a publishing invocation: {text}")
+        self.assertIn("npx semantic-release --dry-run", job_text(self.dry_run["jobs"]["dry-run"]))
+        # The publication is the only path that publishes.
+        for step in steps_of(self.semantic["jobs"]["release"]):
+            text = step_text(step)
+            if "npx semantic-release" in text:
+                self.assertNotIn("--dry-run", text)
 
     def test_the_permissions_of_every_job_are_the_ones_it_needs(self):
         writers = {
@@ -252,8 +267,9 @@ class SecurityBoundaryTest(unittest.TestCase):
         checkout = next(step for step in steps if str(step.get("uses") or "").startswith("actions/checkout"))
         token = str((checkout.get("with") or {}).get("token"))
         self.assertIn("steps.app-token.outputs.token", token)
-        self.assertIn("github.token", token)
-        self.assertIn("inputs.publish == true", token)
+        # The App token and nothing else: the token of the run cannot create
+        # a tag, and a tag pushed with it does not trigger the release.
+        self.assertNotIn("github.token", token)
         # The whole history: the version is computed from the commits since the
         # last tag.
         self.assertEqual(0, int((checkout.get("with") or {}).get("fetch-depth")))
@@ -265,6 +281,62 @@ class SecurityBoundaryTest(unittest.TestCase):
             self.assertNotIn("environment", job)
             for secret in SIGNING_SECRETS:
                 self.assertNotIn(f"secrets.{secret}", job_text(job))
+
+    def test_the_validation_holds_a_credential_the_tool_can_verify(self):
+        # semantic-release verifies that its credential may push the tag
+        # BEFORE it looks at whether it is a dry run, so the validation needs
+        # a write-scoped token — a read-only one fails with
+        # EGITNOPERMISSION and computes nothing.
+        # The credential belongs to the rehearsal workflow, and the rehearsal
+        # is a workflow of its own: a called workflow may only narrow what its
+        # caller granted, so the write cannot live in the reusable workflow.
+        # The publication is the only caller of the reusable workflow, and it
+        # grants `contents: read` — so the reusable workflow declares the same.
+        self.assertEqual("read", self.semantic.get("permissions", {}).get("contents"))
+        self.assertNotIn("permissions", self.semantic["jobs"]["release"])
+        job = self.dry_run["jobs"]["dry-run"]
+        self.assertEqual("write", job["permissions"].get("contents"))
+        # The workflow itself reads the repository; the job that has to prove
+        # that its credential may push a tag is the one that writes. The
+        # job-level permission overrides the workflow-level one, and the
+        # called workflow inherits the job's permission.
+        self.assertEqual("read", self.dry_run.get("permissions", {}).get("contents"))
+        # The rehearsal reads no secret at all: it holds no production
+        # credential, and the only credential it has is the token of the run.
+        self.assertNotIn("secrets", job)
+        self.assertNotIn("secrets", self.dry_run)
+
+    def test_the_publication_still_runs_read_only(self):
+        # The publication is called by a caller that grants `contents: read`,
+        # and the reusable workflow inherits that: the write of the rehearsal
+        # is unreachable for the publication.
+        ci = load("ci.yml")
+        self.assertEqual("read", ci["jobs"]["release"]["permissions"].get("contents"))
+        callers = [
+            job
+            for workflow in (ci, self.release, self.dry_run)
+            for job in workflow.get("jobs", {}).values()
+            if str(job.get("uses") or "").endswith("semantic-release.yml")
+        ]
+        self.assertEqual(1, len(callers), f"the release is called by {len(callers)} callers")
+        # The publication is the only caller, and it publishes: there is no
+        # input left that could turn it into anything else.
+        self.assertNotIn("with", callers[0])
+
+    def test_the_validation_proves_that_it_wrote_nothing(self):
+        # The validation holds a token that may write, so the step reads the
+        # state before and after and fails on a difference — the promise is
+        # checked, not assumed.
+        steps = steps_of(self.dry_run["jobs"]["dry-run"])
+        step = next(s for s in steps if "--dry-run" in step_text(s))
+        text = step_text(step)
+        self.assertIn("git ls-remote --tags origin", text)
+        self.assertIn("gh release list", text)
+        self.assertIn("tags_before", text)
+        self.assertIn("tags_after", text)
+        self.assertIn("releases_before", text)
+        self.assertIn("releases_after", text)
+        self.assertIn("exit 1", text)
 
 
 class ArtifactVerificationTest(unittest.TestCase):

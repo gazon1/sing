@@ -378,12 +378,12 @@ class PromotionTest(unittest.TestCase):
             (("gh", "auth", "status"), _ok()),
             (("gh", "workflow", "run"), _ok()),
             (
-                ("gh", "run", "list", "--workflow", "semantic-release.yml",
+                ("gh", "run", "list", "--workflow", "semantic-release-dry-run.yml",
                  "--event", "workflow_dispatch", "--limit", "50"),
                 _ok("[]"),
             ),
             (
-                ("gh", "run", "list", "--workflow", "semantic-release.yml",
+                ("gh", "run", "list", "--workflow", "semantic-release-dry-run.yml",
                  "--event", "workflow_dispatch", "--limit", "10"),
                 _ok('[{"databaseId": 5, "url": "u", "status": "queued"}]'),
             ),
@@ -393,7 +393,7 @@ class PromotionTest(unittest.TestCase):
         dispatch = next(
             command for command in runner.commands() if command.startswith("gh workflow run")
         )
-        self.assertIn("semantic-release.yml", dispatch)
+        self.assertIn("semantic-release-dry-run.yml", dispatch)
         self.assertIn("run 5", self.out.getvalue())
 
     def test_the_build_dry_run_refuses_a_version_that_is_not_a_version(self) -> None:

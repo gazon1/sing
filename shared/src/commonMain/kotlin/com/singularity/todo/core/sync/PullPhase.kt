@@ -21,6 +21,7 @@ import kotlin.time.Clock
  * Polls the server's feed for new events for the active sync scope, applies them
  * via registered handlers, and reports outcomes via [SyncPhaseReporter].
  */
+@Suppress("TooManyFunctions") // The pull is a pipeline, and each stage of it is a function.
 internal class PullPhase(
     private val api: SyncApiClient,
     private val authRepository: AuthRepository,
@@ -59,11 +60,27 @@ internal class PullPhase(
     /**
      * The shadow of what the server holds, kept current on pull so a lost-race
      * revert restores the server's state (and its claims) rather than a stale
-     * snapshot. Nullable so callers that do not need the shadow (tests) can omit it.
+     * snapshot.
+     *
+     * Required, and not nullable: the shadow is the base the next push diffs
+     * against, and a pull without one leaves that diff taken against nothing. It
+     * used to be nullable with a default, and the production graph left it out —
+     * so the pull silently skipped the shadow refresh while every test, which
+     * built its own phase, passed. A missing shadow has to be a compile error
+     * rather than a default nobody notices.
      */
-    private val shadowDao: SyncShadowDao? = null,
+    private val shadowDao: SyncShadowDao,
 ) {
     private val log = Logger.withTag("PullPhase")
+
+    /**
+     * The fetch stage of the pull.
+     *
+     * A field of its own so that the page the pull applies is the page the
+     * pagination policy was asked about: the fetch and the arithmetic that decides
+     * what to fetch next read the same page size and the same capabilities.
+     */
+    private val pageFetcher = PullPageFetcher(api)
 
     /**
      * The owner whose account-scoped profile snapshot is already reconciled in
@@ -92,65 +109,63 @@ internal class PullPhase(
     private val profileSnapshotBoundaryLsn = mutableMapOf<String, Long>()
 
     /**
-     * What one pulled event did, from the loop's point of view.
+     * What the validate/classify stage decided about an event, before anything was
+     * applied to the local store.
+     *
+     * The stage answers one question — is this event applicable to this scope at
+     * all — and it answers it without writing anything. What it finds is either a
+     * reason not to apply the event, or the handler that will apply it.
      */
-    private sealed interface PullStep {
-        /** Applied cleanly — the cursor may advance past it. */
-        data object Done : PullStep
-
-        /** Another profile's event. Skipped, and the cursor still advances. */
-        data object Skipped : PullStep
+    private sealed interface PullVerdict {
+        /** Another profile's event. Nothing to apply here. */
+        data object NotMine : PullVerdict
 
         /**
-         * The snapshot already carries this event: the event was committed before the
-         * snapshot was read, so the snapshot holds the newer document. The cursor
-         * advances — the change is in the local store, courtesy of the snapshot.
+         * The snapshot already carries this event: it was committed before the
+         * snapshot was read, so the snapshot holds the newer document.
          */
-        data object Superseded : PullStep
+        data object SupersededBySnapshot : PullVerdict
 
         /**
-         * Applied by no means, and never will be by this build — but the sender will
-         * send it again (a document that predates the series model). The cursor
-         * advances, the event is counted as dropped, and the reason is logged.
+         * The event is applicable here. [handler] is the handler that applies it,
+         * or null when this build has none for the event's type — a client that
+         * cannot apply an event at all, which the apply stage turns into a
+         * transient failure.
          */
-        data class AppliedButUnusable(val reason: String) : PullStep
-
-        /**
-         * An absent or malformed document. Record the diagnostic, then stop before
-         * this event whether the shelf write succeeds or fails.
-         */
-        data class Corrupt(val reason: String) : PullStep
-
-        /**
-         * Applied by no means, and never will be by this build: the protocol version is
-         * above the one this build speaks. The cursor
-         * holds — the event is not consumed and not discarded, and the server offers it
-         * again on the next pull, where a build that can read it applies it (#3760).
-         *
-         * The pull stops here. The events after it are newer than it, and applying them
-         * over a hole would leave a state no ordering of the feed could explain.
-         */
-        data class Unsupported(val reason: String) : PullStep
-
-        /**
-         * Not applied, and a later attempt might succeed. The cursor stays here, so the
-         * event is delivered again next cycle.
-         */
-        data object Unappliable : PullStep
-
-        /**
-         * The scope this pull belongs to is gone: its profile was deleted while the
-         * pull was running.
-         *
-         * Nothing the pull writes can be kept — the shelf row, the shadow row and the
-         * cursor all belong to a profile that no longer exists — so the pull stops
-         * here rather than write into a namespace nobody reads.
-         */
-        data object ScopeGone : PullStep
+        data class Applicable(val handler: EntityApply?) : PullVerdict
     }
 
     /**
-     * Applies one event to [scope], or says why it was not applied.
+     * The validate/classify stage: is this event applicable to [scope] at all?
+     *
+     * Three things decide it, and none of them writes anything:
+     *
+     * - the event belongs to another profile, so this device has nothing to apply;
+     * - the account's snapshot already carries the event, so applying it would put
+     *   an older document on top of the snapshot's newer one;
+     * - whether this build has a handler for the event's type.
+     *
+     * The handler travels with the verdict, so the apply stage does not have to look
+     * it up again — and, more to the point, the stage that decides *whether* to
+     * apply and the stage that *does* the applying read the same registry at the same
+     * moment. A handler registered between the two would otherwise be applied here
+     * and refused there.
+     */
+    private fun classifyEvent(
+        event: SyncEvent,
+        scope: SyncScope,
+    ): PullVerdict =
+        when {
+            !event.belongsTo(scope) -> PullVerdict.NotMine
+
+            event.protocolVersion <= SyncProtocol.CURRENT_PROTOCOL_VERSION &&
+                isSupersededBySnapshot(event, scope) -> PullVerdict.SupersededBySnapshot
+
+            else -> PullVerdict.Applicable(getHandlers()[event.entityType])
+        }
+
+    /**
+     * The apply stage: applies one event to [scope], or says what it became.
      *
      * ## Why HLC merging is done here rather than in the handler
      *
@@ -161,47 +176,69 @@ internal class PullPhase(
     private suspend fun applyEvent(
         event: SyncEvent,
         scope: SyncScope,
-    ): PullStep {
-        if (!event.belongsTo(scope)) return PullStep.Skipped
-        if (event.protocolVersion <= SyncProtocol.CURRENT_PROTOCOL_VERSION && isSupersededBySnapshot(event, scope)) {
-            return PullStep.Superseded
+    ): PullClassification =
+        when (val verdict = classifyEvent(event, scope)) {
+            PullVerdict.NotMine -> {
+                PullClassification.SafeSkip()
+            }
+
+            PullVerdict.SupersededBySnapshot -> {
+                PullClassification.Superseded
+            }
+
+            is PullVerdict.Applicable -> {
+                // Merge the received HLC into the local clock so the local device advances to
+                // meet the remote clock. Without this, a device behind a day never catches up
+                // and loses every field conflict silently (#179).
+                //
+                // The merge happens before the handler is consulted, so that an event this
+                // build has no handler for still moves the clock forward: the remote clock is
+                // a fact about time, not about whether this client can read the event.
+                event.hlc?.let {
+                    // The clock factory loads its node id and its stored clock in the
+                    // background, and a pull on a freshly started instance can reach the
+                    // merge before those loads are done. The merge waits for them here:
+                    // a pull that failed on a clock that was not ready yet lost the event
+                    // it was carrying, and the row it belonged to never arrived.
+                    hlcFactory.awaitReady()
+                    hlcFactory.tock(it)
+                }
+                val handler = verdict.handler
+                if (handler == null) {
+                    // This build has no handler for the type: the event cannot be applied
+                    // here, and the cursor holds so that a build that can read it applies
+                    // it later.
+                    PullClassification.TransientFailure()
+                } else {
+                    when (val outcome = handler.apply(event)) {
+                        is ApplyOutcome.Applied -> {
+                            if (refreshShadow(event, scope)) {
+                                PullClassification.Applied
+                            } else {
+                                PullClassification.ScopeGone
+                            }
+                        }
+
+                        is ApplyOutcome.Skipped -> {
+                            // The sender will send it again, so the cursor may move past it.
+                            PullClassification.SafeSkip(outcome.reason)
+                        }
+
+                        is ApplyOutcome.Corrupt -> {
+                            PullClassification.Corrupt(outcome.reason)
+                        }
+
+                        is ApplyOutcome.Failed -> {
+                            PullClassification.TransientFailure()
+                        }
+
+                        is ApplyOutcome.Unsupported -> {
+                            PullClassification.Unsupported(outcome.reason)
+                        }
+                    }
+                }
+            }
         }
-        // Merge the received HLC into the local clock so the local device advances to
-        // meet the remote clock. Without this, a device behind a day never catches up
-        // and loses every field conflict silently (#179).
-        event.hlc?.let {
-            // The clock factory loads its node id and its stored clock in the
-            // background, and a pull on a freshly started instance can reach the
-            // merge before those loads are done. The merge waits for them here:
-            // a pull that failed on a clock that was not ready yet lost the event
-            // it was carrying, and the row it belonged to never arrived.
-            hlcFactory.awaitReady()
-            hlcFactory.tock(it)
-        }
-        val handler = getHandlers()[event.entityType] ?: return PullStep.Unappliable
-        return when (val outcome = handler.apply(event)) {
-            is ApplyOutcome.Applied -> {
-                if (!refreshShadow(event, scope)) PullStep.ScopeGone else PullStep.Done
-            }
-
-            is ApplyOutcome.Skipped -> {
-                // The sender will send it again, so the cursor may move past it.
-                PullStep.AppliedButUnusable(outcome.reason)
-            }
-
-            is ApplyOutcome.Corrupt -> {
-                PullStep.Corrupt(outcome.reason)
-            }
-
-            is ApplyOutcome.Failed -> {
-                PullStep.Unappliable
-            }
-
-            is ApplyOutcome.Unsupported -> {
-                PullStep.Unsupported(outcome.reason)
-            }
-        }
-    }
 
     /**
      * Whether the account's snapshot already carries this event.
@@ -241,7 +278,6 @@ internal class PullPhase(
         event: SyncEvent,
         scope: SyncScope,
     ): Boolean {
-        val dao = shadowDao ?: return true
         val data = event.data as? JsonObject ?: return true
         if (event.eventType == SyncEventType.DELETED) return true
         // A document of an account-scoped type — a profile — belongs to the account,
@@ -265,7 +301,7 @@ internal class PullPhase(
         // The account scope has no profile row to ask about — it belongs to the
         // account itself — so the liveness guard inside the operation answers it
         // for the account scope and asks about the profile row for the rest.
-        return dao.confirmPulledEntity(
+        return shadowDao.confirmPulledEntity(
             ownerId = shadowScope.ownerId,
             profileId = shadowScope.profileId,
             entityType = event.entityType.key,
@@ -514,6 +550,20 @@ internal class PullPhase(
     /**
      * Executes the pagination loop and returns the pull outcome.
      * On a [PageResult.Stalled], records the failure and returns [PhaseResult.Failed].
+     *
+     * ## The stages
+     *
+     * The loop is the pull's pipeline, and each turn of it is one stage:
+     *
+     * - **fetch** — ask the server for the events after the current position;
+     * - **validate** — read the page, and say which of its events may be applied;
+     * - **apply** — classify and apply those events, and say where the cursor stands;
+     * - **commit** — write the cursor, once, after the loop is over
+     *   (see [finishPull]).
+     *
+     * The cursor is committed at the end and not per page: a page that applied
+     * cleanly must not leave a cursor behind if the page after it stops the pull —
+     * and the events of the first page would then be delivered again for nothing.
      */
     private suspend fun pullPages(
         scope: SyncScope,
@@ -528,40 +578,36 @@ internal class PullPhase(
 
         var keepGoing = true
         while (keepGoing) {
-            val page =
-                api.getEventsSincePage(
-                    sinceLsn = readFrom,
-                    limit = PULL_PAGE_SIZE,
-                    capabilities = SyncContract.CURRENT_CAPABILITIES,
-                )
-            val violation = page.protocolViolations.minByOrNull { it.serverLsn }
-            if (page.events.isEmpty() && !page.hasMore && page.protocolViolations.isEmpty()) {
-                val next = maxOf(readFrom, page.nextLsn)
-                if (next > readFrom) maxLsn = maxOf(maxLsn, next)
+            // FETCH
+            val page = pageFetcher.fetch(readFrom)
+            // VALIDATE
+            val validation = PullPageValidator.validate(page)
+            if (validation.exhausted) {
+                val next = PullPagination.nextPosition(readFrom, readFrom, null, page.nextLsn)
+                if (PullPagination.hasProgress(next, readFrom)) maxLsn = maxOf(maxLsn, next)
                 keepGoing = false
             } else {
                 received += page.events.size
-                val readablePrefix =
-                    if (violation == null) page.events else page.events.filter { it.serverLsn < violation.serverLsn }
-                val outcome = applyPage(readablePrefix, scope)
+                // APPLY
+                val outcome = applyPage(validation.readable, scope)
                 applied += outcome.applied
                 dropped += outcome.dropped
-                stalled = outcome.stalled ?: violation?.let {
+                stalled = outcome.stalled ?: validation.violation?.let {
                     phases.protocolViolation(AppError.Network(it.reason, code = it.code))
                     unreadableEvent(it.serverLsn, it.reason)
                 }
 
                 val next =
-                    maxOf(
-                        readFrom,
-                        outcome.maxLsn,
-                        page.events.maxOfOrNull { it.serverLsn } ?: readFrom,
-                        page.nextLsn,
+                    PullPagination.nextPosition(
+                        readFrom = readFrom,
+                        appliedMaxLsn = outcome.maxLsn,
+                        pageMaxEventLsn = page.events.maxOfOrNull { it.serverLsn },
+                        pageNextLsn = page.nextLsn,
                     )
                 if (stalled != null) {
                     maxLsn = maxOf(maxLsn, outcome.maxLsn)
                     keepGoing = false
-                } else if (next <= readFrom) {
+                } else if (!PullPagination.hasProgress(next, readFrom)) {
                     log.w {
                         "The feed returned no position past lsn=$readFrom; " +
                             "stopping rather than asking again for the same page"
@@ -650,6 +696,17 @@ internal class PullPhase(
 
     /**
      * One page of the feed, dealt with, and what it cost.
+     *
+     * ## The stages
+     *
+     * The page arrives already validated (see [PullPageValidator]); this is the
+     * apply stage. Each event is classified, and the classification is looked up in
+     * the cursor-policy table ([PullCursorPolicyTable]) for two answers: may the
+     * cursor pass this event, and is it counted as applied or dropped.
+     *
+     * The table answers those two questions; the classification answers the third
+     * one — which error the pull stops with — and only for the classifications that
+     * hold the cursor. Nothing here decides on its own what the cursor does.
      */
     private suspend fun applyPage(
         page: List<SyncEvent>,
@@ -664,73 +721,107 @@ internal class PullPhase(
             // One exit for the loop. A step that stops the page says so here,
             // and the loop leaves once — two breaks in one loop are two places
             // to forget one of them.
-            when (val step = applyEvent(event, scope)) {
-                PullStep.Done -> {
-                    applied++
-                    maxLsn = maxOf(maxLsn, event.serverLsn)
-                }
-
-                PullStep.Skipped -> {
-                    dropped++
-                    maxLsn = maxOf(maxLsn, event.serverLsn)
-                }
-
-                PullStep.Superseded -> {
-                    // Counted as applied: the change is in the local store, courtesy of
-                    // the snapshot that superseded the event. The cursor advances —
-                    // the event is not needed any more, and re-delivering it would put
-                    // an older document on top of the snapshot's newer one.
-                    applied++
-                    maxLsn = maxOf(maxLsn, event.serverLsn)
-                }
-
-                is PullStep.AppliedButUnusable -> {
-                    dropped++
-                    maxLsn = maxOf(maxLsn, event.serverLsn)
-                    log.w {
-                        "Skipping unusable event at lsn=${event.serverLsn}: ${step.reason}; " +
-                            "cursor advances, the change is not applied"
-                    }
-                }
-
-                is PullStep.Corrupt -> {
-                    stalled = stallCorruptEvent(event, scope, step.reason)
-                }
-
-                is PullStep.Unsupported -> {
-                    stalled = unreadableEvent(event.serverLsn, step.reason)
-                }
-
-                PullStep.Unappliable -> {
-                    dropped++
-                    stalled =
-                        Stalled(
-                            AppError.Persistence(
-                                "Sync stopped: an event this client cannot apply is at " +
-                                    "lsn=${event.serverLsn}. $STALL_TAIL",
-                                code = "sync.pull_stalled",
-                            ),
-                        )
-                    log.w {
-                        "Dropping event at lsn=${event.serverLsn} for type " +
-                            "${event.entityType.key}; cursor stays at $maxLsn"
-                    }
-                }
-
-                PullStep.ScopeGone -> {
-                    stalled =
-                        Stalled(
-                            AppError.Persistence(
-                                "Sync stopped: the profile this pull belongs to was deleted.",
-                                code = "sync.pull_scope_gone",
-                            ),
-                        )
-                }
+            val classification = applyEvent(event, scope)
+            val policy = PullCursorPolicyTable.forClassification(classification)
+            when (policy.tally) {
+                PullEventTally.Applied -> applied++
+                PullEventTally.Dropped -> dropped++
+                PullEventTally.NotCounted -> Unit
+            }
+            if (policy.cursor == PullCursorDecision.Advance) {
+                maxLsn = maxOf(maxLsn, event.serverLsn)
+                logSkipped(event, classification)
+            } else {
+                stalled = stallAt(event, scope, classification, maxLsn)
             }
             if (stalled != null) break
         }
         return PageOutcome(applied, dropped, maxLsn, stalled)
     }
+
+    /**
+     * Logs an event the cursor passed over.
+     *
+     * Only the events that were refused for a reason are worth a line: another
+     * profile's event is routine, and a page of them says nothing. The refusal is
+     * worth a line because the change is not in the local store, and the cursor has
+     * passed it.
+     */
+    private fun logSkipped(
+        event: SyncEvent,
+        classification: PullClassification,
+    ) {
+        val reason = (classification as? PullClassification.SafeSkip)?.reason ?: return
+        log.w {
+            "Skipping unusable event at lsn=${event.serverLsn}: $reason; " +
+                "cursor advances, the change is not applied"
+        }
+    }
+
+    /**
+     * The pull's answer to an event the cursor may not pass: why the pull stops.
+     *
+     * The four classifications that hold the cursor are four different facts, and
+     * they are reported under four different conditions: an event this build cannot
+     * read is a standing condition about the server, a malformed document goes on
+     * the diagnostic shelf, an event this client cannot apply is a per-event
+     * failure, and a scope that is gone is a scope that cannot hold anything.
+     */
+    private suspend fun stallAt(
+        event: SyncEvent,
+        scope: SyncScope,
+        classification: PullClassification,
+        maxLsn: Long,
+    ): Stalled =
+        when (classification) {
+            is PullClassification.Corrupt -> {
+                stallCorruptEvent(event, scope, classification.reason)
+            }
+
+            is PullClassification.Unsupported -> {
+                unreadableEvent(event.serverLsn, classification.reason)
+            }
+
+            is PullClassification.TransientFailure -> {
+                log.w {
+                    "Dropping event at lsn=${event.serverLsn} for type " +
+                        "${event.entityType.key}; cursor stays at $maxLsn"
+                }
+                Stalled(
+                    AppError.Persistence(
+                        "Sync stopped: an event this client cannot apply is at " +
+                            "lsn=${event.serverLsn}. $STALL_TAIL",
+                        code = "sync.pull_stalled",
+                    ),
+                )
+            }
+
+            PullClassification.ScopeGone -> {
+                Stalled(
+                    AppError.Persistence(
+                        "Sync stopped: the profile this pull belongs to was deleted.",
+                        code = "sync.pull_scope_gone",
+                    ),
+                )
+            }
+
+            // The classifications that advance the cursor never stall: the policy
+            // table says the cursor may pass them, so the loop never asks. A pull
+            // that reached one anyway has a table that does not know it, and it must
+            // not advance the cursor silently.
+            PullClassification.Applied,
+            PullClassification.Superseded,
+            is PullClassification.SafeSkip,
+            -> {
+                Stalled(
+                    AppError.Persistence(
+                        "Sync stopped: an event this client cannot apply is at " +
+                            "lsn=${event.serverLsn}. $STALL_TAIL",
+                        code = "sync.pull_stalled",
+                    ),
+                )
+            }
+        }
 
     private suspend fun stallCorruptEvent(
         event: SyncEvent,

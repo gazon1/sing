@@ -205,7 +205,7 @@ commit for each run; the version code is derived from it, so a rejected rehearsa
 never consumes a code that a later one needs.
 
 **The rehearsal tag does not come from the release pipeline.** `.releaserc.json`
-publishes from `main` only, and the manual run of `semantic-release.yml` is a
+publishes from `main` only, and the manual run of `semantic-release-dry-run.yml` is a
 dry run that pushes no tag at all, so a prerelease tag has to be produced by the
 operator, with the operator's own means. Which means, and in which repository the
 rehearsal runs, is an operator decision that this repository does not make. The

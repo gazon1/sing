@@ -1,8 +1,9 @@
-package com.singularity.todo.feature.auth
+package com.singularity.todo.feature.auth.presentation.nav
 
 import androidx.navigation3.runtime.deeplink.DeepLinkRequest
 import androidx.navigation3.runtime.deeplink.DeepLinkUri
 import androidx.navigation3.runtime.deeplink.UriDeepLinkMatcher
+import com.singularity.todo.feature.auth.AuthLinkSpec
 import com.singularity.todo.feature.nav.AgendaStartRoute
 import com.singularity.todo.feature.nav.AppDestination
 import com.singularity.todo.feature.nav.deeplink.AppDeepLink
