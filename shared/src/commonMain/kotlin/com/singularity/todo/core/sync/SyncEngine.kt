@@ -1,15 +1,12 @@
 package com.singularity.todo.core.sync
 
 import co.touchlab.kermit.Logger
-import com.singularity.todo.core.auth.AuthRepository
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.original
 import com.singularity.todo.core.error.runCatchingResult
 import com.singularity.todo.core.error.toAppError
-import com.singularity.todo.core.ids.IdGenerator
 import com.singularity.todo.core.observability.CrashReportingPort
-import com.singularity.todo.core.sync.work.SyncWorkScheduler
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
@@ -20,7 +17,6 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
-import kotlin.time.Clock
 
 /**
  * Summary of a push operation.
@@ -257,19 +253,37 @@ fun interface EntityApply {
  *
  * Push logic lives in [PushPhase]; pull logic lives in [PullPhase]. The engine
  * delegates to both and coordinates the cycle in [syncOnce].
+ *
+ * ## Why the phases are parameters and not constructor defaults
+ *
+ * The engine used to build its own phases, out of a dozen raw dependencies it held
+ * only for that purpose: the auth repository, the id generator, the shadow store,
+ * the patch builder, the document writer, the retry policy, the clock, the HLC
+ * factory and the scheduler. Two consequences followed, and both were bad.
+ *
+ * The first was that a *default* made a wiring mistake invisible. A phase built
+ * from a default was a phase built from whatever the default happened to be, and a
+ * collaborator that the production graph forgot to pass was not missing — it was
+ * silently replaced. That is exactly how the pull shipped without a shadow store
+ * (#2241): the parameter was nullable with a default, so leaving it out compiled,
+ * and every test stayed green because every test built its own phase with the
+ * shadow wired. The wiring that was missing was the production one.
+ *
+ * The second was that there were two assembly paths. The production graph built a
+ * phase; a test built another. The two could differ, and did — and a test that
+ * passes proves nothing about the application it stands for.
+ *
+ * So the phases are required parameters, and there is one assembly path: the
+ * production one (`Scope.syncEngine()` in the sync DI module) and the test one
+ * (the engine factory in the test sources), which is the same shape with fakes
+ * underneath. A collaborator the production graph forgets is now a compile error
+ * at the call site that assembles the engine, not a silent default.
  */
 internal class SyncEngine(
     private val log: Logger,
     private val api: SyncApiClient,
-    /**
-     * Passed to [PushPhase]; not used in [SyncEngine] body.
-     */
-    private val authRepository: AuthRepository,
-    private val idGenerator: IdGenerator,
     private val stateRepository: SyncStateRepository,
     private val scopeProvider: SyncScopeProvider,
-    private val shadowDao: SyncShadowDao,
-    private val patchBuilder: SyncPatchBuilder,
     /**
      * Outbox write path: coalescing delete + insert of a [SyncOutboxEntity].
      * Extracted so the outbox write path is independently testable.
@@ -285,127 +299,61 @@ internal class SyncEngine(
     private val _outboxDao: SyncOutboxDao,
     private val _deadLetterDao: SyncDeadLetterDao,
     /**
-     * Bootstraps pull handlers for all DocTypes.
-     *
-     * Nullable here (a no-op placeholder) because Koin only instantiates a bean
-     * when it is first resolved. The real `SyncBootstrapper` is created in a
-     * separate `single {}` block in `CoreDiModule` — after the engine is cached —
-     * so that its `init {}` (which registers the handlers) runs with a valid engine.
-     */
-    @Suppress("UNUSED_PARAMETER") // side-effect only: init {} in real Bootstrapper
-    private val bootstrapper: SyncBootstrapper? = null,
-    /**
      * Bridges auth session changes to the sync work scheduler.
      *
      * Extracted from the former `SyncEngine.init {}` so session-collecting logic
      * lives in its own [AutoCloseable] component.
      */
     private val syncAuthBridge: SyncAuthBridge,
-    /**
-     * Supplies the per-type document writer, on demand rather than eagerly.
-     *
-     * A provider and not the writer itself because of a real dependency cycle, not for
-     * laziness's sake:
-     *
-     * ```
-     * TaskRepository → SyncRepository → SyncEngine → SyncDocumentWriter → TaskRepository
-     * ```
-     *
-     * `SyncDocumentWriter` needs the repositories (that is what it is a table of), and
-     * the repositories need the engine (that is what `enqueue` is). Resolving the
-     * writer as a constructor argument closes the loop, and Koin recurses until the
-     * stack gives out — which it did, in a graph that resolves the chain, rather than
-     * at module-definition time where it would have been obvious.
-     *
-     * A provider is the honest way out: the writer is only needed to resolve a lost
-     * race, by which point the repositories exist. The alternative — reaching into the
-     * repositories from the engine directly, which is the direction the layering runs
-     * away from — trades a runtime failure for a worse structural one.
-     */
-    private val writerProvider: () -> SyncDocumentWriter,
-    private val scheduler: SyncWorkScheduler,
-    private val retryPolicy: PatchRetryPolicy = SyncWorkBudget.patchRetryPolicy,
-    /**
-     * Wall-clock time, injected.
-     *
-     * The backoff, the patch timestamp, the outbox row's creation time and the
-     * "last synced" stamp are all wall-clock readings, and all of them used to be
-     * taken from `System.currentTimeMillis()` at six call sites. That made every
-     * time-dependent behaviour of this class untestable: a test could not observe a
-     * deferral, could not let one expire, and could not assert what timestamp a patch
-     * carries. Required rather than defaulted, so a new call site has to decide
-     * rather than inherit the wall clock.
-     */
-    private val clock: Clock,
     private val scope: AutoCloseableCoroutineScope,
     private val crashReporter: CrashReportingPort,
-    private val hlcFactory: HlcFactory,
     /**
      * Registers this installation and refreshes its heartbeat as part of a sync cycle.
      *
-     * Optional so test engines constructed without it stay lightweight. A failure is
-     * logged and reported as `sync.device_registration_failed`; it never stops push/pull,
-     * and it is not remembered as a success, so the next cycle retries.
+     * Nullable because a client without a device registry has nothing to register. A
+     * failure is logged and reported as `sync.device_registration_failed`; it never
+     * stops push/pull, and it is not remembered as a success, so the next cycle retries.
+     *
+     * Required rather than defaulted: a caller has to say whether the client
+     * registers a device, instead of inheriting the answer.
      */
-    private val deviceRegistration: DeviceRegistrationService? = null,
+    private val deviceRegistration: DeviceRegistrationService?,
     /**
      * Per-entity pull handlers (registered by TasksDiModule, NotesDiModule, etc.).
      *
-     * Default constructs a real instance so that test helpers that construct [SyncEngine]
-     * without this parameter continue to work.
+     * The pull phase reads this registry, so the two must be the same registry: an
+     * engine that handed the pull a different one would accept a handler the pull
+     * never sees. Required for that reason, and because a default would let a caller
+     * wire a pull phase to one registry and the engine to another without a word.
      */
-    private val handlerRegistry: HandlerRegistry = HandlerRegistry(),
+    private val handlerRegistry: HandlerRegistry,
     /**
      * Shared mutable state and phase reporter. [SyncEngine] exposes its [SyncEngineState.status],
      * [SyncEngineState.lastPush], and [SyncEngineState.lastPull] as public `StateFlow`s.
      * [PushPhase] uses the same [SyncEngineState.phases] reporter.
      *
-     * Default constructs a real instance so that test helpers that construct [SyncEngine]
-     * without this parameter continue to work.
+     * Required rather than defaulted, and for the same reason the phases are: the
+     * reporter is what the phases report through, so a default here would be a second
+     * reporter that the engine's status and the phases' results did not share.
      */
-    internal val state: SyncEngineState = SyncEngineState(log, crashReporter),
+    internal val state: SyncEngineState,
     /**
      * The push phase. Delegates status management and result recording to [state].
      *
-     * Default constructs a real instance so that test helpers that construct [SyncEngine]
-     * without this parameter continue to work.
+     * Required: the engine does not build it, because building it needs the raw
+     * dependencies (the transport, the outbox, the shadow store, the patch builder,
+     * the document writer, the retry policy, the clock) that this class deliberately
+     * does not hold. The caller that assembles the engine owns them all.
      */
-    internal val pushPhase: PushPhase =
-        PushPhase(
-            api = api,
-            authRepository = authRepository,
-            outboxDao = _outboxDao,
-            deadLetterDao = _deadLetterDao,
-            shadowDao = shadowDao,
-            idGenerator = idGenerator,
-            scopeProvider = scopeProvider,
-            patchBuilder = patchBuilder,
-            monoNow = { clock.now().toEpochMilliseconds() },
-            phases = state.phases,
-            writerProvider = writerProvider,
-            retryPolicy = retryPolicy,
-            scope = scope,
-        ),
+    internal val pushPhase: PushPhase,
     /**
      * The pull phase. Uses [state] for status and result reporting.
      *
-     * Default constructs a real instance so that test helpers that construct [SyncEngine]
-     * without this parameter continue to work.
+     * Required, for the reason [pushPhase] is: the pull needs the transport, the
+     * cursor store, the clock, the scope provider, the HLC factory, the shelf and
+     * the shadow store, and this class does not hold them.
      */
-    internal val pullPhase: PullPhase =
-        PullPhase(
-            api = api,
-            authRepository = authRepository,
-            stateRepository = stateRepository,
-            clock = clock,
-            scopeProvider = scopeProvider,
-            phases = state.phases,
-            getHandlers = { handlerRegistry.handlers },
-            scope = scope,
-            hlcFactory = hlcFactory,
-            shadowDao = shadowDao,
-            deadLetterDao = _deadLetterDao,
-        ),
+    internal val pullPhase: PullPhase,
 ) : AutoCloseable {
     private class CompositeCloseable(
         private val scope: AutoCloseableCoroutineScope,
@@ -508,17 +456,10 @@ internal class SyncEngine(
      */
     suspend fun enqueue(entity: SyncableEntity): Result<Unit> =
         runCatchingResult { outboxService.enqueue(entity).getOrThrow() }.also { result ->
-            val error = result.exceptionOrNull() ?: return@also
-            val appError = error as? AppError ?: error.toAppError()
-            // `original()`, not the wrapper: runCatchingResult builds every AppError in a
-            // catch block, so reporting one hands over a stack that ends where it was
-            // constructed. This is the same pairing SyncPhaseReporter uses for every other
-            // sync failure — see AppError.original().
-            log.e(appError.original()) {
+            reportEnqueueFailure(result) {
                 "enqueue failed for ${entity.docType.key} ${entity.syncId}: " +
                     "the change is saved locally and will never be pushed"
             }
-            crashReporter.report(appError.original(), "sync.enqueue_failed")
         }
 
     /**
@@ -535,13 +476,10 @@ internal class SyncEngine(
         scope: SyncScope,
     ): Result<Unit> =
         runCatchingResult { outboxService.enqueue(entity, scope).getOrThrow() }.also { result ->
-            val error = result.exceptionOrNull() ?: return@also
-            val appError = error as? AppError ?: error.toAppError()
-            log.e(appError.original()) {
+            reportEnqueueFailure(result) {
                 "enqueue failed for ${entity.docType.key} ${entity.syncId} under $scope: " +
                     "the change is saved locally and will never be pushed"
             }
-            crashReporter.report(appError.original(), "sync.enqueue_failed")
         }
 
     /**
@@ -559,13 +497,10 @@ internal class SyncEngine(
      */
     suspend fun enqueueAll(entities: List<SyncableEntity>): Result<Unit> =
         runCatchingResult { outboxService.enqueueAll(entities).getOrThrow() }.also { result ->
-            val error = result.exceptionOrNull() ?: return@also
-            val appError = error as? AppError ?: error.toAppError()
-            log.e(appError.original()) {
+            reportEnqueueFailure(result) {
                 "enqueue failed for a batch of ${entities.size} entities: " +
                     "the changes are saved locally and will never be pushed"
             }
-            crashReporter.report(appError.original(), "sync.enqueue_failed")
         }
 
     /** Enqueues a captured batch under an explicit sync scope. */
@@ -574,13 +509,46 @@ internal class SyncEngine(
         scope: SyncScope,
     ): Result<Unit> =
         runCatchingResult { outboxService.enqueueAll(entities, scope).getOrThrow() }.also { result ->
-            val error = result.exceptionOrNull() ?: return@also
-            val appError = error as? AppError ?: error.toAppError()
-            log.e(appError.original()) {
+            reportEnqueueFailure(result) {
                 "enqueue failed for a batch of ${entities.size} entities under $scope"
             }
-            crashReporter.report(appError.original(), "sync.enqueue_failed")
         }
+
+    /**
+     * Reports a failed enqueue, once, in one place.
+     *
+     * The four enqueue overloads each had their own copy of this: read the error out
+     * of the `Result`, wrap it in an [AppError] if it is not one already, log it,
+     * and report it under `sync.enqueue_failed`. Four copies is four places to keep in
+     * step, and they were already out of step — the scoped batch's message had lost
+     * the tail the other three carried, and nothing said so.
+     *
+     * So the reporting is one function, and the four overloads say only what is
+     * genuinely different between them: the message. The message is a lambda rather
+     * than a string so that a successful enqueue builds no message at all — the
+     * overwhelming majority of calls are successful, and building a message for each
+     * of them is work nobody asked for.
+     *
+     * The error is reported as `original()`, not as the wrapper: `runCatchingResult`
+     * builds every [AppError] in a catch block, so reporting the wrapper hands over a
+     * stack that ends where it was constructed. This is the same pairing
+     * `SyncPhaseReporter` uses for every other sync failure — see
+     * [com.singularity.todo.core.error.original].
+     *
+     * Cancellation is not a failure to report. `runCatchingResult` re-throws a
+     * [CancellationException] before it can become a `Result`, so nothing cancelled
+     * ever reaches this function; a cancelled enqueue is not an outage, and a
+     * guard against one would be a guard against something the type already excludes.
+     */
+    private fun reportEnqueueFailure(
+        result: Result<Unit>,
+        message: () -> String,
+    ) {
+        val error = result.exceptionOrNull() ?: return
+        val appError = error as? AppError ?: error.toAppError()
+        log.e(appError.original()) { message() }
+        crashReporter.report(appError.original(), "sync.enqueue_failed")
+    }
 
     /**
      * Runs one push + pull cycle.

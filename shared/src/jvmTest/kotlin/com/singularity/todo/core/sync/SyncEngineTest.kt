@@ -8,8 +8,6 @@ import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.serialization.StableJson
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -74,65 +72,22 @@ class SyncEngineTest {
         shadow: FakeSyncShadowDao = FakeSyncShadowDao(),
     ): Pair<SyncEngine, AutoCloseableCoroutineScope> {
         val engineScope = testScope(backgroundScope)
-        val state = SyncEngineState(log, NoOpCrashReportingPort())
-        val outboxService =
-            OutboxService(
-                outboxDao = outbox,
-                patchBuilder = productionPatchBuilder(shadow),
-                scopeProvider = scopeProvider,
-                engineState = state,
-                monoNow = { clock.now().toEpochMilliseconds() },
-            )
         val engine =
-            SyncEngine(
-                log = log,
+            buildTestSyncEngine(
                 api = api,
                 authRepository = auth,
-                idGenerator = SequentialIdGenerator(),
-                stateRepository = stateRepo,
+                scope = engineScope,
                 scopeProvider = scopeProvider,
+                log = log,
+                stateRepository = stateRepo,
                 shadowDao = shadow,
                 patchBuilder = productionPatchBuilder(shadow),
-                outboxService = outboxService,
-                _outboxDao = outbox,
-                _deadLetterDao = FakeSyncDeadLetterDao(),
-                writerProvider = { fakeSyncDocumentWriter() },
-                scheduler = FakeSyncWorkScheduler(),
+                outboxDao = outbox,
                 clock = clock,
-                scope = engineScope,
                 crashReporter = NoOpCrashReportingPort(),
-                hlcFactory = FakeHlcFactory(),
-                state = state,
-                pushPhase =
-                    PushPhase(
-                        api = api,
-                        authRepository = auth,
-                        outboxDao = outbox,
-                        deadLetterDao = FakeSyncDeadLetterDao(),
-                        shadowDao = shadow,
-                        idGenerator = SequentialIdGenerator(),
-                        scopeProvider = scopeProvider,
-                        patchBuilder = productionPatchBuilder(shadow),
-                        monoNow = { clock.now().toEpochMilliseconds() },
-                        phases = state.phases,
-                        writerProvider = { fakeSyncDocumentWriter() },
-                        retryPolicy = SyncWorkBudget.patchRetryPolicy,
-                        scope = engineScope,
-                    ),
-                pullPhase =
-                    PullPhase(
-                        api = api,
-                        authRepository = auth,
-                        stateRepository = stateRepo,
-                        clock = clock,
-                        scopeProvider = scopeProvider,
-                        phases = state.phases,
-                        getHandlers = { emptyMap() },
-                        scope = engineScope,
-                        hlcFactory = FakeHlcFactory(),
-                        deadLetterDao = FakeSyncDeadLetterDao(),
-                    ),
-                bootstrapper = null,
+                // The pull in this suite has no handlers: the tests are about the
+                // engine's coordination, not about what a pull applies.
+                pullHandlers = { emptyMap() },
                 syncAuthBridge = fakeSyncAuthBridge(auth),
             )
         return engine to engineScope
@@ -325,35 +280,18 @@ class SyncEngineTest {
             val outbox = FakeSyncOutboxDao()
             val scopeProvider = FakeSyncScopeProvider(null)
             val engineScope = testScope(backgroundScope)
-            val state = SyncEngineState(log, NoOpCrashReportingPort())
-            val outboxService =
-                OutboxService(
-                    outboxDao = outbox,
-                    patchBuilder = productionPatchBuilder(),
-                    scopeProvider = scopeProvider,
-                    engineState = state,
-                    monoNow = { clock.now().toEpochMilliseconds() },
-                )
             val e =
-                SyncEngine(
-                    log = log,
+                buildTestSyncEngine(
                     api = FakeSyncApiClient(),
                     authRepository = auth,
-                    idGenerator = SequentialIdGenerator(),
-                    stateRepository = FakeSyncStateRepository(),
-                    shadowDao = FakeSyncShadowDao(),
-                    patchBuilder = productionPatchBuilder(),
-                    outboxService = outboxService,
-                    _outboxDao = outbox,
-                    _deadLetterDao = FakeSyncDeadLetterDao(),
-                    writerProvider = { fakeSyncDocumentWriter() },
-                    scopeProvider = scopeProvider,
-                    scheduler = FakeSyncWorkScheduler(),
-                    clock = clock,
                     scope = engineScope,
+                    scopeProvider = scopeProvider,
+                    log = log,
+                    stateRepository = FakeSyncStateRepository(),
+                    outboxDao = outbox,
+                    clock = clock,
                     crashReporter = NoOpCrashReportingPort(),
                     syncAuthBridge = fakeSyncAuthBridge(auth),
-                    hlcFactory = FakeHlcFactory(),
                 )
 
             val result = e.enqueue(TestEntity("t-new"))
@@ -428,35 +366,18 @@ class SyncEngineTest {
                     Session.SignedIn(UserId("owner-1"), "t@x.com", "access", "refresh"),
                 )
             val engineScope = testScope(backgroundScope)
-            val state = SyncEngineState(log, NoOpCrashReportingPort())
-            val outboxService =
-                OutboxService(
-                    outboxDao = outbox,
-                    patchBuilder = productionPatchBuilder(),
-                    scopeProvider = throwingProvider,
-                    engineState = state,
-                    monoNow = { clock.now().toEpochMilliseconds() },
-                )
             val e =
-                SyncEngine(
-                    log = log,
+                buildTestSyncEngine(
                     api = FakeSyncApiClient(),
                     authRepository = auth,
-                    idGenerator = SequentialIdGenerator(),
-                    stateRepository = FakeSyncStateRepository(),
-                    shadowDao = FakeSyncShadowDao(),
-                    patchBuilder = productionPatchBuilder(),
-                    outboxService = outboxService,
-                    _outboxDao = outbox,
-                    _deadLetterDao = FakeSyncDeadLetterDao(),
-                    writerProvider = { fakeSyncDocumentWriter() },
-                    scopeProvider = throwingProvider,
-                    scheduler = FakeSyncWorkScheduler(),
-                    clock = clock,
                     scope = engineScope,
+                    scopeProvider = throwingProvider,
+                    log = log,
+                    stateRepository = FakeSyncStateRepository(),
+                    outboxDao = outbox,
+                    clock = clock,
                     crashReporter = NoOpCrashReportingPort(),
                     syncAuthBridge = fakeSyncAuthBridge(auth),
-                    hlcFactory = FakeHlcFactory(),
                 )
 
             val result = e.enqueue(TestEntity("t-1"))
@@ -490,35 +411,18 @@ class SyncEngineTest {
                     Session.SignedIn(UserId("owner-1"), "t@x.com", "access", "refresh"),
                 )
             val engineScope = testScope(backgroundScope)
-            val state = SyncEngineState(log, NoOpCrashReportingPort())
-            val outboxService =
-                OutboxService(
-                    outboxDao = throwingOutbox,
-                    patchBuilder = productionPatchBuilder(),
-                    scopeProvider = FakeSyncScopeProvider(SyncScope("owner-1", "profile-1")),
-                    engineState = state,
-                    monoNow = { clock.now().toEpochMilliseconds() },
-                )
             val e =
-                SyncEngine(
-                    log = log,
+                buildTestSyncEngine(
                     api = FakeSyncApiClient(),
                     authRepository = auth,
-                    idGenerator = SequentialIdGenerator(),
-                    stateRepository = FakeSyncStateRepository(),
-                    shadowDao = FakeSyncShadowDao(),
-                    patchBuilder = productionPatchBuilder(),
-                    outboxService = outboxService,
-                    _outboxDao = throwingOutbox,
-                    _deadLetterDao = FakeSyncDeadLetterDao(),
-                    writerProvider = { fakeSyncDocumentWriter() },
-                    scopeProvider = FakeSyncScopeProvider(SyncScope("owner-1", "profile-1")),
-                    scheduler = FakeSyncWorkScheduler(),
-                    clock = clock,
                     scope = engineScope,
+                    scopeProvider = FakeSyncScopeProvider(SyncScope("owner-1", "profile-1")),
+                    log = log,
+                    stateRepository = FakeSyncStateRepository(),
+                    outboxDao = throwingOutbox,
+                    clock = clock,
                     crashReporter = NoOpCrashReportingPort(),
                     syncAuthBridge = fakeSyncAuthBridge(auth),
-                    hlcFactory = FakeHlcFactory(),
                 )
 
             val result = e.enqueue(TestEntity("t-1"))
@@ -549,35 +453,18 @@ class SyncEngineTest {
                     Session.SignedIn(UserId("owner-1"), "t@x.com", "access", "refresh"),
                 )
             val engineScope = testScope(backgroundScope)
-            val state = SyncEngineState(log, NoOpCrashReportingPort())
-            val outboxService =
-                OutboxService(
-                    outboxDao = throwingOutbox,
-                    patchBuilder = productionPatchBuilder(),
-                    scopeProvider = FakeSyncScopeProvider(SyncScope("owner-1", "profile-1")),
-                    engineState = state,
-                    monoNow = { clock.now().toEpochMilliseconds() },
-                )
             val e =
-                SyncEngine(
-                    log = log,
+                buildTestSyncEngine(
                     api = FakeSyncApiClient(),
                     authRepository = auth,
-                    idGenerator = SequentialIdGenerator(),
-                    stateRepository = FakeSyncStateRepository(),
-                    shadowDao = FakeSyncShadowDao(),
-                    patchBuilder = productionPatchBuilder(),
-                    outboxService = outboxService,
-                    _outboxDao = throwingOutbox,
-                    _deadLetterDao = FakeSyncDeadLetterDao(),
-                    writerProvider = { fakeSyncDocumentWriter() },
-                    scopeProvider = FakeSyncScopeProvider(SyncScope("owner-1", "profile-1")),
-                    scheduler = FakeSyncWorkScheduler(),
-                    clock = clock,
                     scope = engineScope,
+                    scopeProvider = FakeSyncScopeProvider(SyncScope("owner-1", "profile-1")),
+                    log = log,
+                    stateRepository = FakeSyncStateRepository(),
+                    outboxDao = throwingOutbox,
+                    clock = clock,
                     crashReporter = NoOpCrashReportingPort(),
                     syncAuthBridge = fakeSyncAuthBridge(auth),
-                    hlcFactory = FakeHlcFactory(),
                 )
 
             val result = e.enqueue(TestEntity("t-1"))

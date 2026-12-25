@@ -8,8 +8,6 @@ import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.serialization.StableJson
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -64,21 +62,13 @@ class SyncEnginePushTest {
             FakeSyncAuthRepository(
                 Session.SignedIn(UserId.generate(), "t@x.com", "access", "refresh"),
             )
-        val state = SyncEngineState(log, NoOpCrashReportingPort())
-        val outboxService =
-            OutboxService(
-                outboxDao = outbox,
-                patchBuilder = productionPatchBuilder(shadow),
-                scopeProvider = FakeSyncScopeProvider(SyncScope("owner-push", "profile-1")),
-                engineState = state,
-                monoNow = { clock.now().toEpochMilliseconds() },
-            )
         val engine =
-            SyncEngine(
-                log = log,
+            buildTestSyncEngine(
                 api = api,
                 authRepository = auth,
-                idGenerator = SequentialIdGenerator(),
+                scope = engineScope,
+                scopeProvider = FakeSyncScopeProvider(SyncScope("owner-push", "profile-1")),
+                log = log,
                 // push() does not read the scope or the cursor, but the engine needs both
                 // wired. Supplied here rather than defaulted so that a future push() that
                 // does read the cursor is testing a real row, not a fresh one.
@@ -88,18 +78,12 @@ class SyncEnginePushTest {
                 // halves cannot see each other.
                 shadowDao = shadow,
                 patchBuilder = productionPatchBuilder(shadow),
-                outboxService = outboxService,
-                _outboxDao = outbox,
-                _deadLetterDao = deadLetter,
+                outboxDao = outbox,
+                deadLetterDao = deadLetter,
                 syncAuthBridge = fakeSyncAuthBridge(auth),
-                writerProvider = { fakeSyncDocumentWriter() },
-                scopeProvider = FakeSyncScopeProvider(SyncScope("owner-push", "profile-1")),
-                scheduler = FakeSyncWorkScheduler(),
                 retryPolicy = policy,
                 clock = clock,
-                scope = engineScope,
                 crashReporter = NoOpCrashReportingPort(),
-                hlcFactory = FakeHlcFactory(),
             )
 
         return Triple(engine, outbox, deadLetter)

@@ -6,10 +6,7 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.serialization.StableJson
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDocument
 import com.singularity.todo.feature.tasks.domain.model.TaskId
@@ -73,35 +70,18 @@ class SyncEngineLostRaceTest {
             FakeSyncAuthRepository(
                 Session.SignedIn(UserId.generate(), "t@x.com", "access", "refresh"),
             )
-        val state = SyncEngineState(log, NoOpCrashReportingPort())
-        val outboxService =
-            OutboxService(
-                outboxDao = outbox,
-                patchBuilder = productionPatchBuilder(shadow),
-                scopeProvider = FakeSyncScopeProvider(SCOPE),
-                engineState = state,
-                monoNow = { clock.now().toEpochMilliseconds() },
-            )
-        return SyncEngine(
-            log = log,
+        return buildTestSyncEngine(
             api = api,
             authRepository = auth,
-            idGenerator = SequentialIdGenerator(),
-            stateRepository = FakeSyncStateRepository(),
+            scope = engineScope,
             scopeProvider = FakeSyncScopeProvider(SCOPE),
+            log = log,
+            clock = clock,
             shadowDao = shadow,
             patchBuilder = productionPatchBuilder(shadow),
-            outboxService = outboxService,
-            _outboxDao = outbox,
-            _deadLetterDao = FakeSyncDeadLetterDao(),
+            outboxDao = outbox,
             syncAuthBridge = fakeSyncAuthBridge(auth),
             writerProvider = { fakeSyncDocumentWriter(tasks = tasks) },
-            scheduler = FakeSyncWorkScheduler(),
-            retryPolicy = SyncWorkBudget.patchRetryPolicy,
-            clock = clock,
-            scope = engineScope,
-            crashReporter = NoOpCrashReportingPort(),
-            hlcFactory = FakeHlcFactory(),
         )
     }
 
