@@ -84,7 +84,7 @@ Notifier|seam|AndroidNotifier|JvmNotifier|real|injected|isSupported|Replaces the
 NotificationSettingsPort|seam|AndroidNotificationSettingsPort|JvmNotificationSettingsPort|stub|injected|isSupported|The way out of a refused notification permission is the platform's own settings screen — the app cannot grant POST_NOTIFICATIONS from inside itself. The desktop has no such screen: its permission is never refused, so the port reports isSupported=false and the UI does not offer an action that opens nothing. The gate is read before the action is offered.
 AppDatabase|infra|-|-|infra|injected|-|
 DataStore|infra|-|-|infra|injected|-|
-BackgroundWorkScheduler|seam|AndroidBackgroundWorkScheduler|JvmBackgroundWorkScheduler|real|injected|-|
+BackgroundWorkScheduler|seam|AndroidBackgroundWorkScheduler|KmpWorkManagerBackgroundWorkScheduler|real|injected|-|
 CoroutineScope|infra|-|-|infra|injected|-|
 CoroutineDispatcher|infra|-|-|infra|injected|-|The dispatcher the backup's heavy work runs on. `Dispatchers.IO` cannot be named in commonMain, so the binding lives in the platform modules and commonMain receives the dispatcher as a constructor parameter. Both platforms bind the same thing and neither implements the other, so it is infrastructure rather than a behavioural seam: there is nothing for a UI to be gated against.
 String|infra|-|-|infra|injected|-|

@@ -56,6 +56,9 @@ datastore = "1.3.0"
 # WorkManager (Android background jobs)
 androidx-work = "2.12.0"
 
+# KMP WorkManager (JVM backend via JitPack)
+kmpworkmanager = "v4.1.0"
+
 # Logging / Kermit
 kermit = "2.2.1"
 
@@ -417,6 +420,10 @@ filekit-dialogs-compose = { module = "io.github.vinceglb:filekit-dialogs-compose
 
 # WorkManager (Android background jobs — replaces SyncEngine polling loop)
 androidx-work-runtime = { module = "androidx.work:work-runtime", version.ref = "androidx-work" }
+
+# KMP WorkManager (JVM backend via JitPack). Core + JVM backend only; no Android modules.
+kmpworkmanager-core = { group = "com.github.gazon1.kmpworkmanager", name = "kmpworkmanager-core", version.ref = "kmpworkmanager" }
+kmpworkmanager-jvm = { group = "com.github.gazon1.kmpworkmanager", name = "kmpworkmanager-jvm", version.ref = "kmpworkmanager" }
 
 # Coil
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
