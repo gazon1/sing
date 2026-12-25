@@ -111,6 +111,18 @@ class KmpWorkManagerBackgroundWorkScheduler(
     override fun runNow(jobId: String) {
         requireJob(jobId)
         scope.launch(CoroutineName("bg-now-$jobId")) {
+            // Register an on-demand task when none exists; KEEP leaves an existing schedule
+            // (periodic or wall-clock) untouched, matching BackgroundWorkScheduler.runNow.
+            runtime.operations.enqueue(
+                BackendTaskRequest(
+                    id = jobId,
+                    trigger = TaskTrigger.OneTime(0),
+                    workerKey = workerKey,
+                    constraints = Constraints(),
+                    policy = ExistingPolicy.KEEP,
+                    inputJson = encodeInput(jobId, JobSchedule.OnDemand),
+                ),
+            )
             runtime.operations.runNow(BackendRunNowRequest(jobId))
         }
     }
