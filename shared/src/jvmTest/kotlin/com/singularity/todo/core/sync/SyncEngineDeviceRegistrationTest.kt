@@ -7,8 +7,6 @@ import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.platform.DeviceMetadata
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.RecordingCrashReportingPort
 import com.singularity.todo.test.helpers.MutableClock
@@ -116,26 +114,19 @@ class SyncEngineDeviceRegistrationTest {
                 engineState = state,
                 monoNow = { clock.now().toEpochMilliseconds() },
             )
-        return SyncEngine(
-            log = log,
+        return buildTestSyncEngine(
             api = api,
             authRepository = auth,
-            idGenerator = SequentialIdGenerator(),
-            stateRepository = FakeSyncStateRepository(),
-            scopeProvider = scopeProvider,
-            shadowDao = FakeSyncShadowDao(),
-            patchBuilder = productionPatchBuilder(),
-            outboxService = outboxService,
-            _outboxDao = outboxDao,
-            _deadLetterDao = FakeSyncDeadLetterDao(),
-            writerProvider = { fakeSyncDocumentWriter() },
-            scheduler = FakeSyncWorkScheduler(),
-            clock = clock,
             scope = engineScope,
+            scopeProvider = scopeProvider,
+            log = log,
+            clock = clock,
+            state = state,
+            stateRepository = FakeSyncStateRepository(),
+            outboxService = outboxService,
+            outboxDao = outboxDao,
             crashReporter = reporter,
-            hlcFactory = FakeHlcFactory(),
             deviceRegistration = registration,
-            syncAuthBridge = fakeSyncAuthBridge(auth),
         )
     }
 }

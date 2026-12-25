@@ -7,8 +7,6 @@ import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -99,13 +97,14 @@ class SyncEngineOutboxOwnershipTest {
         val dead = FakeSyncDeadLetterDao()
         val scopes = FakeSyncScopeProvider(SyncScope(activeOwner, "profile-1"))
         val engine =
-            SyncEngine(
-                log = log,
+            buildTestSyncEngine(
                 api = api,
                 authRepository = auth,
-                idGenerator = SequentialIdGenerator(),
-                stateRepository = FakeSyncStateRepository(),
+                scope = testScope(scope.backgroundScope),
                 scopeProvider = scopes,
+                log = log,
+                clock = clock,
+                stateRepository = FakeSyncStateRepository(),
                 shadowDao = shadow,
                 patchBuilder = productionPatchBuilder(shadow),
                 outboxService =
@@ -116,16 +115,9 @@ class SyncEngineOutboxOwnershipTest {
                         engineState = SyncEngineState(log, NoOpCrashReportingPort()),
                         monoNow = { clock.now().toEpochMilliseconds() },
                     ),
-                _outboxDao = outbox,
-                _deadLetterDao = dead,
-                syncAuthBridge = fakeSyncAuthBridge(auth),
-                writerProvider = { fakeSyncDocumentWriter() },
-                scheduler = FakeSyncWorkScheduler(),
+                outboxDao = outbox,
+                deadLetterDao = dead,
                 retryPolicy = retryPolicy,
-                clock = clock,
-                scope = testScope(scope.backgroundScope),
-                crashReporter = NoOpCrashReportingPort(),
-                hlcFactory = FakeHlcFactory(),
             )
         // One response per request, carrying a result for every patch in it — the
         // server answers a batch with one batch, and a per-patch response queue would

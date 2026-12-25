@@ -78,6 +78,7 @@ class PullPhaseProtocolViolationTest {
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
                     deadLetterDao = FakeSyncDeadLetterDao(),
+                    shadowDao = FakeSyncShadowDao(),
                 )
 
             val result = assertIs<PhaseResult.Failed<PullSummary>>(phase.pull(scope, sinceLsn = 0))

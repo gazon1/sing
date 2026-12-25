@@ -63,7 +63,7 @@ class PullPhaseTest {
         stateRepo: FakeSyncStateRepository = FakeSyncStateRepository(),
         scopeProvider: FakeSyncScopeProvider = FakeSyncScopeProvider(testScopeObj),
         taskRepo: FakeTaskRepository = FakeTaskRepository(),
-        shadow: FakeSyncShadowDao? = null,
+        shadow: FakeSyncShadowDao = FakeSyncShadowDao(),
         deadLetterDao: SyncDeadLetterDao = FakeSyncDeadLetterDao(),
     ): Pair<PullPhase, AutoCloseableCoroutineScope> {
         val writer = fakeSyncDocumentWriter(tasks = taskRepo)
@@ -165,6 +165,7 @@ class PullPhaseTest {
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
                     deadLetterDao = FakeSyncDeadLetterDao(),
+                    shadowDao = FakeSyncShadowDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -212,6 +213,7 @@ class PullPhaseTest {
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
                     deadLetterDao = FakeSyncDeadLetterDao(),
+                    shadowDao = FakeSyncShadowDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -261,6 +263,7 @@ class PullPhaseTest {
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
                     deadLetterDao = FakeSyncDeadLetterDao(),
+                    shadowDao = FakeSyncShadowDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -304,6 +307,7 @@ class PullPhaseTest {
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
                     deadLetterDao = FakeSyncDeadLetterDao(),
+                    shadowDao = FakeSyncShadowDao(),
                 )
 
             p.pull(testScopeObj, sinceLsn = 5)
@@ -346,6 +350,7 @@ class PullPhaseTest {
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
                     deadLetterDao = FakeSyncDeadLetterDao(),
+                    shadowDao = FakeSyncShadowDao(),
                 )
 
             p.pull(testScopeObj, sinceLsn = 0)
@@ -384,6 +389,7 @@ class PullPhaseTest {
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
                     deadLetterDao = FakeSyncDeadLetterDao(),
+                    shadowDao = FakeSyncShadowDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -426,6 +432,7 @@ class PullPhaseTest {
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
                     deadLetterDao = FakeSyncDeadLetterDao(),
+                    shadowDao = FakeSyncShadowDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -474,6 +481,7 @@ class PullPhaseTest {
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
                     deadLetterDao = FakeSyncDeadLetterDao(),
+                    shadowDao = FakeSyncShadowDao(),
                 )
 
             p.pull(scope, sinceLsn = 0)
@@ -529,6 +537,7 @@ class PullPhaseTest {
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
                     deadLetterDao = FakeSyncDeadLetterDao(),
+                    shadowDao = FakeSyncShadowDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)
@@ -565,6 +574,7 @@ class PullPhaseTest {
                     scope = phaseScope,
                     hlcFactory = FakeHlcFactory(),
                     deadLetterDao = FakeSyncDeadLetterDao(),
+                    shadowDao = FakeSyncShadowDao(),
                 )
 
             val result = p.pull(testScopeObj, sinceLsn = 0)

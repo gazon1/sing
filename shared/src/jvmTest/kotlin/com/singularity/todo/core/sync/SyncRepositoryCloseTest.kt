@@ -4,8 +4,6 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
@@ -220,13 +218,14 @@ class SyncRepositoryCloseTest {
         val outboxDao = FakeSyncOutboxDao()
         val log = Logger.withTag("SyncRepositoryCloseTest")
         val engine =
-            SyncEngine(
-                log = log,
+            buildTestSyncEngine(
                 api = api,
                 authRepository = auth,
-                idGenerator = SequentialIdGenerator(),
-                stateRepository = state,
+                scope = scope,
                 scopeProvider = scopeProvider,
+                log = log,
+                clock = MutableClock(),
+                stateRepository = state,
                 shadowDao = shadow,
                 patchBuilder = productionPatchBuilder(shadow),
                 outboxService =
@@ -237,15 +236,7 @@ class SyncRepositoryCloseTest {
                         engineState = SyncEngineState(log, NoOpCrashReportingPort()),
                         monoNow = { MutableClock().now().toEpochMilliseconds() },
                     ),
-                _outboxDao = outboxDao,
-                _deadLetterDao = FakeSyncDeadLetterDao(),
-                syncAuthBridge = fakeSyncAuthBridge(auth),
-                writerProvider = { fakeSyncDocumentWriter() },
-                scheduler = FakeSyncWorkScheduler(),
-                clock = MutableClock(),
-                scope = scope,
-                crashReporter = NoOpCrashReportingPort(),
-                hlcFactory = FakeHlcFactory(),
+                outboxDao = outboxDao,
             )
         val coordinator =
             SyncCoordinator(

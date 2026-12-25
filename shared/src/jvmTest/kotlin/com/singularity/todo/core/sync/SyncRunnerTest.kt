@@ -4,8 +4,6 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -252,25 +250,19 @@ class SyncRunnerTest {
                 monoNow = { MutableClock().now().toEpochMilliseconds() },
             )
         val engine =
-            SyncEngine(
-                log = Logger.withTag("SyncRunnerTest"),
+            buildTestSyncEngine(
                 api = FakeSyncApiClient(),
                 authRepository = FakeSyncAuthRepository(Session.SignedOut),
-                idGenerator = SequentialIdGenerator(),
-                stateRepository = state,
+                scope = scope,
                 scopeProvider = scopeProvider,
+                log = Logger.withTag("SyncRunnerTest"),
+                clock = MutableClock(),
+                state = engineState,
+                stateRepository = state,
                 shadowDao = shadow,
                 patchBuilder = productionPatchBuilder(shadow),
                 outboxService = outboxService,
-                _outboxDao = outboxDao,
-                _deadLetterDao = FakeSyncDeadLetterDao(),
-                syncAuthBridge = fakeSyncAuthBridge(FakeSyncAuthRepository(Session.SignedOut)),
-                writerProvider = { fakeSyncDocumentWriter() },
-                scheduler = FakeSyncWorkScheduler(),
-                clock = MutableClock(),
-                scope = scope,
-                crashReporter = NoOpCrashReportingPort(),
-                hlcFactory = FakeHlcFactory(),
+                outboxDao = outboxDao,
             )
         return SyncRunner(
             engine = engine,
