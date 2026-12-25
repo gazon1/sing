@@ -3,7 +3,7 @@ name: Semantic release dry run
 'on':
   workflow_dispatch:
 permissions:
-  contents: write
+  contents: read
 jobs:
   dry-run:
     name: Validate the release without publishing it

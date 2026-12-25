@@ -33,7 +33,12 @@ on {
   workflow_dispatch = module.bareTrigger()
 }
 
-permissions = Policy.contentsWritePermissions()
+// The workflow itself reads the repository, and the job below is the one
+// that needs the write. The split keeps the least privilege where it is
+// read: the workflow grants `contents: read`, and the job that has to
+// prove that its credential may push a tag overrides it with
+// `contents: write`.
+permissions = Policy.readOnlyPermissions()
 
 jobs {
   ["dry-run"] {
@@ -45,11 +50,9 @@ jobs {
       // keeps every publishing step of the called workflow out of this run.
       ["publish"] = false
     }
-    permissions {
-      // The write is the rehearsal's own, and it is reachable only by this
-      // manual dispatch. The publication is called by a caller that grants
-      // `contents: read`, and the two callers do not share a permission.
-      contents = "write"
-    }
+    // The write is the rehearsal's own, and it is reachable only by this
+    // manual dispatch. The publication is called by a caller that grants
+    // `contents: read`, and the two callers do not share a permission.
+    permissions = Policy.contentsWritePermissions()
   }
 }
