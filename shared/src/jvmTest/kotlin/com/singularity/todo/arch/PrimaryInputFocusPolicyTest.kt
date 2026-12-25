@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Tag
 import java.io.File
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
@@ -51,14 +52,30 @@ import kotlin.test.assertTrue
  * goes back, and a screen that does it without the table saying so is a screen
  * whose focus behaviour nobody wrote down. So the hand-backs are counted like the
  * requests — a file that clears the focus has to be named by a row that records a
- * hand-back, and a row that names one file has to match how many times that file
- * clears it. A row that marks a screen as taking no focus cannot stand in for a
- * hand-back row, or the mark would hide the call behind it.
+ * hand-back, and the number of times that file clears it has to be the number the
+ * table records. A row that marks a screen as taking no focus cannot stand in for
+ * a hand-back row, or the mark would hide the call behind it.
  *
- * One row of the table names several files — the rich text's own dialogs — and
- * such a row records the group of call sites rather than their number: the table
- * has no count of them to compare with. What it does say is that the group clears
- * the focus at all, and that is what the reader asks of it.
+ * ## Every row carries a count, and the count is exact
+ *
+ * A row that records a call site says how many calls of that kind the file
+ * holds: one for the search field's autofocus, two for the dialog that clears the
+ * focus twice. The reader compares that number with the number the code makes —
+ * not "at least one", which a second `clearFocus()` in a file the table already
+ * names would satisfy. A group of calls may be recorded in one row (a file with
+ * three hand-backs is one row with the number three), and a row that names several
+ * files records the same number for each of them.
+ *
+ * ## What the scan reads
+ *
+ * The scan reads the production sources of every module the app is built from:
+ * `:shared`'s `commonMain`, the desktop shell's JVM sources and the Android
+ * shell's `main`. A focus call in a shell is a focus call like any other, and a
+ * scan that stops at `:shared` reports green about code it never read.
+ *
+ * The test source sets are not read. A test asks for the focus on purpose — to
+ * prove that a screen does *not* take it — and a test's own setup is not a call
+ * site of the product's policy.
  *
  * ## What it cannot see
  *
@@ -69,15 +86,6 @@ import kotlin.test.assertTrue
  */
 @Tag("fast")
 class PrimaryInputFocusPolicyTest {
-    /**
-     * The helper that *is* the policy.
-     *
-     * It asks for the focus, so it would be found by the scan — but it is the
-     * implementation of the policy, not a call site of it, and it has no row in
-     * the inventory for that reason.
-     */
-    private val policyHelper = "core/ui/focus/PrimaryInputFocus.kt"
-
     /**
      * The helper that *defines* the Tab override.
      *
@@ -199,7 +207,7 @@ class PrimaryInputFocusPolicyTest {
     fun `an extra call in a registered file is invisible to a comparison of file paths`() {
         val rows =
             listOf(
-                Row(listOf("feature/search/SearchScreen.kt"), "**Autofocus**", Kind.AUTOFOCUS),
+                Row(listOf("feature/search/SearchScreen.kt"), "**Autofocus**", Kind.AUTOFOCUS, count = 1),
             )
         val sites =
             mapOf(
@@ -235,6 +243,7 @@ class PrimaryInputFocusPolicyTest {
                     listOf("feature/tasks/presentation/components/detail/TaskDescriptionField.kt"),
                     "**User action only**",
                     Kind.REQUEST,
+                    count = 1,
                 ),
             )
         val sites =
@@ -256,7 +265,7 @@ class PrimaryInputFocusPolicyTest {
     fun `a call in a file the inventory does not name is reported`() {
         val rows =
             listOf(
-                Row(listOf("feature/search/SearchScreen.kt"), "**Autofocus**", Kind.AUTOFOCUS),
+                Row(listOf("feature/search/SearchScreen.kt"), "**Autofocus**", Kind.AUTOFOCUS, count = 1),
             )
         val sites =
             mapOf(
@@ -278,7 +287,7 @@ class PrimaryInputFocusPolicyTest {
     fun `a removed call site is reported`() {
         val rows =
             listOf(
-                Row(listOf("feature/search/SearchScreen.kt"), "**Autofocus**", Kind.AUTOFOCUS),
+                Row(listOf("feature/search/SearchScreen.kt"), "**Autofocus**", Kind.AUTOFOCUS, count = 1),
             )
         val sites =
             mapOf(
@@ -301,6 +310,7 @@ class PrimaryInputFocusPolicyTest {
                     listOf("feature/projects/presentation/screen/ProjectDetailBody.kt"),
                     "**User action only**",
                     Kind.CLEAR,
+                    count = 1,
                 ),
             )
         val sites =
@@ -324,6 +334,7 @@ class PrimaryInputFocusPolicyTest {
                     listOf("feature/search/SearchScreen.kt"),
                     "**User action only**",
                     Kind.CLEAR,
+                    count = 1,
                 ),
             )
         val sites =
@@ -348,6 +359,7 @@ class PrimaryInputFocusPolicyTest {
                     listOf("feature/projects/presentation/screen/ProjectDetailBody.kt"),
                     "**User action only**",
                     Kind.CLEAR,
+                    count = 1,
                 ),
             )
         val sites =
@@ -369,7 +381,7 @@ class PrimaryInputFocusPolicyTest {
     fun `a clear in a file the inventory does not name is reported`() {
         val rows =
             listOf(
-                Row(listOf("feature/search/SearchScreen.kt"), "**Autofocus**", Kind.AUTOFOCUS),
+                Row(listOf("feature/search/SearchScreen.kt"), "**Autofocus**", Kind.AUTOFOCUS, count = 1),
             )
         val sites =
             mapOf(
@@ -395,6 +407,7 @@ class PrimaryInputFocusPolicyTest {
                     listOf("feature/notes/presentation/screen/NotesListScreen.kt"),
                     "**No autofocus**",
                     Kind.NONE,
+                    count = 0,
                 ),
             )
         val sites =
@@ -413,7 +426,7 @@ class PrimaryInputFocusPolicyTest {
     }
 
     @Test
-    fun `a row that names several files records the group, not the count inside it`() {
+    fun `a row that names several files records an exact count for each of them`() {
         val rows =
             listOf(
                 Row(
@@ -423,11 +436,12 @@ class PrimaryInputFocusPolicyTest {
                     ),
                     "**User action only**",
                     Kind.CLEAR,
+                    count = 1,
                 ),
             )
         val sites =
             mapOf(
-                "core/ui/rich/LinkUrlDialog.kt" to CallSites(autofocus = 0, requests = 0, clears = 3),
+                "core/ui/rich/LinkUrlDialog.kt" to CallSites(autofocus = 0, requests = 0, clears = 1),
                 "core/ui/rich/InternalLinkPickerSheet.kt" to
                     CallSites(autofocus = 0, requests = 0, clears = 1),
             )
@@ -435,8 +449,86 @@ class PrimaryInputFocusPolicyTest {
         assertEquals(
             emptyList(),
             inventoryViolations(rows, sites),
-            "a row that names several files records the group of call sites, not their " +
-                "number; the count inside such a group is not in the table to compare with",
+            "a row that names several files records that number for each of them, and both " +
+                "files make exactly one hand-back",
+        )
+    }
+
+    @Test
+    fun `an extra clear in a registered group is reported`() {
+        val rows =
+            listOf(
+                Row(
+                    listOf(
+                        "core/ui/rich/LinkUrlDialog.kt",
+                        "core/ui/rich/InternalLinkPickerSheet.kt",
+                    ),
+                    "**User action only**",
+                    Kind.CLEAR,
+                    count = 1,
+                ),
+            )
+        val sites =
+            mapOf(
+                "core/ui/rich/LinkUrlDialog.kt" to CallSites(autofocus = 0, requests = 0, clears = 2),
+                "core/ui/rich/InternalLinkPickerSheet.kt" to
+                    CallSites(autofocus = 0, requests = 0, clears = 1),
+            )
+
+        val problems = inventoryViolations(rows, sites)
+
+        assertTrue(
+            problems.any { it.contains("clearFocus") && it.contains("LinkUrlDialog.kt") },
+            "a second clearFocus() in a file of a group the table names with a count of one " +
+                "must be reported — a group that only has to clear the focus *at all* is " +
+                "what a count of one is meant to replace; the problems were: $problems",
+        )
+    }
+
+    @Test
+    fun `a missing clear is reported when the inventory records one`() {
+        val rows =
+            listOf(
+                Row(
+                    listOf("core/ui/rich/LinkUrlDialog.kt"),
+                    "**User action only**",
+                    Kind.CLEAR,
+                    count = 3,
+                ),
+            )
+        val sites =
+            mapOf(
+                "core/ui/rich/LinkUrlDialog.kt" to CallSites(autofocus = 0, requests = 0, clears = 1),
+            )
+
+        val problems = inventoryViolations(rows, sites)
+
+        assertTrue(
+            problems.any { it.contains("clearFocus") && it.contains("LinkUrlDialog.kt") },
+            "one hand-back must not satisfy a row that records three — the number in the row " +
+                "is the number of call sites, not the number of rows; the problems were: " +
+                "$problems",
+        )
+    }
+
+    @Test
+    fun `a clear in an unregistered file is reported`() {
+        val rows =
+            listOf(
+                Row(listOf("feature/search/SearchScreen.kt"), "**Autofocus**", Kind.AUTOFOCUS, count = 1),
+            )
+        val sites =
+            mapOf(
+                "feature/search/SearchScreen.kt" to CallSites(autofocus = 1, requests = 0, clears = 0),
+                "core/ui/rich/LinkUrlDialog.kt" to CallSites(autofocus = 0, requests = 0, clears = 1),
+            )
+
+        val problems = inventoryViolations(rows, sites)
+
+        assertTrue(
+            problems.any { it.contains("LinkUrlDialog.kt") },
+            "a clearFocus() in a file the table does not name must be reported; the problems " +
+                "were: $problems",
         )
     }
 
@@ -452,24 +544,23 @@ class PrimaryInputFocusPolicyTest {
 
     // ── the readers ───────────────────────────────────────────────────────────
 
-    /** What a production file asks of the focus system. */
-    private data class CallSites(val autofocus: Int, val requests: Int, val clears: Int)
-
     /** The kind of focus call an inventory row records. */
     private enum class Kind { AUTOFOCUS, REQUEST, CLEAR, NONE }
 
-    /** One row of the ADR's inventory table. */
-    private data class Row(val files: List<String>, val decision: String, val kind: Kind)
+    /** The kinds of row that record a request for the focus. */
+    private val askingKinds = setOf(Kind.AUTOFOCUS, Kind.REQUEST)
+
+    /**
+     * One row of the ADR's inventory table.
+     *
+     * [count] is the number of calls of the row's kind the file(s) the row names hold. It is
+     * the number the reader compares the production code against, so a row that says one and a
+     * file that makes two is a mismatch the build reports.
+     */
+    private data class Row(val files: List<String>, val decision: String, val kind: Kind, val count: Int)
 
     /** The focus calls every production file makes, keyed by path. */
-    private fun callSites(): Map<String, CallSites> =
-        SourceScan.productionSources
-            .map { relativePath(it.file) to it.text }
-            .filter { (path, _) -> path != policyHelper }
-            .mapNotNull { (path, text) ->
-                val sites = callSitesIn(text)
-                if (sites.autofocus == 0 && sites.requests == 0 && sites.clears == 0) null else path to sites
-            }.toMap()
+    private fun callSites(): Map<String, CallSites> = FocusCallSiteReader.callSites(SourceScan.productionRoots())
 
     /** The production files that ask for the focus, as paths relative to the package root. */
     private fun askingForFocus(): List<String> =
@@ -487,34 +578,12 @@ class PrimaryInputFocusPolicyTest {
     /** The files that take the Tab key away from the document, with the number of overrides. */
     private fun tabOverrideCounts(): Map<String, Int> =
         SourceScan.productionSources
-            .map { relativePath(it.file) to it.text }
+            .map { FocusCallSiteReader.relativePath(it.file, SourceScan.productionRoots()) to it.text }
             .filter { (path, _) -> path != traversalHelper }
             .mapNotNull { (path, text) ->
-                val count = countOf(text, ".tabMovesFocus()")
+                val count = FocusCallSiteReader.countOf(text, ".tabMovesFocus()")
                 if (count == 0) null else path to count
             }.toMap()
-
-    /** The focus calls a source makes: a request, a user action and a hand-back apart. */
-    private fun callSitesIn(text: String): CallSites =
-        CallSites(
-            autofocus = countOf(text, "RequestPrimaryInputFocus("),
-            requests = countOf(text, ".requestFocus()"),
-            clears = countOf(text, ".clearFocus()"),
-        )
-
-    /** How many times [needle] occurs in [text]. */
-    private fun countOf(
-        text: String,
-        needle: String,
-    ): Int {
-        var count = 0
-        var index = text.indexOf(needle)
-        while (index >= 0) {
-            count++
-            index = text.indexOf(needle, index + needle.length)
-        }
-        return count
-    }
 
     /**
      * What does not add up between the ADR's inventory and the production code.
@@ -549,11 +618,13 @@ class PrimaryInputFocusPolicyTest {
             }
         }
 
-        rows.forEach { row ->
-            row.files.forEach { file ->
-                val counts = sites[file] ?: CallSites(autofocus = 0, requests = 0, clears = 0)
-                problems += countProblems(rows, row, file, counts)
-            }
+        // The counts themselves. Every file the table names and every file the code touches is
+        // checked: the table's numbers against the code's numbers, kind by kind. A file the table
+        // does not name is reported above; a file it names too often, too rarely or not at all
+        // is reported here.
+        (sites.keys + rows.flatMap { it.files }).distinct().forEach { file ->
+            val counts = sites[file] ?: CallSites(autofocus = 0, requests = 0, clears = 0)
+            problems += countProblems(rows, file, counts)
         }
 
         return problems.distinct()
@@ -562,88 +633,61 @@ class PrimaryInputFocusPolicyTest {
     /** The mismatch between one inventory row and the calls in the file it names. */
     private fun countProblems(
         rows: List<Row>,
-        row: Row,
-        file: String,
-        counts: CallSites,
-    ): List<String> =
-        when (row.kind) {
-            Kind.AUTOFOCUS -> {
-                val expected = rows.count { it.kind == Kind.AUTOFOCUS && file in it.files }
-                if (counts.autofocus == expected) {
-                    emptyList()
-                } else {
-                    listOf(
-                        "$file makes ${counts.autofocus} RequestPrimaryInputFocus() call(s) " +
-                            "and the inventory records $expected",
-                    )
-                }
-            }
-
-            Kind.REQUEST -> {
-                val expected = rows.count { it.kind == Kind.REQUEST && file in it.files }
-                if (counts.requests == expected) {
-                    emptyList()
-                } else {
-                    listOf(
-                        "$file makes ${counts.requests} focus request(s) and the inventory " +
-                            "records $expected",
-                    )
-                }
-            }
-
-            Kind.CLEAR -> {
-                clearProblems(rows, file, counts)
-            }
-
-            Kind.NONE -> {
-                val asksSomewhere =
-                    rows.any { (it.kind == Kind.AUTOFOCUS || it.kind == Kind.REQUEST) && file in it.files }
-                if (!asksSomewhere && (counts.autofocus > 0 || counts.requests > 0)) {
-                    listOf("$file is marked as taking no focus and asks for it anyway")
-                } else {
-                    emptyList()
-                }
-            }
-        }
-
-    /**
-     * The mismatch between the hand-backs the table records and the ones the code makes.
-     *
-     * A row that names one file records one call site, so the number of `clearFocus()`
-     * calls in that file has to be the number of such rows. A row that names several
-     * files records the group of call sites rather than their number — the table has no
-     * count of them to compare with — and what it does say is that the group clears the
-     * focus at all.
-     */
-    private fun clearProblems(
-        rows: List<Row>,
         file: String,
         counts: CallSites,
     ): List<String> {
-        val expected = rows.count { it.kind == Kind.CLEAR && it.files.size == 1 && file in it.files }
-        val group = rows.any { it.kind == Kind.CLEAR && it.files.size > 1 && file in it.files }
+        val problems = mutableListOf<String>()
 
-        return when {
-            group && counts.clears > 0 -> {
-                emptyList()
-            }
-
-            group -> {
-                listOf("$file clears no focus, and the inventory records a hand-back")
-            }
-
-            counts.clears == expected -> {
-                emptyList()
-            }
-
-            else -> {
-                listOf(
-                    "$file makes ${counts.clears} clearFocus() call(s) and the inventory " +
-                        "records $expected",
-                )
-            }
+        val expectedAutofocus = expectedCount(rows, file, Kind.AUTOFOCUS)
+        if (counts.autofocus != expectedAutofocus) {
+            problems +=
+                "$file makes ${counts.autofocus} RequestPrimaryInputFocus() call(s) " +
+                "and the inventory records $expectedAutofocus"
         }
+
+        val expectedRequests = expectedCount(rows, file, Kind.REQUEST)
+        if (counts.requests != expectedRequests) {
+            problems +=
+                "$file makes ${counts.requests} focus request(s) and the inventory " +
+                "records $expectedRequests"
+        }
+
+        val expectedClears = expectedCount(rows, file, Kind.CLEAR)
+        if (counts.clears != expectedClears) {
+            problems +=
+                "$file makes ${counts.clears} clearFocus() call(s) and the inventory " +
+                "records $expectedClears"
+        }
+
+        // A screen marked as taking no focus may not ask for it — and the mark may not stand in
+        // for a hand-back either: a `clearFocus()` behind a *No autofocus* row is a call the
+        // table does not record, and the counts above say so as well.
+        val markedAsTakingNoFocus = rows.any { it.kind == Kind.NONE && file in it.files }
+        val asksSomewhere = rows.any { it.kind in askingKinds && file in it.files }
+        val asksForFocus = counts.autofocus > 0 || counts.requests > 0
+        val contradictsItsMark = markedAsTakingNoFocus && !asksSomewhere
+        if (contradictsItsMark && asksForFocus) {
+            problems += "$file is marked as taking no focus and asks for it anyway"
+        }
+
+        return problems
     }
+
+    /**
+     * The number of calls of [kind] the table records for [file].
+     *
+     * The sum of the counts of the rows that record that kind for that file: a row may name
+     * several files, and then it records that number for each of them, and a file may have
+     * several rows of the same kind, and then their numbers add up.
+     */
+    private fun expectedCount(
+        rows: List<Row>,
+        file: String,
+        kind: Kind,
+    ): Int =
+        rows
+            .filter { it.kind == kind && file in it.files }
+            .sumOf { it.count }
 
     /** What does not add up between the ADR's traversal table and the production code. */
     private fun tabOverrideProblems(counts: Map<String, Int>): List<String> {
@@ -660,16 +704,6 @@ class PrimaryInputFocusPolicyTest {
             problems += "the task title no longer overrides the Tab key"
         }
         return problems
-    }
-
-    /** The path of [file] relative to the `com/singularity/todo` package root. */
-    private fun relativePath(file: File): String {
-        val path = file.path.replace(File.separatorChar, '/')
-        val root =
-            SourceScan.productionRoots().firstOrNull {
-                path.startsWith(it.path.replace(File.separatorChar, '/'))
-            } ?: error("the file $path is not under any production root")
-        return path.removePrefix(root.path.replace(File.separatorChar, '/')).removePrefix("/")
     }
 
     /** The rows of the ADR's inventory table, read from the ADR itself. */
@@ -694,10 +728,18 @@ class PrimaryInputFocusPolicyTest {
                         .map { it.groupValues[1] }
                         .toList()
                 if (files.isEmpty()) return@mapNotNull null
+                val count =
+                    assertNotNull(
+                        cells.getOrNull(4)?.toIntOrNull(),
+                        "the inventory row for ${files.joinToString()} has no exact call " +
+                            "count — the table records how many calls of the kind it names, " +
+                            "and a row without a number cannot be compared with the code",
+                    )
                 Row(
                     files = files,
                     decision = cells[3],
-                    kind = kindOf(cells[1], cells[3], cells.getOrElse(4) { "" }),
+                    kind = kindOf(cells[1], cells[3], cells.getOrElse(5) { "" }),
+                    count = count,
                 )
             }
     }

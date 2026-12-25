@@ -96,21 +96,40 @@ Every production call site, with the decision that applies to it. A call site
 that is not in this table does not exist: the table is the whole inventory, and
 it is the answer to "does every autofocus have a decision behind it?".
 
-| Call site | Screen | Decision | Why |
-|---|---|---|---|
-| `feature/search/SearchScreen.kt` — `SearchInputBar` | Search | **Autofocus** | The screen is opened to be typed into; a tap on the field is a tap between the person and the thing they came to do. |
-| `feature/tags/components/TagsPickerSheet.kt` | Tags picker sheet | **Autofocus** | The sheet's purpose is to narrow a list by typing; the list is behind the field. |
-| `feature/tasks/presentation/components/detail/RelatedTaskPickerSheet.kt` | Related-task picker sheet | **Autofocus** | The same sheet, with the same purpose. |
-| `feature/tasks/presentation/components/detail/TaskTitleRow.kt` — `TitleFieldRow` | Task capture (create) | **Autofocus, capture only** | The create screen exists to take a title. The detail passes `autoFocus = false`, and the request is guarded by `autoFocus && editing` so the detail's title — text until it is tapped — is never asked for. |
-| `feature/tasks/presentation/components/detail/TaskTitleRow.kt` — `TitleFieldRow` — on tap | Task detail | **User action only** | The same title, asked for the focus when it is tapped: the detail's title is text until then, and the tap is what turns it into a field. A second request in the same file, and the table says so. |
-| `feature/tasks/presentation/components/detail/TaskDescriptionField.kt` | Task description | **User action only** | The request follows a tap on the description; a detail's description is rendered text until it is tapped. |
-| `feature/tasks/presentation/components/ProjectPickerSheet.kt` — `ProjectPickerSearchField` | Project picker sheet | **No autofocus** | The sheet opens on the list of projects; the query is an optional narrowing of it, not the reason the sheet was opened. |
-| `feature/notes/presentation/screen/NotesListScreen.kt` — `NoteSearchField` | Notes list | **No autofocus** | The notes list is a browse screen with two inputs competing for the same first keystroke. The person who opened it came to read it. |
-| `feature/notes/presentation/screen/NotesListScreen.kt` — `QuickAddRow` | Notes quick add | **No autofocus** | The same screen, the same reason. |
-| `feature/search/SearchScreen.kt` — `focusManager.clearFocus()` | Search | **User action only** | Clearing the focus when the person leaves the field is the screen giving the focus back, not taking it. |
-| `feature/notes/presentation/screen/NotesListScreen.kt` — `QuickAddRow` — `focusManager.clearFocus()` | Notes quick add | **User action only** | After a submit the field is emptied and the focus is dropped, so the screen's own focus order resumes from the top. |
-| `feature/projects/presentation/screen/ProjectDetailBody.kt` — `focus.clearFocus()` | Project detail | **User action only** | The same: giving the focus back. |
-| `core/ui/rich/CodeBlockLanguageDialog.kt`, `core/ui/rich/LinkUrlDialog.kt`, `core/ui/rich/InternalLinkPickerSheet.kt` | Rich-text dialogs | **User action only** | The dialogs clear the focus when they close. |
+**What the scan reads.** The production sources of every module the app is
+built from: `:shared`'s `commonMain`, the desktop shell's JVM sources
+(`:desktopApp`'s `src/main` — the module has no `jvmMain`; it is a JVM module,
+so `main` *is* its JVM source set) and the Android shell's `main`. A focus call
+in a shell is a focus call like any other, and a scan that stops at `:shared`
+reports green about code it never read. The test source sets are not read: a
+test asks for the focus on purpose — to prove that a screen does *not* take it —
+and a test's own setup is not a call site of this policy.
+
+**What a row records.** A row is one call site, and it says how many calls of
+that kind the file it names holds. The number is exact: a file that clears the
+focus twice is a row with the number two, and a second `clearFocus()` in a file
+the table already names is a change the table has to record. A row may name
+several files, and then it records that number for each of them. A row marked
+**No autofocus** records the number zero: the screen must not ask for the focus
+at all.
+
+| Call site | Screen | Decision | Calls | Why |
+|---|---|---|---|---|
+| `feature/search/SearchScreen.kt` — `SearchInputBar` | Search | **Autofocus** | 1 | The screen is opened to be typed into; a tap on the field is a tap between the person and the thing they came to do. |
+| `feature/tags/components/TagsPickerSheet.kt` | Tags picker sheet | **Autofocus** | 1 | The sheet's purpose is to narrow a list by typing; the list is behind the field. |
+| `feature/tasks/presentation/components/detail/RelatedTaskPickerSheet.kt` | Related-task picker sheet | **Autofocus** | 1 | The same sheet, with the same purpose. |
+| `feature/tasks/presentation/components/detail/TaskTitleRow.kt` — `TitleFieldRow` | Task capture (create) | **Autofocus, capture only** | 1 | The create screen exists to take a title. The detail passes `autoFocus = false`, and the request is guarded by `autoFocus && editing` so the detail's title — text until it is tapped — is never asked for. |
+| `feature/tasks/presentation/components/detail/TaskTitleRow.kt` — `TitleFieldRow` — on tap | Task detail | **User action only** | 1 | The same title, asked for the focus when it is tapped: the detail's title is text until then, and the tap is what turns it into a field. A second request in the same file, and the table says so. |
+| `feature/tasks/presentation/components/detail/TaskDescriptionField.kt` | Task description | **User action only** | 1 | The request follows a tap on the description; a detail's description is rendered text until it is tapped. |
+| `feature/tasks/presentation/components/ProjectPickerSheet.kt` — `ProjectPickerSearchField` | Project picker sheet | **No autofocus** | 0 | The sheet opens on the list of projects; the query is an optional narrowing of it, not the reason the sheet was opened. |
+| `feature/notes/presentation/screen/NotesListScreen.kt` — `NoteSearchField` | Notes list | **No autofocus** | 0 | The notes list is a browse screen with two inputs competing for the same first keystroke. The person who opened it came to read it. |
+| `feature/notes/presentation/screen/NotesListScreen.kt` — `QuickAddRow` | Notes quick add | **No autofocus** | 0 | The same screen, the same reason. |
+| `feature/search/SearchScreen.kt` — `focusManager.clearFocus()` | Search | **User action only** | 1 | Clearing the focus when the person leaves the field is the screen giving the focus back, not taking it. |
+| `feature/notes/presentation/screen/NotesListScreen.kt` — `QuickAddRow` — `focusManager.clearFocus()` | Notes quick add | **User action only** | 1 | After a submit the field is emptied and the focus is dropped, so the screen's own focus order resumes from the top. |
+| `feature/projects/presentation/screen/ProjectDetailBody.kt` — `focus.clearFocus()` | Project detail | **User action only** | 1 | The same: giving the focus back. |
+| `core/ui/rich/CodeBlockLanguageDialog.kt` — `clearFocus()` | Rich-text dialogs | **User action only** | 2 | The dialogs clear the focus when they close. |
+| `core/ui/rich/LinkUrlDialog.kt` — `clearFocus()` | Rich-text dialogs | **User action only** | 3 | The same: the link dialog gives the focus back on every way out of it. |
+| `core/ui/rich/InternalLinkPickerSheet.kt` — `clearFocus()` | Rich-text dialogs | **User action only** | 1 | The same: the picker sheet gives the focus back when it closes. |
 
 ## 2. The Tab traversal policy
 
@@ -226,11 +245,16 @@ nodes and that the traversal still works afterwards.
 - The two focus behaviours are documented in one place and can be changed in
   one place. The next screen that needs a different rule changes this file and
   this helper, not four call sites.
-- The inventory is read per call site, not per file. A screen that asks for the
-  focus twice has two rows, and the architecture gate counts the calls in the
-  production code against the rows: an extra request in a screen that is
-  already listed is a change the table has to record, and a request that
-  disappears is a change the table has to lose.
+- The inventory is read per call site, not per file, and the numbers in it are
+  exact. A screen that asks for the focus twice has a row that says two, and
+  the architecture gate counts the calls in the production code against the
+  rows: an extra request in a screen that is already listed is a change the
+  table has to record, and a request that disappears is a change the table has
+  to lose. The same holds for the hand-backs, which are counted apart from the
+  requests: giving the focus back is not taking it.
+- The gate reads the app shells' production sources too. A focus call in a
+  shell is a focus call like any other, and a policy that is enforced over
+  `:shared` alone is a policy the shells can break by accident.
 
 # Links
 

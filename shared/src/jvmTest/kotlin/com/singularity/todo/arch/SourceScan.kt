@@ -42,6 +42,11 @@ internal object SourceScan {
      * The database, the pure domain models and the MVI runtime each moved out of `:shared`,
      * and a gate that keeps walking one root does not fail — it walks less code and reports
      * green.
+     *
+     * The app shells are roots too. `:desktopApp` and `:androidApp` hold production sources of
+     * their own, and a gate that judges the focus of the app has to see the shells' code: a
+     * focus call in a shell is a focus call like any other, and a scan that does not reach the
+     * shells reports green about the code it never read.
      * The roots come from the build, so a module that stops being configured shows up
      * as a missing root rather than as a silently narrower scan.
      */
@@ -49,24 +54,63 @@ internal object SourceScan {
 
     private val productionRootList: List<File> by lazy {
         listOfNotNull(
-            commonMainRootOrNull(),
-            modulePackageRoot("coreDomain.root"),
-            modulePackageRoot("coreDatabase.root"),
-            modulePackageRoot("mvi.root"),
-        ).filter { it.isDirectory }
+            sourceSetRoot("commonMain.root"),
+            sourceSetRoot("coreDomain.root"),
+            sourceSetRoot("coreDatabase.root"),
+            sourceSetRoot("mvi.root"),
+            sourceSetRoot("desktopApp.root"),
+            sourceSetRoot("androidApp.root"),
+        ).filterNot { it.isTestSourceRoot() }
+            .map { File(it, PACKAGE_PATH) }
+            .filter { it.isDirectory }
             .distinct()
     }
+
+    /** The path of the package every module's production sources live under. */
+    private const val PACKAGE_PATH = "com/singularity/todo"
+
+    /**
+     * The source-set roots of every module the source-reading gates judge.
+     *
+     * A *source set* root — `src/<set>/kotlin` — rather than the package root under it: the
+     * source set is what says whether the sources below it are the product's or a test's, and
+     * the package root cannot say it (a test source set has the same package path).
+     */
+    private fun sourceSetRoot(property: String): File? = System.getProperty(property)?.let { File(it) }
+
+    /**
+     * Whether the root holds the sources of a *test* rather than of the product.
+     *
+     * A test source set is exempt by name — `commonTest`, `jvmTest`, `test`, `androidTest` —
+     * because a test may ask for the focus: the desktop tests do it on purpose, to prove that
+     * a screen does not. A root that is not exempt is production code, and the gates judge it.
+     *
+     * The name is read from the root's own path — the directory above `kotlin` — so a root
+     * that is declared as a test source set is refused whatever it contains.
+     */
+    private fun File.isTestSourceRoot(): Boolean {
+        val segments = path.replace(File.separatorChar, '/').trimEnd('/').split('/')
+        val sourceSet = segments.getOrNull(segments.size - 2) ?: return false
+        return sourceSet in TEST_SOURCE_SETS
+    }
+
+    /** The source sets whose sources are a test's, not the product's. */
+    private val TEST_SOURCE_SETS =
+        setOf(
+            "commonTest",
+            "jvmTest",
+            "test",
+            "androidTest",
+            "androidHostTest",
+            "hostTest",
+        )
 
     /** Root of `commonMain` for this module, as set by the `jvmTest` task. */
     fun commonMainRoot(): File =
         commonMainRootOrNull()
             ?: error("commonMain.root system property is not set — see the jvmTest task config")
 
-    private fun commonMainRootOrNull(): File? =
-        System.getProperty("commonMain.root")?.let { File(it, "com/singularity/todo") }
-
-    private fun modulePackageRoot(property: String): File? =
-        System.getProperty(property)?.let { File(it, "com/singularity/todo") }
+    private fun commonMainRootOrNull(): File? = System.getProperty("commonMain.root")?.let { File(it, PACKAGE_PATH) }
 
     /**
      * The file at [relativePath], which is relative to `com/singularity/todo/`.
@@ -158,9 +202,36 @@ internal object SourceScan {
         }
 
     private val productionFileList: List<File> by lazy {
-        productionRoots()
+        productionFilesUnder(productionRoots())
+    }
+
+    /**
+     * The production `.kt` files under [roots] — the same rule the scan uses.
+     *
+     * The roots are a parameter so that a gate can read a tree of its own — the fixtures the
+     * positive controls read are not the product's sources, but they have to be walked by the
+     * same rule the product's sources are walked by, or the control proves nothing.
+     */
+    fun productionFilesUnder(roots: List<File>): List<File> =
+        roots
+            .filterNot { it.isTestSourceRoot() }
             .flatMap { root -> root.walkTopDown().filter { it.isFile && it.name.endsWith(".kt") }.toList() }
             .filterNot { it.isTestDouble() }
+            .filterNot { it.isTestSource() }
+
+    /**
+     * Whether the file lives in a *test* source set rather than in the product's sources.
+     *
+     * A test may ask for the focus on purpose — the desktop tests do, to prove that a screen
+     * does not take it — and such a file is not a call site of the product's focus policy.
+     *
+     * The source set is read from the file's own path: the directory named `<set>/kotlin`.
+     * A package that happens to be called `test` is not a test source set — the *source set* is
+     * what says whether the sources below it are the product's or a test's.
+     */
+    fun File.isTestSource(): Boolean {
+        val path = path.replace(File.separatorChar, '/')
+        return TEST_SOURCE_SETS.any { set -> path.contains("/$set/kotlin") }
     }
 
     /**
@@ -172,10 +243,19 @@ internal object SourceScan {
      * facts. One read, one strip, three rules.
      */
     val productionSources: List<StrippedSource> by lazy {
-        productionFileList.map {
+        sourcesUnder(productionRoots())
+    }
+
+    /**
+     * Every production file under [roots], with its comments stripped.
+     *
+     * One read, one strip: the reading is the expensive half of a scan, and a gate that asks
+     * several questions of the same tree reads it once.
+     */
+    fun sourcesUnder(roots: List<File>): List<StrippedSource> =
+        productionFilesUnder(roots).map {
             StrippedSource(it, KotlinText.stripComments(it.readText()))
         }
-    }
 
     /** One production file and its comment-stripped source. */
     data class StrippedSource(val file: File, val text: String)

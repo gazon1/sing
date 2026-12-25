@@ -963,6 +963,10 @@ val archScannedRoots =
 // leaves the task UP-TO-DATE and reports the answer it gave yesterday.
 val archCommonMainRoot = "shared/src/commonMain/kotlin"
 
+// The Android shell's production root, read by the focus inventory: the shell holds production
+// sources of its own, and a change to them has to run the gates that read them.
+val archAndroidAppRoot = "androidApp/src/main/kotlin"
+
 // The other production roots the architecture gates read through the shared
 // Konsist scope — `:core-domain`, `:core-database` and `:mvi`.
 //
@@ -1000,6 +1004,13 @@ val archTest =
         inputs
             .dir(rootProject.layout.projectDirectory.dir(archCommonMainRoot))
             .withPropertyName("archCommonMainRoot")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
+        // The Android shell's production sources: the focus inventory reads them, so a change
+        // to them has to run the gates again — a root that is scanned but not an *input* leaves
+        // the task UP-TO-DATE and the gates answer with yesterday's verdict.
+        inputs
+            .dir(rootProject.layout.projectDirectory.dir(archAndroidAppRoot))
+            .withPropertyName("archAndroidAppRoot")
             .withPathSensitivity(PathSensitivity.RELATIVE)
         // The rest of the scope's roots: read by the gates, so they are inputs too.
         archScopeRoots.forEachIndexed { index, path ->
@@ -1403,6 +1414,25 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
         "mvi.root",
         rootProject.layout.projectDirectory
             .dir("mvi/src/commonMain/kotlin")
+            .asFile.absolutePath,
+    )
+    // The app shells' production source roots.
+    //
+    // `:desktopApp` and `:androidApp` hold production sources of their own, and the gates that
+    // judge the focus of the app have to read them: a focus call in a shell is a focus call
+    // like any other, and a scan that does not reach the shells reports green about the code it
+    // never read. The roots are the *production* source sets — the shells' test source sets are
+    // not roots, because a test may ask for the focus on purpose.
+    systemProperty(
+        "desktopApp.root",
+        rootProject.layout.projectDirectory
+            .dir("desktopApp/src/main/kotlin")
+            .asFile.absolutePath,
+    )
+    systemProperty(
+        "androidApp.root",
+        rootProject.layout.projectDirectory
+            .dir("androidApp/src/main/kotlin")
             .asFile.absolutePath,
     )
     // The production source sets that are NOT the commonMain roots, and that can
