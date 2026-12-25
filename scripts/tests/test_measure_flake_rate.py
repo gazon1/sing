@@ -280,5 +280,46 @@ class TestVerdict(unittest.TestCase):
         self.assertEqual(code, 0)
 
 
+class NestedRunDirectoryTest(unittest.TestCase):
+    """The run directory of a workflow attempt is a ROOT, not a source set.
+
+    The flake workflow uploads the JUnit XML of a Gradle run under
+    `<attempt>/<module>/build/test-results/<source set>/`, and the aggregate
+    job hands the attempt root to the measuring script. The reader's own glob
+    selects the top level of the directory it is given, so reading the attempt
+    root with it found nothing — and every nightly run of the workflow ended
+    with "no JUnit XML found in any run directory", which is a detector that
+    measures nothing.
+    """
+
+    def test_a_report_below_the_root_is_found(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp) / "attempt-1"
+            nested = root / "shared" / "build" / "test-results" / "jvmTest"
+            nested.mkdir(parents=True)
+            (nested / "TEST-A.xml").write_text(
+                SUITE.format(name="A", cls="A", case="one", body=BODIES["fail"]),
+                encoding="utf-8",
+            )
+            result = mfr.measure([root], attempts=1)
+            self.assertIn("A::one", result["tests"])
+            self.assertEqual(1, result["tests"]["A::one"]["failed"])
+
+    def test_a_status_flip_between_attempts_is_seen(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            runs = []
+            for index, body in enumerate((BODIES["fail"], BODIES["pass"])):
+                nested = root / f"attempt-{index}" / "shared" / "build" / "test-results" / "jvmTest"
+                nested.mkdir(parents=True)
+                (nested / "TEST-A.xml").write_text(
+                    SUITE.format(name="A", cls="A", case="one", body=body), encoding="utf-8"
+                )
+                runs.append(root / f"attempt-{index}")
+            result = mfr.measure(runs, attempts=2)
+            self.assertTrue(result["tests"]["A::one"]["flaky"])
+            self.assertTrue(result["tests"]["A::one"]["flip"])
+
+
 if __name__ == "__main__":
     unittest.main()
