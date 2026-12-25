@@ -12,6 +12,33 @@
           "name": "SHA256SUMS.txt"
         },
         {
+          "name": "singularity-0.4.0-android.apk"
+        },
+        {
+          "name": "singularity-0.4.0-linux-x64.deb"
+        },
+        {
+          "name": "singularity-0.4.0-linux-x64.rpm"
+        }
+      ],
+      "draft": false,
+      "manifest": "version=0.4.0\nversion_code=10006449\nprerelease=false\nfiles=RPM-SCRIPTS.txt singularity-0.4.0-android.apk singularity-0.4.0-linux-x64.deb singularity-0.4.0-linux-x64.rpm\n",
+      "prerelease": false,
+      "sha256sums": "b0a228dff1f0f94e4a0461ef5f9c93a9ac98c4eac5e8ff30e2b075b36d0d9dab  ./MANIFEST.txt\n08f92372090b78b910ff967ea9d99e0a7d58e82b9732909b578d6b9e69c9a6fd  ./RPM-SCRIPTS.txt\ne511bddedac0fa61fcc3bc7795cab2f6aa6f3d866981fd11f6ed782e730e5867  ./singularity-0.4.0-android.apk\ne2f4bde3e6027093aedc6e182154786adb8504c3bc555a0cc31c88d83e95af39  ./singularity-0.4.0-linux-x64.deb\n22c47b1fc665693ae72ecd9137936334240ee1d5b000589568d9b2187b50cf0f  ./singularity-0.4.0-linux-x64.rpm\n",
+      "tag": "v0.4.0"
+    },
+    {
+      "assets": [
+        {
+          "name": "MANIFEST.txt"
+        },
+        {
+          "name": "RPM-SCRIPTS.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt"
+        },
+        {
           "name": "singularity-0.3.1-android.apk"
         },
         {
@@ -303,7 +330,8 @@
     "v0.2.3-rc.6": "draft",
     "v0.2.3-rc.7": "published",
     "v0.3.0": "published",
-    "v0.3.1": "published"
+    "v0.3.1": "published",
+    "v0.4.0": "published"
   },
   "tags": [
     "v0.1.0",
@@ -319,7 +347,8 @@
     "v0.2.3-rc.6",
     "v0.2.3-rc.7",
     "v0.3.0",
-    "v0.3.1"
+    "v0.3.1",
+    "v0.4.0"
   ],
   "tags_without_release": {
     "v0.1.0": "Rejected by the meta gate: 'no successful ci.yml run for 4f4a7f4be07907184d70894fe3ab5494c541b141'. CI could not install itself at that commit (#635), so no green run existed to accept. Fixed in #657.",
