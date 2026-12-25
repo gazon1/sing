@@ -18,6 +18,7 @@ The tests never call the GitHub API and never need a secret: they read files.
 from __future__ import annotations
 
 import importlib.util
+import os
 import pathlib
 import re
 import shutil
@@ -544,6 +545,73 @@ class ConcurrencyContractTest(unittest.TestCase):
         concurrency = release.get("concurrency") or {}
         self.assertEqual("semantic-release-${{ github.ref }}", concurrency.get("group"))
         self.assertFalse(concurrency.get("cancel-in-progress"))
+
+
+class CodeQLScanContractTest(unittest.TestCase):
+    """The Kotlin scan waits for a compiler the extractor can instrument.
+
+    The CodeQL extractor refuses a Kotlin newer than the one the workflow
+    declares, and the refusal is in the compiler plugin: the build fails
+    before the scanner reads a line. The workflow therefore reads the Kotlin of
+    the repository and decides, in the run, whether the scan can happen at all.
+
+    The decision is exercised here, with the shell of the workflow itself, so
+    the contract is the behaviour and not the text of the step.
+    """
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.workflow = workflow_document(WORKFLOWS_DIR / "codeql.yml")
+
+    def _decision(self, kotlin: str) -> str:
+        """Run the workflow's own step against a catalog that pins ``kotlin``."""
+        step = next(
+            step
+            for step in steps_of(self.workflow, "analyze")
+            if step.get("id") == "toolchain"
+        )
+        with tempfile.TemporaryDirectory(prefix="codeql-pause-") as temporary:
+            root = pathlib.Path(temporary)
+            (root / "gradle").mkdir()
+            catalog = 'kotlin = "' + kotlin + '"' + chr(10)
+            (root / "gradle" / "libs.versions.toml").write_text(catalog, encoding="utf-8")
+            output = root / "output.txt"
+            output.touch()
+            environment = dict(os.environ, GITHUB_OUTPUT=str(output))
+            for key, value in (step.get("env") or {}).items():
+                environment[key] = str(value)
+            result = subprocess.run(
+                ["bash", "-c", step["run"]],
+                cwd=root,
+                env=environment,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(0, result.returncode, result.stderr)
+            return output.read_text(encoding="utf-8")
+
+    def test_a_kotlin_the_extractor_cannot_instrument_pauses_the_scan(self) -> None:
+        self.assertIn("paused=true", self._decision("2.5.0"))
+
+    def test_a_kotlin_the_extractor_accepts_lets_the_scan_run(self) -> None:
+        self.assertIn("paused=false", self._decision("2.4.10"))
+
+    def test_the_scan_steps_are_skipped_only_while_the_scan_is_paused(self) -> None:
+        steps = steps_of(self.workflow, "analyze")
+        by_name = {step.get("name"): step for step in steps}
+        for name in (
+            "Initialize CodeQL",
+            "Build the Kotlin sources",
+            "Perform CodeQL Analysis",
+        ):
+            self.assertEqual(
+                "steps.toolchain.outputs.paused != 'true'", by_name[name].get("if"), name
+            )
+        self.assertIn(
+            "steps.toolchain.outputs.paused == 'true'",
+            by_name["Report the paused scan"].get("if"),
+        )
 
 
 if __name__ == "__main__":
