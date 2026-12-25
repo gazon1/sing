@@ -33,6 +33,37 @@ All app-level keys are leaves of the single sealed root `AppNavKey` (see
 `AppNavKey.kt`); inner routes are also `AppNavKey` leaves (they must round-trip the
 polymorphic saved-state module) but are never valid app-level open targets.
 
+## Two sanctioned navigation paths
+
+A screen navigates one of exactly two ways, and both are supported.
+
+| Path | How | What it is for |
+|---|---|---|
+| **Intra-feature** | the feature's typed navigator — `LocalTasksNavigator.current.openDetail(taskId)`, `LocalProjectsNavigator`, `LocalNotesNavigator`, `LocalAgendaNavigator`, … | moving inside the feature's own nested graph |
+| **Cross-feature** | the app-level callback — `LocalAppNavigator.current.navigate(AppDestination.…)` | opening another feature's destination |
+
+A screen does not hold a `NavBackStack`, push onto it, or read `Nav3State`: the
+stack belongs to the graph, and the graph's stack is what Back, the policy and the
+entry lifecycle are written against.
+
+This is a gate, not a convention —
+`shared/src/jvmTest/kotlin/com/singularity/todo/arch/NavigationBoundaryTest.kt`
+refuses any *use* of the `androidx.navigation3` runtime — an import, an aliased
+import, or a name written in full — and the app's `Nav3State`,
+`LocalNav3State` and `Navigator`, in a feature file outside the navigation
+packages. The rule reads the syntax tree, so a comment or a string that names a
+type is not a use of it. The navigation packages are exempt, because a graph *is*
+navigation infrastructure:
+
+- `feature/nav/**` — the route keys, the state, the policy, the entry contributors;
+- `feature/<feature>/presentation/nav/**` — the graph, its typed navigator and the
+  feature's deep-link matcher (`AuthDeepLink`, `AgendaDeepLink`,
+  `TaskDeepLink`);
+- the app shell (`App.kt`, `shell/**`, the platform shells) — it owns the outer
+  display.
+
+ADR `2026-12-24-the-navigation-boundary-is-mechanically-enforced.md`.
+
 ## Top-level destinations (own back stack)
 
 | Key | Inner content | Opened from (sources) |
@@ -95,8 +126,9 @@ registry answers "what does this URI open?" from an explicit ordered list.
 
 - The registry: `feature/nav/deeplink/` — `DeepLinkTarget`, `AppDeepLink`,
   `DeepLinkRegistry`, `deepLinkModule()`.
-- The matchers: `TaskDeepLink`, `AgendaDeepLink`, `AuthDeepLink`, each beside
-  its spec.
+- The matchers: `TaskDeepLink`, `AgendaDeepLink`, `AuthDeepLink` — each in its
+  feature's `presentation/nav/` (a deep link is navigation infrastructure), each
+  beside its spec.
 - The producer (calendar sync) and the matcher (the tasks feature) read the same
   `TaskLinkSpec`, so the format of the task link has one home.
 - An unknown link is a quiet no-op: the app stays on its start tab.

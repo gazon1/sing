@@ -30,6 +30,17 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 CONFIG = ROOT / ".releaserc.json"
 SEMANTIC_RELEASE = ROOT / "node_modules" / ".bin" / "semantic-release"
+# The plugin that cuts a release body that GitHub would refuse. It is a
+# local plugin, so the path in the configuration is a path in the repository
+# — and a fixture that runs semantic-release needs the file to be there.
+NOTES_LIMIT_PLUGIN = "./scripts/release/semantic-release-notes-limit.cjs"
+NOTES_LIMIT_FILE = ROOT / "scripts" / "release" / "semantic-release-notes-limit.cjs"
+# The plugin writes the notes of the standard generator, so the toolchain
+# (npm ci) is what makes the plugin runnable at all. Without it the tests
+# that call the plugin skip and say so.
+NOTES_GENERATOR = (
+    ROOT / "node_modules" / "@semantic-release" / "release-notes-generator"
+)
 
 # The promotion merge commit is written down in one place — the script the
 # operator runs — and the release policy reads it from there. A second copy of
@@ -204,6 +215,91 @@ def _version_of(log: str) -> str | None:
     return match.group(1) if match else None
 
 
+def _link_release_scripts(repo: pathlib.Path) -> None:
+    """Put the local release plugin where the configuration expects it.
+
+    The configuration names the plugin by a path in the repository, and a
+    fixture is a repository of its own. The plugin of THIS repository is put
+    there — the same file the pipeline runs, not a fixture of its own. A
+    fixture that clones this repository at main's tip has no plugin yet (the
+    clone is of a commit that predates it), so the file is copied in.
+    """
+    target = repo / "scripts" / "release"
+    target.mkdir(parents=True, exist_ok=True)
+    source = ROOT / "scripts" / "release" / NOTES_LIMIT_FILE.name
+    destination = target / source.name
+    if not destination.exists():
+        shutil.copy2(source, destination)
+
+
+def _notes_script(wrong_shape: bool = False) -> str:
+    """A node script that runs the plugin over a history of commits.
+
+    The plugin is called the way semantic-release calls a step of a plugin:
+    `generateNotes(pluginConfig, context)`. The context is the second
+    argument, and a plugin that reads it from the first one reads the
+    configuration instead — and writes nothing at all, silently.
+
+    The history is built in the script, so that a release with thousands of
+    commits does not have to travel through a command line. The script also
+    writes the notes of the standard generator, so that a test can say what
+    the plugin did to them: the body of a release that fits is the notes of
+    the generator, and the body of a release that does not fit is those notes
+    with a cut.
+
+    With `wrong_shape` the plugin is called the way it is NOT called — the
+    context in the first argument — and the script fails with the message of
+    the plugin.
+    """
+    call = (
+        "plugin.generateNotes(context)"
+        if wrong_shape
+        else "plugin.generateNotes({}, context)"
+    )
+    return (
+        "const {createRequire} = require('node:module');"
+        "const {pathToFileURL} = require('node:url');"
+        "const pluginPath = process.argv[1];"
+        "const count = Number(process.argv[2]);"
+        "const scopedRequire = createRequire(pluginPath);"
+        "const plugin = scopedRequire(pluginPath);"
+        "const warnings = [];"
+        "const commits = [];"
+        "for (let index = 0; index < count; index += 1) {"
+        "  commits.push({hash: String(index).padStart(40, '0'),"
+        "    message: 'feat(scope): the change number ' + index + ' does a thing',"
+        "    author: {name: 'Max', email: 'max@example.invalid'},"
+        "    committer: {name: 'Max', email: 'max@example.invalid',"
+        "      date: '2026-01-01T00:00:00.000Z'}});"
+        "}"
+        "const context = {commits,"
+        "  lastRelease: {gitTag: 'v0.2.2', gitHead: 'a'.repeat(40), version: '0.2.2'},"
+        "  nextRelease: {gitTag: 'v0.3.0', gitHead: 'b'.repeat(40), version: '0.3.0'},"
+        "  options: {repositoryUrl: 'https://github.com/gazon1/sing'},"
+        "  cwd: process.cwd(),"
+        "  logger: {log() {}, warn(message) { warnings.push(message); },"
+        "    error() {}, success() {}}};"
+        "(async () => {"
+        f"  const body = await {call};"
+        "  const generator = await import(pathToFileURL("
+        "    scopedRequire.resolve('@semantic-release/release-notes-generator')"
+        "  ).href);"
+        "  const notes = await generator.generateNotes({}, context);"
+        "  process.stdout.write(JSON.stringify({"
+        "    length: body.length,"
+        "    head: body.slice(0, 8),"
+        "    tail: body.slice(-400),"
+        "    body: body,"
+        "    notes: notes,"
+        "    warnings: warnings"
+        "  }));"
+        "})().catch((error) => {"
+        "  process.stderr.write(String((error && error.message) || error));"
+        "  process.exit(1);"
+        "});"
+    )
+
+
 class ReleasePolicyTest(unittest.TestCase):
     """The rules, proved by running semantic-release."""
 
@@ -249,6 +345,7 @@ class ReleasePolicyTest(unittest.TestCase):
         # The toolchain is the repository's own, so the fixture runs the
         # versions package-lock.json names — not whatever npm would fetch.
         (repo / "node_modules").symlink_to(ROOT / "node_modules")
+        _link_release_scripts(repo)
 
         config = _config()
         config["plugins"] = [
@@ -492,6 +589,7 @@ class PromotionPolicyTest(unittest.TestCase):
         _git(repo, "config", "user.name", "Promotion policy")
         _git(repo, "remote", "add", "origin", f"file://{origin}")
         (repo / "node_modules").symlink_to(ROOT / "node_modules")
+        _link_release_scripts(repo)
 
         config = _config()
         config["plugins"] = [
@@ -587,9 +685,9 @@ class HistoricalBaselineTest(unittest.TestCase):
     """The real tag history — the baseline the first automatic release counts from.
 
     The `v*` tags of this repository were created by hand, one per release
-    attempt. The first automatic release will be counted from them, so their
+    attempt. The first automatic release was counted from them, so their
     facts are facts the release depends on: they exist, they are inside
-    `main`'s history, and the version semantic-release counts on from them is
+    `main`'s history, and the version semantic-release counted on from them is
     above every version that was published before.
 
     This test reads the repository's own git history. It does not read
@@ -739,6 +837,7 @@ class HistoricalBaselineTest(unittest.TestCase):
         )
         cls._assert_the_remote_advertises_main(clone)
         (clone / "node_modules").symlink_to(ROOT / "node_modules")
+        _link_release_scripts(clone)
         config = _config()
         config["plugins"] = [
             plugin
@@ -882,15 +981,27 @@ class HistoricalBaselineTest(unittest.TestCase):
     @unittest.skipUnless(SEMANTIC_RELEASE.exists(), "the release toolchain is not installed (npm ci)")
     @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
     def test_the_first_automatic_version_is_above_every_published_version(self) -> None:
-        # The version the next release would take has to be above every version
-        # that was published — otherwise the pipeline would publish a version
-        # that already exists.
+        # The version the release takes has to be above every version that was
+        # published — otherwise the pipeline would publish a version that
+        # already exists.
+        #
+        # The release that was cut from this history is the version the
+        # pipeline took, so the version under test is the next one when there
+        # is one, and the release itself when the history since it carries no
+        # release. Both are the same claim: the version of the automatic
+        # release is above every version that was published by hand.
         code, log = self._analysis()
         self.assertEqual(0, code, log)
         version = self._next_version(log)
-        self.assertIsNotNone(version, log)
+        if version is None:
+            version = self._base_version(log)
+            self.assertIsNotNone(version, log)
         for tag in self.merged_tags:
             published = tag[1:]
+            if published == version:
+                # The tag of the release under test: it is compared with
+                # itself, and a version is not below itself.
+                continue
             if "-" in published:
                 # A candidate is not a stable release: the release that follows
                 # the candidate series is the stable of the same core, and that
@@ -931,7 +1042,16 @@ class ReleaseConfigurationTest(unittest.TestCase):
         plugins = [p[0] if isinstance(p, list) else p for p in _config()["plugins"]]
         self.assertNotIn("@semantic-release/changelog", plugins)
         self.assertNotIn("@semantic-release/git", plugins)
-        self.assertIn("@semantic-release/release-notes-generator", plugins)
+        # The notes are written by the plugin that cuts them, and by it alone:
+        # two `generateNotes` steps are joined together, so the standard
+        # generator next to ours would write the notes twice.
+        self.assertNotIn("@semantic-release/release-notes-generator", plugins)
+        self.assertIn(NOTES_LIMIT_PLUGIN, plugins)
+        # The notes are the ones the standard generator writes.
+        self.assertIn(
+            "@semantic-release/release-notes-generator",
+            NOTES_LIMIT_FILE.read_text(),
+        )
 
     def test_the_release_rules_are_the_documented_ones(self) -> None:
         rules = _plugin("@semantic-release/commit-analyzer")["releaseRules"]
@@ -1045,6 +1165,123 @@ class ReleaseConfigurationTest(unittest.TestCase):
             # cannot disagree about what was installed.
             self.assertNotIn("^", dependency)
             self.assertNotIn("~", dependency)
+
+
+class ReleaseNotesLimitTest(unittest.TestCase):
+    """The body of a release has to fit into the body GitHub accepts.
+
+    GitHub refuses a release body longer than 125000 characters, and the
+    refusal is a failure of the publication: the draft is never created, and
+    the release that waits for the draft waits for nothing. A release that
+    carries thousands of commits writes such a body — the notes of the 2081
+    commits since v0.2.2 are longer than the limit — so the body is cut, and
+    the cut is stated in the body.
+    """
+
+    @unittest.skipUnless(NOTES_GENERATOR.is_dir(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
+    def test_a_long_body_is_cut_at_a_line_and_says_so(self) -> None:
+        script = _notes_script()
+        completed = subprocess.run(
+            [shutil.which("node"), "-e", script, str(NOTES_LIMIT_FILE), "1500"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        result = json.loads(completed.stdout)
+        self.assertLessEqual(result["length"], 125000)
+        self.assertTrue(result["body"].startswith("# [0.3.0]"), result["head"])
+        self.assertIn("compare link", result["tail"])
+        # The notes of the generator are longer than the body GitHub accepts:
+        # the body that is written is the cut of those notes, and the cut is
+        # said out loud.
+        self.assertGreater(len(result["notes"]), 125000)
+        self.assertNotEqual(result["body"], result["notes"])
+        self.assertTrue(result["warnings"], result["warnings"])
+        # The cut is at a line boundary: the body never ends in half a line.
+        cut = result["body"].split("\n\n_The list of the commits")[0]
+        self.assertTrue(cut.rstrip().endswith(")"), repr(cut[-40:]))
+        # The marker is a paragraph of its own.
+        self.assertIn("\n\n_The list of the commits", result["body"])
+
+    @unittest.skipUnless(NOTES_GENERATOR.is_dir(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
+    def test_a_short_body_is_left_alone(self) -> None:
+        script = _notes_script()
+        completed = subprocess.run(
+            [shutil.which("node"), "-e", script, str(NOTES_LIMIT_FILE), "3"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        result = json.loads(completed.stdout)
+        # The body of a release that fits is the notes of the generator, whole:
+        # the plugin cuts nothing and says nothing.
+        self.assertEqual(result["body"], result["notes"])
+        self.assertNotIn("compare link above", result["body"])
+        self.assertEqual(result["warnings"], [])
+
+    @unittest.skipUnless(NOTES_GENERATOR.is_dir(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
+    def test_the_notes_are_the_notes_of_the_commits(self) -> None:
+        """The body of a release is the notes of the commits of the release.
+
+        The cut is a cut and nothing else: the commits are still analysed, and
+        the body still tells what the release carries.
+        """
+        script = _notes_script()
+        completed = subprocess.run(
+            [shutil.which("node"), "-e", script, str(NOTES_LIMIT_FILE), "3"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        body = json.loads(completed.stdout)["body"]
+        self.assertIn("the change number 0 does a thing", body)
+        self.assertIn("the change number 2 does a thing", body)
+        # The compare link is the way to the whole list of the commits.
+        self.assertIn("compare/v0.2.2...v0.3.0", body)
+
+    @unittest.skipUnless(NOTES_GENERATOR.is_dir(), "the release toolchain is not installed (npm ci)")
+    @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
+    def test_the_plugin_reads_the_context_from_the_second_argument_the_way_semantic_release_calls_it(self) -> None:
+        """semantic-release calls a step of a plugin as `step(pluginConfig, context)`.
+
+        The context is the second argument. A plugin that reads it from the
+        first one reads the configuration instead, finds no release there, and
+        writes nothing at all — silently, and without a word of warning: a
+        plugin that writes nothing is a plugin that is not there. The body
+        then reaches GitHub whole, and GitHub refuses it.
+
+        The plugin that writes the body of a release is not allowed to be
+        silent about it: it says what is wrong and stops the release.
+        """
+        completed = subprocess.run(
+            [
+                shutil.which("node"),
+                "-e",
+                _notes_script(wrong_shape=True),
+                str(NOTES_LIMIT_FILE),
+                "3",
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertNotEqual(completed.returncode, 0, completed.stdout)
+        self.assertIn("step(pluginConfig, context)", completed.stderr)
+
+    def test_the_plugin_is_part_of_the_release_configuration(self) -> None:
+        plugins = [p[0] if isinstance(p, list) else p for p in _config()["plugins"]]
+        self.assertIn(NOTES_LIMIT_PLUGIN, plugins)
+
+    def test_the_configuration_names_a_plugin_that_exists(self) -> None:
+        # A path in the configuration is a promise that the file is there: the
+        # tool loads every plugin before it does anything, and a missing file
+        # is a failure of the release before the release is even calculated.
+        for plugin in _config()["plugins"]:
+            name = plugin[0] if isinstance(plugin, list) else plugin
+            if name.startswith("./"):
+                self.assertTrue((ROOT / name).is_file(), name)
 
 
 if __name__ == "__main__":

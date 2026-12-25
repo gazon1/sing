@@ -2564,13 +2564,36 @@ jobs {
   // `needs` with an explicit per-event skip policy). A second opinion, taken
   // from GitHub's aggregate, is exactly what ADR `2026-12-17` removed.
   //
+  // The condition opens with `always()`, and that is not a softening of the
+  // gate — it is what makes the gate's own conclusion reachable at all.
+  // GitHub propagates a SKIPPED job through the `needs` graph: a job whose
+  // ancestor was skipped is skipped too, unless it says `always()`. The gate
+  // has skipped ancestors on every push to `main` (`detekt`, `toolchain`,
+  // `quick`, `pr-title` are pull-request lanes), and the gate escapes them
+  // with its own `always()`. The release job did not: it inherited the skip
+  // of the lanes it never sees and was skipped itself, with the gate green.
+  // Measured on the push of 2026-12-24 (run 51643634743): `CI gate`
+  // concluded success at 18:41:52Z, the release job was evaluated at
+  // 18:41:54Z and skipped — the second promotion's release never ran.
+  // Reproduced in isolation on a scratch branch (run 51647889389): a gate
+  // with a skipped lane is green, its caller is skipped without `always()`,
+  // and runs with it.
+  //
+  // `always()` alone would be a licence to publish from a red gate, so the
+  // conclusion stays in the condition: `needs.ci-gate.result == 'success'`.
+  // The two halves answer different questions — `always()` asks "may this
+  // job run at all", the conclusion asks "was the gate green" — and the
+  // release runs only when both say yes. `!cancelled()` keeps a cancelled
+  // run from publishing: a cancelled gate is not a green gate, and the
+  // release of a cancelled promotion is not a release.
+  //
   // The called workflow is the one in THIS commit — `uses: ./.github/...` is
   // the repository at the commit of the caller, never the current `main` — and
   // it is called for the SHA of this run, so the released commit is the commit
   // the gate verified.
   ["release"] {
     name = "Semantic release"
-    `if` = "${{ needs.ci-gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
+    `if` = "${{ always() && !cancelled() && needs.ci-gate.result == 'success' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}"
     needs {
       "ci-gate"
     }

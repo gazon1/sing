@@ -3,7 +3,7 @@ package com.singularity.todo.feature.nav.deeplink
 import androidx.navigation3.runtime.deeplink.DeepLinkRequest
 import com.singularity.todo.feature.agenda.SavedAgendaViewId
 import com.singularity.todo.feature.agenda.presentation.nav.AgendaDeepLink
-import com.singularity.todo.feature.auth.AuthDeepLink
+import com.singularity.todo.feature.auth.presentation.nav.AuthDeepLink
 import com.singularity.todo.feature.nav.AgendaStartRoute
 import com.singularity.todo.feature.nav.AppDestination
 import com.singularity.todo.feature.tasks.domain.model.TaskId

@@ -19,9 +19,14 @@ import androidx.navigation3.runtime.NavKey
  * Desktop. Nothing in nav3 provides that scoping. `NestedEntryViewModelScopeTest`
  * measured it: on Desktop the entry inherited the outer store.
  *
- * The decorator comes first in the list and the saveable-state holder comes last,
- * for the same reason the outer graph orders them: a decorator that writes state
- * must see the entry's own store.
+ * The decorator comes first in the list, and the outer path appends the
+ * saveable-state holder after it, for the same reason the outer graph orders them:
+ * a decorator that writes state must see the entry's own store.
+ *
+ * This helper is the app's single source of the ViewModel-store decorator: the
+ * nested graphs hand the list to their `NavDisplay`, and the outer shell builds
+ * its decorator list from the same list. One rule, one place — a second call site
+ * would be a second place for the ordering to drift.
  *
  * @return the decorators to hand to `NavDisplay`.
  */
