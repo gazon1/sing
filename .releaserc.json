@@ -18,7 +18,6 @@
         ]
       }
     ],
-    "@semantic-release/release-notes-generator",
     "./scripts/release/semantic-release-notes-limit.cjs",
     [
       "@semantic-release/github",
