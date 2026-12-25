@@ -541,7 +541,11 @@ class Promoter:
     def dry_run(self) -> int:
         """Run the release policy without publishing it."""
         self._say("dispatching the semantic-release dry run (it creates no tag and no release)")
-        return self._dispatch("semantic-release.yml", "--ref", BASE_BRANCH)
+        # The rehearsal has its own workflow file: it is the caller that owns
+        # the credential the rehearsal needs, and a caller that holds a
+        # different credential than the publication is the reason the two
+        # paths are separate workflows.
+        return self._dispatch("semantic-release-dry-run.yml", "--ref", BASE_BRANCH)
 
     def build_dry_run(self, version: str) -> int:
         """Build the packages for a version without publishing them."""

@@ -154,6 +154,15 @@ facts {
     Policy.readOnlyPermissions().contents == "write" == false
   }
 
+  ["a workflow that may write asks for exactly that"] {
+    // The exception is the token of the run: it may write the repository and
+    // nothing else, and it belongs to a caller — a called workflow may only
+    // narrow what its caller granted.
+    Policy.contentsWritePermissions().contents == "write"
+    Policy.contentsWritePermissions().actions == null
+    Policy.contentsWritePermissions().issues == null
+  }
+
   ["the concurrency of a per-ref workflow names the ref"] {
     Policy.perRefConcurrency("autofix", true).group == "autofix-${{ github.ref }}"
     Policy.perRefConcurrency("autofix", true).`cancel-in-progress` == true

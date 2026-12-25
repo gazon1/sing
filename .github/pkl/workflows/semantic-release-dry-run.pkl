@@ -1,0 +1,55 @@
+amends "../lib/Workflow.pkl"
+
+import "../lib/Policy.pkl" as Policy
+
+name = "Semantic release dry run"
+
+// The rehearsal of the release policy, started by hand.
+//
+// It is a CALLER of `.github/workflows/semantic-release.yml`, and it is a
+// separate workflow for one reason: the two paths need different credentials,
+// and a reusable workflow cannot ask for more than its caller granted. A
+// called workflow that declares `contents: write` breaks every caller that
+// grants `contents: read` — the publication in `ci.yml` would not start at
+// all — and a called workflow that declares nothing inherits the caller's
+// permissions. So the permissions live here, with the path that needs them.
+//
+// The rehearsal holds the token of the run, and the token may write the
+// repository. It has to: semantic-release verifies that its credential may
+// push the tag BEFORE it looks at whether it is a dry run, so a read-only
+// token fails with EGITNOPERMISSION and the rehearsal computes nothing at
+// all — it is not a rehearsal of a broken path, it is a broken path.
+//
+// What the rehearsal does NOT hold: the App key, the signing keys, every
+// other secret of the repository. It passes no secret to the called
+// workflow, and the called workflow mints the App token only for a
+// publication. The credential of the rehearsal expires with the job, and
+// the rehearsal proves that it wrote nothing by reading the tags and the
+// releases before and after the analysis.
+//
+// The token of the run does not trigger a workflow when it pushes, so even a
+// rehearsal that pushed a tag would not start the release pipeline.
+on {
+  workflow_dispatch = module.bareTrigger()
+}
+
+permissions = Policy.contentsWritePermissions()
+
+jobs {
+  ["dry-run"] {
+    name = "Validate the release without publishing it"
+    uses = "./.github/workflows/semantic-release.yml"
+    with {
+      // The input is the switch between the rehearsal and the publication,
+      // and it is the switch the called workflow reads: `publish = false`
+      // keeps every publishing step of the called workflow out of this run.
+      ["publish"] = false
+    }
+    permissions {
+      // The write is the rehearsal's own, and it is reachable only by this
+      // manual dispatch. The publication is called by a caller that grants
+      // `contents: read`, and the two callers do not share a permission.
+      contents = "write"
+    }
+  }
+}
