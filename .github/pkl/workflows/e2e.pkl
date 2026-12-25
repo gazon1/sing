@@ -7,7 +7,7 @@ name = "E2E (Maestro)"
 // Replaces maestro-smoke.yml, maestro-nightly.yml and the maestro-smoke job of
 // ci.yml. One workflow, one APK build, arithmetic sharding.
 //
-// PR labelled `run-maestro` -> smoke  (re-runs on every new push while labelled)
+// PR into main                -> smoke  (the promotion lane: no label, no opt-in)
 // push to main               -> smoke
 // nightly cron               -> full
 // manual                     -> either
@@ -44,7 +44,8 @@ on {
       "main"
     }
     types {
-      "labeled"
+      "opened"
+      "reopened"
       "synchronize"
     }
   }
@@ -66,10 +67,11 @@ concurrency {
   // instrumented tests are two separate emulator fleets, but both used to land in
   // one group: `emulator-<pr number>` on a pull_request and `emulator-<ref>` on
   // everything else. With `cancel-in-progress: true` for pull_request they did not
-  // merely queue — they cancelled each other. On PR 740 (labelled `run-maestro`
-  // only) the `Android device tests` run started, skipped its `plan` job for
-  // lacking the `run-device-tests` label, and cancelled the in-progress Maestro run
-  // on its way out: both emulator workflows ended up doing nothing, silently.
+  // merely queue — they cancelled each other. On PR 740 (the Maestro lane ran
+  // only for a labelled pull request) the `Android device tests` run started,
+  // skipped its `plan` job for lacking the `run-device-tests` label, and
+  // cancelled the in-progress Maestro run on its way out: both emulator
+  // workflows ended up doing nothing, silently.
   // On main the same collision just serialises them, delaying instrumented tests
   // behind a Maestro run by up to an hour.
   group = "emulator-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}"
@@ -119,6 +121,17 @@ jobs {
   // Decides suite and shard count in one place, so the matrix is arithmetic rather
   // than four hand-maintained job entries.
   //
+  // The lane runs for EVERY pull request into main. It used to run only for a
+  // pull request labelled `run-maestro`, and the label was the reason the
+  // promotion pull request (dev -> main) had no Maestro verdict at all: the
+  // lane was skipped, so no context ever said whether the smoke suite was
+  // green, and a red E2E run on the merged SHA could not stop the merge
+  // (issue #721 made the lane advisory; this is the label, not the advisory
+  // part, that made the promotion blind). The label is gone: the pull request
+  // into main IS the opt-in, because the pull request into main is the release
+  // candidate. A pull request into dev does not run this workflow at all — the
+  // trigger filters on `branches: [main]`.
+  //
   // The shard count comes from config/docs/e2e-shards.txt, not from a literal
   // here. It used to be written in this job, and a local reproduction of a red
   // shard had to guess it — a guess of 3 against a nightly that used 4 runs
@@ -126,7 +139,7 @@ jobs {
   // `scripts/e2e-shard-plan.py` which flows a shard holds, so the nightly and
   // the reproduction cannot drift apart.
   ["plan"] {
-    `if` = "github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'run-maestro') &&\n (github.event.action != 'labeled' || github.event.label.name == 'run-maestro'))"
+    `if` = "github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'main'"
     `runs-on` = "ubuntu-24.04"
     `timeout-minutes` = 5
     outputs = new {
@@ -438,6 +451,16 @@ jobs {
       // run_maestro_e2e.py so the emulator stays up for the full duration.
       new {
         name = "Run Maestro E2E"
+        // Soft: the step says what happened, and the verdict step below says
+        // what it MEANS. A flow that failed on a cause the registry accepts
+        // as debt is a green shard — the debt is measured against the floor
+        // by the maestro-results job, which is the lane's verdict — while a
+        // cause the registry has never heard of, or one that was fixed and
+        // came back, is red.
+        //
+        // The step's OUTCOME stays the truth: it is 'failure' when a flow
+        // failed, so the evidence index below still says the shard failed.
+        `continue-on-error` = true
         // The id is what the evidence index reads the outcome from: the
         // job's own status is the status of the WHOLE job, and a job that
         // failed at the upload step would report the flows as failed.
@@ -601,14 +624,27 @@ jobs {
   retentionDays = 7
   missing = "ignore"
   stepName = "Upload Maestro screenshots / logs on failure"
-  condition = "failure()"
+  // `steps.maestro.outcome` and not only `failure()`: the Maestro step is soft,
+  // so a shard whose flows failed on accepted debt has no failed step — and
+  // the pictures of the screen that show what happened are exactly what that
+  // shard has to leave behind.
+  condition = "${{ failure() || steps.maestro.outcome == 'failure' }}"
 })
+      // The shard's verdict. It comes after the evidence is uploaded, so a
+      // red shard still leaves its reports, its screenshots and its index
+      // behind for the reader — and after the Maestro step, whose outcome is
+      // the truth about the flows.
       new {
-        name = "Post advisory warning on failure"
+        name = "The shard's verdict"
+        `if` = "${{ always() && steps.maestro.outcome != 'skipped' }}"
+        run = "python3 scripts/ci/check-maestro-shard.py"
+      }
+      new {
+        name = "Post the failure as a warning"
         `if` = "failure()"
         run =
 """
-          echo "::warning::E2E smoke failed. This is an advisory gate — it does not block release." && echo "::warning::See https://github.com/gazon1/sing/issues/721 (owner: gazon1)"
+          echo "::warning::E2E smoke failed. The lane's verdict is the maestro-results job: a failure inside the accepted debt floor is a warning, a cause that comes back is a regression and blocks the promotion." && echo "::warning::See https://github.com/gazon1/sing/issues/721 (owner: gazon1)"
 
           """
       }
@@ -631,8 +667,7 @@ jobs {
     }
     // always() so that a red shard still gets measured — the measurement
     // matters most when the run failed. needs.plan.result so that a skipped
-    // plan (a pull request without the run-maestro label) skips this job
-    // instead of downloading nothing and failing on it, and
+    // plan skips this job instead of downloading nothing and failing on it, and
     // needs.e2e.result so that a skipped shard job (the APK build failed, so
     // there was no run to measure) skips it too.
     `if` = "${{ always() && !cancelled() && needs.plan.result == 'success' && needs.e2e.result != 'skipped' }}"

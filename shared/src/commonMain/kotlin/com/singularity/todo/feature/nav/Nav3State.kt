@@ -3,7 +3,6 @@ package com.singularity.todo.feature.nav
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.SideEffect
-import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.NavKey
@@ -153,12 +152,14 @@ class Nav3State internal constructor(
      * Converts all active back stacks into a flat list of [NavEntry] objects,
      * decorated with the provided [entryDecorators] for state preservation and ViewModel scoping.
      *
-     * [rememberViewModelStoreNavEntryDecorator] is always applied, before any caller-supplied
-     * decorators. Without it every entry resolves the *same* `LocalViewModelStoreOwner` — the
-     * window/activity — so `koinViewModel` hands the first-created instance to every subsequent
-     * screen. The agenda then kept evaluating the definition it was built with: switching to
-     * Inbox recomposed `AgendaScreen(AgendaPresets.Inbox)` but reused the boot-time
-     * `AgendaViewModel`, so no tab ever re-evaluated its own sections.
+     * [rememberAppEntryDecorators] is always applied, before any caller-supplied decorators. It
+     * owns the ViewModel-store decorator, and it is the same helper the nested graphs use — the
+     * rule that decides ViewModel ownership has one source, not two that can drift apart.
+     * Without it every entry resolves the *same* `LocalViewModelStoreOwner` — the window/activity
+     * — so `koinViewModel` hands the first-created instance to every subsequent screen. The agenda
+     * then kept evaluating the definition it was built with: switching to Inbox recomposed
+     * `AgendaScreen(AgendaPresets.Inbox)` but reused the boot-time `AgendaViewModel`, so no tab
+     * ever re-evaluated its own sections.
      *
      * **The recovery of an empty stack.** The active stack is repaired *before* the
      * entries are built: an empty active stack is reseeded with the active route, so
@@ -170,14 +171,17 @@ class Nav3State internal constructor(
      * `NavDisplay` throws "NavDisplay entries cannot be empty" on an empty list.
      *
      * @param entryProvider A function that returns a [NavEntry] for each route key.
-     * @param entryDecorators Additional [NavEntryDecorator]s to apply.
+     * @param entryDecorators Additional [NavEntryDecorator]s to apply. They keep their relative
+     *   order, between the ViewModel-store decorator and the saveable-state holder.
      */
     @Composable
     fun toDecoratedEntries(
         entryProvider: (AppDestination) -> NavEntry<AppDestination>,
         entryDecorators: ImmutableList<androidx.navigation3.runtime.NavEntryDecorator<NavKey>>,
     ): List<NavEntry<NavKey>> {
-        val viewModelStoreDecorator = rememberViewModelStoreNavEntryDecorator<NavKey>()
+        // The ViewModel-store decorator comes from the helper the nested graphs use, so the rule
+        // that gives every entry its own store is written down once (see [NavEntryDecorators]).
+        val appEntryDecorators = rememberAppEntryDecorators<NavKey>()
 
         // The recovery, before the entries are built.
         //
@@ -222,7 +226,7 @@ class Nav3State internal constructor(
             backStacks.mapValues { (_, stack) ->
                 val decorators =
                     buildList {
-                        add(viewModelStoreDecorator)
+                        addAll(appEntryDecorators)
                         addAll(entryDecorators)
                         // Always include SaveableStateHolder for state preservation across tab swaps.
                         // The ViewModelStore decorator requires it to provide SavedStateHandle.

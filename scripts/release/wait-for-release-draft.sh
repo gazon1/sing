@@ -18,7 +18,8 @@
 # What the wait proves, before it lets the publication continue:
 #
 #   * the release of this tag EXISTS and is a DRAFT — a published release is
-#     not a draft, and a release that belongs to another tag is not this one;
+#     not a draft, and the release that is acted upon is the one that carries
+#     THIS tag, so a release of another tag is never published;
 #   * the tag of the checkout still points at the SHA that CI verified — the
 #     release belongs to the commit that was released, not to a tag that moved;
 #   * the answer came from the GitHub API — an API that cannot answer is a
@@ -33,6 +34,13 @@
 # exists and cannot tell it apart from a draft that does not exist yet: that
 # is why the read-only job asks with `--check` and leaves the decision to the
 # publisher.
+#
+# The draft is looked for in the LIST of the releases, and not in the release
+# of the tag: the endpoint `GET /repos/{owner}/{repo}/releases/tags/{tag}`
+# answers for PUBLISHED releases only — a draft is not there, even for a
+# credential with push access. That endpoint is therefore a permanent 404 for
+# the very thing this script waits for. The list of the releases is the one
+# place where a draft is visible to a credential with push access.
 
 set -euo pipefail
 
@@ -103,29 +111,33 @@ trap 'rm -f "$error_file"' EXIT
 #   3  there is no such release
 #   1  something is wrong, and the caller must refuse
 read_release_state() {
-  local payload is_draft tag_name
+  local payload entry is_draft
   # `--jq` asks gh for the two fields and nothing else: the script does not
   # need the whole release, and it does not need a JSON parser of its own.
-  if payload=$(gh api "repos/$repo/releases/tags/$tag" \
-      --jq '[.draft, .tag_name] | join(" ")' 2>"$error_file"); then
-    is_draft=${payload%% *}
-    tag_name=${payload#* }
+  # The list is asked with `--paginate`, because a repository can hold more
+  # releases than one page carries.
+  if payload=$(gh api --paginate "repos/$repo/releases?per_page=100" \
+      --jq '.[] | [.draft, .tag_name] | join(" ")' 2>"$error_file"); then
+    # The release of THIS tag is the one entry that carries this tag. The
+    # entry is chosen here and not by the query, because the tag is a value
+    # and not a part of the URL: a tag that is not a plain word cannot be put
+    # into a path.
+    entry=$(printf '%s\n' "$payload" | awk -v wanted="$tag" '$2 == wanted { print; exit }')
+    if [ -z "$entry" ]; then
+      # There is no release of this tag — yet. The API answered, and the
+      # answer was that the release is not there.
+      return "$EXIT_ABSENT"
+    fi
+    is_draft=${entry%% *}
     if [ "$is_draft" != "true" ]; then
       echo "::error::the release of $tag is published, not a draft" >&2
       return 1
     fi
-    if [ "$tag_name" != "$tag" ]; then
-      echo "::error::the release of $tag carries the tag $tag_name" >&2
-      return 1
-    fi
     return 0
   fi
-  # The release is not there — yet. A 404 is the one error that means "not
-  # created": every other error is an API that could not answer, and an API
-  # that could not answer must not be read as a green light.
-  if grep -q 'HTTP 404' "$error_file"; then
-    return "$EXIT_ABSENT"
-  fi
+  # The API could not answer. That is not the same answer as "there is no
+  # release": an API that could not answer must not be read as a green
+  # light, and it must not be read as an absence either.
   echo "::error::the GitHub API could not answer for the release of $tag" >&2
   cat "$error_file" >&2
   return 1

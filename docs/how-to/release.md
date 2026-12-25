@@ -66,6 +66,12 @@ push access, so the read-only `meta` job cannot see it at all and asks once
 `scripts/release/wait-for-release-draft.sh` — and both jobs ask it in the way
 their credentials allow.
 
+The draft is looked for in the **list** of the releases and not in the release
+of the tag: the endpoint `GET /repos/{owner}/{repo}/releases/tags/{tag}`
+answers for the published releases only, so a draft is not there — not even for
+a credential with push access (ADR
+`2026-12-25-the-draft-is-looked-for-in-the-list-of-the-releases`).
+
 **The publisher asks twice whether this release is still the current one.** The
 tag is checked in `meta`, in the first minutes of the run. The builds, the
 staging tree, the smoke and the production publish take long enough for a newer
@@ -79,6 +85,17 @@ checkout is not evidence, and a state that cannot be read is a refusal, not a
 pass. If the last question is refused, the production repository is rolled back
 to the tree it had before this run, the rollback is confirmed over HTTPS, and
 the release stays a draft.
+
+**The production tree is replaced by the tested tree.** The promotion puts the
+repository that the staging smoke installed from into `gh-pages` as a
+replacement, not as a merge: `createrepo_c` names its metadata files after
+the content it writes, so every release writes its metadata under new names,
+and a merge would leave the metadata of the previous release next to the new
+one. The tree that goes live would then be neither the tested tree nor a tree
+the metadata describes. The replacement is
+`scripts/release/rpm_repository.py promote-repository`, and the `diff -r`
+that follows it proves that the live tree is the tested tree (ADR
+`2026-12-25-the-production-repository-is-replaced-and-not-merged`).
 
 ## The commit convention
 
@@ -193,8 +210,19 @@ request into `main` is already open. `just release-promote-merge` refuses
 a pull request that is not the promotion (another head, another base, another
 repository, not open), a pull request whose required checks are not all green
 — the contexts are read from the branch protection of `main`, not written
-down in the script — and it asks before it merges. The unattended form is
-`just release-promote-merge 42 --yes`.
+down in the script — **and** a pull request with a red check outside that
+list: every check run of the head commit has to be green, and there is no
+exception for a lane. A Maestro shard judges itself with the cause registry
+(`scripts/ci/check-maestro-shard.py`), so a failure inside the accepted debt
+floor leaves the shard green and a regression leaves it red. It asks before
+it merges. The unattended form is `just release-promote-merge 42 --yes`.
+
+The E2E lane runs on every pull request into `main` (the `run-maestro` label
+is gone — ADR
+`docs/decisions/2026-12-24-the-promotion-refuses-every-red-job.md`),
+so the promotion pull request carries a Maestro verdict of its own. A
+promotion without one is a promotion that cannot be merged: `main` demands
+`maestro-results`.
 
 **The same thing in the UI.** Open the pull request from `dev` into `main`,
 wait for the checks, and use the **Create a merge commit** button — not
@@ -248,10 +276,28 @@ where that grammar is written down.
 | `branches` | `["main"]` | Only `main` publishes. A feature branch, a hotfix branch, a pull request and a manual run never allocate a version. |
 | `tagFormat` | `v${version}` | The tag of a release is `v` + the SemVer version. |
 | `commit-analyzer` | `angular` preset plus the rules above | One grammar, one rule set — the same one the PR title check uses. |
-| `release-notes-generator` | default | The notes are the GitHub Release body. |
+| `scripts/release/semantic-release-notes-limit.cjs` | local plugin | The notes are the GitHub Release body. The plugin writes the notes of `@semantic-release/release-notes-generator` and cuts the body at the limit GitHub puts on it. |
 | `@semantic-release/github` | `draftRelease: true` | The draft is created with the notes and published by the publisher, after the artifacts are verified. |
 | comments and labels | off | The release job needs no pull-request write permission. |
 | `@semantic-release/changelog`, `@semantic-release/git` | **not used** | The GitHub Release is the changelog. There is no generated file and no commit that writes one. |
+
+**The body of the release is cut at the limit GitHub puts on it.** GitHub
+refuses a release body longer than 125000 characters, and the refusal is a
+failure of the publication: the draft is never created, and the publisher then
+waits for a draft that does not exist. A release that carries thousands of
+commits writes such a body — the notes of the 2081 commits between `v0.2.2` and
+`v0.3.0` are longer than that — so the body is cut by
+`scripts/release/semantic-release-notes-limit.cjs`, at a line boundary, and the
+cut says in the body that the whole list of the commits is in the compare link.
+The notes themselves are not shortened: the commits are still analysed, still
+counted and still listed, and only the body that GitHub reads is cut.
+
+The cut is a `generateNotes` step — the step that writes the notes — and not a
+`prepare` step: semantic-release hands every plugin a copy of the context, so
+a step that shortens `context.nextRelease.notes` shortens its own copy and
+nothing else. The plugin is therefore the only writer of the notes, and the
+standard generator is not a step of the configuration: the notes of two
+`generateNotes` steps are joined together.
 
 **The previous release** is the highest **stable** tag. A release candidate
 (`v0.2.3-rc.7`) is not a stable release: it does not move the version forward, so
@@ -311,6 +357,18 @@ and it exists only after the gate of that exact run succeeded. Inside the
 called workflow the `github` context is the caller's, so `github.sha` is the
 commit the gate verified — the SHA the release is cut from is the SHA CI
 tested, by construction rather than by comparison.
+
+**The release job says `always()`, and it still waits for the gate.** A push to
+`main` skips the pull-request lanes (`detekt`, `toolchain`, `quick`,
+`pr-title`), and GitHub propagates a skip through the `needs` graph: a job
+whose ancestor was skipped is skipped too unless its own condition says
+`always()`. The gate escapes those skips with its own `always()`; the release
+job has to do the same, or it inherits the skip of lanes it never sees and
+never runs — with the gate green next to it. That is not a softening of the
+verdict: the condition is `always() && !cancelled() && needs.ci-gate.result ==
+'success'`, so a red gate still publishes nothing, and `always()` alone would
+have published from a red gate. ADR
+`2026-12-24-the-release-job-survives-the-skipped-lanes.md`.
 
 The gate itself is one job with the stable check name `CI gate`. It runs with
 `if: always()` — a gate that only runs when everything else succeeded would
@@ -986,6 +1044,7 @@ opinion.
 | The publisher | `.github/workflows/release.yml` |
 | The title check | `.github/workflows/ci.yml` — the `pr-title` job, inside the `ci-gate` verdict |
 | The version facts of a tag | `scripts/release/release-versions.sh` |
+| The notes of the release, and the cut of the body | `scripts/release/semantic-release-notes-limit.cjs` |
 | The wait for the release draft | `scripts/release/wait-for-release-draft.sh` |
 | The policy's own tests | `scripts/tests/test_release_policy.py` |
 | The version facts' own tests | `scripts/tests/test_release_versions.py` |

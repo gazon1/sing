@@ -90,19 +90,23 @@ required CI status check on a protected branch or an explicitly advisory local
 step. The table below says what each check does, which CI job runs it, and
 which status context has to be green before a pull request can merge.
 
-`main` is protected. Two contexts have to be green:
+`main` is protected. Six contexts have to be green:
 
 | Context | Workflow | Job | What it means |
 |---|---|---|---|
 | `CI gate` | CI (`.github/workflows/ci.yml`) | `ci-gate` | The event-specific aggregate: a dev PR requires the affected-test signal and accepts path-filtered static/Android compile skips; dev -> main and scheduled/manual runs require the full static, test, detekt, Android and concurrency leaves; a push requires the minimal fast exact-SHA gate. |
 | `Semantic release` | CI (`.github/workflows/ci.yml`) | `release` | Not a required context: the production release job that calls the reusable `semantic-release.yml` after `CI gate` succeeded, on a push to `main` only. |
 | `easement` | easement (`.github/workflows/easement.yml`) | `check` | The architecture boundaries hold on the merge result. |
+| `Migrations` | migrations (`.github/workflows/supabase-migrations.yml`) | `migrations` | The migration chain still applies on a real PostgreSQL. The lane runs BEFORE the merge of `dev` into `main` and blocks it. |
+| `maestro-results` | E2E (`.github/workflows/e2e.yml`) | `maestro-results` | The verdict of the Maestro lane: the debt floor and the cause registry. The lane runs on every pull request into `main` and on every push to `main`. |
+| `osv` | osv-scanner (`.github/workflows/osv-scanner.yml`) | `osv` | The dependency scan found nothing to publish. |
+| `instrumented` | android-device-tests (`.github/workflows/android-device-tests.yml`) | `instrumented` | The device tier: the app starts and the phone reads the bundle. |
 
 The rule lives on the branch, not in a file:
 
 ```bash
 gh api repos/gazon1/sing/branches/main/protection \
-  -X PUT -F required_status_checks='{"contexts":["CI gate","easement","Migrations"]}'
+  -X PUT -F required_status_checks='{"contexts":["CI gate","easement","Migrations","maestro-results","osv","instrumented"]}'
 ```
 
 | Check | What it judges | CI owner | Required context |
@@ -119,7 +123,7 @@ gh api repos/gazon1/sing/branches/main/protection \
 | the gate suite's own tests | the tooling's tests | CI → `Static gates` → "the tooling's own tests" | `CI gate` |
 | the release policy | the configured release policy, and the workflows that apply it, are not the ones semantic-release applies | CI → `Static gates` → "the release policy is the one semantic-release applies" | `CI gate` |
 | the pull request title | the squash-merge subject is not a Conventional Commit | CI → `Conventional Commit title` | `CI gate` |
-| the application tests | the JVM, Android and E2E lanes | CI → `JVM tests`, `Android (free|pro)`, `e2e.yml` | `CI gate` for the JVM and Android lanes; the E2E workflow is classified separately |
+| the application tests | the JVM, Android and E2E lanes | CI → `JVM tests`, `Android (free|pro)`, `e2e.yml` | `CI gate` for the JVM and Android lanes; `maestro-results` for the E2E lane (the lane's verdict, not its shards) |
 | the migrations on a real PostgreSQL | that the migration chain still applies | CI → `Supabase migrations` → `migrations` | `Migrations` — required on `main`: the lane runs BEFORE the merge of `dev` into `main` and blocks it (ADR `docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md`) |
 | easement | the architecture boundaries | easement → `check` | `easement` |
 | markdown formatting (rumdl) | the formatting of the Markdown | no CI owner — the commit hook runs it as an advisory step | advisory |

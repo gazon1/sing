@@ -114,3 +114,12 @@ ktlint_standard_no-empty-first-line-in-class-body = disabled
 
 [{**/generated/**}]
 ktlint = disabled
+
+# The navigation fixtures are files on disk that never compile — they exist to be
+# wrong, and the architecture gates read them to prove they can fail. The star
+# import is the wrongness the navigation boundary gate has to catch: a feature
+# screen that reaches the app's navigation core through `import …feature.nav.*`
+# names the forbidden symbol by its short name, and the import list cannot see
+# that. The fixture cannot be written without the star import it is about.
+[shared/src/jvmTest/fixtures/arch/navigation/*.kt]
+ktlint_standard_no-wildcard-imports = disabled

@@ -8,7 +8,8 @@ name: E2E (Maestro)
     - v*
   pull_request:
     types:
-    - labeled
+    - opened
+    - reopened
     - synchronize
     branches:
     - main
@@ -49,9 +50,7 @@ jobs:
         uv sync --project scripts/src --locked
         uv run --project scripts/src python scripts/ci/validate-maestro-selectors.py
   plan:
-    if: |-
-      github.event_name != 'pull_request' || (contains(github.event.pull_request.labels.*.name, 'run-maestro') &&
-       (github.event.action != 'labeled' || github.event.label.name == 'run-maestro'))
+    if: github.event_name != 'pull_request' || github.event.pull_request.base.ref == 'main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -205,6 +204,7 @@ jobs:
       run: python3 scripts/ci/provision-avd.py
     - name: Run Maestro E2E
       id: maestro
+      continue-on-error: true
       env:
         EMULATOR_EXTRA_FLAGS: -no-window -gpu ${{ env.EMULATOR_GPU_MODE }} -no-audio -prop persist.sys.locale=ru-RU
         EMULATOR_TIMEOUT: 600
@@ -296,17 +296,20 @@ jobs:
         if-no-files-found: warn
         retention-days: 14
     - name: Upload Maestro screenshots / logs on failure
-      if: failure()
+      if: ${{ failure() || steps.maestro.outcome == 'failure' }}
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
       with:
         name: maestro-failures-${{ matrix.shard }}-${{ github.run_id }}-${{ github.run_attempt }}
         path: ~/.maestro/tests/**
         if-no-files-found: ignore
         retention-days: 7
-    - name: Post advisory warning on failure
+    - name: The shard's verdict
+      if: ${{ always() && steps.maestro.outcome != 'skipped' }}
+      run: python3 scripts/ci/check-maestro-shard.py
+    - name: Post the failure as a warning
       if: failure()
       run: |
-        echo "::warning::E2E smoke failed. This is an advisory gate — it does not block release." && echo "::warning::See https://github.com/gazon1/sing/issues/721 (owner: gazon1)"
+        echo "::warning::E2E smoke failed. The lane's verdict is the maestro-results job: a failure inside the accepted debt floor is a warning, a cause that comes back is a regression and blocks the promotion." && echo "::warning::See https://github.com/gazon1/sing/issues/721 (owner: gazon1)"
   maestro-results:
     if: ${{ always() && !cancelled() && needs.plan.result == 'success' && needs.e2e.result != 'skipped' }}
     needs:

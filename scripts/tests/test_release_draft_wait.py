@@ -37,30 +37,37 @@ EXIT_ABSENT = 3
 
 
 FAKE_GH = r'''#!/usr/bin/env bash
-# The fake GitHub client. It answers one question — what is the release of
-# this tag — and it records every call so a test can prove that the script
-# under test did not create, delete or edit anything.
+# The fake GitHub client. It answers one question — what is the LIST of the
+# releases of the repository — and it records every call so a test can prove
+# that the script under test did not create, delete or edit anything.
+#
+# The list is what the script asks for: GitHub answers the endpoint of a
+# single tag with the PUBLISHED releases only, so a draft is not there — the
+# list is the one place where a draft is visible. The answer of the fake is
+# therefore a list of lines, one per release: "<is it a draft> <its tag>".
 set -uo pipefail
 printf '%s\n' "$*" >> "$FAKE_GH_LOG"
 mode=$(cat "$FAKE_GH_STATE")
-# The tag the caller asked about: the API path names it.
-requested=$(printf '%s\n' "$*" | sed -n 's|.*/releases/tags/\([^ ]*\).*|\1|p')
+# The tag the caller asked about. The query does not name it — the tag is a
+# value, and the script picks the entry that carries it.
+requested=${FAKE_GH_TAG:-v0.0.0}
 case "$mode" in
   appear-after)
     count=$(cat "$FAKE_GH_COUNTER" 2>/dev/null || echo 0)
     count=$((count + 1))
     printf '%s' "$count" > "$FAKE_GH_COUNTER"
     if [ "$count" -lt "${FAKE_GH_AFTER:-2}" ]; then
-      echo "gh: Not Found (HTTP 404)" >&2
-      exit 1
+      # The list without the release of the tag: it is not there yet.
+      printf 'false v0.2.2\n'
+      exit 0
     fi
-    printf 'true %s' "${requested:-$FAKE_GH_TAG}"
+    printf 'false v0.2.2\ntrue %s\n' "$requested"
     exit 0
     ;;
-  draft)     printf 'true %s' "${requested:-$FAKE_GH_TAG}"; exit 0 ;;
-  published) printf 'false %s' "${requested:-$FAKE_GH_TAG}"; exit 0 ;;
-  other-tag) printf 'true %s' "${FAKE_GH_OTHER_TAG:-v9.9.9}"; exit 0 ;;
-  not-found) echo "gh: Not Found (HTTP 404)" >&2; exit 1 ;;
+  draft)     printf 'false v0.2.2\ntrue %s\n' "$requested"; exit 0 ;;
+  published) printf 'false v0.2.2\nfalse %s\n' "$requested"; exit 0 ;;
+  other-tag) printf 'true %s\n' "${FAKE_GH_OTHER_TAG:-v9.9.9}"; exit 0 ;;
+  not-found) printf 'false v0.2.2\n'; exit 0 ;;
   forbidden) echo "gh: Forbidden (HTTP 403)" >&2; exit 1 ;;
   server-error) echo "gh: Server Error (HTTP 500)" >&2; exit 1 ;;
   *) echo "gh: unknown fake state: $mode" >&2; exit 2 ;;
@@ -107,7 +114,10 @@ class DraftWaitCase(unittest.TestCase):
         environment["FAKE_GH_STATE"] = str(self.state)
         environment["FAKE_GH_LOG"] = str(self.log)
         environment["FAKE_GH_COUNTER"] = str(self.counter)
-        environment["FAKE_GH_TAG"] = self.tag
+        # The tag the caller asks about is the one the fake answers about:
+        # the query of the script does not name it — the tag is a value, and
+        # the script picks the entry that carries it out of the list.
+        environment["FAKE_GH_TAG"] = next((a for a in args if a != "--check"), self.tag)
         if extra_env:
             environment.update(extra_env)
         return subprocess.run(
@@ -147,6 +157,19 @@ class DraftWaitTest(DraftWaitCase):
             for forbidden in ("release create", "release edit", "release delete", "release upload"):
                 self.assertNotIn(forbidden, call)
 
+    def test_the_draft_is_looked_for_in_the_list_of_the_releases(self):
+        # The endpoint of a single tag answers for the PUBLISHED releases only:
+        # a draft is not there, even for a credential with push access. The
+        # list of the releases is the one place where a draft is visible, so
+        # the list is what the script asks for.
+        result = self.run_script(self.tag, self.sha)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.calls()
+        self.assertTrue(calls, "the wait asked nothing")
+        for call in calls:
+            self.assertIn("repos/gazon1/sing/releases?", call)
+            self.assertNotIn("/releases/tags/", call)
+
 
 class DraftWaitRefusalTest(DraftWaitCase):
     """The draft is missing, wrong, or the API cannot answer: the wait refuses."""
@@ -184,10 +207,12 @@ class DraftWaitRefusalTest(DraftWaitCase):
         self.assertIn("published, not a draft", result.stderr)
 
     def test_a_release_of_another_tag_is_a_refusal(self):
+        # The list holds a release of another tag and no release of this one:
+        # there is no release of this tag, and that is an answer, not a
+        # failure — the publisher keeps waiting for its own draft.
         self.state.write_text("other-tag", encoding="utf-8")
-        result = self.run_script(self.tag, self.sha)
-        self.assertEqual(result.returncode, 1, result.stdout)
-        self.assertIn("carries the tag", result.stderr)
+        result = self.run_script("--check", self.tag)
+        self.assertEqual(result.returncode, EXIT_ABSENT, result.stderr)
 
     def test_a_tag_that_is_not_in_the_checkout_is_a_refusal(self):
         result = self.run_script("v9.9.9", self.sha)
