@@ -7,11 +7,13 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Tag
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.Test
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 
+@Tag("slow")
 class KmpWorkManagerBackgroundWorkSchedulerSmokeTest {
     @Test
     fun runNowExecutesRegisteredJob() =
