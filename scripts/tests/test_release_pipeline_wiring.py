@@ -344,6 +344,20 @@ class PublicationOrderTest(unittest.TestCase):
         self.assertLess(staging, smoke)
         self.assertLess(smoke, promote)
 
+    def test_the_production_tree_is_replaced_by_the_tested_tree(self):
+        # The tree that goes live is the tree that was smoke tested, and not
+        # the tested tree plus whatever the previous release left behind.
+        # createrepo_c names its metadata files after the content it writes,
+        # so every release produces file names the previous release did not
+        # have: copying the tested tree into the production tree left the
+        # metadata of the previous release next to the new one.
+        step = self.publish_steps[self.index_of("Promote the tested repository")]
+        text = step_text(step)
+        self.assertIn("rpm_repository.py promote-repository", text)
+        self.assertIn('--staging "$staging_site/rpm"', text)
+        self.assertIn("--production gh-pages/rpm", text)
+        self.assertNotIn('cp -a "$staging_site/rpm/."', text)
+
     def test_the_release_is_published_last(self):
         publish = self.index_of("Publish the verified release")
         self.assertEqual(len(self.names) - 1, publish, f"the last step is {self.names[-1]!r}")

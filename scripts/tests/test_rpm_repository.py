@@ -125,6 +125,76 @@ class RewriteRepoFileTest(unittest.TestCase):
             self.assertEqual(repomd.read_text(encoding="utf-8"), "signed metadata")
 
 
+class PromoteRepositoryTest(unittest.TestCase):
+    """The production tree is the tested tree, and nothing else.
+
+    createrepo_c names its metadata files after the content it writes, so
+    every release produces file names the previous release did not have. A
+    promotion that copies the tested tree INTO the production tree leaves the
+    metadata of the previous release next to the new one, and the tree that
+    goes live is then neither the tested tree nor a tree the metadata
+    describes.
+    """
+
+    def test_the_metadata_of_the_previous_release_does_not_survive(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            staging = root / "staging" / "rpm"
+            production = root / "gh-pages" / "rpm"
+            old_metadata = production / "x86_64" / "repodata"
+            old_metadata.mkdir(parents=True)
+            (old_metadata / "old-primary.xml.gz").write_text("old", encoding="utf-8")
+            (old_metadata / "repomd.xml").write_text("old metadata", encoding="utf-8")
+            new_metadata = staging / "x86_64" / "repodata"
+            new_metadata.mkdir(parents=True)
+            (new_metadata / "new-primary.xml.gz").write_text("new", encoding="utf-8")
+            (new_metadata / "repomd.xml").write_text("new metadata", encoding="utf-8")
+
+            rpm_repository.promote_repository(staging=staging, production=production)
+
+            self.assertFalse((old_metadata / "old-primary.xml.gz").exists())
+            self.assertEqual(
+                (production / "x86_64" / "repodata" / "new-primary.xml.gz").read_text(
+                    encoding="utf-8"
+                ),
+                "new",
+            )
+
+    def test_the_production_tree_is_the_tested_tree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            staging = root / "staging" / "rpm"
+            production = root / "gh-pages" / "rpm"
+            (staging / "x86_64" / "repodata").mkdir(parents=True)
+            (staging / "x86_64" / "repodata" / "repomd.xml").write_text(
+                "new metadata", encoding="utf-8"
+            )
+            (staging / "singularity-todo.repo").write_text("staged", encoding="utf-8")
+
+            rpm_repository.promote_repository(staging=staging, production=production)
+
+            staged = sorted(
+                path.relative_to(staging).as_posix()
+                for path in staging.rglob("*")
+                if path.is_file()
+            )
+            live = sorted(
+                path.relative_to(production).as_posix()
+                for path in production.rglob("*")
+                if path.is_file()
+            )
+            self.assertEqual(live, staged)
+
+    def test_a_missing_staged_tree_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            with self.assertRaises(rpm_repository.RepositoryError):
+                rpm_repository.promote_repository(
+                    staging=root / "staging",
+                    production=root / "gh-pages" / "rpm",
+                )
+
+
 class ExternalPackageMetadataTest(unittest.TestCase):
     def test_createrepo_points_at_the_release_asset(self):
         calls = []

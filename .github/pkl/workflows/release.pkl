@@ -1555,6 +1555,14 @@ jobs {
       // unsigned .repo file is rewritten to the production base URL; the signed
       // RPM and signed repomd.xml are copied unchanged, so production serves the
       // same bytes the smoke tested.
+      //
+      // The production tree is REPLACED by the staged tree, not merged into
+      // it. `createrepo_c` names its metadata files after the content it
+      // writes, so every release produces new file names; copying into the
+      // tree left the metadata of the previous release next to the new one,
+      // and the tree that went live was then neither the tested tree nor a
+      // tree the metadata described. The script that replaces the tree is the
+      // same one that writes it, and it is tested.
       new {
         name = "Promote the tested repository to production"
         id = "promote"
@@ -1571,8 +1579,9 @@ jobs {
             echo false > "$previous_site/existed"
           fi
           echo "previous_site=$previous_site" >> "$GITHUB_OUTPUT"
-          mkdir -p gh-pages/rpm
-          cp -a "$staging_site/rpm/." gh-pages/rpm/
+          python3 scripts/release/rpm_repository.py promote-repository \\
+            --staging "$staging_site/rpm" \\
+            --production gh-pages/rpm
           python3 scripts/release/rpm_repository.py render-repo \\
             --site gh-pages \\
             --base-url "$production_base"
