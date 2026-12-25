@@ -232,12 +232,17 @@ def _plugin_script(notes: str) -> str:
     The notes travel into the script through a file, so that a body with
     newlines in it does not have to be escaped by hand and a body of a
     megabyte does not have to fit into a command line.
+
+    The plugin is called the way semantic-release calls a step of a plugin:
+    `prepare(pluginConfig, context)`. The context is the second argument, and
+    a plugin that reads it from the first one reads the configuration instead
+    — and does nothing at all, silently.
     """
     return (
         "const plugin = require(process.argv[1]);"
         "const notes = require('fs').readFileSync(process.argv[2], 'utf8');"
         "const context = {nextRelease: {notes, gitTag: 'v1.0.0'}};"
-        "plugin.prepare(context);"
+        "plugin.prepare({}, context);"
         "process.stdout.write(JSON.stringify({"
         "length: context.nextRelease.notes.length,"
         "head: context.nextRelease.notes.slice(0, 8),"
@@ -1152,6 +1157,47 @@ class ReleaseNotesLimitTest(unittest.TestCase):
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
         self.assertEqual(json.loads(completed.stdout)["body"], notes)
+
+    @unittest.skipUnless(shutil.which("node"), "node is not on the PATH")
+    def test_the_plugin_reads_the_context_from_the_second_argument_the_way_semantic_release_calls_it(self) -> None:
+        """semantic-release calls a step of a plugin as `step(pluginConfig, context)`.
+
+        The context is the second argument. A plugin that reads it from the
+        first one reads the configuration instead, finds no release there, and
+        does nothing at all — silently, and without a word of warning: a
+        plugin that does nothing is a plugin that is not there. The body then
+        reaches GitHub whole, and GitHub refuses it.
+
+        The test calls the plugin both ways, so that the shape that semantic-
+        release uses is the one that cuts the body, and the shape that does
+        not is proved to be inert.
+        """
+        notes = "# 1.0.0\n\n" + ("x" * 300000)
+        with tempfile.NamedTemporaryFile("w", suffix=".md", delete=False) as handle:
+            handle.write(notes)
+            notes_file = handle.name
+        self.addCleanup(os.unlink, notes_file)
+
+        script = _plugin_script(notes)
+        wrong = script.replace(
+            "plugin.prepare({}, context);", "plugin.prepare({});"
+        )
+        self.assertNotEqual(script, wrong, "the call of the plugin was not found")
+
+        def run(source: str) -> dict:
+            completed = subprocess.run(
+                [shutil.which("node"), "-e", source, str(NOTES_LIMIT_FILE), notes_file],
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            return json.loads(completed.stdout)
+
+        # The way semantic-release calls it: the body is cut.
+        self.assertLessEqual(run(script)["length"], 125000)
+        # The way it does NOT call it: the body stays whole — and that is the
+        # bug this test is about, spelled out so that it cannot come back.
+        self.assertEqual(run(wrong)["length"], len(notes))
 
     def test_the_plugin_is_part_of_the_release_configuration(self) -> None:
         plugins = [p[0] if isinstance(p, list) else p for p in _config()["plugins"]]

@@ -72,6 +72,18 @@ The plugin is a local plugin of the repository, named by a path in
 repository stays exactly the one `package-lock.json` names, and the plugin is a
 file of the repository that the release reads.
 
+**A step of a plugin is called as `step(pluginConfig, context)`.** The
+context — the thing that carries `nextRelease` — is the SECOND argument; the
+first one is the configuration of the plugin. A plugin that reads the context
+from the first argument reads the configuration instead, finds no release
+there, and does nothing at all: silently, without a warning, because a plugin
+that does nothing is a plugin that is not there. The body then reaches GitHub
+whole, and GitHub refuses it in the very place this plugin was written for.
+
+For the same reason a dry run does not prove that this plugin works:
+semantic-release skips the `prepare` step in the dry-run mode, so the only run
+that exercises the plugin is a run that publishes.
+
 ## Rationale
 
 The failure this fixes is silent in the worst way: the tag is pushed, the
@@ -110,6 +122,9 @@ the notes, so the reader who wants the whole list has it in the same body.
 - `scripts/release/semantic-release-notes-limit.cjs` — the plugin.
 - `.releaserc.json` — the plugin is named there.
 - `scripts/tests/test_release_policy.py` — the tests that read the plugin.
+- `scripts/tests/test_release_policy.py::ReleaseNotesLimitTest::test_the_plugin_reads_the_context_from_the_second_argument_the_way_semantic_release_calls_it`
+  — the test that calls the plugin both ways, so that the shape
+  semantic-release uses is the one that cuts the body.
 - `docs/how-to/release.md` — the runbook of the release.
 - `docs/decisions/2026-12-16-semantic-release-owns-the-version-tag-and-notes.md`
 - `docs/decisions/2026-12-24-the-release-job-survives-the-skipped-lanes.md`
