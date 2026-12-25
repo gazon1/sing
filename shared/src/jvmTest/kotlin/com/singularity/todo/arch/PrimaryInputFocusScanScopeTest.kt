@@ -68,7 +68,7 @@ class PrimaryInputFocusScanScopeTest {
     fun `a focus call in a desktop production source is detected`() {
         val sites =
             FocusCallSiteReader.callSites(
-                listOf(FocusCallSiteReader.fixtureRoot("arch/focus/desktopApp/src/main/kotlin")),
+                listOf(FocusCallSiteReader.fixtureRoot("arch/focus/desktopApp/main/kotlin")),
             )
 
         assertTrue(
@@ -86,7 +86,7 @@ class PrimaryInputFocusScanScopeTest {
     fun `a focus call in an android production source is detected`() {
         val sites =
             FocusCallSiteReader.callSites(
-                listOf(FocusCallSiteReader.fixtureRoot("arch/focus/androidApp/src/main/kotlin")),
+                listOf(FocusCallSiteReader.fixtureRoot("arch/focus/androidApp/main/kotlin")),
             )
 
         assertTrue(
@@ -104,7 +104,7 @@ class PrimaryInputFocusScanScopeTest {
     fun `a focus call in a test source is not counted`() {
         val sites =
             FocusCallSiteReader.callSites(
-                listOf(FocusCallSiteReader.fixtureRoot("arch/focus/desktopApp/src/jvmTest/kotlin")),
+                listOf(FocusCallSiteReader.fixtureRoot("arch/focus/desktopApp/jvmTest/kotlin")),
             )
 
         assertEquals(
