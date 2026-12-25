@@ -10,6 +10,7 @@ import com.singularity.todo.core.sync.DataStoreHlcStore
 import com.singularity.todo.core.sync.DataStoreSyncPrefs
 import com.singularity.todo.core.sync.DeviceRegistrationService
 import com.singularity.todo.core.sync.DeviceRegistryRepository
+import com.singularity.todo.core.sync.HandlerRegistry
 import com.singularity.todo.core.sync.HlcFactory
 import com.singularity.todo.core.sync.HlcStore
 import com.singularity.todo.core.sync.OutboxService
@@ -284,13 +285,28 @@ fun syncModule(): org.koin.core.module.Module =
  * The engine, and the three collaborators that must share its
  * [SyncEngineState] — the outbox write path, the push phase and the pull phase.
  * Built in that order because each of the last three reads `state.phases`.
+ *
+ * ## Why this is `internal` and not `private`
+ *
+ * This is the one place the production graph assembles the sync engine, and it is
+ * the place a required dependency can be left out: the pull phase is built here,
+ * and a collaborator that is not handed to it is missing in production while every
+ * test — which builds its own engine — stays green (#2241).
+ *
+ * So the function is reachable from the tests, and the test that exercises the
+ * production composition path drives *this* function rather than a copy of it. A
+ * private function would have left the only production assembly unreachable, which
+ * is the state the regression test exists to end.
  */
-private fun Scope.syncEngine(): SyncEngine {
+internal fun Scope.syncEngine(): SyncEngine {
     val state =
         SyncEngineState(
             log = Logger.withTag("SyncEngine"),
             crashReporter = get(),
         )
+    // One registry for the engine and for the pull that reads it: a handler the
+    // engine accepts and the pull never sees is a handler that never runs.
+    val handlerRegistry = HandlerRegistry()
     // Outbox write path: built after state so it can access state.phases.
     val outboxService =
         OutboxService(
@@ -317,8 +333,9 @@ private fun Scope.syncEngine(): SyncEngine {
             scope = get(),
             deviceIdProvider = get(),
         )
-    // getHandlers lambda uses get<SyncEngine>() — Koin resolves engine as a singleton,
-    // so this returns the same instance. The lambda is not invoked during construction.
+    // The pull reads the same registry the engine hands out, so a handler the
+    // bootstrapper registers is a handler the pull applies. The lambda is not
+    // invoked during construction.
     val pullPhase =
         PullPhase(
             api = get(),
@@ -327,7 +344,7 @@ private fun Scope.syncEngine(): SyncEngine {
             clock = get(),
             scopeProvider = get(),
             phases = state.phases,
-            getHandlers = { get<SyncEngine>().handlers },
+            getHandlers = { handlerRegistry.handlers },
             scope = get(),
             hlcFactory = get(),
             // The shelf the pull writes an unreadable event to. Without it the
@@ -335,31 +352,28 @@ private fun Scope.syncEngine(): SyncEngine {
             // remote change this device could not read would be lost with no
             // row to find it by.
             deadLetterDao = get(),
+            // The shadow of what the server holds, kept current on pull. Without
+            // it the next push diffs against an empty base, and a lost-race
+            // revert restores a stale document instead of the server's own.
+            // The parameter is required, so this argument cannot be forgotten:
+            // it was, and the pull silently skipped the refresh (#2241).
+            shadowDao = get(),
         )
     return SyncEngine(
         log = Logger.withTag("SyncEngine"),
         api = get(),
-        authRepository = get(),
-        idGenerator = get(),
         stateRepository = get(),
         scopeProvider = get(),
-        shadowDao = get(),
-        patchBuilder = get(),
         outboxService = outboxService,
         _outboxDao = get(),
         _deadLetterDao = get(),
-        writerProvider = { get<SyncDocumentWriter>() },
-        scheduler = get(),
-        retryPolicy = get(),
-        clock = get(),
         scope = get(),
         crashReporter = get(),
-        hlcFactory = get(),
         deviceRegistration = get(),
+        handlerRegistry = handlerRegistry,
         state = state,
         pushPhase = pushPhase,
         pullPhase = pullPhase,
-        bootstrapper = null,
         syncAuthBridge = get(),
     )
 }

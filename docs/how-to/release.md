@@ -39,6 +39,10 @@ build.
   workflow_dispatch (a manual run) ── meta ── android-dry-run
         (no environment, no signing credential, unsigned artifacts,
          nothing published)
+
+  workflow_dispatch (a manual run) ── dry-run
+        semantic-release-dry-run.yml (its own workflow): the version and the
+        notes the next release would have, written nowhere
 ```
 
 There is one chain and one chain only. The push to `main` starts `ci.yml`; the
@@ -85,6 +89,17 @@ checkout is not evidence, and a state that cannot be read is a refusal, not a
 pass. If the last question is refused, the production repository is rolled back
 to the tree it had before this run, the rollback is confirmed over HTTPS, and
 the release stays a draft.
+
+**The production tree is replaced by the tested tree.** The promotion puts the
+repository that the staging smoke installed from into `gh-pages` as a
+replacement, not as a merge: `createrepo_c` names its metadata files after
+the content it writes, so every release writes its metadata under new names,
+and a merge would leave the metadata of the previous release next to the new
+one. The tree that goes live would then be neither the tested tree nor a tree
+the metadata describes. The replacement is
+`scripts/release/rpm_repository.py promote-repository`, and the `diff -r`
+that follows it proves that the live tree is the tested tree (ADR
+`2026-12-25-the-production-repository-is-replaced-and-not-merged`).
 
 ## The commit convention
 
@@ -265,7 +280,7 @@ where that grammar is written down.
 | `branches` | `["main"]` | Only `main` publishes. A feature branch, a hotfix branch, a pull request and a manual run never allocate a version. |
 | `tagFormat` | `v${version}` | The tag of a release is `v` + the SemVer version. |
 | `commit-analyzer` | `angular` preset plus the rules above | One grammar, one rule set — the same one the PR title check uses. |
-| `release-notes-generator` | default | The notes are the GitHub Release body. |
+| `scripts/release/semantic-release-notes-limit.cjs` | local plugin | The notes are the GitHub Release body. The plugin writes the notes of `@semantic-release/release-notes-generator` and cuts the body at the limit GitHub puts on it. |
 | `@semantic-release/github` | `draftRelease: true` | The draft is created with the notes and published by the publisher, after the artifacts are verified. |
 | comments and labels | off | The release job needs no pull-request write permission. |
 | `@semantic-release/changelog`, `@semantic-release/git` | **not used** | The GitHub Release is the changelog. There is no generated file and no commit that writes one. |
@@ -280,6 +295,13 @@ commits writes such a body — the notes of the 2081 commits between `v0.2.2` an
 cut says in the body that the whole list of the commits is in the compare link.
 The notes themselves are not shortened: the commits are still analysed, still
 counted and still listed, and only the body that GitHub reads is cut.
+
+The cut is a `generateNotes` step — the step that writes the notes — and not a
+`prepare` step: semantic-release hands every plugin a copy of the context, so
+a step that shortens `context.nextRelease.notes` shortens its own copy and
+nothing else. The plugin is therefore the only writer of the notes, and the
+standard generator is not a step of the configuration: the notes of two
+`generateNotes` steps are joined together.
 
 **The previous release** is the highest **stable** tag. A release candidate
 (`v0.2.3-rc.7`) is not a stable release: it does not move the version forward, so
@@ -542,7 +564,8 @@ the default for everything that does not say otherwise.
 | Workflow | Job | `permissions` | Environment | Secrets it can read | What it may do |
 |---|---|---|---|---|---|
 | `ci.yml` | `release` | `contents: read` | — | the App key, passed to the called workflow | call the release workflow after the gate |
-| `semantic-release.yml` | `release` | `contents: read` | — | none (the App token is minted before the checkout and IS the credential of the checkout) | read the history, push the tag, create the draft |
+| `semantic-release-dry-run.yml` | `dry-run` | `contents: write` | — | **none** | run the release policy as a rehearsal, with the token of the run |
+| `semantic-release.yml` | `release` | `contents: read` (the workflow's own; its only caller grants the same) | — | none (the App token is minted before the checkout and IS the credential of the checkout) | read the history, push the tag, create the draft |
 | `release.yml` | `meta` | `checks: read`, `contents: read` | — | **none** | read the tag, compute the version facts, check that the tag is on `main` and that the `CI gate` of this SHA is green, and ask once what the release of the tag is |
 | `release.yml` | `android` | `contents: read` | `android-signing` | `ANDROID_KEYSTORE_*`, `GOOGLE_CLIENT_ID` | build and verify the APK, sign it — a tag push only |
 | `release.yml` | `android-dry-run` | `contents: read` | — | `GOOGLE_CLIENT_ID` | build the same APK and verify its identity, unsigned — a manual run only |
@@ -554,6 +577,29 @@ the default for everything that does not say otherwise.
 
 Some things follow from the table:
 
+- **The two paths do not share a workflow, and each one declares its own
+  permission.** `semantic-release.yml` is the publication and declares
+  `contents: read` — the permission its only caller (`ci.yml`) grants. The
+  rehearsal is a workflow of its own (`semantic-release-dry-run.yml`) and grants
+  `contents: write`. They cannot be one workflow with a switch: a called
+  workflow may only narrow what its caller granted, and a called workflow that
+  asks for more does not run degraded — it does not start at all (`The workflow
+  is requesting 'contents: write', but is only allowed 'contents: read'`).
+  The rehearsal needs the write because semantic-release verifies that its
+  credential may push the tag *before* it looks at whether it is a dry run —
+  a read-only token fails that check with EGITNOPERMISSION and the validation
+  computes nothing. The token that reaches it is the token of the run: it
+  expires with the job and it reads no secret.
+- **The write is at the job, not at the workflow.** `semantic-release-dry-run.yml`
+  declares `contents: read` for the workflow and `contents: write` for the
+  `dry-run` job, and the job-level declaration wins. The rehearsal is the only
+  path that writes, and the file that says so is the file that runs the tool:
+  a workflow-level write would hand the write to every future job of that
+  workflow, and the code-scanning gate treats a workflow-level write together
+  with a job-level write as a finding. The same gate reads every workflow file
+  on its own: a file whose job asks for `contents: write` is a finding unless
+  the file itself runs a release tool — which is why the rehearsal runs
+  semantic-release itself instead of calling a workflow that runs it.
 - **A build job cannot publish.** `android` and `desktop` have `contents: read`
 and no release environment. They cannot create a release, push a tag, attest an
   artifact or touch the package repository.
@@ -567,10 +613,14 @@ and no release environment. They cannot create a release, push a tag, attest an
   because there was no key to sign it with. The signed jobs
   (`android`) and the `publish` job run for a tag push and
   for nothing else, so the credentials they hold are reachable only from the
-  tag that `semantic-release` created. The dry run of `semantic-release.yml`
-  runs `--dry-run --no-ci` with the read-only `GITHUB_TOKEN`, and it is the only
-  mode a manual run can reach: the manual dispatch has no input that turns it
-  into a publication, so it never holds the App token at all.
+  tag that `semantic-release` created. The rehearsal
+  (`semantic-release-dry-run.yml`) runs `--dry-run --no-ci` with the
+  `GITHUB_TOKEN` of the run, and it is the only mode a manual run can reach:
+  the manual dispatch has no input that turns it into a publication, so it
+  never holds the App token at all. The token of the
+  run may write the repository, and the step proves that it did not: the tags
+  and the releases are read before and after the analysis, and a difference
+  fails the run.
 - **Naming an environment is the grant.** The boundary between the signed build
   and the dry run is the `environment:` of a job, not a condition on a signing
   step: a job that names `android-signing` holds the production keystore even
@@ -599,7 +649,10 @@ The pipeline runs code from the repository. The boundary is therefore:
    either — `workflow_dispatch` can be started for **any ref**, and the run
    then executes the workflow file and the build scripts of that ref. A manual
    run is therefore untrusted code by another name, and it is given nothing
-   that is worth stealing: the dry-run jobs hold no credential.
+   that is worth stealing: the dry-run jobs hold no secret and no production
+   credential. The validation of `semantic-release.yml` holds the token of the
+   run, which expires with the job, reads no secret and cannot sign, attest
+   or publish — and the step proves that it wrote nothing.
 3. **The signing steps** — each one holds exactly one credential, in its own
    environment: the Android keystore in `android-signing`, the RPM key in
    `production`. Neither job can reach the other's key.
@@ -689,8 +742,18 @@ that checkout: a checkout that happened first would leave the credential of
 the workflow's own token there, and that token has `contents: read` — it cannot
 create a tag at all, and a tag pushed with it does not trigger the release
 workflow. So the checkout of a publication is given the App token, a
-publication refuses to continue when the App token is empty, and the dry run —
-which writes nothing — checks out with the workflow's own read-only token.
+publication refuses to continue when the App token is empty, and the dry run
+checks out with the token of the run.
+
+The dry run needs a token it can verify a push with, and this is why:
+semantic-release runs `verifyAuth` before it looks at `--dry-run`, and
+`verifyAuth` asks the remote whether the credential may push the tag. A
+read-only token fails there, and the rehearsal computes nothing. The token of
+the run is the narrowest credential that satisfies the check — it expires with
+the job, it reads no secret, and it is not the credential of the publication
+(that one is the App token). A token that may write is a promise, and the step
+keeps it: it reads the tags and the releases before and after the analysis and
+fails the run on a difference.
 
 The App needs **contents: write** (to push the tag) and **pull requests: write**
 only if the success/failure comments are enabled — they are not, so it does not
@@ -703,6 +766,18 @@ explicitly to the reusable workflow, and no other secret is passed. A
 reusable workflow cannot read the caller's secrets on its own, so the
 passing is an explicit grant — the caller decides which credential the
 called workflow holds.
+
+The rehearsal passes **no secret at all**: `semantic-release-dry-run.yml` is a
+workflow of its own, it runs the release tool itself, and it holds nothing but
+the token of the run. It is not a caller of the reusable workflow any more, so
+there is no call site that could demand the App key — and the publication still
+fails closed without it: the App token step refuses an empty token, and
+minting the token without the key fails. The two paths stay apart for another
+reason as well: the code-scanning gate reads each workflow file on its own and
+flags a job that asks for `contents: write` unless that file itself runs the
+release tool — a caller that only calls a workflow that runs it is flagged.
+ADR
+`docs/decisions/2026-12-25-the-rehearsal-owns-the-invocation-it-makes.md`.
 
 ## The tag ruleset
 
@@ -911,10 +986,11 @@ switched off by the operator too. Nothing has to be deleted, and no tag is
 moved: a release that was published stays published, and the history stays the
 history.
 
-1. **Stop the caller.** The `release` job of `ci.yml` is the only caller of
-   `semantic-release.yml`. Remove that job — or make its condition false —
-   and merge the change. From that moment no push to `main` allocates a
-   version, creates a tag or creates a draft.
+1. **Stop the caller.** The `release` job of `ci.yml` is the only caller that
+   publishes — the rehearsal in `semantic-release-dry-run.yml` is a workflow
+   of its own and publishes nothing by construction. Remove that job — or make
+   its condition false — and merge the change. From that moment no push to
+   `main` allocates a version, creates a tag or creates a draft.
 2. **Leave the tag ruleset in place.** A ruleset that refuses a hand-made
    `v*` tag is what keeps a person from allocating a version by hand while
    the automation is off. Removing it would open the hole the automation was
@@ -940,7 +1016,7 @@ matters.
 
 | What | How | What it proves | What it does not do |
 |---|---|---|---|
-| The release policy | `semantic-release.yml` → *Run workflow* (dry run) | the version, the notes and the tag the next release would have | push a tag, create a release, write anything — the manual run has no input that could |
+| The release policy | `semantic-release-dry-run.yml` → *Run workflow* | the version, the notes and the tag the next release would have — and that the rehearsal wrote nothing: the tags and the releases are read before and after it | push a tag, create a release, write anything — the manual run has no input that could, and the step fails the run if anything changed |
 | The packages | `release.yml` → *Run workflow* with a version | that the APK, the `.deb` and the `.rpm` build, install and report the right version | publish a release, publish the DNF repository, touch the draft |
 
 The dry run of the publisher builds everything and keeps it as workflow artifacts;
@@ -998,7 +1074,7 @@ procedure that has never been run is a procedure nobody knows.
 Two rules bound a drill:
 
 - **A drill allocates no version and publishes no version.** The dry runs
-  (`semantic-release.yml` → *Run workflow*, and `release.yml` →
+  (`semantic-release-dry-run.yml` → *Run workflow*, and `release.yml` →
   *Run workflow*) build and verify without allocating anything: the first
   computes a version and writes it nowhere, the second never reaches the
   `publish` job.
@@ -1026,7 +1102,7 @@ opinion.
 | The publisher | `.github/workflows/release.yml` |
 | The title check | `.github/workflows/ci.yml` — the `pr-title` job, inside the `ci-gate` verdict |
 | The version facts of a tag | `scripts/release/release-versions.sh` |
-| The cut of the release body | `scripts/release/semantic-release-notes-limit.cjs` |
+| The notes of the release, and the cut of the body | `scripts/release/semantic-release-notes-limit.cjs` |
 | The wait for the release draft | `scripts/release/wait-for-release-draft.sh` |
 | The policy's own tests | `scripts/tests/test_release_policy.py` |
 | The version facts' own tests | `scripts/tests/test_release_versions.py` |
@@ -1092,7 +1168,7 @@ work with the pipeline as it stands:
 - `.releaserc.json` publishes from `main` only (`branches: ["main"]`), so
   semantic-release allocates no version anywhere else and would push no
   prerelease tag from another branch;
-- the manual run of `semantic-release.yml` (`workflow_dispatch`) is a dry run:
+- the manual run of `semantic-release-dry-run.yml` (`workflow_dispatch`) is a dry run:
   it computes the version and the notes and pushes no tag at all;
 - `release.yml` starts on a `v*` tag, so a rehearsal needs a tag — and a tag
   pushed by a person is exactly what the tag ruleset exists to refuse.

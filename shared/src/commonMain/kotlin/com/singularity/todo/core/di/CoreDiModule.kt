@@ -83,13 +83,13 @@ import com.singularity.todo.feature.ai.AiContributor
 import com.singularity.todo.feature.attachments.AttachmentsViewModel
 import com.singularity.todo.feature.attachments.annotation.AttachmentAnnotationViewModel
 import com.singularity.todo.feature.auth.AccountSwitcher
-import com.singularity.todo.feature.auth.AuthDeepLink
 import com.singularity.todo.feature.auth.AuthViewModel
 import com.singularity.todo.feature.auth.LocalAccountClaimer
 import com.singularity.todo.feature.auth.OwnerCountsCalculator
 import com.singularity.todo.feature.auth.OwnerRowIdResolver
 import com.singularity.todo.feature.auth.OwnerScopedEraser
 import com.singularity.todo.feature.auth.OwnerScopedReassigner
+import com.singularity.todo.feature.auth.presentation.nav.AuthDeepLink
 import com.singularity.todo.feature.backup.BackupViewModel
 import com.singularity.todo.feature.reminders.AlarmHandler
 import com.singularity.todo.feature.reminders.ReminderDelivery

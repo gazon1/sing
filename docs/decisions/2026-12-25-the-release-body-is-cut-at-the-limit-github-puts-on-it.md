@@ -55,12 +55,31 @@ Three ways out, and none of them is "wait for a smaller release":
 **The release body is cut by a local semantic-release plugin, and the cut is
 stated in the body.**
 
-`scripts/release/semantic-release-notes-limit.cjs` is a `prepare` step of
-semantic-release: it runs after the notes are generated and before the
-publication, and it shortens `nextRelease.notes` when they are longer than
-120000 characters. The cut is at a line boundary, and the body ends with the
-sentence that the whole list of the commits is in the compare link — a link
-that is the first line of the notes and that the cut never removes.
+`scripts/release/semantic-release-notes-limit.cjs` is a **`generateNotes`
+step** of semantic-release: it writes the notes of the release, and it writes
+them cut when they are longer than 120000 characters. The cut is at a line
+boundary, and the body ends with the sentence that the whole list of the
+commits is in the compare link — a link that is the first line of the notes
+and that the cut never removes.
+
+The step is a `generateNotes` step and not a `prepare` step because **the body
+of a release is exactly what this step returns**. semantic-release hands every
+plugin a COPY of the context (`@semantic-release/core`, in
+`plugins/normalize.js`), so a `prepare` step that shortens
+`context.nextRelease.notes` shortens its own copy and nothing else: the body
+that reaches GitHub is the body that was generated, whole. A `prepare` step
+is skipped in the dry-run mode as well, so a dry run would not have proved the
+cut either — the only run that exercises it would be a run that publishes.
+
+`generateNotes` is not skipped in the dry-run mode, so the cut is proved by a
+dry run: the release policy test runs semantic-release in dry-run mode over a
+history of thousands of commits and reads the body it wrote.
+
+The notes are the ones the standard generator writes: the plugin calls
+`@semantic-release/release-notes-generator` itself. The standard generator is
+therefore NOT in `.releaserc.json` — the notes of two `generateNotes` steps
+are joined together, and the standard generator next to this plugin would
+write the notes twice.
 
 The notes themselves are not shortened: every commit is still analysed, still
 counted and still listed, and the version the release takes is still decided by
@@ -71,6 +90,20 @@ The plugin is a local plugin of the repository, named by a path in
 `.releaserc.json`. It is not a dependency: the release toolchain of this
 repository stays exactly the one `package-lock.json` names, and the plugin is a
 file of the repository that the release reads.
+
+**A step of a plugin is called as `step(pluginConfig, context)`.** The
+context — the thing that carries `nextRelease` — is the SECOND argument; the
+first one is the configuration of the plugin. A plugin that reads the context
+from the first argument reads the configuration instead, finds no release
+there, and does nothing at all: silently, without a warning, because a plugin
+that does nothing is a plugin that is not there. The body then reaches GitHub
+whole, and GitHub refuses it in the very place this plugin was written for.
+
+For the same reason a plugin that is called the wrong way is not allowed to be
+silent: when the context is not where it belongs, the plugin says what is
+wrong — the shape of the call — and stops the release. A release that writes
+no body at all is a release that is published with an empty body, and an
+empty body is not a warning.
 
 ## Rationale
 
@@ -104,12 +137,19 @@ the notes, so the reader who wants the whole list has it in the same body.
   that read it.
 - The number 125000 is GitHub's and not this repository's. The plugin keeps
   5000 characters of room for the sentence that says the body was cut.
+- The plugin is the only writer of the notes: the standard generator is a
+  dependency of the plugin, and not a step of the configuration. A change of
+  the way the notes are written is a change of the plugin.
 
 ## Links
 
 - `scripts/release/semantic-release-notes-limit.cjs` — the plugin.
 - `.releaserc.json` — the plugin is named there.
 - `scripts/tests/test_release_policy.py` — the tests that read the plugin.
+- `scripts/tests/test_release_policy.py::ReleaseNotesLimitTest::test_the_plugin_reads_the_context_from_the_second_argument_the_way_semantic_release_calls_it`
+  — the test that calls the plugin the way semantic-release calls it, and the
+  way it does not, so that the shape semantic-release uses is the one that
+  writes the body.
 - `docs/how-to/release.md` — the runbook of the release.
 - `docs/decisions/2026-12-16-semantic-release-owns-the-version-tag-and-notes.md`
 - `docs/decisions/2026-12-24-the-release-job-survives-the-skipped-lanes.md`

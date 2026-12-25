@@ -4948,15 +4948,18 @@ exceptions:
       is a reviewed admission for the contract-text change only.'
     evidence: gazon1/sing#3435
   Maestro/flows/profile/02-isolation.yaml:
-    fingerprint: sha256:0d3e698a1bbbe0c3e657aa3ab55afa6b7763bdbd706289a02a045341df7d1ad1
-    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
-      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
-      the helper it runs only gained comment lines -- the helper''s steps, its selectors
-      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
-      no selector, timing, navigation, assertion, or seeded data changed. Requalification
-      on device is required before treating this as runtime-qualified; this exception
-      is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#3435
+    fingerprint: sha256:d49674369eb3030e44682948bcd4f94e75426a49a533f0288c636628d4414d92
+    reason: 'Fingerprint changed by #4014: the flow now taps the name field before
+      it types, and retypes the name until the field holds it. The change makes
+      the flow stricter, not weaker -- the profile it asserts on (`profile_item_work`)
+      is the same one, the seeded data is the same, the scope is the same, and the
+      flow gained a wait on the typed name rather than losing an assertion. It is
+      admitted because the input injection on a loaded CI host dropped a character
+      (2026-12-25, CI run 51816461730: the profile came out as "Wrk"), and the
+      flow typed into a field it never tapped. Requalification on device is still
+      required before treating this as runtime-qualified; this exception is a
+      reviewed admission for the strengthened flow only.'
+    evidence: gazon1/sing#4014
   Maestro/flows/search/02-cyrillic.yaml:
     fingerprint: sha256:99df3c180016c2c867e890f3e45fd81492572335fc5d15d9f43ee0bb36c19d67
     reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now

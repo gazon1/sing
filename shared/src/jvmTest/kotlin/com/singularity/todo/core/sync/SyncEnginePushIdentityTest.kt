@@ -7,8 +7,6 @@ import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.coroutines.testScope
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
-import com.singularity.todo.core.sync.work.FakeHlcFactory
-import com.singularity.todo.core.sync.work.FakeSyncWorkScheduler
 import com.singularity.todo.test.helpers.MutableClock
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
@@ -92,26 +90,20 @@ class SyncEnginePushIdentityTest {
                 monoNow = { clock.now().toEpochMilliseconds() },
             )
         val engine =
-            SyncEngine(
-                log = log,
+            buildTestSyncEngine(
                 api = api,
                 authRepository = auth,
-                idGenerator = SequentialIdGenerator(),
-                stateRepository = FakeSyncStateRepository(),
+                scope = engineScope,
                 scopeProvider = scopes,
+                log = log,
+                clock = clock,
+                state = state,
+                stateRepository = FakeSyncStateRepository(),
                 shadowDao = shadow,
                 patchBuilder = productionPatchBuilder(shadow),
                 outboxService = outboxService,
-                _outboxDao = outbox,
-                _deadLetterDao = FakeSyncDeadLetterDao(),
-                writerProvider = { fakeSyncDocumentWriter() },
-                scheduler = FakeSyncWorkScheduler(),
+                outboxDao = outbox,
                 retryPolicy = SyncWorkBudget.patchRetryPolicy,
-                clock = clock,
-                scope = engineScope,
-                crashReporter = NoOpCrashReportingPort(),
-                syncAuthBridge = fakeSyncAuthBridge(auth),
-                hlcFactory = FakeHlcFactory(),
             )
         return Harness(engine, api, auth, outbox, shadow, scopes)
     }

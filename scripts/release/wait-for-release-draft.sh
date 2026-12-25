@@ -111,7 +111,7 @@ trap 'rm -f "$error_file"' EXIT
 #   3  there is no such release
 #   1  something is wrong, and the caller must refuse
 read_release_state() {
-  local payload entry is_draft tag_name
+  local payload entry is_draft
   # `--jq` asks gh for the two fields and nothing else: the script does not
   # need the whole release, and it does not need a JSON parser of its own.
   # The list is asked with `--paginate`, because a repository can hold more

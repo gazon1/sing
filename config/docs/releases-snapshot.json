@@ -6,6 +6,273 @@
           "name": "MANIFEST.txt"
         },
         {
+          "name": "RPM-SCRIPTS.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt"
+        },
+        {
+          "name": "singularity-0.4.0-android.apk"
+        },
+        {
+          "name": "singularity-0.4.0-linux-x64.deb"
+        },
+        {
+          "name": "singularity-0.4.0-linux-x64.rpm"
+        }
+      ],
+      "draft": false,
+      "manifest": "version=0.4.0\nversion_code=10006449\nprerelease=false\nfiles=RPM-SCRIPTS.txt singularity-0.4.0-android.apk singularity-0.4.0-linux-x64.deb singularity-0.4.0-linux-x64.rpm\n",
+      "prerelease": false,
+      "sha256sums": "b0a228dff1f0f94e4a0461ef5f9c93a9ac98c4eac5e8ff30e2b075b36d0d9dab  ./MANIFEST.txt\n08f92372090b78b910ff967ea9d99e0a7d58e82b9732909b578d6b9e69c9a6fd  ./RPM-SCRIPTS.txt\ne511bddedac0fa61fcc3bc7795cab2f6aa6f3d866981fd11f6ed782e730e5867  ./singularity-0.4.0-android.apk\ne2f4bde3e6027093aedc6e182154786adb8504c3bc555a0cc31c88d83e95af39  ./singularity-0.4.0-linux-x64.deb\n22c47b1fc665693ae72ecd9137936334240ee1d5b000589568d9b2187b50cf0f  ./singularity-0.4.0-linux-x64.rpm\n",
+      "tag": "v0.4.0"
+    },
+    {
+      "assets": [
+        {
+          "name": "MANIFEST.txt"
+        },
+        {
+          "name": "RPM-SCRIPTS.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt"
+        },
+        {
+          "name": "singularity-0.3.1-android.apk"
+        },
+        {
+          "name": "singularity-0.3.1-linux-x64.deb"
+        },
+        {
+          "name": "singularity-0.3.1-linux-x64.rpm"
+        }
+      ],
+      "draft": false,
+      "manifest": "version=0.3.1\nversion_code=10006412\nprerelease=false\nfiles=RPM-SCRIPTS.txt singularity-0.3.1-android.apk singularity-0.3.1-linux-x64.deb singularity-0.3.1-linux-x64.rpm\n",
+      "prerelease": false,
+      "sha256sums": "878ad4bacca185ab032a9a57d14ba25aa863135113a339c4d2f5ff67a76acdc4  ./MANIFEST.txt\ne81d8d08bb37ded00ad521b3f97de5c93ef3e23b2ae397802009dee785b3ff89  ./RPM-SCRIPTS.txt\na53b52337f0a48d9646b43f98e161620b0831871e6f878630ab1acfd50aaeca7  ./singularity-0.3.1-android.apk\n433a906f0b6a31966e8420e30c8b8f604bd3004c906f6dde0e3d82dd8795a6be  ./singularity-0.3.1-linux-x64.deb\ne314193fe0b513edfff78a713f7eb3e8f65690edb63b2e96c310a00b49e43ef6  ./singularity-0.3.1-linux-x64.rpm\n",
+      "tag": "v0.3.1"
+    },
+    {
+      "assets": [
+        {
+          "name": "MANIFEST.txt"
+        },
+        {
+          "name": "RPM-SCRIPTS.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt"
+        },
+        {
+          "name": "singularity-0.3.0-android.apk"
+        },
+        {
+          "name": "singularity-0.3.0-linux-x64.deb"
+        },
+        {
+          "name": "singularity-0.3.0-linux-x64.rpm"
+        }
+      ],
+      "draft": false,
+      "manifest": "version=0.3.0\nversion_code=10006408\nprerelease=false\nfiles=RPM-SCRIPTS.txt singularity-0.3.0-android.apk singularity-0.3.0-linux-x64.deb singularity-0.3.0-linux-x64.rpm\n",
+      "prerelease": false,
+      "sha256sums": "b26cec53895436926b347afbdc16458690ea087fb2ed59370c095ad52d7c4686  ./MANIFEST.txt\n9d73a91dc575de82ca09f210bba877293f05b860e03fb98e164a2a9f8fca75b2  ./RPM-SCRIPTS.txt\n9550f20cca7cd415d169dacff8b48a29314a6c307c5c2a131ad74e8179e7a100  ./singularity-0.3.0-android.apk\nd2f00cf8d303586173d52139162272782add0dbdfaa386a391a3bec82651a272  ./singularity-0.3.0-linux-x64.deb\n1586439dbf9904335e5a7223c8fdd8f80619e7eef1b52591274d0a48da064d7f  ./singularity-0.3.0-linux-x64.rpm\n",
+      "tag": "v0.3.0"
+    },
+    {
+      "assets": [
+        {
+          "name": "MANIFEST.txt"
+        },
+        {
+          "name": "RPM-SCRIPTS.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt"
+        },
+        {
+          "name": "singularity-0.2.3-rc.7-android.apk"
+        },
+        {
+          "name": "singularity-0.2.3-rc.7-linux-x64.deb"
+        },
+        {
+          "name": "singularity-0.2.3-rc.7-linux-x64.rpm"
+        }
+      ],
+      "draft": false,
+      "manifest": "version=0.2.3-rc.7\nversion_code=2008\nprerelease=true\nfiles=RPM-SCRIPTS.txt singularity-0.2.3-rc.7-android.apk singularity-0.2.3-rc.7-linux-x64.deb singularity-0.2.3-rc.7-linux-x64.rpm\n",
+      "prerelease": true,
+      "sha256sums": "82038852977ed99ba7ca19444cfa8de022a0c8858a15ac38f82cd09e3f5c287f  ./MANIFEST.txt\nb437b16d0cfc5d399b6649ecd57516903fb14211e36868d3535374a748e5d215  ./RPM-SCRIPTS.txt\nab593c0b3b3760e320fefcc45b445fac3bf8471d612bc9c7e1e2ed26e87ddfbb  ./singularity-0.2.3-rc.7-android.apk\ne5f2610729e95779c6e8d6a4548a6e0834da936229161e31c0154badac02fafd  ./singularity-0.2.3-rc.7-linux-x64.deb\n44d786acce7107f5de62a524ab244eb926abd4f20066204c6480b479fce8dbc6  ./singularity-0.2.3-rc.7-linux-x64.rpm\n",
+      "tag": "v0.2.3-rc.7"
+    },
+    {
+      "assets": [
+        {
+          "name": "MANIFEST.txt"
+        },
+        {
+          "name": "RPM-SCRIPTS.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt"
+        },
+        {
+          "name": "singularity-0.2.3-rc.6-android.apk"
+        },
+        {
+          "name": "singularity-0.2.3-rc.6-linux-x64.deb"
+        },
+        {
+          "name": "singularity-0.2.3-rc.6-linux-x64.rpm"
+        }
+      ],
+      "draft": true,
+      "manifest": "version=0.2.3-rc.6\nversion_code=2007\nprerelease=true\nfiles=RPM-SCRIPTS.txt singularity-0.2.3-rc.6-android.apk singularity-0.2.3-rc.6-linux-x64.deb singularity-0.2.3-rc.6-linux-x64.rpm\n",
+      "prerelease": true,
+      "sha256sums": "fe0139f9a880303b5761a4e6862c50946fc524680f88dec691fdaa1bcac7de27  ./MANIFEST.txt\n60ffc2bf71e0d53130c4e94fe0a3ec49d6f62a6e9fb25835e0df29b105828c2b  ./RPM-SCRIPTS.txt\n66b1de9234cce4ee12291e84ecd3b1ec1ec8e48e1198769753a20c6d288c81b2  ./singularity-0.2.3-rc.6-android.apk\n548d092da6571fe5c1e532666fe1acb6a44933520506466a24afa9a1c9202ff2  ./singularity-0.2.3-rc.6-linux-x64.deb\n95b96bb3640610e7dea480a3ffa33f22b49a22a2845ace50fe66f3c2bca6e3e7  ./singularity-0.2.3-rc.6-linux-x64.rpm\n",
+      "tag": "v0.2.3-rc.6"
+    },
+    {
+      "assets": [
+        {
+          "name": "MANIFEST.txt"
+        },
+        {
+          "name": "RPM-SCRIPTS.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt"
+        },
+        {
+          "name": "singularity-0.2.3-rc.5-android.apk"
+        },
+        {
+          "name": "singularity-0.2.3-rc.5-linux-x64.deb"
+        },
+        {
+          "name": "singularity-0.2.3-rc.5-linux-x64.rpm"
+        }
+      ],
+      "draft": true,
+      "manifest": "version=0.2.3-rc.5\nversion_code=2006\nprerelease=true\nfiles=RPM-SCRIPTS.txt singularity-0.2.3-rc.5-android.apk singularity-0.2.3-rc.5-linux-x64.deb singularity-0.2.3-rc.5-linux-x64.rpm\n",
+      "prerelease": true,
+      "sha256sums": "2374ddc66f5f35ae63fcb1ed8cb1652db9197ca075f4d21aa22599ed3f0c9f92  ./MANIFEST.txt\n83babe5a6b892b01c0e7c5b397fd3c9ad4a6891b83afb9de446738bfcb131590  ./RPM-SCRIPTS.txt\nc26be931dc8f3aa1bb2c1e097877bee39e23f0c08d012de5885b25dff88f005a  ./singularity-0.2.3-rc.5-android.apk\n6e665531dc1626b6cf0ec81133e52c5e96113d419644d3c5338192d0091d4115  ./singularity-0.2.3-rc.5-linux-x64.deb\na9f350f25d1a570609a88d304e0de1ae42a873ff99f3561a8e7156016d0a352d  ./singularity-0.2.3-rc.5-linux-x64.rpm\n",
+      "tag": "v0.2.3-rc.5"
+    },
+    {
+      "assets": [
+        {
+          "name": "MANIFEST.txt"
+        },
+        {
+          "name": "RPM-SCRIPTS.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt"
+        },
+        {
+          "name": "singularity-0.2.3-rc.4-android.apk"
+        },
+        {
+          "name": "singularity-0.2.3-rc.4-linux-x64.deb"
+        },
+        {
+          "name": "singularity-0.2.3-rc.4-linux-x64.rpm"
+        }
+      ],
+      "draft": true,
+      "manifest": "version=0.2.3-rc.4\nversion_code=2005\nprerelease=true\nfiles=RPM-SCRIPTS.txt singularity-0.2.3-rc.4-android.apk singularity-0.2.3-rc.4-linux-x64.deb singularity-0.2.3-rc.4-linux-x64.rpm\n",
+      "prerelease": true,
+      "sha256sums": "40892a62e1898fd31e6bf4c9469394bad1b05c63b4450dfe25dfb398a81dee0e  ./MANIFEST.txt\n17ebf0fcb4510bdaaa345feef4aa39b0ec4eee1a5325fa339ff829f60e6bc832  ./RPM-SCRIPTS.txt\n5663405ed83fc68c4444689239ccc3f564fc0b2d4bc3b4244ec01a1a04dfe302  ./singularity-0.2.3-rc.4-android.apk\n2cdd55f1dd2621fcfeb3cb77a44ce21d6c8f891861d37595a39a1a8ad300e87e  ./singularity-0.2.3-rc.4-linux-x64.deb\n92db68c4ba479824fdd6d65fa9c2cd64ccc280705814622080ba9bf951833077  ./singularity-0.2.3-rc.4-linux-x64.rpm\n",
+      "tag": "v0.2.3-rc.4"
+    },
+    {
+      "assets": [
+        {
+          "name": "MANIFEST.txt"
+        },
+        {
+          "name": "RPM-SCRIPTS.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt"
+        },
+        {
+          "name": "singularity-0.2.3-rc.3-android.apk"
+        },
+        {
+          "name": "singularity-0.2.3-rc.3-linux-x64.deb"
+        },
+        {
+          "name": "singularity-0.2.3-rc.3-linux-x64.rpm"
+        }
+      ],
+      "draft": true,
+      "manifest": "version=0.2.3-rc.3\nversion_code=2004\nprerelease=true\nfiles=RPM-SCRIPTS.txt singularity-0.2.3-rc.3-android.apk singularity-0.2.3-rc.3-linux-x64.deb singularity-0.2.3-rc.3-linux-x64.rpm\n",
+      "prerelease": true,
+      "sha256sums": "fa8fba2c7d361e87b0b6dcb24e488a37a8198665a16a83c408eddedd576c712e  ./MANIFEST.txt\n4b036f1dfd60170163043b4d15ce4dcbcd84f285a76a84dcc6698eefc0efea7c  ./RPM-SCRIPTS.txt\n95bf37e28762d36ccbcad89534e92c57d307b3f7f39810b5ea9836086e2a977c  ./singularity-0.2.3-rc.3-android.apk\n7e8a4edda4a8320c30dd7a79e83ee90fdd47bfcfb9a5f7c8fe43ba5d076c486f  ./singularity-0.2.3-rc.3-linux-x64.deb\nfb60adf251daadce797a87f230a61399fabc0854ecf2d66d77e54c05c6f5484e  ./singularity-0.2.3-rc.3-linux-x64.rpm\n",
+      "tag": "v0.2.3-rc.3"
+    },
+    {
+      "assets": [
+        {
+          "name": "MANIFEST.txt"
+        },
+        {
+          "name": "RPM-SCRIPTS.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt"
+        },
+        {
+          "name": "singularity-0.2.3-rc.1-android.apk"
+        },
+        {
+          "name": "singularity-0.2.3-rc.1-linux-x64.deb"
+        },
+        {
+          "name": "singularity-0.2.3-rc.1-linux-x64.rpm"
+        }
+      ],
+      "draft": true,
+      "manifest": "version=0.2.3-rc.1\nversion_code=2003\nprerelease=true\nfiles=RPM-SCRIPTS.txt singularity-0.2.3-rc.1-android.apk singularity-0.2.3-rc.1-linux-x64.deb singularity-0.2.3-rc.1-linux-x64.rpm\n",
+      "prerelease": true,
+      "sha256sums": "713babadb98d1d24536af37ec42100390e45d1beb3d7a37a79e58ab3217fed65  ./MANIFEST.txt\n464a8264bd50d12182cc739f260d585cd755ecd485747905e9c189eb9542aa40  ./RPM-SCRIPTS.txt\ne7f70c979be54535520036d1ee05fc93953cd2a5f4a484ce70d54cd89a855b39  ./singularity-0.2.3-rc.1-android.apk\nd2718773e1c3f768303285ea52ea998085c352d1e3a872709baedbad616c3907  ./singularity-0.2.3-rc.1-linux-x64.deb\na980e5d61827ead59862953e62ffab0b85a407c4bd2fc32d8d037333dea77437  ./singularity-0.2.3-rc.1-linux-x64.rpm\n",
+      "tag": "v0.2.3-rc.1"
+    },
+    {
+      "assets": [
+        {
+          "name": "MANIFEST.txt"
+        },
+        {
+          "name": "SHA256SUMS.txt"
+        },
+        {
+          "name": "singularity-0.2.2-android.apk"
+        },
+        {
+          "name": "singularity-0.2.2-linux-x64.deb"
+        },
+        {
+          "name": "singularity-0.2.2-linux-x64.rpm"
+        }
+      ],
+      "draft": false,
+      "manifest": "version=0.2.2\nversion_code=2002\nprerelease=false\nfiles=singularity-0.2.2-android.apk singularity-0.2.2-linux-x64.deb singularity-0.2.2-linux-x64.rpm\n",
+      "prerelease": false,
+      "sha256sums": "840cf5e783028aae0da2ef03f36ea8381438b55552de51825382e8f8c2800a08  ./MANIFEST.txt\nc92052e97f6a7acd27f7619836836f6647108d8faaaafc1d7f4037f472f5388c  ./singularity-0.2.2-android.apk\n6a2eabcbd280910e01d643fbaa228bc723d9124960a934c95d721d9552feb99a  ./singularity-0.2.2-linux-x64.deb\na7505009d81e10fe4f136224d4237728d7c771413b143f2ea399190b4324f0e8  ./singularity-0.2.2-linux-x64.rpm\n",
+      "tag": "v0.2.2"
+    },
+    {
+      "assets": [
+        {
+          "name": "MANIFEST.txt"
+        },
+        {
           "name": "SHA256SUMS.txt"
         },
         {
@@ -47,192 +314,6 @@
       "prerelease": true,
       "sha256sums": "795941077b13bfd52ecdc22cc7c08d28a74b3ddda0c506a7848220e776cf014e  ./MANIFEST.txt\n01f9c5a8be0f90f50bb326ec164a5313a790c01ea665cf9dd0e33a9e9825653c  ./singularity-0.2.1-rc.1-android.apk\nabeedb36e6cdc1122e34a911152e7b9292bbea612900e6a4785fe551ef28b541  ./singularity-0.2.1-rc.1-linux-x64.deb\n3f58a28b140d4ed285ff4a2a559b1e80de0d4bb26f9d13414284a1cc90f37379  ./singularity-0.2.1-rc.1-linux-x64.rpm\n",
       "tag": "v0.2.1-rc.1"
-    },
-    {
-      "assets": [
-        {
-          "name": "MANIFEST.txt"
-        },
-        {
-          "name": "SHA256SUMS.txt"
-        },
-        {
-          "name": "singularity-0.2.2-android.apk"
-        },
-        {
-          "name": "singularity-0.2.2-linux-x64.deb"
-        },
-        {
-          "name": "singularity-0.2.2-linux-x64.rpm"
-        }
-      ],
-      "draft": false,
-      "manifest": "version=0.2.2\nversion_code=2002\nprerelease=false\nfiles=singularity-0.2.2-android.apk singularity-0.2.2-linux-x64.deb singularity-0.2.2-linux-x64.rpm\n",
-      "prerelease": false,
-      "sha256sums": "840cf5e783028aae0da2ef03f36ea8381438b55552de51825382e8f8c2800a08  ./MANIFEST.txt\nc92052e97f6a7acd27f7619836836f6647108d8faaaafc1d7f4037f472f5388c  ./singularity-0.2.2-android.apk\n6a2eabcbd280910e01d643fbaa228bc723d9124960a934c95d721d9552feb99a  ./singularity-0.2.2-linux-x64.deb\na7505009d81e10fe4f136224d4237728d7c771413b143f2ea399190b4324f0e8  ./singularity-0.2.2-linux-x64.rpm\n",
-      "tag": "v0.2.2"
-    },
-    {
-      "assets": [
-        {
-          "name": "MANIFEST.txt"
-        },
-        {
-          "name": "RPM-SCRIPTS.txt"
-        },
-        {
-          "name": "SHA256SUMS.txt"
-        },
-        {
-          "name": "singularity-0.2.3-rc.1-android.apk"
-        },
-        {
-          "name": "singularity-0.2.3-rc.1-linux-x64.deb"
-        },
-        {
-          "name": "singularity-0.2.3-rc.1-linux-x64.rpm"
-        }
-      ],
-      "draft": true,
-      "manifest": "version=0.2.3-rc.1\nversion_code=2003\nprerelease=true\nfiles=RPM-SCRIPTS.txt singularity-0.2.3-rc.1-android.apk singularity-0.2.3-rc.1-linux-x64.deb singularity-0.2.3-rc.1-linux-x64.rpm\n",
-      "prerelease": true,
-      "sha256sums": "713babadb98d1d24536af37ec42100390e45d1beb3d7a37a79e58ab3217fed65  ./MANIFEST.txt\n464a8264bd50d12182cc739f260d585cd755ecd485747905e9c189eb9542aa40  ./RPM-SCRIPTS.txt\ne7f70c979be54535520036d1ee05fc93953cd2a5f4a484ce70d54cd89a855b39  ./singularity-0.2.3-rc.1-android.apk\nd2718773e1c3f768303285ea52ea998085c352d1e3a872709baedbad616c3907  ./singularity-0.2.3-rc.1-linux-x64.deb\na980e5d61827ead59862953e62ffab0b85a407c4bd2fc32d8d037333dea77437  ./singularity-0.2.3-rc.1-linux-x64.rpm\n",
-      "tag": "v0.2.3-rc.1"
-    },
-    {
-      "assets": [
-        {
-          "name": "MANIFEST.txt"
-        },
-        {
-          "name": "RPM-SCRIPTS.txt"
-        },
-        {
-          "name": "SHA256SUMS.txt"
-        },
-        {
-          "name": "singularity-0.2.3-rc.3-android.apk"
-        },
-        {
-          "name": "singularity-0.2.3-rc.3-linux-x64.deb"
-        },
-        {
-          "name": "singularity-0.2.3-rc.3-linux-x64.rpm"
-        }
-      ],
-      "draft": true,
-      "manifest": "version=0.2.3-rc.3\nversion_code=2004\nprerelease=true\nfiles=RPM-SCRIPTS.txt singularity-0.2.3-rc.3-android.apk singularity-0.2.3-rc.3-linux-x64.deb singularity-0.2.3-rc.3-linux-x64.rpm\n",
-      "prerelease": true,
-      "sha256sums": "fa8fba2c7d361e87b0b6dcb24e488a37a8198665a16a83c408eddedd576c712e  ./MANIFEST.txt\n4b036f1dfd60170163043b4d15ce4dcbcd84f285a76a84dcc6698eefc0efea7c  ./RPM-SCRIPTS.txt\n95bf37e28762d36ccbcad89534e92c57d307b3f7f39810b5ea9836086e2a977c  ./singularity-0.2.3-rc.3-android.apk\n7e8a4edda4a8320c30dd7a79e83ee90fdd47bfcfb9a5f7c8fe43ba5d076c486f  ./singularity-0.2.3-rc.3-linux-x64.deb\nfb60adf251daadce797a87f230a61399fabc0854ecf2d66d77e54c05c6f5484e  ./singularity-0.2.3-rc.3-linux-x64.rpm\n",
-      "tag": "v0.2.3-rc.3"
-    },
-    {
-      "assets": [
-        {
-          "name": "MANIFEST.txt"
-        },
-        {
-          "name": "RPM-SCRIPTS.txt"
-        },
-        {
-          "name": "SHA256SUMS.txt"
-        },
-        {
-          "name": "singularity-0.2.3-rc.4-android.apk"
-        },
-        {
-          "name": "singularity-0.2.3-rc.4-linux-x64.deb"
-        },
-        {
-          "name": "singularity-0.2.3-rc.4-linux-x64.rpm"
-        }
-      ],
-      "draft": true,
-      "manifest": "version=0.2.3-rc.4\nversion_code=2005\nprerelease=true\nfiles=RPM-SCRIPTS.txt singularity-0.2.3-rc.4-android.apk singularity-0.2.3-rc.4-linux-x64.deb singularity-0.2.3-rc.4-linux-x64.rpm\n",
-      "prerelease": true,
-      "sha256sums": "40892a62e1898fd31e6bf4c9469394bad1b05c63b4450dfe25dfb398a81dee0e  ./MANIFEST.txt\n17ebf0fcb4510bdaaa345feef4aa39b0ec4eee1a5325fa339ff829f60e6bc832  ./RPM-SCRIPTS.txt\n5663405ed83fc68c4444689239ccc3f564fc0b2d4bc3b4244ec01a1a04dfe302  ./singularity-0.2.3-rc.4-android.apk\n2cdd55f1dd2621fcfeb3cb77a44ce21d6c8f891861d37595a39a1a8ad300e87e  ./singularity-0.2.3-rc.4-linux-x64.deb\n92db68c4ba479824fdd6d65fa9c2cd64ccc280705814622080ba9bf951833077  ./singularity-0.2.3-rc.4-linux-x64.rpm\n",
-      "tag": "v0.2.3-rc.4"
-    },
-    {
-      "assets": [
-        {
-          "name": "MANIFEST.txt"
-        },
-        {
-          "name": "RPM-SCRIPTS.txt"
-        },
-        {
-          "name": "SHA256SUMS.txt"
-        },
-        {
-          "name": "singularity-0.2.3-rc.5-android.apk"
-        },
-        {
-          "name": "singularity-0.2.3-rc.5-linux-x64.deb"
-        },
-        {
-          "name": "singularity-0.2.3-rc.5-linux-x64.rpm"
-        }
-      ],
-      "draft": true,
-      "manifest": "version=0.2.3-rc.5\nversion_code=2006\nprerelease=true\nfiles=RPM-SCRIPTS.txt singularity-0.2.3-rc.5-android.apk singularity-0.2.3-rc.5-linux-x64.deb singularity-0.2.3-rc.5-linux-x64.rpm\n",
-      "prerelease": true,
-      "sha256sums": "2374ddc66f5f35ae63fcb1ed8cb1652db9197ca075f4d21aa22599ed3f0c9f92  ./MANIFEST.txt\n83babe5a6b892b01c0e7c5b397fd3c9ad4a6891b83afb9de446738bfcb131590  ./RPM-SCRIPTS.txt\nc26be931dc8f3aa1bb2c1e097877bee39e23f0c08d012de5885b25dff88f005a  ./singularity-0.2.3-rc.5-android.apk\n6e665531dc1626b6cf0ec81133e52c5e96113d419644d3c5338192d0091d4115  ./singularity-0.2.3-rc.5-linux-x64.deb\na9f350f25d1a570609a88d304e0de1ae42a873ff99f3561a8e7156016d0a352d  ./singularity-0.2.3-rc.5-linux-x64.rpm\n",
-      "tag": "v0.2.3-rc.5"
-    },
-    {
-      "assets": [
-        {
-          "name": "MANIFEST.txt"
-        },
-        {
-          "name": "RPM-SCRIPTS.txt"
-        },
-        {
-          "name": "SHA256SUMS.txt"
-        },
-        {
-          "name": "singularity-0.2.3-rc.6-android.apk"
-        },
-        {
-          "name": "singularity-0.2.3-rc.6-linux-x64.deb"
-        },
-        {
-          "name": "singularity-0.2.3-rc.6-linux-x64.rpm"
-        }
-      ],
-      "draft": true,
-      "manifest": "version=0.2.3-rc.6\nversion_code=2007\nprerelease=true\nfiles=RPM-SCRIPTS.txt singularity-0.2.3-rc.6-android.apk singularity-0.2.3-rc.6-linux-x64.deb singularity-0.2.3-rc.6-linux-x64.rpm\n",
-      "prerelease": true,
-      "sha256sums": "fe0139f9a880303b5761a4e6862c50946fc524680f88dec691fdaa1bcac7de27  ./MANIFEST.txt\n60ffc2bf71e0d53130c4e94fe0a3ec49d6f62a6e9fb25835e0df29b105828c2b  ./RPM-SCRIPTS.txt\n66b1de9234cce4ee12291e84ecd3b1ec1ec8e48e1198769753a20c6d288c81b2  ./singularity-0.2.3-rc.6-android.apk\n548d092da6571fe5c1e532666fe1acb6a44933520506466a24afa9a1c9202ff2  ./singularity-0.2.3-rc.6-linux-x64.deb\n95b96bb3640610e7dea480a3ffa33f22b49a22a2845ace50fe66f3c2bca6e3e7  ./singularity-0.2.3-rc.6-linux-x64.rpm\n",
-      "tag": "v0.2.3-rc.6"
-    },
-    {
-      "assets": [
-        {
-          "name": "MANIFEST.txt"
-        },
-        {
-          "name": "RPM-SCRIPTS.txt"
-        },
-        {
-          "name": "SHA256SUMS.txt"
-        },
-        {
-          "name": "singularity-0.2.3-rc.7-android.apk"
-        },
-        {
-          "name": "singularity-0.2.3-rc.7-linux-x64.deb"
-        },
-        {
-          "name": "singularity-0.2.3-rc.7-linux-x64.rpm"
-        }
-      ],
-      "draft": false,
-      "manifest": "version=0.2.3-rc.7\nversion_code=2008\nprerelease=true\nfiles=RPM-SCRIPTS.txt singularity-0.2.3-rc.7-android.apk singularity-0.2.3-rc.7-linux-x64.deb singularity-0.2.3-rc.7-linux-x64.rpm\n",
-      "prerelease": true,
-      "sha256sums": "82038852977ed99ba7ca19444cfa8de022a0c8858a15ac38f82cd09e3f5c287f  ./MANIFEST.txt\nb437b16d0cfc5d399b6649ecd57516903fb14211e36868d3535374a748e5d215  ./RPM-SCRIPTS.txt\nab593c0b3b3760e320fefcc45b445fac3bf8471d612bc9c7e1e2ed26e87ddfbb  ./singularity-0.2.3-rc.7-android.apk\ne5f2610729e95779c6e8d6a4548a6e0834da936229161e31c0154badac02fafd  ./singularity-0.2.3-rc.7-linux-x64.deb\n44d786acce7107f5de62a524ab244eb926abd4f20066204c6480b479fce8dbc6  ./singularity-0.2.3-rc.7-linux-x64.rpm\n",
-      "tag": "v0.2.3-rc.7"
     }
   ],
   "tag_states": {
@@ -247,7 +328,10 @@
     "v0.2.3-rc.4": "draft",
     "v0.2.3-rc.5": "draft",
     "v0.2.3-rc.6": "draft",
-    "v0.2.3-rc.7": "published"
+    "v0.2.3-rc.7": "published",
+    "v0.3.0": "published",
+    "v0.3.1": "published",
+    "v0.4.0": "published"
   },
   "tags": [
     "v0.1.0",
@@ -261,7 +345,10 @@
     "v0.2.3-rc.4",
     "v0.2.3-rc.5",
     "v0.2.3-rc.6",
-    "v0.2.3-rc.7"
+    "v0.2.3-rc.7",
+    "v0.3.0",
+    "v0.3.1",
+    "v0.4.0"
   ],
   "tags_without_release": {
     "v0.1.0": "Rejected by the meta gate: 'no successful ci.yml run for 4f4a7f4be07907184d70894fe3ab5494c541b141'. CI could not install itself at that commit (#635), so no green run existed to accept. Fixed in #657.",

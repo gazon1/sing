@@ -1,0 +1,39 @@
+# Generated from Pkl. DO NOT EDIT.
+name: Semantic release dry run
+'on':
+  workflow_dispatch:
+concurrency:
+  group: semantic-release-dry-run-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  dry-run:
+    name: Validate the release without publishing it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        fetch-depth: 0
+        token: ${{ github.token }}
+    - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
+      with:
+        install: true
+    - name: Install the release toolchain
+      run: npm ci
+    - name: Validate the release without publishing it
+      env:
+        GITHUB_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        tags_before="$(git ls-remote --tags origin | sort)"
+        releases_before="$(gh release list --limit 100 --json tagName | sort)"
+        npx semantic-release --dry-run --no-ci
+        tags_after="$(git ls-remote --tags origin | sort)"
+        releases_after="$(gh release list --limit 100 --json tagName | sort)"
+        [ "$tags_before" = "$tags_after" ]   || { echo "::error::the validation run changed the tags of the repository"; exit 1; }
+        [ "$releases_before" = "$releases_after" ]   || { echo "::error::the validation run changed the releases of the repository"; exit 1; }
+        echo "the validation run wrote nothing: the tags and the releases are the ones it found"
