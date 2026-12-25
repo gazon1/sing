@@ -166,7 +166,9 @@ override stays in that component.**
 - The default visits the focusable controls in the order they are drawn, skips
   the disabled and the hidden ones, and wraps around the ends of a form. That is
   the order every screen in the app wants, and no `focusProperties` block was
-  added anywhere.
+  added anywhere. The hidden ones were measured as well: the search screen puts
+  its clear button on the field only while there is a query to clear, and while
+  it is not there the walk does not stop at its place — forwards or backwards.
 - The one exception is the **task title**: it is one logical line of text drawn
   over three, and a multiline field swallows the Tab key and writes a tab
   character into the text. The title says so itself, with
@@ -193,6 +195,7 @@ override stays in that component.**
 | Task capture form | title → description (rich editor); backwards out of the title the walk reaches the screen's own back button | **Yes — on the title only.** The title is one logical line drawn over three, and a multiline field swallows the key. |
 | Rich text editor | the key stays in the editor and writes a tab character into the document | **No.** The meaning is the editor's; Shift+Tab still walks the focus out. |
 | Search | field → "Word" → "Contains" → save chip → out of the window | **No.** The default is the order the screen is drawn in. |
+| Search, with a query | field → the clear button → "Word" → "Contains" | **No.** The clear button is on the field only while there is something to clear; a control the screen has not put on it is not a stop on the walk, in either direction. |
 | Notes list | shell chrome → sort → filter chips → search field → quick add | **No.** |
 | Settings | shell chrome → the tab rail → the panel's controls | **No.** The walk does not trap: several controls are visited. |
 | Task detail | shell menu → window menu bar → back → AI → overflow | **No.** |

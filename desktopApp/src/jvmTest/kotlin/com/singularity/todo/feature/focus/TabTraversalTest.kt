@@ -190,6 +190,76 @@ class TabTraversalTest {
             assertEquals(TestTags.SEARCH_MODE_WORD, focusedTag())
         }
 
+    /**
+     * The walk over a control the screen has not put on it.
+     *
+     * The search screen's clear button is on the field only while there is a
+     * query to clear. It is the same control in both states, and the walk
+     * treats the two states differently: while the button is not there, the
+     * walk does not stop at the place it would be drawn in, and while it is
+     * there, the walk stops at it. A *disabled* control is skipped in both
+     * states, so the pair of states is what tells the two apart — and the
+     * assertions read the focus after every key, so what is being measured is
+     * where the focus went, not that a key was sent.
+     */
+    @Test
+    fun `the traversal skips a control the screen has not put on it`() =
+        runDesktopAppTest {
+            tapTab(DesktopShell.SEARCH)
+            awaitTag(TestTags.SEARCH_INPUT)
+
+            // The clear button is a control the search screen puts on the field
+            // only while there is something to clear. With an empty query it is
+            // not on the screen at all — there is no target for the traversal to
+            // visit — so the walk out of the field goes straight to the mode
+            // switch.
+            pressTab()
+            assertEquals(
+                TestTags.SEARCH_MODE_WORD,
+                focusedTag(),
+                "the control that is not on the screen is not a stop on the way out " +
+                    "of the field",
+            )
+            pressShiftTab()
+            assertEquals(
+                TestTags.SEARCH_INPUT,
+                focusedTag(),
+                "the walk back into the field does not stop at the hidden control " +
+                    "either",
+            )
+
+            // The same control, on the screen: it takes the place in the walk
+            // that it is drawn in — between the field and the mode switch — and
+            // the walk stops there in both directions.
+            typeIntoTag(TestTags.SEARCH_INPUT, "milk")
+            awaitTag(TestTags.SEARCH_CLEAR_BUTTON)
+
+            pressTab()
+            assertEquals(
+                TestTags.SEARCH_CLEAR_BUTTON,
+                focusedTag(),
+                "the control takes its place in the walk when it is on the screen",
+            )
+            pressTab()
+            assertEquals(
+                TestTags.SEARCH_MODE_WORD,
+                focusedTag(),
+                "the walk continues past the control to the mode switch",
+            )
+            pressShiftTab()
+            assertEquals(
+                TestTags.SEARCH_CLEAR_BUTTON,
+                focusedTag(),
+                "the walk backwards stops at the control as well",
+            )
+            pressShiftTab()
+            assertEquals(
+                TestTags.SEARCH_INPUT,
+                focusedTag(),
+                "the walk backwards reaches the field",
+            )
+        }
+
     @Test
     fun `the notes screen walks from the search field to the quick add`() =
         runDesktopAppTest {
