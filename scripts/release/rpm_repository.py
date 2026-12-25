@@ -382,6 +382,28 @@ def rewrite_repo_file(site: Path, base_url: str) -> None:
     paths.repo_file.write_text(render_repo_file(base_url), encoding="utf-8")
 
 
+def promote_repository(*, staging: Path, production: Path) -> None:
+    """Replace the production tree with the tree that was tested.
+
+    The production tree is REPLACED, not merged into. The staged tree is the
+    repository that was smoke-tested over HTTPS, and it is the only thing that
+    may go live: a file the staged tree does not contain (the metadata of the
+    previous release, for example) has no business in production, and leaving
+    it there makes the published tree differ from the tested one.
+
+    Copying into the tree instead of replacing it is what broke the first
+    promotion: `createrepo_c` names its metadata files after the content it
+    writes, so a new release produces NEW file names, and the old ones stayed
+    in production next to them. The tree that went live was then neither the
+    tested tree nor a tree the metadata described.
+    """
+    if not staging.is_dir():
+        raise RepositoryError(f"the staged repository is missing: {staging}")
+    if production.exists():
+        shutil.rmtree(production)
+    shutil.copytree(staging, production, symlinks=True)
+
+
 def _cmd_sign(args: argparse.Namespace) -> int:
     try:
         rpm = sign_release(Path(args.dist), args.key_id, Path(args.gnupg_home))
@@ -435,6 +457,16 @@ def _cmd_render_repo(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_promote_repository(args: argparse.Namespace) -> int:
+    try:
+        promote_repository(staging=Path(args.staging), production=Path(args.production))
+    except (OSError, RepositoryError) as exc:
+        print(f"::error::{exc}", file=sys.stderr)
+        return 1
+    print(f"promoted the tested repository to {args.production}")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="rpm_repository", description=__doc__.splitlines()[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -468,6 +500,14 @@ def main(argv: list[str] | None = None) -> int:
         help="metadata references RPMs outside the Pages tree",
     )
     verify.set_defaults(func=_cmd_verify)
+
+    promote = sub.add_parser(
+        "promote-repository",
+        help="replace the production tree with the tested one",
+    )
+    promote.add_argument("--staging", required=True, help="the tested tree")
+    promote.add_argument("--production", required=True, help="the tree that goes live")
+    promote.set_defaults(func=_cmd_promote_repository)
 
     render = sub.add_parser("render-repo", help="rewrite the .repo file for a base URL")
     render.add_argument("--site", required=True, help="root of the gh-pages checkout")

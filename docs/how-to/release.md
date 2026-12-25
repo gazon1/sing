@@ -86,6 +86,17 @@ pass. If the last question is refused, the production repository is rolled back
 to the tree it had before this run, the rollback is confirmed over HTTPS, and
 the release stays a draft.
 
+**The production tree is replaced by the tested tree.** The promotion puts the
+repository that the staging smoke installed from into `gh-pages` as a
+replacement, not as a merge: `createrepo_c` names its metadata files after
+the content it writes, so every release writes its metadata under new names,
+and a merge would leave the metadata of the previous release next to the new
+one. The tree that goes live would then be neither the tested tree nor a tree
+the metadata describes. The replacement is
+`scripts/release/rpm_repository.py promote-repository`, and the `diff -r`
+that follows it proves that the live tree is the tested tree (ADR
+`2026-12-25-the-production-repository-is-replaced-and-not-merged`).
+
 ## The commit convention
 
 Ordinary feature pull requests are merged with a **squash**, so the pull
