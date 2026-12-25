@@ -26,6 +26,10 @@ import kotlin.time.Clock
  * JVM implementation of [BackgroundWorkScheduler] backed by the published KMP WorkManager
  * JVM backend. Sing's jobs still enter through their own [BackgroundJob.run]; the library is
  * only the execution/scheduling substrate.
+ *
+ * Sync work enters through [com.singularity.todo.core.sync.SyncCoordinator] via [SyncPushJob]
+ * and [com.singularity.todo.core.sync.SyncRepository]; the library worker invokes
+ * [BackgroundJob.run], which for sync delegates to SyncCoordinator.
  */
 class KmpWorkManagerBackgroundWorkScheduler(
     private val catalog: BackgroundJobCatalog,
