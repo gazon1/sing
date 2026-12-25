@@ -140,9 +140,7 @@ dependencyResolutionManagement {
         maven {
             url = uri("https://jitpack.io")
             content {
-                includeGroup("com.github.gazon1")
                 includeGroup("com.github.gazon1.kmpworkmanager")
-                includeGroupAndSubgroups("com.github.gazon1")
             }
         }
     }

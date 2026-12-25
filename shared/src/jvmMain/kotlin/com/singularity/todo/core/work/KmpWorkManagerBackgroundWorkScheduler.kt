@@ -13,10 +13,11 @@ import dev.brewkits.kmpworkmanager.background.domain.WorkerEnvironment
 import dev.brewkits.kmpworkmanager.background.domain.WorkerFactory
 import dev.brewkits.kmpworkmanager.background.domain.WorkerResult
 import dev.brewkits.kmpworkmanager.jvm.JvmBackend
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import java.util.concurrent.atomic.AtomicReference
@@ -48,13 +49,31 @@ class KmpWorkManagerBackgroundWorkScheduler(
 
     private val backend = JvmBackend(clock = java.time.Clock.systemUTC(), scope = scope)
 
-    private val runtime =
-        runBlocking {
-            BackendRuntime.create(backend, workerFactory, scope = scope)
-        }
+    private val runtimeDeferred = CompletableDeferred<BackendRuntime>()
+
+    private val runtimeInitStarted =
+        java.util.concurrent.atomic
+            .AtomicBoolean(false)
 
     init {
         schedulerRef.set(this)
+    }
+
+    private fun startRuntimeIfNeeded() {
+        if (runtimeInitStarted.compareAndSet(false, true)) {
+            scope.launch(CoroutineName("bg-runtime-init")) {
+                try {
+                    runtimeDeferred.complete(
+                        BackendRuntime.create(backend, workerFactory, scope = scope),
+                    )
+                } catch (e: CancellationException) {
+                    runtimeDeferred.completeExceptionally(e)
+                    throw e
+                } catch (e: RuntimeException) {
+                    runtimeDeferred.completeExceptionally(e)
+                }
+            }
+        }
     }
 
     override fun schedule(
@@ -63,6 +82,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
     ) {
         val job = requireJob(jobId)
         scope.launch(CoroutineName("bg-schedule-$jobId")) {
+            val runtime = awaitRuntime() ?: return@launch
             when (schedule) {
                 JobSchedule.OnDemand -> {
                     runNow(jobId)
@@ -76,7 +96,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
                             workerKey = workerKey,
                             constraints = Constraints(),
                             policy = ExistingPolicy.KEEP,
-                            inputJson = encodeInput(jobId, schedule),
+                            inputJson = "$jobId\n${JobScheduleCodec.encode(schedule)}",
                         ),
                     )
                 }
@@ -91,7 +111,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
                             workerKey = workerKey,
                             constraints = Constraints(),
                             policy = ExistingPolicy.KEEP,
-                            inputJson = encodeInput(jobId, schedule),
+                            inputJson = "$jobId\n${JobScheduleCodec.encode(schedule)}",
                         ),
                     )
                 }
@@ -101,9 +121,43 @@ class KmpWorkManagerBackgroundWorkScheduler(
         }
     }
 
-    override fun cancel(jobId: String) {
+    override fun scheduleNext(
+        jobId: String,
+        schedule: JobSchedule,
+    ) {
         requireJob(jobId)
+        scope.launch(CoroutineName("bg-schedule-next-$jobId")) {
+            val runtime = awaitRuntime() ?: return@launch
+            when (schedule) {
+                JobSchedule.OnDemand -> {
+                    runNow(jobId)
+                }
+
+                is JobSchedule.Periodic -> {
+                    Unit
+                }
+
+                is JobSchedule.Daily, is JobSchedule.Weekly -> {
+                    val delay =
+                        JobScheduleMath.delayUntil(schedule, clock.now().toLocalDateTime(zone), zone)
+                    runtime.operations.enqueue(
+                        BackendTaskRequest(
+                            id = jobId,
+                            trigger = TaskTrigger.OneTime(delay.inWholeMilliseconds),
+                            workerKey = workerKey,
+                            constraints = Constraints(),
+                            policy = ExistingPolicy.QUEUE_ONE_FOLLOW_UP,
+                            inputJson = "$jobId\n${JobScheduleCodec.encode(schedule)}",
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    override fun cancel(jobId: String) {
         scope.launch(CoroutineName("bg-cancel-$jobId")) {
+            val runtime = awaitRuntime() ?: return@launch
             runtime.operations.cancel(jobId)
         }
     }
@@ -111,6 +165,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
     override fun runNow(jobId: String) {
         requireJob(jobId)
         scope.launch(CoroutineName("bg-now-$jobId")) {
+            val runtime = awaitRuntime() ?: return@launch
             // Register an on-demand task when none exists; KEEP leaves an existing schedule
             // (periodic or wall-clock) untouched, matching BackgroundWorkScheduler.runNow.
             runtime.operations.enqueue(
@@ -127,6 +182,19 @@ class KmpWorkManagerBackgroundWorkScheduler(
         }
     }
 
+    private suspend fun awaitRuntime(): BackendRuntime? {
+        startRuntimeIfNeeded()
+        return try {
+            runtimeDeferred.await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: RuntimeException) {
+            logger.e(e) { "background runtime unavailable" }
+            crashReporter.report(e, "background_runtime.unavailable")
+            null
+        }
+    }
+
     private fun requireJob(jobId: String): BackgroundJob =
         catalog.find(jobId)
             ?: throw IllegalArgumentException(
@@ -136,7 +204,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
     private fun encodeInput(
         jobId: String,
         schedule: JobSchedule,
-    ): String = "$jobId\n${encodeSchedule(schedule)}"
+    ): String = "$jobId\n${JobScheduleCodec.encode(schedule)}"
 
     private class SingWorkerFactory(
         private val catalog: BackgroundJobCatalog,
@@ -159,80 +227,57 @@ class KmpWorkManagerBackgroundWorkScheduler(
             inputJson: String?,
             environment: WorkerEnvironment,
         ): WorkerResult {
-            val parts = inputJson?.split("\n", limit = 2) ?: emptyList()
+            val parts = inputJson?.split("\n", limit = 2).orEmpty()
             val jobId = parts.getOrNull(0) ?: return WorkerResult.Failure("missing job id")
             val job =
                 catalog.find(jobId)
                     ?: return WorkerResult.Failure("unknown job id '$jobId'")
+            var thrown = false
             val outcome =
                 try {
                     job.run()
                 } catch (e: kotlinx.coroutines.CancellationException) {
                     throw e
-                } catch (e: Exception) {
-                    loggerFor(jobId).e(e) { "$jobId failed" }
+                } catch (e: RuntimeException) {
+                    thrown = true
+                    loggerFor().e(e) { "$jobId failed" }
                     crashReporter.report(e, "background_job.failed")
                     JobOutcome.Failed(e)
                 }
             val encodedSchedule = parts.getOrNull(1)
             if (encodedSchedule != null && encodedSchedule != "ondemand") {
-                schedulerRef.get()?.scheduleNext(jobId, decodeSchedule(encodedSchedule))
+                try {
+                    schedulerRef.get()?.scheduleNext(jobId, JobScheduleCodec.decode(encodedSchedule))
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: RuntimeException) {
+                    loggerFor().e(e) { "$jobId re-arm failed" }
+                    crashReporter.report(e, "background_job.rearm_failed")
+                }
             }
             return when (outcome) {
-                is JobOutcome.Success -> WorkerResult.Success()
-                is JobOutcome.Skipped -> WorkerResult.Success(outcome.reason)
-                is JobOutcome.Failed -> WorkerResult.Retry(outcome.error.message ?: "failed", attemptCap = 4)
+                is JobOutcome.Success -> {
+                    WorkerResult.Success()
+                }
+
+                is JobOutcome.Skipped -> {
+                    WorkerResult.Success(outcome.reason)
+                }
+
+                is JobOutcome.Failed -> {
+                    if (!thrown) {
+                        loggerFor().e(outcome.error) { "$jobId failed" }
+                        crashReporter.report(outcome.error, "background_job.failed")
+                    }
+                    WorkerResult.Retry(outcome.error.message ?: "failed", attemptCap = 4)
+                }
             }
         }
 
-        override fun close() {}
+        override fun close() = Unit
 
-        private fun loggerFor(jobId: String) =
+        private fun loggerFor() =
             co.touchlab.kermit.Logger
                 .withTag("KmpWorkManagerBackgroundWork")
-    }
-}
-
-private fun encodeSchedule(schedule: JobSchedule): String =
-    when (schedule) {
-        JobSchedule.OnDemand -> "ondemand"
-        is JobSchedule.Periodic -> "periodic:${schedule.interval.inWholeMilliseconds}"
-        is JobSchedule.Daily -> "daily:${schedule.atHour}:${schedule.atMinute}"
-        is JobSchedule.Weekly -> "weekly:${schedule.dayOfWeek.ordinal}:${schedule.atHour}:${schedule.atMinute}"
-    }
-
-private fun decodeSchedule(encoded: String): JobSchedule {
-    val parts = encoded.split(":")
-    return when (parts.firstOrNull()) {
-        "daily" -> {
-            val hour = parts.getOrNull(1)?.toIntOrNull()
-            val minute = parts.getOrNull(2)?.toIntOrNull()
-            if (hour != null && minute != null) JobSchedule.Daily(hour, minute) else JobSchedule.OnDemand
-        }
-
-        "weekly" -> {
-            val ordinal = parts.getOrNull(1)?.toIntOrNull()
-            val hour = parts.getOrNull(2)?.toIntOrNull()
-            val minute = parts.getOrNull(3)?.toIntOrNull()
-            val day =
-                kotlinx.datetime.DayOfWeek.entries
-                    .getOrNull(ordinal ?: -1)
-            if (day != null && hour != null &&
-                minute != null
-            ) {
-                JobSchedule.Weekly(day, hour, minute)
-            } else {
-                JobSchedule.OnDemand
-            }
-        }
-
-        "periodic" -> {
-            val ms = parts.getOrNull(1)?.toLongOrNull()
-            if (ms != null) JobSchedule.Periodic(kotlin.time.Duration.parse("${ms}ms")) else JobSchedule.OnDemand
-        }
-
-        else -> {
-            JobSchedule.OnDemand
-        }
     }
 }
