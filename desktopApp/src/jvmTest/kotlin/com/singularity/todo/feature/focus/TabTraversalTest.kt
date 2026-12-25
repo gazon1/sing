@@ -2,6 +2,7 @@
 
 package com.singularity.todo.feature.focus
 
+import androidx.compose.ui.test.DesktopComposeUiTest
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.test.helpers.DesktopShell
 import com.singularity.todo.test.helpers.assertTagTextEquals
@@ -21,7 +22,6 @@ import kotlinx.datetime.LocalDate
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -329,27 +329,52 @@ class TabTraversalTest {
             clickTag(TestTags.SavedSearches.SAVE_CHIP)
             awaitTag(TestTags.SavedSearches.SAVE_DIALOG_NAME)
 
-            pressTab()
-            assertEquals(TestTags.SavedSearches.SAVE_DIALOG_NAME, focusedTag())
+            // The confirm button is out of the set: while the name is blank it is
+            // disabled, so the focus must not go there.
+            val reachable = DIALOG_CONTROLS - TestTags.SavedSearches.SAVE_DIALOG_CONFIRM
 
             pressTab()
-            val afterName = focusedTag()
-            assertNotNull(afterName, "the focus is somewhere in the dialog")
-            assertTrue(
-                afterName != TestTags.SavedSearches.SAVE_DIALOG_CONFIRM,
-                "the traversal skips the disabled confirm button; the focus is on " +
-                    "'$afterName'",
+            assertEquals(
+                TestTags.SavedSearches.SAVE_DIALOG_NAME,
+                focusedTag(),
+                "the first Tab key moves the focus into the dialog",
             )
+            assertFocusIsInDialog(reachable, "the focus is in the dialog")
 
-            // The screen behind the modal is not a place the focus can go either.
-            repeat(3) {
-                pressTab()
-                assertTrue(
-                    focusedTag() != TestTags.SEARCH_INPUT,
-                    "the traversal stays inside the modal; the focus is on " +
-                        "'${focusedTag()}'",
-                )
-            }
+            pressTab()
+            assertEquals(
+                TestTags.SavedSearches.SAVE_DIALOG_CANCEL,
+                focusedTag(),
+                "the traversal skips the disabled confirm button and reaches the cancel button",
+            )
+            assertFocusIsInDialog(reachable, "the focus is in the dialog")
+
+            // The screen behind the modal is not a place the focus can go either:
+            // the walk wraps inside the dialog rather than reaching out of it —
+            // forwards, and then backwards.
+            pressTab()
+            assertEquals(
+                TestTags.SavedSearches.SAVE_DIALOG_NAME,
+                focusedTag(),
+                "the walk wraps back to the name field, inside the dialog",
+            )
+            assertFocusIsInDialog(reachable, "the focus is in the dialog")
+
+            pressShiftTab()
+            assertEquals(
+                TestTags.SavedSearches.SAVE_DIALOG_CANCEL,
+                focusedTag(),
+                "the walk backwards stays inside the dialog too",
+            )
+            assertFocusIsInDialog(reachable, "the focus is in the dialog")
+
+            pressShiftTab()
+            assertEquals(
+                TestTags.SavedSearches.SAVE_DIALOG_NAME,
+                focusedTag(),
+                "the walk backwards reaches the name field, skipping the disabled button",
+            )
+            assertFocusIsInDialog(reachable, "the focus is in the dialog")
         }
 
     @Test
@@ -369,7 +394,7 @@ class TabTraversalTest {
         }
 
     @Test
-    fun `the save dialog takes the focus in and gives it back`() =
+    fun `the save dialog takes the focus in and does not give it back`() =
         runDesktopAppTest {
             tapTab(DesktopShell.SEARCH)
             awaitTag(TestTags.SEARCH_INPUT)
@@ -387,6 +412,7 @@ class TabTraversalTest {
                 focusedTag(),
                 "the first Tab key moves the focus into the dialog",
             )
+            assertFocusIsInDialog(DIALOG_CONTROLS, "the focus is in the dialog")
 
             pressTab()
             assertEquals(
@@ -394,14 +420,50 @@ class TabTraversalTest {
                 focusedTag(),
                 "the Tab key walks from the name field to the confirm button",
             )
+            assertFocusIsInDialog(DIALOG_CONTROLS, "the focus is in the dialog")
 
             pressTab()
-            assertNotNull(focusedTag(), "the Tab key walks to the cancel button")
+            assertEquals(
+                TestTags.SavedSearches.SAVE_DIALOG_CANCEL,
+                focusedTag(),
+                "the Tab key walks from the confirm button to the cancel button",
+            )
+            assertFocusIsInDialog(DIALOG_CONTROLS, "the focus is in the dialog")
 
             // The dialog is a modal: the traversal stays inside it rather than
-            // reaching back to the screen behind.
+            // reaching back to the screen behind — forwards, where it wraps, and
+            // backwards, where it wraps the other way.
             pressTab()
-            assertNotNull(focusedTag(), "the focus stays somewhere in the dialog")
+            assertEquals(
+                TestTags.SavedSearches.SAVE_DIALOG_NAME,
+                focusedTag(),
+                "the walk wraps around the dialog's own controls",
+            )
+            assertFocusIsInDialog(DIALOG_CONTROLS, "the focus is in the dialog")
+
+            pressShiftTab()
+            assertEquals(
+                TestTags.SavedSearches.SAVE_DIALOG_CANCEL,
+                focusedTag(),
+                "the walk backwards stays inside the dialog",
+            )
+            assertFocusIsInDialog(DIALOG_CONTROLS, "the focus is in the dialog")
+
+            pressShiftTab()
+            assertEquals(
+                TestTags.SavedSearches.SAVE_DIALOG_CONFIRM,
+                focusedTag(),
+                "the walk backwards reaches the confirm button",
+            )
+            assertFocusIsInDialog(DIALOG_CONTROLS, "the focus is in the dialog")
+
+            pressShiftTab()
+            assertEquals(
+                TestTags.SavedSearches.SAVE_DIALOG_NAME,
+                focusedTag(),
+                "the walk backwards reaches the name field",
+            )
+            assertFocusIsInDialog(DIALOG_CONTROLS, "the focus is in the dialog")
 
             clickTag(TestTags.SavedSearches.SAVE_DIALOG_CONFIRM)
             awaitTagGone(TestTags.SavedSearches.SAVE_DIALOG_NAME)
@@ -428,4 +490,41 @@ class TabTraversalTest {
                 "the traversal restarts at the top of the window after the dialog closed",
             )
         }
+
+    /**
+     * The dialog's own controls — the only places the focus may be while the
+     * modal is up.
+     *
+     * The screen behind the modal is in the same window, so "the focus is not on
+     * the search field" is a much weaker claim than "the focus is in the
+     * dialog": the focus could be on the mode switch, on the shell's menu button,
+     * on the save chip — on any of them, and the one-element check would still
+     * pass. The claim is a membership, and the set is the dialog's own controls.
+     */
+    private companion object {
+        val DIALOG_CONTROLS =
+            setOf(
+                TestTags.SavedSearches.SAVE_DIALOG_NAME,
+                TestTags.SavedSearches.SAVE_DIALOG_CANCEL,
+                TestTags.SavedSearches.SAVE_DIALOG_CONFIRM,
+            )
+    }
+
+    /**
+     * Asserts that the focus is on one of the dialog's own controls.
+     *
+     * The check is a membership and not an equality with one node: the point is
+     * that the focus did not leave the modal, and the message says where it did
+     * go when it did.
+     */
+    private fun DesktopComposeUiTest.assertFocusIsInDialog(
+        allowed: Set<String>,
+        what: String,
+    ) {
+        val tag = focusedTag()
+        assertTrue(
+            tag != null && tag in allowed,
+            "$what; the focus is on '$tag'",
+        )
+    }
 }

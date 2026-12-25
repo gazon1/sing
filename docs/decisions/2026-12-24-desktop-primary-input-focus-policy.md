@@ -199,7 +199,7 @@ override stays in that component.**
 | Notes list | shell chrome → sort → filter chips → search field → quick add | **No.** |
 | Settings | shell chrome → the tab rail → the panel's controls | **No.** The walk does not trap: several controls are visited. |
 | Task detail | shell menu → window menu bar → back → AI → overflow | **No.** |
-| Search save dialog | nothing focused on open; the first Tab enters the modal; the traversal stays inside it; after it closes the focus is dropped and the next Tab restarts at the top of the window | **No.** See below. |
+| Search save dialog | nothing focused on open; the first Tab enters the modal; the walk goes the name field → the confirm button → the cancel button → the name field again, forwards and backwards; after it closes the focus is dropped and the next Tab restarts at the top of the window | **No.** See below. |
 | Search save dialog, empty name | the name field → the cancel button — the disabled confirm is skipped | **No.** A disabled control is not a place the focus can go. |
 
 ## 3. Dialogs
@@ -214,6 +214,16 @@ behind the dialog. So the desktop answer — focus the field the person is
 about to type into — is wrong on the platform that shares this code. The dialog
 therefore takes no focus on its own; the first Tab key walks the focus in, and
 the modal keeps what is inside it.
+
+What "keeps what is inside it" means is measured, not assumed. While the
+dialog is up the walk visits the dialog's own controls and nothing else — the
+name field, the confirm button, the cancel button — in that order, forwards and
+backwards, and it wraps around the end of that short list instead of leaving
+it. The screen behind the modal is in the same window and its own controls
+are focusable, so the claim is checked as a membership: after every key the
+focus is read, and it has to be on one of the dialog's own controls. A check
+that named a single control of the background would have passed a walk that
+had left the dialog for another one.
 
 What happens to the focus when the dialog closes is the measured fact, and it
 is not the one a reader might hope for: Compose does not hand the focus back to
