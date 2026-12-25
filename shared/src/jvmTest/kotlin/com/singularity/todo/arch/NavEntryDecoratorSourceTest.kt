@@ -284,6 +284,67 @@ class NavEntryDecoratorSourceTest {
     }
 
     /**
+     * The control for the name: another package's function of the same name is
+     * not the decorator.
+     *
+     * The name is the decorator's name and the function is not the decorator. A
+     * gate that matched the short name would report a second source of the
+     * decorator where there is none.
+     */
+    @Test
+    fun `a call to another package's function of the same name is not a call to the decorator`() {
+        val calls = decoratorCalls(fixtureSources("decorator/OtherPackageDecoratorCallFixture.kt"))
+
+        assertEquals(
+            0,
+            calls.size,
+            "the call reaches for the function it imports, and this one is another " +
+                "package's function of the same name: " +
+                calls.map { call -> "${call.path}: ${call.callee}" },
+        )
+    }
+
+    /**
+     * The control for the name: the same function, named in full.
+     *
+     * A path written in full names the symbol outright — and the symbol it
+     * names is another package's function, not the decorator.
+     */
+    @Test
+    fun `a fully qualified call to another package's function is not a call to the decorator`() {
+        val calls =
+            decoratorCalls(
+                fixtureSources("decorator/FullyQualifiedOtherPackageDecoratorCallFixture.kt"),
+            )
+
+        assertEquals(
+            0,
+            calls.size,
+            "the path names the symbol outright, and it is not the decorator: " +
+                calls.map { call -> "${call.path}: ${call.callee}" },
+        )
+    }
+
+    /**
+     * The control for the name: the file's own function hides the import.
+     *
+     * The declaration is visible where the call stands, so the call is a call of
+     * the file's own function — and the import it hides is never reached through.
+     */
+    @Test
+    fun `a call to a local function that hides the import is not a call to the decorator`() {
+        val calls = decoratorCalls(fixtureSources("decorator/LocalShadowDecoratorCallFixture.kt"))
+
+        assertEquals(
+            0,
+            calls.size,
+            "the file's own function hides the import where the call stands — the call " +
+                "is not a call of the decorator: " +
+                calls.map { call -> "${call.path}: ${call.callee}" },
+        )
+    }
+
+    /**
      * The control for the alias: an import is not a call site.
      *
      * The file imports the decorator and never calls it. A gate that counted
@@ -341,20 +402,24 @@ class NavEntryDecoratorSourceTest {
     }
 
     /**
-     * The calls of [name] in [sources].
+     * The calls of [fqName] in [sources].
      *
-     * A call is a call expression whose callee is the name — by its name, or
-     * written in full. A mention of the name in a comment or in a string is not
-     * a call expression, and the parser does not report it as one.
+     * A call is a call expression that reaches for the symbol — by its name, by
+     * its alias, or written in full. A mention of the name in a comment or in a
+     * string is not a call expression, and the parser does not report it as one.
+     *
+     * The symbol is matched *exactly*: a function of another package that
+     * happens to carry the same short name is another function, and a gate that
+     * counts the calls of one symbol must not count the calls of another.
      */
     private fun callsTo(
         sources: List<ProductionSource>,
-        name: String,
+        fqName: String,
     ): List<CallSite> =
         sources.flatMap { source ->
             source.references.calls
-                .filter { callee -> callee == name || callee.endsWith(".$name") }
-                .map { callee -> CallSite(path = source.path, callee = callee) }
+                .filter { call -> call.candidates.contains(fqName) }
+                .map { call -> CallSite(path = source.path, callee = call.name) }
         }
 
     /** The calls of the ViewModel-store decorator in [sources]. */
@@ -435,14 +500,14 @@ class NavEntryDecoratorSourceTest {
     private data class CallSite(val path: String, val callee: String)
 
     private companion object {
-        /** The decorator that must have one source. */
-        const val DECORATOR_NAME = "rememberViewModelStoreNavEntryDecorator"
+        /** The decorator that must have one source, by its full name. */
+        const val DECORATOR_NAME = "androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator"
 
         /** The file that must be that source. */
         const val DECORATOR_SOURCE = "feature/nav/NavEntryDecorators.kt"
 
-        /** The saveable-state holder, which only the outer path adds. */
-        const val SAVEABLE_HOLDER = "rememberSaveableStateHolderNavEntryDecorator"
+        /** The saveable-state holder, which only the outer path adds, by its full name. */
+        const val SAVEABLE_HOLDER = "androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator"
 
         /** The app's own decorators, added first. */
         const val ADD_APP = "addAll(appEntryDecorators)"

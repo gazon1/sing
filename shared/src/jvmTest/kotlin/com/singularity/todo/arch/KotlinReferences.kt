@@ -102,16 +102,27 @@ internal object KotlinReferences {
                         .substringBefore(".*")
                 }
 
-        // The aliases the imports carry: the name the file calls the function by,
-        // and the function it reaches for. An alias renames the call, not the
-        // function — so a gate that resolves an alias resolves it to the imported
-        // name, and a call behind an alias is a call to that name.
-        val aliases =
+        // The symbols the file imports *by name*, and the name each of them is
+        // called by in the file. An alias renames the call, not the function, so
+        // the name the file writes is the alias and the symbol it reaches for is
+        // the imported path.
+        //
+        // These imports have priority over a star import in Kotlin's own
+        // resolution: `import a.b.*` and `import c.d.Nav3State` side by side make
+        // `Nav3State` the one from `c.d`. A gate that watches what a name reaches
+        // for has to know which import owns the name, or it reads a forbidden
+        // symbol into a use that never touched it.
+        val explicitImports =
             importDirectives
-                .mapNotNull { directive ->
-                    val alias = directive.aliasName ?: return@mapNotNull null
-                    alias to importedPath(directive)
-                }.toMap()
+                .filterNot { directive -> directive.isAllUnder }
+                .map { directive ->
+                    val fqName = importedPath(directive)
+                    ImportedSymbol(
+                        fqName = fqName,
+                        shortName = directive.aliasName ?: fqName.substringAfterLast('.'),
+                        alias = directive.aliasName,
+                    )
+                }
 
         val qualified = LinkedHashSet<String>()
         // A name inside an import directive is not a use of it — the directive
@@ -148,7 +159,7 @@ internal object KotlinReferences {
         // The uses the file makes *without a qualifier of its own* — the names a
         // star import can supply — and, for each of them, whether a declaration
         // visible at that use shadows an import of the same name.
-        val unqualifiedUses = unqualifiedUsesOf(file, inImport)
+        val unqualifiedUses = unqualifiedUsesOf(file, inImport, explicitImports)
 
         // The calls the file makes. A call is not a mention: a KDoc that names a
         // function is not a call to it, and a string that holds the name is not a
@@ -156,17 +167,19 @@ internal object KotlinReferences {
         // calls — a gate that counted the names would count the documentation of
         // the function as a second use of it, and would miss the call written in
         // full, which needs no import to be a call.
+        val filePackage =
+            file.packageDirective
+                ?.fqName
+                ?.asString()
+                .orEmpty()
+
         val calls =
-            file.collectDescendantsOfType<KtCallExpression>().mapNotNull { call ->
-                call.calleeExpression?.let { callee -> calleePath(callee, aliases) }
-            }
+            file
+                .collectDescendantsOfType<KtCallExpression>()
+                .map { call -> callOf(call, explicitImports, starImports, filePackage) }
 
         return References(
-            packageName =
-                file.packageDirective
-                    ?.fqName
-                    ?.asString()
-                    .orEmpty(),
+            packageName = filePackage,
             imports = imports,
             qualifiedNames = qualified.toList(),
             identifiers = identifiers,
@@ -191,15 +204,25 @@ internal object KotlinReferences {
     private fun unqualifiedUsesOf(
         file: KtFile,
         inImport: (KtElement) -> Boolean,
+        explicitImports: List<ImportedSymbol>,
     ): List<UnqualifiedUse> =
         file
             .collectDescendantsOfType<KtNameReferenceExpression>()
             .filterNot { reference -> inImport(reference) }
             .filterNot { reference -> isQualified(reference) }
             .map { reference ->
+                val name = reference.getReferencedName()
                 UnqualifiedUse(
-                    name = reference.getReferencedName(),
+                    name = name,
                     shadowedByDeclaration = shadowsImportAt(reference),
+                    // The explicit import that owns the name, if one does: in
+                    // Kotlin it wins over a star import, so a file that imports
+                    // another symbol of the same short name uses *that* one and
+                    // never reaches for the member of the star-imported package.
+                    explicitImport =
+                        explicitImports
+                            .firstOrNull { symbol -> symbol.shortName == name }
+                            ?.fqName,
                 )
             }
 
@@ -434,33 +457,172 @@ internal object KotlinReferences {
     }
 
     /**
-     * The path of a call's callee: the name it is called by, or the name written
-     * in full.
+     * The call a callee expression makes, and the symbols it can reach.
      *
-     * `rememberAppEntryDecorators()` is called by its name; the same function
-     * written in full is called by the whole path. Both are calls, and a gate
-     * that counts calls has to see both.
+     * A call is not a name: the name is what the file writes, and the symbol is
+     * what the file reaches for. `rememberAppEntryDecorators()` is written by
+     * its name; the same function written in full is written by the whole path.
+     * A call behind an import alias is written by the alias and reaches for the
+     * function the import names.
      *
-     * A call behind an import alias is a call to the function the import names:
-     * `createStoreDecorator()` reaches for `a.b.rememberViewModelStoreNavEntryDecorator`,
-     * and the alias renames the call, not the function. A gate that reads the name
-     * the call is written under would miss the call entirely — and the count of
-     * the calls would be a count of the aliases.
+     * The candidates are the symbols the call *can* be a call to — a gate that
+     * counts the calls of one symbol must not count a call of another symbol
+     * that happens to carry the same short name. Kotlin's own rules decide which
+     * candidate is the one:
+     *
+     * - a declaration visible where the call stands wins over any import;
+     * - an explicit import wins over a star import and over the file's own
+     *   package;
+     * - the file's own package wins over a star import;
+     * - a star import brings every member of the package it names, so every one
+     *   of them is a candidate.
+     *
+     * A call written in full names its symbol outright: there is nothing to
+     * resolve, and the path it carries is the symbol it reaches for.
      */
-    private fun calleePath(
-        callee: KtExpression,
-        aliases: Map<String, String>,
-    ): String? =
-        when (callee) {
-            is KtNameReferenceExpression -> aliases[callee.getReferencedName()] ?: callee.getReferencedName()
+    private fun callOf(
+        call: KtCallExpression,
+        explicitImports: List<ImportedSymbol>,
+        starImports: List<String>,
+        filePackage: String,
+    ): Call {
+        val callee = call.calleeExpression
 
-            is KtDotQualifiedExpression -> normalise(callee.text)
+        // A call written in full names its symbol outright: there is nothing to
+        // resolve, and the path it carries is the symbol it reaches for. The
+        // parser puts the call in two shapes — as the callee of a qualified
+        // expression, or as the selector of one — and both are read here.
+        val path = writtenPath(call)
+        if (path != null) return Call(name = path, candidates = listOf(path))
+
+        // A call that stands in a qualified expression and does not spell a path
+        // is a call on a value — `foo().bar()` — and what it calls is not known
+        // to the reading. It is not a call of any imported symbol, so it reaches
+        // for none.
+        if (call.parent is KtDotQualifiedExpression) {
+            val name = normalise(callee?.text.orEmpty())
+            return Call(name = name, candidates = emptyList())
+        }
+
+        return when (callee) {
+            is KtNameReferenceExpression -> {
+                shortCall(callee, explicitImports, starImports, filePackage)
+            }
 
             // A call through a safe-qualified expression (`a?.b()`) and any other
-            // shape the parser produces: the text is the name, and the last
-            // segment of it is the function's name.
-            else -> normalise(callee.text)
+            // shape the parser produces: the text names what is called, and it
+            // is all the reading knows about it.
+            else -> {
+                Call(
+                    name = normalise(callee?.text.orEmpty()),
+                    candidates = listOf(normalise(callee?.text.orEmpty())),
+                )
+            }
         }
+    }
+
+    /**
+     * The path a call is written by, if it is written by a path at all.
+     *
+     * A call written in full is `a.b.c()` — the path is the qualified expression
+     * the call stands in. The parser puts such a call in two shapes: as the
+     * callee of a qualified expression, or as the selector of one. Both are read
+     * here, and both are read from the tree rather than from the text: the path
+     * is the chain of names the expression is built of.
+     */
+    private fun writtenPath(call: KtCallExpression): String? {
+        val selector = call.parent as? KtDotQualifiedExpression
+        if (selector != null && selector.selectorExpression == call) {
+            return pathOf(selector)
+        }
+
+        val callee = call.calleeExpression
+        return when (callee) {
+            is KtDotQualifiedExpression -> pathOf(callee)
+            else -> null
+        }
+    }
+
+    /**
+     * The path a qualified expression is built of.
+     *
+     * The path is the chain of names: `a.b.c` is the path `a.b.c`, and it is
+     * read from the tree so that a safe-qualified expression (`a?.b`) — which
+     * is a call on a value, not a call of a package member — is not read as a
+     * path at all.
+     */
+    private fun pathOf(expression: KtExpression): String? =
+        when (expression) {
+            is KtNameReferenceExpression -> {
+                expression.getReferencedName()
+            }
+
+            is KtDotQualifiedExpression -> {
+                val receiver = pathOf(expression.receiverExpression)
+                val selector =
+                    when (val selected = expression.selectorExpression) {
+                        is KtNameReferenceExpression -> {
+                            selected.getReferencedName()
+                        }
+
+                        is KtCallExpression -> {
+                            (selected.calleeExpression as? KtNameReferenceExpression)
+                                ?.getReferencedName()
+                        }
+
+                        else -> {
+                            null
+                        }
+                    }
+                if (receiver == null || selector == null) null else "$receiver.$selector"
+            }
+
+            else -> {
+                null
+            }
+        }
+
+    /**
+     * The call a bare name makes, and the symbols it can reach.
+     *
+     * The name the file writes says nothing about the symbol behind it: the same
+     * name may be an import, a member of the file's own package, or a member of
+     * a package the file reaches with a star. The candidates say which of them
+     * the name can stand for.
+     */
+    private fun shortCall(
+        reference: KtNameReferenceExpression,
+        explicitImports: List<ImportedSymbol>,
+        starImports: List<String>,
+        filePackage: String,
+    ): Call {
+        val name = reference.getReferencedName()
+
+        val candidates =
+            when {
+                // A declaration visible where the call stands is the file's own,
+                // and it hides every import of that name.
+                shadowsImportAt(reference) -> {
+                    emptyList()
+                }
+
+                else -> {
+                    val explicit = explicitImports.firstOrNull { symbol -> symbol.shortName == name }
+                    if (explicit != null) {
+                        listOf(explicit.fqName)
+                    } else {
+                        starImports.map { packageName -> "$packageName.$name" } +
+                            listOfNotNull(
+                                filePackage.takeIf { it.isNotEmpty() }?.let { packageName ->
+                                    "$packageName.$name"
+                                },
+                            )
+                    }
+                }
+            }
+
+        return Call(name = name, candidates = candidates)
+    }
 
     /**
      * The name as the compiler reads it: backticks removed, whitespace removed.
@@ -493,14 +655,17 @@ internal data class References(
     val qualifiedNames: List<String>,
     val identifiers: Set<String>,
     /**
-     * The calls the file makes — the path of each call's callee.
+     * The calls the file makes — each call and the symbols it can reach.
      *
      * A call written in full (`a.b.c()`) carries its whole path, so a gate that
      * reads the calls can tell a call by its name from a call written in full
      * without an import. A call behind an import alias carries the path of the
      * function the import names, so the alias does not make the call invisible.
+     * A call by a bare name carries the symbols that name can stand for, so a
+     * gate that counts the calls of one symbol does not count a call of another
+     * symbol that carries the same short name.
      */
-    val calls: List<String> = emptyList(),
+    val calls: List<Call> = emptyList(),
     /**
      * The packages the file reaches for with a star import.
      *
@@ -523,6 +688,25 @@ internal data class References(
 )
 
 /**
+ * One symbol the file imports by name.
+ *
+ * @param fqName the path the symbol is reached for.
+ * @param shortName the name the file calls it by — the alias, when the import
+ *   carries one.
+ * @param alias the alias of the import, if it has one.
+ */
+internal data class ImportedSymbol(val fqName: String, val shortName: String, val alias: String? = null)
+
+/**
+ * One call the file makes.
+ *
+ * @param name the name the call is written under.
+ * @param candidates the fully qualified names the call can be a call to — the
+ *   symbols the written name can stand for.
+ */
+internal data class Call(val name: String, val candidates: List<String>)
+
+/**
  * One use of a name the file does not qualify.
  *
  *
@@ -531,5 +715,14 @@ internal data class References(
  * only where the declaration is visible, which is why the answer belongs to the
  * use and not to the file. A declaration in one function says nothing about a
  * use in another.
+ *
+ * `explicitImport` is the path of the explicit import that owns the name, if
+ * one does. In Kotlin an explicit import wins over a star import, so the name
+ * stands for that symbol and never reaches for the member of the
+ * star-imported package that carries the same short name.
  */
-internal data class UnqualifiedUse(val name: String, val shadowedByDeclaration: Boolean)
+internal data class UnqualifiedUse(
+    val name: String,
+    val shadowedByDeclaration: Boolean,
+    val explicitImport: String? = null,
+)

@@ -322,6 +322,8 @@ class NavigationBoundaryTest {
             "WildcardForParameterFixtureTest",
             "WildcardCatchParameterFixtureTest",
             "WildcardLocalFunctionRecursionFixtureTest",
+            "WildcardExplicitImportTypeOverrideFixtureTest",
+            "WildcardExplicitImportFunctionOverrideFixtureTest",
         ).forEach { fixture ->
             assertTrue(
                 offenders.none { offender -> offender.contains(fixture) },
@@ -668,6 +670,24 @@ class NavigationBoundaryTest {
     }
 
     /**
+     * The control for the star import: an explicit import wins over it.
+     *
+     * In Kotlin an explicit import has priority over a star import — the name
+     * belongs to the imported symbol, and the file never reaches for the member
+     * of the star-imported package. A gate that matched the short name against
+     * the star-imported package would refuse a file that breaks no rule.
+     *
+     * The rule holds for a type and for a function alike, so the fixtures of
+     * both are read here.
+     */
+    @Test
+    fun `an explicit import wins over the star import`() {
+        val offenders = violations(fixtureSources().filter { it.path.contains("ExplicitImport") })
+
+        assertEquals(emptyList(), offenders, "the explicit import owns the name: $offenders")
+    }
+
+    /**
      * The control for the mention: a name in prose is not a use.
      */
     @Test
@@ -822,13 +842,23 @@ class NavigationBoundaryTest {
      *
      * The forbidden names come from [FORBIDDEN_APP_TYPES] itself: a second list
      * would be a second truth, and the two would drift apart.
+     *
+     * An explicit import has priority over a star import in Kotlin's own
+     * resolution: `import com.singularity.todo.feature.nav.*` and
+     * `import some.allowed.types.Nav3State` side by side make `Nav3State` the
+     * one of the second import. A file that imports another symbol of the same
+     * short name never reaches for the member of the star-imported package —
+     * so the use is not a use of the forbidden symbol, and the gate has to leave
+     * the file alone.
      */
     private fun starViolations(references: References): List<String> =
         references.starImports.flatMap { packageName ->
             FORBIDDEN_APP_TYPES.filter { forbidden ->
                 forbidden.substringBeforeLast(".") == packageName &&
                     references.unqualifiedUses.any { use ->
-                        use.name == forbidden.substringAfterLast(".") && !use.shadowedByDeclaration
+                        use.name == forbidden.substringAfterLast(".") &&
+                            !use.shadowedByDeclaration &&
+                            (use.explicitImport == null || use.explicitImport == forbidden)
                     }
             }
         }
