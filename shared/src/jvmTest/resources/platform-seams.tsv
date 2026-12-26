@@ -50,7 +50,7 @@
 # Adding a binding? Add a row here first. The gate will remind you if you do not.
 
 # ── Platform-divergent seams ─────────────────────────────────────────────────────────
-SyncPeriodicTrigger|seam|AndroidSyncPeriodicTrigger|DelayLoopSyncPeriodicTrigger|real|injected|-|
+SyncPeriodicTrigger|seam|AndroidSyncPeriodicTrigger|JvmSyncPeriodicTrigger|real|injected|-|The periodic sync is a background job on both platforms: WorkManager on Android, the app's own durable scheduler on Desktop. The Desktop half used to be a delay loop, which existed only while the process lived; the schedule now lives in the application's own database, so it survives a restart of the application.
 GoogleSyncPeriodicTrigger|seam|AndroidGoogleSyncPeriodicTrigger|DelayLoopGoogleSyncPeriodicTrigger|real|injected|-|Google sync runs on both platforms, so both bindings are real: WorkManager on Android, a delay loop on Desktop. Listed separately from SyncPeriodicTrigger because they are two schedulers for two features, and a row each is what stops one of them being dropped from a platform module unnoticed.
 SyncWorkScheduler|seam|AndroidSyncWorkScheduler|JvmSyncWorkScheduler|real|injected|-|
 CalendarSyncWorkScheduler|seam|AndroidCalendarSyncWorkScheduler|NoopCalendarSyncWorkScheduler|stub|injected|isSupported|Calendar sync is Android-only by design. The port declares isSupported and the JVM answers false, and the panel's gate is the conjunction of the four calendar seams' flags - the provider, the settings repository, the app queries and this scheduler - so the Desktop settings UI is capability-gated and the scheduler cannot be mistaken for working.

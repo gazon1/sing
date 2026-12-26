@@ -66,7 +66,7 @@ port. The authority on which binding is which is the seam registry
 | `ReminderScheduler` | `JvmReminderScheduler` | `AlarmManagerReminderScheduler` | checked |
 | `SecureStoragePort` | `JvmSecureStorage` | `AndroidSecureStorage` | checked |
 | `SharePort` | `JvmSharePort` | `AndroidSharePort` | checked |
-| `SyncPeriodicTrigger` | `DelayLoopSyncPeriodicTrigger` | `AndroidSyncPeriodicTrigger` | checked |
+| `SyncPeriodicTrigger` | `JvmSyncPeriodicTrigger` | `AndroidSyncPeriodicTrigger` | checked |
 | `SyncWorkScheduler` | `JvmSyncWorkScheduler` | `AndroidSyncWorkScheduler` | checked |
 | `ToolCallLog` | `JvmFileToolCallLog` | `AndroidFileToolCallLog` | checked |
 | `AttachmentStorage` | - | - | prose |

@@ -55,8 +55,7 @@ import com.singularity.todo.core.security.JvmSecureStorage
 import com.singularity.todo.core.security.SecureStoragePort
 import com.singularity.todo.core.settings.SettingsDataStoreMigration
 import com.singularity.todo.core.settings.SettingsMigrationGate
-import com.singularity.todo.core.sync.DelayLoopSyncPeriodicTrigger
-import com.singularity.todo.core.sync.SyncCoordinator
+import com.singularity.todo.core.sync.JvmSyncPeriodicTrigger
 import com.singularity.todo.core.sync.SyncPeriodicTrigger
 import com.singularity.todo.core.sync.work.JvmSyncWorkScheduler
 import com.singularity.todo.core.sync.work.SyncWorkScheduler
@@ -332,7 +331,7 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         single<PomodoroTaskListProvider> { JvmPomodoroTaskListProvider() }
 
         // Present on Android and missing here, which is why the desktop graph could
-        // not be built: `DelayLoopSyncPeriodicTrigger` below resolves a CoroutineScope
+        // not be built: the periodic sync trigger below resolves a CoroutineScope
         // through a bare `get()`, so neither the Koin compiler's diagnostic nor the
         // DAO scan in PlatformModuleMirrorTest could see the dependency — a type that
         // is never named in a `get<X>()` is invisible to both. The binding itself is
@@ -398,14 +397,13 @@ fun jvmPlatformModule(applicationRoot: File): Module =
 
         // ─── Sync Scheduler ─────────────────────────────────────────────────
 
-        // Periodic sync on the JVM: a delay loop. The desktop has no background job
-        // scheduler, and this is the trigger that actually runs — the previous type test
-        // (`scheduler is NoOpSyncScheduler`) never selected it on the JVM binding.
+        // Periodic sync on the JVM: the app's own background work scheduler, the same
+        // trigger Android uses. The desktop has no platform scheduler to delegate to,
+        // so the schedule is armed in the durable backend that lives in the app's own
+        // Room database — which means the periodic sync survives a restart of the
+        // application, something the delay loop could never do.
         single<SyncPeriodicTrigger> {
-            DelayLoopSyncPeriodicTrigger(
-                request = { get<SyncCoordinator>().request() },
-                scope = get(),
-            )
+            JvmSyncPeriodicTrigger(get())
         }
 
         // The sync scheduler: the same port Android implements with WorkManager, here
