@@ -162,9 +162,9 @@ open class FakeSyncOutboxDao(private val shelved: Flow<List<SyncDeadLetterEntity
         ownerId: String,
         profileId: String,
     ): Int {
-        val doomed = rows.filter { it.patchId == patchId && it.ownerId == ownerId && it.profileId == profileId }
+        val doomed = rows.count { it.patchId == patchId && it.ownerId == ownerId && it.profileId == profileId }
         rows.removeAll { it.patchId == patchId && it.ownerId == ownerId && it.profileId == profileId }
-        return doomed.size
+        return doomed
     }
 
     /** Counts one failed delivery and gives the claim back. */

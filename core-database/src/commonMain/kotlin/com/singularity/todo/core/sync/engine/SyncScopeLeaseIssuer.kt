@@ -54,18 +54,18 @@ class SyncScopeLeaseIssuer(private val stateDao: SyncStateDao) {
         scope: SyncScope,
         lease: SyncScopeLease,
     ): Boolean {
-        val ours = lease as? RoomSyncScopeLease ?: return false
-        if (ours.scope.ownerId != scope.ownerId) return false
+        val ours = lease as? RoomSyncScopeLease
+        if (ours == null || ours.scope.ownerId != scope.ownerId) return false
         val ownerToken = stateDao.ownerIncarnation(scope.ownerId)?.token ?: return false
         if (ownerToken != ours.ownerToken) return false
-        if (scope.profileId == ours.scope.profileId) {
+        return if (scope.profileId == ours.scope.profileId) {
             // The same profile: its incarnation is part of the lease, so it is asked about.
-            val profileToken = profileTokenOf(scope) ?: return false
-            return profileToken == ours.profileToken
+            profileTokenOf(scope) == ours.profileToken
+        } else {
+            // Another scope of the same account: only the owner incarnation is shared.
+            scope.profileId.isEmpty() || scope.profileId == DEFAULT_PROFILE_ID ||
+                stateDao.profileRowExists(scope.profileId)
         }
-        // Another scope of the same account: only the owner incarnation is shared.
-        return scope.profileId.isEmpty() || scope.profileId == DEFAULT_PROFILE_ID ||
-            stateDao.profileRowExists(scope.profileId)
     }
 
     /**
@@ -106,6 +106,6 @@ class SyncScopeLeaseIssuer(private val stateDao: SyncStateDao) {
         val profileId = scope.profileId
         if (profileId.isEmpty() || profileId == DEFAULT_PROFILE_ID) return ""
         if (!stateDao.profileRowExists(profileId)) return null
-        return stateDao.profileIncarnation(profileId)?.token ?: ""
+        return stateDao.profileIncarnation(profileId)?.token.orEmpty()
     }
 }

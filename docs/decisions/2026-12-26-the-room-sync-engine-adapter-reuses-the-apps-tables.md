@@ -41,9 +41,14 @@ document's confirmed state belong?" — be answered by data the database already
 
 1. **The adapter lives in `:core-database`, next to the DAOs it calls.**
    `com.singularity.todo.core.sync.engine` holds `RoomSyncStorage`, `RoomSyncCursorStore`,
-   `SyncScopeLeaseIssuer`, `RoomSyncScopeLease`, `SyncEngineCodec` and
+   `RoomSyncSettlement`, `SyncScopeLeaseIssuer`, `RoomSyncScopeLease`, `SyncEngineCodec` and
    `SyncDocumentScopeResolver`. The module depends inward on the published `:sync-contract`
    artifact and on nothing else new; the reusable library never learns about Room.
+   `RoomSyncStorage` is the port and its scopes; `RoomSyncSettlement` is what happens to a row
+   after the server has answered. The two are separate because their guards are separate: the
+   port asks "which scope, which lease, which transaction" and the settlement asks "which
+   ending — promoted, retried, shelved" — and a class that answered both was a class whose
+   every function had a caller and no summary.
 2. **The lease is the incarnation token, and nothing else.**
    The lease is a data class of the account's `sync_owner_incarnations.token` and the profile's
    `profile_incarnations.token`. An account switch rotates the owner token, a profile that is
@@ -73,6 +78,10 @@ document's confirmed state belong?" — be answered by data the database already
    being written cannot read an old version and write an old version over a new one. A document the
    device never pushed has no shadow yet, so the row is inserted with `INSERT OR IGNORE` and the
    caller reads the row back to find out which of the two happened.
+   These two statements live in `SyncShadowPullQueries`, a parent interface of `SyncShadowDao`, and
+   not in the shadow's DAO itself: the DAO is read by the whole application, and every statement it
+   declares is a promise the whole application holds. The parent interface is the shape
+   `SyncLifetimeQueries` already uses.
 6. **The document's scope is resolved by the consumer, not derived from the pull.**
    `SyncDocumentScopeResolver` maps a document type to the scope its confirmed state belongs to.
    An account-scoped document belongs to the account even when the pull runs in another profile, and

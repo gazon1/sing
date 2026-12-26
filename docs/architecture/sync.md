@@ -942,11 +942,13 @@ rationale.
 | `scripts/check-sync-json-removal.py` | The gate: the JSON client may go only with measured numbers behind it |
 | `scripts/check-sync-engine-resolution.py` | The gate: the published contract and the engine resolve on both targets |
 | `core/sync/engine/RoomSyncStorage.kt` | The engine's `SyncStorage` port over the app's outbox, shadow and shelf |
+| `core/sync/engine/RoomSyncSettlement.kt` | What happens to a row after the server answered: promoted, retried, shelved |
 | `core/sync/engine/RoomSyncCursorStore.kt` | The engine's `SyncCursorStore` port over the app's `sync_state` position |
 | `core/sync/engine/SyncScopeLeaseIssuer.kt` | Mints and verifies the lease: the owner and profile incarnation tokens |
 | `core/sync/engine/RoomSyncScopeLease.kt` | The lease value the engine compares by value |
 | `core/sync/engine/SyncEngineCodec.kt` | The envelope with a marker key, so the two sync paths do not read each other's rows |
 | `core/sync/engine/SyncDocumentScopeResolver.kt` | Which scope a document's confirmed state belongs to |
+| `core/sync/SyncShadowPull.kt` | The two statements a pulled document writes into the shadow |
 | `shared/src/jvmTest/.../core/sync/engine/RoomSyncStorageTest.kt` | The storage port against a real Room database |
 | `shared/src/jvmTest/.../core/sync/engine/RoomSyncConfirmPulledDocumentTest.kt` | The inbound confirmation: conditional write, lease, no in-flight loss |
 | `core/refresh/RefreshCoordinator.kt` | The one owner of a refresh: archive first, then one sync cycle |

@@ -2,7 +2,6 @@ package com.singularity.todo.core.sync.engine
 
 import androidx.room3.withWriteTransaction
 import com.singularity.todo.core.database.AppDatabase
-import com.singularity.todo.core.sync.SyncDeadLetterEntity
 import com.singularity.todo.core.sync.SyncOutboxEntity
 import com.singularity.todo.core.sync.SyncShadowEntity
 import io.github.gazon1.syncengine.contract.DeadLetterKind
@@ -16,6 +15,25 @@ import io.github.gazon1.syncengine.contract.SyncShadowConfirmation
 import io.github.gazon1.syncengine.contract.SyncShadowConfirmationOutcome
 import io.github.gazon1.syncengine.contract.SyncShadowRecord
 import io.github.gazon1.syncengine.contract.SyncStorage
+
+/**
+ * What one outcome of a push batch asks the adapter to do.
+ *
+ * The three answers are three different endings, and only one of them is a write:
+ * an outcome that names no record of this batch is skipped, a record whose scope is
+ * gone takes the whole batch with it, and an outcome whose record and marker agree is
+ * settled.
+ */
+private sealed interface SettlementDecision {
+    /** The outcome names no record of this batch, or its record does not match its marker. */
+    data object Skip : SettlementDecision
+
+    /** The scope of the record is gone: the whole batch is left alone. */
+    data object Abort : SettlementDecision
+
+    /** The outcome has a record and a shadow to settle. */
+    data class Settle(val row: SyncOutboxEntity, val shadow: SyncShadowEntity) : SettlementDecision
+}
 
 /**
  * The Room adapter of the published Sync Engine storage ports.
@@ -61,7 +79,8 @@ class RoomSyncStorage(
 
     private val shadowDao get() = database.syncShadowDao()
 
-    private val deadLetterDao get() = database.syncDeadLetterDao()
+    /** What happens to a row after the server has answered. */
+    private val settlement = RoomSyncSettlement(database)
 
     /**
      * Writes the outbox row and the shadow marker of one patch in one transaction.
@@ -172,26 +191,46 @@ class RoomSyncStorage(
             val ours = leases.requireLive(scope, lease) ?: return@withWriteTransaction
             val recordScopeOf = resolveRecordScopes(scope, outcomes, recordScopes) ?: return@withWriteTransaction
             for (outcome in outcomes) {
-                val recordScope = recordScopeOf[outcome.patchId] ?: continue
-                val marker = expectedInFlightMarkers[outcome.patchId] ?: continue
-                if (!leases.isLive(recordScope, ours)) return@withWriteTransaction
-                val row =
-                    outboxDao.getByPatchIdInScope(
-                        outcome.patchId,
-                        recordScope.ownerId,
-                        recordScope.profileId,
-                    ) ?: continue
-                val shadow =
-                    shadowDao.get(
-                        recordScope.ownerId,
-                        recordScope.profileId,
-                        row.entityType,
-                        row.entityId,
-                    ) ?: continue
-                if (shadow.inFlightPatchId != marker.value) continue
-                settleOne(outcome, row, shadow, ours)
+                when (val decision = decide(outcome, recordScopeOf, expectedInFlightMarkers, ours)) {
+                    SettlementDecision.Abort -> return@withWriteTransaction
+                    SettlementDecision.Skip -> continue
+                    is SettlementDecision.Settle -> settlement.settle(outcome, decision.row, decision.shadow, ours)
+                }
             }
         }
+    }
+
+    /**
+     * What one outcome asks the adapter to do.
+     *
+     * An outcome that names no record of this batch, or whose record and marker do not
+     * agree, is skipped: a mismatch changes nothing, and an older response can neither
+     * confirm nor clear a newer in-flight patch. A record whose scope is no longer live
+     * aborts the whole batch: half a settled batch is a batch whose retry budget was
+     * half spent.
+     */
+    private suspend fun decide(
+        outcome: PushOutcome,
+        recordScopeOf: Map<String, SyncScope>,
+        expectedInFlightMarkers: Map<String, SyncInFlightMarker>,
+        ours: RoomSyncScopeLease,
+    ): SettlementDecision {
+        val recordScope = recordScopeOf[outcome.patchId]
+        val marker = expectedInFlightMarkers[outcome.patchId]
+        if (recordScope == null || marker == null) return SettlementDecision.Skip
+        if (!leases.isLive(recordScope, ours)) return SettlementDecision.Abort
+        val row =
+            outboxDao.getByPatchIdInScope(
+                outcome.patchId,
+                recordScope.ownerId,
+                recordScope.profileId,
+            )
+        val shadow =
+            row?.let { queued ->
+                shadowDao.get(queued.ownerId, queued.profileId, queued.entityType, queued.entityId)
+            }
+        if (row == null || shadow == null || shadow.inFlightPatchId != marker.value) return SettlementDecision.Skip
+        return SettlementDecision.Settle(row, shadow)
     }
 
     /**
@@ -274,9 +313,14 @@ class RoomSyncStorage(
         database.withWriteTransaction {
             val ours = leases.requireLive(scope, lease) ?: return@withWriteTransaction false
             if (record.kind == DeadLetterKind.UNREADABLE_INBOUND) {
-                shelveInbound(record)
+                settlement.shelveInbound(record)
+            } else if (!isScopeOfCycle(scope, record.scope)) {
+                // A dead letter for a record of another cycle's scope is not this
+                // cycle's to write: the shelf is scoped, and a record of another
+                // profile belongs to another profile's shelf.
+                false
             } else {
-                shelveOutbound(scope, record, ours)
+                settlement.shelveOutbound(record, ours)
             }
         }
 
@@ -330,71 +374,6 @@ class RoomSyncStorage(
     ): Boolean =
         recordScope.ownerId == scope.ownerId &&
             (recordScope.profileId == scope.profileId || recordScope.profileId.isEmpty())
-
-    /** Settles one outcome whose record and marker were matched. */
-    private suspend fun settleOne(
-        outcome: PushOutcome,
-        row: SyncOutboxEntity,
-        shadow: SyncShadowEntity,
-        ours: RoomSyncScopeLease,
-    ) {
-        when (outcome) {
-            is PushOutcome.Accepted -> settleAccepted(row, shadow, outcome.serverVersion)
-            is PushOutcome.Conflict -> settleConflict(row, ours)
-            is PushOutcome.RetryableFailure -> settleRetryable(row, ours)
-            is PushOutcome.DeliveryUnknown -> settleRetryable(row, ours)
-            is PushOutcome.TerminalRejected -> shelveRejected(row, outcome, ours)
-        }
-    }
-
-    /**
-     * The server holds the patch: the row goes, and the pending state becomes the
-     * confirmed state.
-     *
-     * The promotion is guarded on the in-flight marker, so a response for a patch that
-     * has been superseded cannot promote an older state over a newer one.
-     */
-    private suspend fun settleAccepted(
-        row: SyncOutboxEntity,
-        shadow: SyncShadowEntity,
-        serverVersion: Long?,
-    ) {
-        shadowDao.confirm(
-            ownerId = row.ownerId,
-            profileId = row.profileId,
-            entityType = row.entityType,
-            entityId = row.entityId,
-            patchId = row.patchId,
-            json = shadow.inFlightJson ?: shadow.confirmedJson,
-            serverVersion = serverVersion,
-        )
-        outboxDao.deleteInScope(row.patchId, row.ownerId, row.profileId)
-    }
-
-    /**
-     * The patch lost a race: it keeps its identity, and it is offered again.
-     *
-     * The retry budget is not spent by a lost race — the server did not refuse the
-     * change, it accepted somebody else's — so the attempt count stays where it was and
-     * the claim is given back.
-     */
-    private suspend fun settleConflict(
-        row: SyncOutboxEntity,
-        ours: RoomSyncScopeLease,
-    ) {
-        outboxDao.release(listOf(row.patchId), row.ownerId, ours.claimToken)
-    }
-
-    /**
-     * The delivery failed or is unknown: the patch keeps its identity and its budget
-     * grows by one attempt.
-     */
-    private suspend fun settleRetryable(
-        row: SyncOutboxEntity,
-        ours: RoomSyncScopeLease,
-    ) {
-        outboxDao.bumpAttempt(row.patchId, row.ownerId, row.profileId, ours.claimToken)
-    }
 
     /**
      * Writes the confirmed state of a pulled document.
@@ -474,96 +453,6 @@ class RoomSyncStorage(
         return if (updated > 0) SyncShadowConfirmationOutcome.Confirmed else SyncShadowConfirmationOutcome.Superseded
     }
 
-    /**
-     * Shelves an event this device could not read.
-     *
-     * The row is written and the shelf is trimmed around it, in one transaction. No
-     * outbox row is looked up and no shadow is touched: the two identifier spaces are
-     * unrelated, and an inbound event has no outbound operation to release.
-     */
-    private suspend fun shelveInbound(record: SyncDeadLetterRecord): Boolean {
-        val key =
-            SyncDeadLetterEntity.corruptEventId(
-                ownerId = record.scope.ownerId,
-                profileId = record.scope.profileId,
-                lsn = record.documentVersion ?: 0,
-                entityType = record.documentType,
-                entityId = record.documentId,
-            )
-        val row =
-            SyncDeadLetterEntity(
-                patchId = key,
-                ownerId = record.scope.ownerId,
-                profileId = record.scope.profileId,
-                entityId = record.documentId,
-                entityType = record.documentType,
-                payload = record.payload?.let { SyncEngineCodec.encodeValue(it) } ?: "",
-                createdAt = record.createdAtEpochMillis,
-                failedAt = record.createdAtEpochMillis,
-                attempts = record.attempts,
-                lastError = record.reasonCode,
-            )
-        return deadLetterDao.shelveInboundAndTrim(row, INBOUND_SHELF_KEEP)
-    }
-
-    /**
-     * Moves a patch from the queue to the shelf.
-     *
-     * The outbox record, the shadow and the in-flight marker have to agree with the
-     * record before anything is written: a dead letter for a patch that is not the one
-     * that failed would take somebody else's work off the queue.
-     */
-    private suspend fun shelveOutbound(
-        scope: SyncScope,
-        record: SyncDeadLetterRecord,
-        ours: RoomSyncScopeLease,
-    ): Boolean {
-        if (!isScopeOfCycle(scope, record.scope)) return false
-        val queued =
-            outboxDao.getByPatchIdInScope(
-                record.operationId,
-                record.scope.ownerId,
-                record.scope.profileId,
-            ) ?: return false
-        val shadow =
-            shadowDao.get(
-                record.scope.ownerId,
-                record.scope.profileId,
-                queued.entityType,
-                queued.entityId,
-            ) ?: return false
-        if (shadow.inFlightPatchId != record.operationId) return false
-        val failed = queued.toDeadLetter(record)
-        return deadLetterDao.shelveOutbound(failed, ours.claimToken, outboxDao, shadowDao)
-    }
-
-    /**
-     * Files a patch the server refused for good.
-     *
-     * The refusal is kept and never returned to the queue: the same bytes would be
-     * refused again, and the user decides what happens to the change.
-     */
-    private suspend fun shelveRejected(
-        row: SyncOutboxEntity,
-        outcome: PushOutcome.TerminalRejected,
-        ours: RoomSyncScopeLease,
-    ): Boolean {
-        val failed =
-            row.toDeadLetter(
-                SyncDeadLetterRecord(
-                    scope = SyncScope(row.ownerId, row.profileId),
-                    operationId = row.patchId,
-                    kind = DeadLetterKind.TERMINAL_OUTBOUND_REJECTION,
-                    reasonCode = outcome.reasonCode,
-                    createdAtEpochMillis = row.createdAt,
-                    documentType = row.entityType,
-                    documentId = row.entityId,
-                    attempts = row.attempts + 1,
-                ),
-            )
-        return deadLetterDao.shelveRejected(failed, ours.claimToken, outboxDao, shadowDao)
-    }
-
     /** The outbox row as the contract's record, or null when the payload is not ours. */
     private fun SyncOutboxEntity.toRecord(): SyncOutboxRecord? {
         val patch = SyncEngineCodec.decodePatch(payload) ?: return null
@@ -582,28 +471,8 @@ class RoomSyncStorage(
             documentType = entityType,
             documentId = entityId,
             confirmedVersion = serverVersion.takeIf { it > 0 },
-            confirmedFields = SyncEngineCodec.decodeFields(confirmedJson) ?: emptyMap(),
+            confirmedFields = SyncEngineCodec.decodeFields(confirmedJson).orEmpty(),
             inFlightPatchId = inFlightPatchId,
             inFlightFields = SyncEngineCodec.decodeFields(inFlightJson),
         )
-
-    /** The outbox row as the shelf's row. */
-    private fun SyncOutboxEntity.toDeadLetter(record: SyncDeadLetterRecord): SyncDeadLetterEntity =
-        SyncDeadLetterEntity(
-            patchId = record.operationId,
-            ownerId = ownerId,
-            profileId = profileId,
-            entityId = entityId,
-            entityType = entityType,
-            payload = payload,
-            createdAt = record.createdAtEpochMillis,
-            failedAt = record.createdAtEpochMillis,
-            attempts = record.attempts,
-            lastError = record.reasonCode,
-        )
-
-    private companion object {
-        /** How many inbound rows the shelf keeps per account. */
-        const val INBOUND_SHELF_KEEP: Int = 50
-    }
 }
