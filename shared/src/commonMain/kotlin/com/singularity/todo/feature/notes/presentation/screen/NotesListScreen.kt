@@ -448,7 +448,8 @@ private fun NoteSearchField(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
+                .padding(horizontal = 16.dp, vertical = 4.dp)
+                .testTag(TestTags.NOTES_SEARCH_INPUT),
         placeholder = { Text(stringResource(Res.string.notes_search)) },
         lineLimits = TextFieldLineLimits.SingleLine,
         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },

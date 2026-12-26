@@ -73,7 +73,10 @@ fun SaveSearchDialog(
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag(TestTags.SavedSearches.SAVE_DIALOG_CANCEL),
+            ) {
                 Text(stringResource(Res.string.action_cancel))
             }
         },

@@ -77,6 +77,7 @@ import com.singularity.todo.core.ui.components.OverlayVariant
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.decodePayload
 import com.singularity.todo.core.ui.components.rememberOverlayState
+import com.singularity.todo.core.ui.focus.RequestPrimaryInputFocus
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.core.ui.text.highlightedText
@@ -360,9 +361,7 @@ private fun SearchInputBar(
     // when it appears. A person who came here to type should not have to tap
     // the field first.
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(focusRequester) {
-        focusRequester.requestFocus()
-    }
+    RequestPrimaryInputFocus(focusRequester)
     OutlinedTextField(
         state = queryState,
         modifier =

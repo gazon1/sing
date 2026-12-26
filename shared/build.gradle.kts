@@ -963,6 +963,10 @@ val archScannedRoots =
 // leaves the task UP-TO-DATE and reports the answer it gave yesterday.
 val archCommonMainRoot = "shared/src/commonMain/kotlin"
 
+// The Android shell's production root, read by the focus inventory: the shell holds production
+// sources of its own, and a change to them has to run the gates that read them.
+val archAndroidAppRoot = "androidApp/src/main/kotlin"
+
 // The other production roots the architecture gates read through the shared
 // Konsist scope — `:core-domain`, `:core-database` and `:mvi`.
 //
@@ -977,6 +981,53 @@ val archScopeRoots =
         "core-database/src/commonMain/kotlin",
         "mvi/src/commonMain/kotlin",
     )
+
+// The production source roots the focus inventory reads.
+//
+// `:shared`'s OWN production source sets are the build's answer, not the gate's
+// guess: the source sets of the compilations the build calls `main`. A source
+// set the build does not configure for a platform is therefore not a root and
+// not an error — the build says which platforms it has, and the gate reads
+// what the build has. `androidMain`, `jvmMain` and `jvmAndroidMain` are
+// production code of the module, and a gate that reads `commonMain` alone
+// reports green about the code it never read.
+//
+// A source set that holds no code is not a root: there is no code in it to
+// miss, and a root the gate cannot read is a root the gate would have to skip
+// in silence.
+//
+// The other modules' roots are declared HERE, because a module's build script
+// cannot ask another module for its source sets — the configuration cache
+// forbids reading another project's model, and the build that does ask is the
+// root build's own, which serves the source-roots inventory. The shells' and
+// the libraries' production roots are stable, and the gate checks the list it
+// is given: a root that is not declared is a root that is not read.
+val focusProductionRoots =
+    buildList {
+        kotlin.targets
+            .flatMap { target -> target.compilations }
+            .filter { it.name == "main" }
+            .flatMap { compilation -> compilation.allKotlinSourceSets }
+            .map { it.name }
+            .distinct()
+            .forEach { sourceSet ->
+                val path = "shared/src/$sourceSet/kotlin"
+                // A source set that holds no code is not a root — see above.
+                if (rootProject.layout.projectDirectory
+                        .dir(path)
+                        .asFile.isDirectory
+                ) {
+                    add("shared.$sourceSet" to path)
+                }
+            }
+        add("coreDomain.commonMain" to "core-domain/src/commonMain/kotlin")
+        add("coreDatabase.commonMain" to "core-database/src/commonMain/kotlin")
+        add("coreDatabase.androidMain" to "core-database/src/androidMain/kotlin")
+        add("coreDatabase.jvmMain" to "core-database/src/jvmMain/kotlin")
+        add("mvi.commonMain" to "mvi/src/commonMain/kotlin")
+        add("desktopApp.main" to "desktopApp/src/main/kotlin")
+        add("androidApp.main" to "androidApp/src/main/kotlin")
+    }
 
 val archTest =
     tasks.register<Test>("archTest") {
@@ -995,17 +1046,48 @@ val archTest =
                 .withPropertyName("archScannedRoot$index")
                 .withPathSensitivity(PathSensitivity.RELATIVE)
         }
+        // The desktop shell's production sources, declared with a literal path.
+        //
+        // The loop above declares the same tree, but through a variable, and
+        // `scripts/check-test-task-inputs.py` reads this file as text: it recognises a
+        // path it can resolve and nothing else. A root the gate cannot see is a root the
+        // gate does not check, and the check it makes — that a path-valued system property
+        // pointing outside the module is declared as an input — was failing on
+        // `desktopApp.root`, the root the focus inventory reads. The property names the
+        // tree the gates walk; this input is what makes a change to it re-run them.
+        inputs
+            .dir(rootProject.layout.projectDirectory.dir("desktopApp/src/main/kotlin"))
+            .withPropertyName("archDesktopAppProductionRoot")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
         // `commonMain` is read by the gates as well — the rich-text boundary
         // gate walks it for the adapter's own files — so it is an input here.
         inputs
             .dir(rootProject.layout.projectDirectory.dir(archCommonMainRoot))
             .withPropertyName("archCommonMainRoot")
             .withPathSensitivity(PathSensitivity.RELATIVE)
+        // The Android shell's production sources: the focus inventory reads them, so a change
+        // to them has to run the gates again — a root that is scanned but not an *input* leaves
+        // the task UP-TO-DATE and the gates answer with yesterday's verdict.
+        inputs
+            .dir(rootProject.layout.projectDirectory.dir(archAndroidAppRoot))
+            .withPropertyName("archAndroidAppRoot")
+            .withPathSensitivity(PathSensitivity.RELATIVE)
         // The rest of the scope's roots: read by the gates, so they are inputs too.
         archScopeRoots.forEachIndexed { index, path ->
             inputs
                 .dir(rootProject.layout.projectDirectory.dir(path))
                 .withPropertyName("archScopeRoot$index")
+                .withPathSensitivity(PathSensitivity.RELATIVE)
+        }
+        // The focus inventory's roots: read by the gates that judge the focus, so a
+        // change to any of them has to run them again. A root that is scanned but not
+        // an *input* leaves the task UP-TO-DATE and the gates answer with yesterday's
+        // verdict — the stale green, which is the failure mode that costs the most to
+        // notice.
+        focusProductionRoots.forEachIndexed { index, (_, path) ->
+            inputs
+                .dir(rootProject.layout.projectDirectory.dir(path))
+                .withPropertyName("archFocusRoot$index")
                 .withPathSensitivity(PathSensitivity.RELATIVE)
         }
         // The fixtures the positive controls read. They are files on disk that
@@ -1405,6 +1487,25 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
             .dir("mvi/src/commonMain/kotlin")
             .asFile.absolutePath,
     )
+    // The app shells' production source roots.
+    //
+    // `:desktopApp` and `:androidApp` hold production sources of their own, and the gates that
+    // judge the focus of the app have to read them: a focus call in a shell is a focus call
+    // like any other, and a scan that does not reach the shells reports green about the code it
+    // never read. The roots are the *production* source sets — the shells' test source sets are
+    // not roots, because a test may ask for the focus on purpose.
+    systemProperty(
+        "desktopApp.root",
+        rootProject.layout.projectDirectory
+            .dir("desktopApp/src/main/kotlin")
+            .asFile.absolutePath,
+    )
+    systemProperty(
+        "androidApp.root",
+        rootProject.layout.projectDirectory
+            .dir("androidApp/src/main/kotlin")
+            .asFile.absolutePath,
+    )
     // The production source sets that are NOT the commonMain roots, and that can
     // name the rich-editor library at all.
     //
@@ -1424,6 +1525,25 @@ tasks.withType<Test>().matching { it.name == "jvmTest" || it.name == "archTest" 
                 .asFile.absolutePath
         },
     )
+    // The production source roots the focus inventory reads.
+    //
+    // The ids are the source sets the roots belong to — the module's and the
+    // source set's — and the paths are where the build says those source sets
+    // live. The gate resolves every declared root or fails: a root that is not
+    // declared is a root the gate does not read, and a gate that reads less
+    // code reports green exactly like a gate that reads all of it.
+    systemProperty(
+        "focusRoots.list",
+        focusProductionRoots.joinToString("\n") { (id, _) -> id },
+    )
+    focusProductionRoots.forEach { (id, path) ->
+        systemProperty(
+            "focusRoot.$id",
+            rootProject.layout.projectDirectory
+                .dir(path)
+                .asFile.absolutePath,
+        )
+    }
     // The fixtures the architecture gates' positive controls read. They sit
     // outside the Kotlin source path — they exist to be wrong — so the gates
     // have to be told where they are.
