@@ -8,6 +8,7 @@ import io.github.gazon1.syncengine.contract.DeadLetterKind
 import io.github.gazon1.syncengine.contract.PushOutcome
 import io.github.gazon1.syncengine.contract.SyncDeadLetterRecord
 import io.github.gazon1.syncengine.contract.SyncInFlightMarker
+import io.github.gazon1.syncengine.contract.SyncScope
 import io.github.gazon1.syncengine.contract.SyncValue
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
@@ -401,4 +402,177 @@ class RoomSyncStorageTest {
             assertEquals("patch-1", first?.inFlightPatchId)
             assertEquals("patch-2", second?.inFlightPatchId)
         }
+
+    @Test
+    fun `an inbound dead letter of another account is refused`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            db.profileDao().upsert(profileRow(FOREIGN_PROFILE, userId = OTHER_OWNER))
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+
+            val shelved =
+                storage.shelve(
+                    scope = scope,
+                    record = inboundDeadLetter(engineScope(OTHER_OWNER, FOREIGN_PROFILE), "doc-foreign"),
+                    lease = lease,
+                )
+
+            assertFalse(shelved)
+            // Nothing was written: not into the other account's shelf, not into ours.
+            assertEquals(0, db.syncDeadLetterDao().countForOwner(OTHER_OWNER))
+            assertEquals(0, db.syncDeadLetterDao().countForOwner(OWNER))
+        }
+
+    @Test
+    fun `an inbound dead letter of another profile of the same owner is refused`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            db.profileDao().upsert(profileRow(OTHER_PROFILE))
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+
+            val shelved =
+                storage.shelve(
+                    scope = scope,
+                    record = inboundDeadLetter(engineScope(profileId = OTHER_PROFILE), "doc-other-profile"),
+                    lease = lease,
+                )
+
+            assertFalse(shelved)
+            assertEquals(0, db.syncDeadLetterDao().countForOwner(OWNER))
+        }
+
+    @Test
+    fun `an inbound dead letter of the cycle's scope is shelved`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+
+            val shelved =
+                storage.shelve(
+                    scope = scope,
+                    record = inboundDeadLetter(scope, "doc-inbound"),
+                    lease = lease,
+                )
+
+            assertTrue(shelved)
+            val rows = db.syncDeadLetterDao().getAll()
+            assertEquals(1, rows.size)
+            assertEquals(OWNER, rows.single().ownerId)
+            assertEquals(PROFILE, rows.single().profileId)
+            assertEquals("doc-inbound", rows.single().entityId)
+        }
+
+    @Test
+    fun `an account scoped inbound dead letter of the same owner is shelved`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+
+            val shelved =
+                storage.shelve(
+                    scope = scope,
+                    record = inboundDeadLetter(accountScope(), "doc-account"),
+                    lease = lease,
+                )
+
+            assertTrue(shelved)
+            val rows = db.syncDeadLetterDao().getAll()
+            assertEquals(1, rows.size)
+            assertEquals(OWNER, rows.single().ownerId)
+            // The record keeps the scope it was made in: the account scope, not the profile.
+            assertEquals("", rows.single().profileId)
+        }
+
+    @Test
+    fun `an outbound dead letter of another account is refused`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val scope = engineScope()
+            storage.enqueueWithShadow(
+                engineOutbox(scope, enginePatch("patch-1")),
+                engineShadow(scope, inFlightPatchId = "patch-1"),
+            )
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+            storage.claimOutbox(
+                scope = scope,
+                limit = 10,
+                nowEpochMillis = 0,
+                includeSameOwnerAccountScope = false,
+                lease = lease,
+            )
+
+            val shelved =
+                storage.shelve(
+                    scope = scope,
+                    record =
+                        SyncDeadLetterRecord(
+                            scope = engineScope(OTHER_OWNER, FOREIGN_PROFILE),
+                            operationId = "patch-1",
+                            kind = DeadLetterKind.RETRY_BUDGET_EXHAUSTED,
+                            reasonCode = "server_busy",
+                            createdAtEpochMillis = 5L,
+                            documentType = "task",
+                            documentId = "doc-1",
+                            attempts = 5,
+                        ),
+                    lease = lease,
+                )
+
+            assertFalse(shelved)
+            // The queued patch is untouched and the shelf is empty.
+            assertNotNull(db.syncOutboxDao().getByPatchId("patch-1"))
+            assertEquals(0, db.syncDeadLetterDao().countForOwner(OWNER))
+            assertEquals(0, db.syncDeadLetterDao().countForOwner(OTHER_OWNER))
+        }
+
+    @Test
+    fun `the same inbound dead letter delivered twice is one row`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+            val record = inboundDeadLetter(scope, "doc-inbound", createdAt = 5L, attempts = 1)
+
+            assertTrue(storage.shelve(scope = scope, record = record, lease = lease))
+            assertTrue(storage.shelve(scope = scope, record = record, lease = lease))
+
+            val rows = db.syncDeadLetterDao().getAll()
+            assertEquals(1, rows.size)
+            // The row keeps its first sighting's timestamps and counts the delivery.
+            assertEquals(5L, rows.single().createdAt)
+            assertEquals(2, rows.single().attempts)
+        }
+
+    /** An inbound dead letter: an event this device could not read. */
+    private fun inboundDeadLetter(
+        scope: SyncScope,
+        documentId: String,
+        createdAt: Long = 5L,
+        attempts: Int = 1,
+    ): SyncDeadLetterRecord =
+        SyncDeadLetterRecord(
+            scope = scope,
+            operationId = "event-$documentId",
+            kind = DeadLetterKind.UNREADABLE_INBOUND,
+            reasonCode = "unreadable_event",
+            createdAtEpochMillis = createdAt,
+            documentType = "task",
+            documentId = documentId,
+            attempts = attempts,
+        )
+
+    private companion object {
+        /** A profile of another account — its rows are another account's business. */
+        const val FOREIGN_PROFILE: String = "profile-foreign"
+    }
 }

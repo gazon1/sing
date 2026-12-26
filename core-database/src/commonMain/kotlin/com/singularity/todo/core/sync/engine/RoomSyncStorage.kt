@@ -298,6 +298,14 @@ class RoomSyncStorage(
     /**
      * Shelves one dead letter.
      *
+     * The record has to belong to this cycle's scope before its kind decides what
+     * happens to it. The shelf is scoped, and a record of another profile belongs to
+     * another profile's shelf: a dead letter of another account's scope is not this
+     * cycle's to write, and writing it would put a row into another account's
+     * storage. The check is made here, in the adapter that owns the scope question,
+     * inside the transaction that holds the lease — not in the settlement, which
+     * writes what it is told to write.
+     *
      * The outbound kinds move a patch from the queue to the shelf: the row is written,
      * the marker is released and the claim is given back, in one transaction, and only
      * when the outbox record, the shadow and the in-flight marker all still say what
@@ -312,13 +320,9 @@ class RoomSyncStorage(
     ): Boolean =
         database.withWriteTransaction {
             val ours = leases.requireLive(scope, lease) ?: return@withWriteTransaction false
+            if (!isScopeOfCycle(scope, record.scope)) return@withWriteTransaction false
             if (record.kind == DeadLetterKind.UNREADABLE_INBOUND) {
                 settlement.shelveInbound(record)
-            } else if (!isScopeOfCycle(scope, record.scope)) {
-                // A dead letter for a record of another cycle's scope is not this
-                // cycle's to write: the shelf is scoped, and a record of another
-                // profile belongs to another profile's shelf.
-                false
             } else {
                 settlement.shelveOutbound(record, ours)
             }
