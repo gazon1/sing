@@ -27,11 +27,16 @@ import kotlin.time.Duration
  * cancels the periodic schedule too. They are not independent resources on Desktop, and
  * pretending otherwise would hide a real coupling.
  *
- * ## What Desktop does not get
+ * ## What Desktop gets now
  *
- * Work survives only while the process lives. A cycle missed because the app was closed is
- * not replayed — unlike Android, where WorkManager holds the request. The periodic path is
- * a latency floor, not a guarantee.
+ * The schedule is armed in the application's own database, so it survives the exit of the
+ * application: the next start finds the chain armed and the work runs at its boundary. The
+ * caveat above is the price of it — a push and the periodic schedule are the same job, so
+ * cancelling one cancels the other.
+ *
+ * The schedule still only runs while the application is open: the desktop has no operating
+ * system behind it to wake the process up. The boundary is kept, not replayed — a cycle
+ * missed because the app was closed is not run late, it is run at the next boundary.
  */
 class JvmSyncWorkScheduler(private val background: BackgroundWorkScheduler) : SyncWorkScheduler {
     override fun enqueuePush() {

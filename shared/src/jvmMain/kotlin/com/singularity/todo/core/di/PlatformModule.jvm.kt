@@ -61,7 +61,7 @@ import com.singularity.todo.core.sync.SyncPeriodicTrigger
 import com.singularity.todo.core.sync.work.JvmSyncWorkScheduler
 import com.singularity.todo.core.sync.work.SyncWorkScheduler
 import com.singularity.todo.core.work.BackgroundWorkScheduler
-import com.singularity.todo.core.work.JvmBackgroundWorkScheduler
+import com.singularity.todo.core.work.KmpWorkManagerBackgroundWorkScheduler
 import com.singularity.todo.feature.calendarSync.auth.GoogleAccessTokenProvider
 import com.singularity.todo.feature.calendarSync.auth.GoogleGrantRedeemer
 import com.singularity.todo.feature.calendarSync.auth.GoogleGrantRevoker
@@ -336,7 +336,9 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         // through a bare `get()`, so neither the Koin compiler's diagnostic nor the
         // DAO scan in PlatformModuleMirrorTest could see the dependency — a type that
         // is never named in a `get<X>()` is invisible to both. The binding itself is
-        // a background scope owned by the graph, identical to the Android one.
+        // a background scope owned by the graph, identical to the Android one. The
+        // background work scheduler uses it too: its command processor and the
+        // scheduler engine both live in it.
         single<CoroutineScope> { createBackgroundScope(crashReportingFailureHandler(get())) }
         single {
             com.singularity.todo.feature.pomodoro
@@ -406,11 +408,28 @@ fun jvmPlatformModule(applicationRoot: File): Module =
             )
         }
 
-        // WorkManager scheduler — JVM no-op stub (sync is not supported on desktop).
-        // Real, not a no-op: `SyncEngine` calls enqueuePush() on every sign-in, and this used
-        // to discard it silently. Registry row `SyncWorkScheduler` records why.
+        // The sync scheduler: the same port Android implements with WorkManager, here
+        // implemented by the app's own background work scheduler. `SyncEngine` calls
+        // enqueuePush() on every sign-in, and a no-op binding discarded it silently —
+        // Registry row `SyncWorkScheduler` records why.
         single<SyncWorkScheduler> { JvmSyncWorkScheduler(get()) }
-        single<BackgroundWorkScheduler> { JvmBackgroundWorkScheduler(get(), get(), get(), crashReporter = get()) }
+
+        // The desktop background work scheduler: the published Room-backed KMP
+        // WorkManager backend, running in the application's own database.
+        //
+        // The database is the application's — the backend keeps the scheduler state in
+        // tables it creates inside it and never closes it. The scope is the graph's
+        // background scope, and the clock is the graph's clock, so the schedule the tests
+        // see is the schedule the application runs.
+        single<BackgroundWorkScheduler> {
+            KmpWorkManagerBackgroundWorkScheduler(
+                catalog = get(),
+                database = get<AppDatabase>(),
+                clock = get(),
+                scope = get(),
+                crashReporter = get(),
+            )
+        }
 
         // ─── Calendar Sync ────────────────────────────────────────────────
 

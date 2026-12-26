@@ -340,8 +340,9 @@ private fun testOsPortModule(): Module =
         single<BuildProfilePort> { JvmBuildProfile() }
 
         // Inert for the rest, because their production forms are exactly what a test must
-        // not start: `JvmBackgroundWorkScheduler` and both `DelayLoop*PeriodicTrigger`s
-        // resolve a `CoroutineScope` and run a delay loop that outlives its own class and
+        // not start: the production background work scheduler claims the ownership of the
+        // application's database and owns a scheduler engine for the rest of the run, and
+        // the `DelayLoop*PeriodicTrigger` runs a delay loop that outlives its own class and
         // makes every later timing measurement depend on test ordering.
         single<BackgroundWorkScheduler> { InertBackgroundWorkScheduler() }
         single<Notifier> { RecordingNotifier() }

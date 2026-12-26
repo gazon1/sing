@@ -372,10 +372,11 @@ class InertSyncWorkScheduler : SyncWorkScheduler {
 /**
  * Records background work instead of scheduling it.
  *
- * The production `JvmBackgroundWorkScheduler` starts a daemon coroutine loop and keeps a
- * thread alive for the rest of the run. Under `same_thread` parallelism that loop survives
- * its own test class and makes every later timing measurement depend on how many tests ran
- * before it, so the test graph binds this instead.
+ * The production scheduler starts a coroutine that owns the scheduler engine, and the
+ * engine claims the ownership of the application's database. Under `same_thread`
+ * parallelism that would survive its own test class and make every later timing
+ * measurement depend on how many tests ran before it — and it would claim the database
+ * that another test owns — so the test graph binds this instead.
  */
 class InertBackgroundWorkScheduler : BackgroundWorkScheduler {
     val scheduled = mutableListOf<String>()
