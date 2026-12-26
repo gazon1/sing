@@ -36,6 +36,15 @@ material3 = "1.13.0"
 # Coroutines / DateTime
 coroutines = "1.11.0"
 datetime = "0.8.0"
+# kotlinx-datetime 0.8.0 removed `kotlinx.datetime.Instant`. The published
+# kmpworkmanager v4.1.0 is compiled against kotlinx-datetime 0.6.1 and its recurrence
+# arithmetic still calls that class, so on a plain 0.8.0 classpath the desktop daily and
+# weekly schedules die with a NoClassDefFoundError and never fire. The `0.8.0-0.6.x-compat`
+# build is the 0.8.0 code with the 0.6.x API restored; it is the version JetBrains publishes
+# for consumers that were compiled against 0.6.x. It is a JVM-only alignment: the library
+# that needs it is a JVM-only dependency, so the Android artifact keeps plain 0.8.0. See
+# the class KDoc of KmpWorkManagerBackgroundWorkScheduler.
+datetimeCompat = "0.8.0-0.6.x-compat"
 
 # Database / SQLDelight
 postgrestKt = "3.9.0"
@@ -244,6 +253,7 @@ kotlinx-coroutines-swing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-
 kotlinx-coroutines-debug = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-debug", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "kotlin-serialization" }
 kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "datetime" }
+datetime-compat = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "datetimeCompat" }
 # Persistent collections. The Compose compiler treats `ImmutableList` /
 # `ImmutableSet` / `ImmutableMap` as known-stable, so a composable parameter
 # declared with them is compared by `equals` instead of by identity — which is

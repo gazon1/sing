@@ -795,6 +795,12 @@ kotlin {
             implementation(libs.kmpworkmanager.core)
             implementation(libs.kmpworkmanager.jvm)
 
+            // The published backend is compiled against kotlinx-datetime 0.6.1 and still calls
+            // `kotlinx.datetime.Instant`, which 0.8.0 removed. The compat build is the 0.8.0
+            // code with the 0.6.x API restored; aligning the JVM variant with it keeps the
+            // daily and weekly schedules alive without touching the Android artifact.
+            implementation(libs.datetime.compat)
+
             // Koin
             implementation(libs.koin.core)
 

@@ -15,7 +15,7 @@ import com.singularity.todo.core.sync.SyncRepository
  * queued with no trace.
  *
  * So the *cycle* lives here in common code and both platforms reach it: Android through its
- * worker, Desktop through [JvmBackgroundWorkScheduler]. That is the "one background cycle,
+ * worker, Desktop through the JVM background scheduler. That is the "one background cycle,
  * two platforms" shape the worker KDoc already argues for when it routes through
  * [SyncRepository] instead of the engine.
  */

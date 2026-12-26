@@ -47,6 +47,7 @@ import com.singularity.todo.core.platform.DeviceMetadata
 import com.singularity.todo.core.platform.HostEnvironmentPort
 import com.singularity.todo.core.platform.JvmDeviceMetadata
 import com.singularity.todo.core.platform.JvmHostEnvironment
+import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.core.platform.haptics.Haptic
 import com.singularity.todo.core.platform.haptics.createHaptic
 import com.singularity.todo.core.security.ArchiveCrypto
@@ -412,9 +413,12 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         single<SyncWorkScheduler> { JvmSyncWorkScheduler(get()) }
         single<BackgroundWorkScheduler> {
             KmpWorkManagerBackgroundWorkScheduler(
-                get(),
-                get(),
-                get(),
+                catalog = get(),
+                clock = get(),
+                scope = get(),
+                // The wall-clock schedules are read in the zone the graph reads them in, not
+                // in a zone the adapter guesses for itself.
+                zone = get<TimeZoneProvider>().current(),
                 crashReporter = get(),
             )
         }

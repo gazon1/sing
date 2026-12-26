@@ -34,6 +34,14 @@ import kotlin.time.Clock
  *
  * The registry holds at most one coroutine per job id, so its size is bounded by the
  * catalogue rather than by how often anything is scheduled.
+ *
+ * ## Why this class is still here
+ *
+ * [KmpWorkManagerBackgroundWorkScheduler] is the JVM backend the graph binds today, but
+ * the two are not interchangeable yet: the published backend declares no
+ * `NETWORK_CONSTRAINTS` capability, so `BackgroundJob.requiresNetwork` cannot be honoured
+ * on the JVM. This implementation stays in the tree until that invariant has an answer -
+ * deleting it would trade a documented gap for an undocumented one.
  */
 class JvmBackgroundWorkScheduler(
     private val catalog: BackgroundJobCatalog,

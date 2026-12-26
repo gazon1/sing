@@ -38,8 +38,8 @@ class PruneLlmUsageJob(
      * No `try`/`catch` here, and that is deliberate.
      *
      * Both platforms already convert a thrown body into [JobOutcome.Failed]: the JVM
-     * executor catches and logs (`JvmBackgroundWorkScheduler.kt:144-151`) and the Android
-     * worker turns it into a retry with a capped back-off (`BackgroundJobWorker.kt:41`).
+     * background scheduler catches, reports and retries it, and the Android worker turns
+     * it into a retry with a capped back-off (`BackgroundJobWorker.kt:41`).
      * Catching here as well would duplicate that, and would need a type to catch —
      * `Throwable` trips detekt's `TooGenericExceptionCaught`, and the concrete alternative
      * is a `java.io` type, which `CommonMainJvmApiTest` correctly rejects because
