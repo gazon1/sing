@@ -78,13 +78,33 @@ interface BackgroundWorkScheduler {
  *
  * Every scheduler logs the outcome it receives, which is what keeps this type from
  * becoming a sealed hierarchy with no reader.
+ *
+ * ## Two kinds of failure, because the scheduler can do two different things about them
+ *
+ * [Failed] is a failure the scheduler may retry: the work is intact and the same attempt
+ * may succeed later — the network was down, the database was momentarily locked. The
+ * platform's own retry policy decides how often that happens and when it gives up.
+ *
+ * [FailedPermanently] is a failure a retry cannot fix: the credentials were rejected, the
+ * configuration is wrong, the request itself was refused. Retrying it spends the user's
+ * battery to arrive at the same answer, so it is terminal — the work item ends, and the
+ * reason is reported.
+ *
+ * The distinction was missing, and the two backends disagreed about the consequence:
+ * Android's worker retried *every* failure (including a rejected password, four times),
+ * while the desktop scheduler only logged it. A job that knows the difference says so
+ * here, once, and each platform maps it onto its own retry mechanism.
  */
 sealed interface JobOutcome {
     data object Success : JobOutcome
 
     data class Skipped(val reason: String) : JobOutcome
 
+    /** A failure the scheduler may retry under its own policy. */
     data class Failed(val error: Throwable) : JobOutcome
+
+    /** A failure a retry cannot fix. Terminal: the work item ends here. */
+    data class FailedPermanently(val error: Throwable) : JobOutcome
 }
 
 /**

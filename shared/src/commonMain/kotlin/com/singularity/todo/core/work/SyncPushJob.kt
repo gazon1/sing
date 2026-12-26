@@ -15,9 +15,28 @@ import com.singularity.todo.core.sync.SyncRepository
  * queued with no trace.
  *
  * So the *cycle* lives here in common code and both platforms reach it: Android through its
- * worker, Desktop through [JvmBackgroundWorkScheduler]. That is the "one background cycle,
+ * worker, Desktop through its own durable scheduler. That is the "one background cycle,
  * two platforms" shape the worker KDoc already argues for when it routes through
  * [SyncRepository] instead of the engine.
+ *
+ * ## The cycle belongs to the coordinator, not to this job
+ *
+ * [SyncRepository.syncOnce] is the coordinator's own entry point: it asks
+ * `SyncCoordinator` for a cycle and waits for that cycle to finish. Nothing here decides
+ * *which* profile or account the cycle runs under — the coordinator resolves the scope at
+ * cycle time, from the session and the active profile, and refuses to start a cycle while
+ * an account switch holds the cycle still.
+ *
+ * That is what keeps a scheduled sync from being a second, unguarded path to the cycle: the
+ * job cannot start a cycle of its own, and two scheduled syncs for the same scope collapse
+ * into one cycle inside the coordinator rather than two cycles side by side.
+ *
+ * ## What the outcome means to the scheduler
+ *
+ * The mapping is [toJobOutcome]: a partial failure is a failure, a refusal by the server is
+ * permanent, and a network that was down is worth another attempt. Each platform turns
+ * those two kinds of failure into its own retry mechanism; which failures are permanent is
+ * decided here, once.
  */
 class SyncPushJob(private val syncRepository: SyncRepository) : BackgroundJob {
     override val id: String = ID
@@ -25,33 +44,7 @@ class SyncPushJob(private val syncRepository: SyncRepository) : BackgroundJob {
     override suspend fun run(): JobOutcome {
         val outcome = syncRepository.syncOnce()
         log(outcome)
-        return when (outcome) {
-            is SyncOutcome.Completed -> {
-                if (outcome.push.isFailure || outcome.pull.isFailure) {
-                    // A partial failure is still a failure: one half of the cycle did not
-                    // land, and reporting success would let the caller stand down.
-                    JobOutcome.Failed(
-                        outcome.push.exceptionOrNull()
-                            ?: outcome.pull.exceptionOrNull()
-                            ?: IllegalStateException("sync cycle partially failed"),
-                    )
-                } else {
-                    JobOutcome.Success
-                }
-            }
-
-            // NothingToDo means no active sync scope (signed out or no profile), or the
-            // coordinator was closed. The work is intact; the scheduler decides what to do.
-            is SyncOutcome.NothingToDo -> {
-                JobOutcome.Skipped("nothing to do")
-            }
-
-            // The cycle could not start — in practice a local read failed, so the patches
-            // are still queued and nothing has been lost. The work is intact, not lost.
-            is SyncOutcome.CouldNotStart -> {
-                JobOutcome.Failed(outcome.error)
-            }
-        }
+        return outcome.toJobOutcome()
     }
 
     private fun log(outcome: SyncOutcome) {
