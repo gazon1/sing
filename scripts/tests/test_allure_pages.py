@@ -811,13 +811,21 @@ class PublicationContractTest(unittest.TestCase):
         self.assertEqual(ap.safe_report_path("2026-11-11_run.1"), "2026-11-11_run.1")
 
     def test_the_tarball_caps_sit_above_the_published_branch(self):
-        # The branch holds the legacy root-level reports (~25 000 files) plus
-        # the retention window: twenty reports per population, ~4 900 files
-        # each. A cap below that is a pipeline that fails on the day the
-        # history grows past it, which is what 20 000 members did — the branch
-        # holds 25 249 members today.
-        self.assertGreater(ap.MAX_TAR_MEMBERS, 25_000 + 2 * 20 * 5_000)
-        self.assertGreater(ap.MAX_TAR_BYTES, 2 * 1024 * 1024 * 1024)
+        # The branch holds the retention window: twenty reports per
+        # population, two populations, and a report carries its own Allure
+        # history, so it grows with the suite. Measured on 2026-12-26: 289 858
+        # tarball members and 4 346 510 769 bytes of files (4.05 GiB, one
+        # report at 7 216 files and 122 MB). A cap below that is a pipeline
+        # that fails on the day the history grows past it — which is what the
+        # 4 GiB byte cap did: the nightly publication refused the branch it
+        # had itself published.
+        #
+        # The measurement is a date-stamped fact, not a formula: re-measure
+        # the branch and raise the caps in the same commit when it grows.
+        measured_members = 289_858
+        measured_bytes = 4_346_510_769
+        self.assertGreater(ap.MAX_TAR_MEMBERS, 2 * measured_members)
+        self.assertGreater(ap.MAX_TAR_BYTES, 2 * measured_bytes)
 
 
     def test_cli_reports_a_filesystem_failure_as_a_publication_error(self):
