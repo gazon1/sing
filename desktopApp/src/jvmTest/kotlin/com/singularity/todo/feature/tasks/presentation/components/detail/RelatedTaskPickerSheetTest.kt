@@ -32,8 +32,10 @@ import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.TestUsers
 import com.singularity.todo.test.helpers.assertTagDisplayed
+import com.singularity.todo.test.helpers.assertTagFocused
 import com.singularity.todo.test.helpers.assertTagNotEnabled
 import com.singularity.todo.test.helpers.assertTagNotExists
+import com.singularity.todo.test.helpers.assertTagTextEquals
 import com.singularity.todo.test.helpers.awaitAnyDisplayed
 import com.singularity.todo.test.helpers.awaitText
 import com.singularity.todo.test.helpers.clickTag
@@ -55,6 +57,41 @@ import org.junit.jupiter.api.Tag as JUnitTag
 @OptIn(ExperimentalTestApi::class)
 @JUnitTag("fast")
 class RelatedTaskPickerSheetTest {
+    @Test
+    fun `the search field takes the focus when the picker opens`() =
+        runIsolatedComposeTest {
+            val now = Instant.parse("2026-01-01T00:00:00Z")
+            val uid = TestUsers.DEFAULT
+            val taskRepo =
+                FakeTaskRepository().apply {
+                    add(task("t-cur", "Current", uid, now))
+                    add(task("t-a", "Alpha one", uid, now))
+                }
+            val projectRepo = FakeProjectsRepository()
+            val index = FakeSearchTextIndex(taskRepo, FakeNotesRepository(), projectRepo, FakeTagsRepository())
+
+            setContent {
+                PickerHarness(
+                    taskId = TaskId("t-cur"),
+                    searchIndex = index,
+                    projectsRepo = projectRepo,
+                    onAdded = { _, _ -> },
+                )
+            }
+
+            // The person who opened the sheet came to name a task, so the sheet
+            // puts the focus in its search field by itself.
+            clickTag("open_picker")
+            awaitAnyDisplayed(TestTags.RELATED_TASK_PICKER_SEARCH)
+
+            assertTagFocused(TestTags.RELATED_TASK_PICKER_SEARCH)
+
+            // The focus is not a decoration: the keystrokes land in that field.
+            typeIntoTag(TestTags.RELATED_TASK_PICKER_SEARCH, "Alpha")
+            assertTagTextEquals(TestTags.RELATED_TASK_PICKER_SEARCH, "Alpha")
+            awaitAnyDisplayed(TestTags.relatedTaskCandidate("t-a"))
+        }
+
     @Test
     fun `related tasks section shows fallback for unavailable relation and allows remove only when present`() =
         runIsolatedComposeTest {

@@ -22,7 +22,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +41,7 @@ import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.core.ui.components.sheet.PickerSearchField
+import com.singularity.todo.core.ui.focus.RequestPrimaryInputFocus
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.tags.CreateTagInput
@@ -127,7 +127,7 @@ fun TagsPickerSheet(
     var createFailed by remember { mutableStateOf(false) }
 
     val searchFocus = remember { FocusRequester() }
-    LaunchedEffect(searchFocus) { searchFocus.requestFocus() }
+    RequestPrimaryInputFocus(searchFocus)
 
     fun select(id: TagId) {
         if (!selected.contains(id)) selected.add(id)

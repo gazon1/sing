@@ -7,6 +7,15 @@
 #
 # The offset is asserted through the row's tag: the tag names the state — a
 # reminder is set — and not the copy, which is localized.
+#
+# The due date is moved to tomorrow before the reminder is set, and the reason
+# is the clock. A relative reminder counts back from the due moment, and a
+# task whose date is today has that moment at noon (a task without a time
+# counts back from noon — `dueInstant`). A run that happens after noon asks
+# for a reminder that is already in the past, and the app refuses it «That
+# reminder time is already in the past»: the flow would pass in the
+# morning and fail in the evening, which is the worst kind of failure to own.
+# Tomorrow's noon is ahead of the run whatever hour it is.
 appId: com.singularity.todo
 name: tasks-planning-reminder
 tags:
@@ -30,6 +39,28 @@ tags:
     visible:
       id: task_editor_title_input
     timeout: 5000
+# The due date first: the reminder counts back from it, and a task due today
+# has its moment at noon — a reminder on it is in the past after noon.
+- scrollUntilVisible:
+    element:
+      id: task_editor_due_row
+    direction: DOWN
+    timeout: 8000
+- tapOn:
+    id: task_editor_due_row
+- extendedWaitUntil:
+    visible:
+      id: task_scheduling_sheet
+    timeout: 8000
+# «Завтра» — the preset that moves the date to tomorrow.
+- tapOn:
+    id: task_scheduling_tomorrow_chip
+- tapOn:
+    id: task_scheduling_confirm
+- extendedWaitUntil:
+    notVisible:
+      id: task_scheduling_sheet
+    timeout: 8000
 # The reminder row sits under the due-date row; scroll it into view.
 - scrollUntilVisible:
     element:
