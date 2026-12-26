@@ -137,6 +137,24 @@ dependencyResolutionManagement {
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
         }
         mavenCentral()
+        // JitPack serves the published Room-backed KMP WorkManager backend.
+        //
+        // The repository is restricted to the one group it owns: an
+        // unrestricted JitPack entry would let any `com.github.*` coordinate
+        // resolve from a source nobody in this build reviewed, and JitPack
+        // answers such coordinates with whatever the upstream repository
+        // happens to publish.
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = "JitPack"
+                    url = uri("https://jitpack.io")
+                }
+            }
+            filter {
+                includeGroup("com.github.gazon1.kmpworkmanager")
+            }
+        }
     }
 }
 

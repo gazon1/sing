@@ -817,6 +817,15 @@ kotlin {
             implementation(libs.androidx.navigation3.ui.desktop)
             // lifecycle-viewmodel-navigation3: rememberViewModelStoreNavEntryDecorator for JVM
             implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+
+            // KMP WorkManager — the published Room-backed durable backend.
+            //
+            // JVM-only: the Android side keeps the platform WorkManager adapter
+            // (the OS owns the schedule there), and this backend is the desktop
+            // counterpart that persists the schedule in the app's own Room
+            // database. It brings the core runtime and the Room scheduler
+            // engine transitively.
+            implementation(libs.kmpworkmanager.jvm.durable)
         }
 
         commonTest.dependencies {
