@@ -1,0 +1,198 @@
+package com.singularity.todo.core.sync.engine
+
+import androidx.room3.executeSQL
+import androidx.room3.useWriterConnection
+import com.singularity.todo.core.database.AppDatabase
+import com.singularity.todo.core.database.DatabaseTestFixture
+import io.github.gazon1.syncengine.contract.SyncShadowConfirmation
+import io.github.gazon1.syncengine.contract.SyncShadowConfirmationOutcome
+import io.github.gazon1.syncengine.contract.SyncValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The lease and the transaction the confirmation is written under.
+ *
+ * The two failures a confirmation has to survive are the scope that moved on and
+ * the transaction that did not commit. Both are proved against a real database:
+ * the first because the incarnation rows are the database's, the second because
+ * only the database can roll back.
+ */
+class RoomSyncConfirmPulledDocumentLeaseTest {
+    private lateinit var fixture: DatabaseTestFixture
+    private lateinit var db: AppDatabase
+    private lateinit var leases: SyncScopeLeaseIssuer
+    private lateinit var storage: RoomSyncStorage
+
+    @BeforeTest
+    fun setUp() {
+        fixture = DatabaseTestFixture.inMemory()
+        db = fixture.database()
+        leases = SyncScopeLeaseIssuer(db.syncStateDao())
+        storage = RoomSyncStorage(db, leases)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        fixture.close()
+    }
+
+    @Test
+    fun `a stale lease is refused and nothing is written`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+            // The account switched: the incarnation moved on and the lease with it.
+            db.syncStateDao().rotateOwnerIncarnation(OWNER)
+
+            val outcome = storage.confirmPulledDocument(scope, confirmation(), lease)
+
+            assertEquals(SyncShadowConfirmationOutcome.ScopeGone, outcome)
+            assertNull(db.syncShadowDao().get(OWNER, PROFILE, "task", "doc-1"))
+        }
+
+    @Test
+    fun `a lease of another account is refused`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val lease = leases.mint(engineScope(ownerId = OTHER_OWNER))
+            assertNotNull(lease)
+
+            val scope = engineScope()
+            val outcome = storage.confirmPulledDocument(scope, confirmation(), lease)
+
+            assertEquals(SyncShadowConfirmationOutcome.ScopeGone, outcome)
+            assertNull(db.syncShadowDao().get(OWNER, PROFILE, "task", "doc-1"))
+        }
+
+    @Test
+    fun `a deleted profile is refused`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+            db.profileDao().deleteById(PROFILE)
+
+            val outcome = storage.confirmPulledDocument(scope, confirmation(), lease)
+
+            assertEquals(SyncShadowConfirmationOutcome.ScopeGone, outcome)
+            assertNull(db.syncShadowDao().get(OWNER, PROFILE, "task", "doc-1"))
+        }
+
+    @Test
+    fun `a recreated profile is a new incarnation and the old lease is refused`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+            db.profileDao().deleteById(PROFILE)
+            db.profileDao().upsert(profileRow(PROFILE))
+
+            val outcome = storage.confirmPulledDocument(scope, confirmation(), lease)
+
+            assertEquals(SyncShadowConfirmationOutcome.ScopeGone, outcome)
+            assertNull(db.syncShadowDao().get(OWNER, PROFILE, "task", "doc-1"))
+        }
+
+    @Test
+    fun `a failed confirmation writes nothing and reports no outcome`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            db.useWriterConnection { connection ->
+                connection.executeSQL(
+                    "CREATE TRIGGER boom BEFORE INSERT ON sync_shadow BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+                )
+            }
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+
+            val failure =
+                runCatching {
+                    storage.confirmPulledDocument(scope, confirmation(), lease)
+                }.exceptionOrNull()
+
+            assertNotNull(failure)
+            assertNull(db.syncShadowDao().get(OWNER, PROFILE, "task", "doc-1"))
+        }
+
+    @Test
+    fun `a cancelled confirmation writes nothing and reports no outcome`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+            val job = Job(coroutineContext[Job])
+            val child = CoroutineScope(coroutineContext + job)
+            // The cancellation happens inside the write transaction: the scope is
+            // resolved there, so the transaction is already open when the job dies.
+            val cancelling =
+                RoomSyncStorage(
+                    db,
+                    leases,
+                    SyncDocumentScopeResolver { _, _ ->
+                        job.cancel()
+                        scope
+                    },
+                )
+
+            val failure =
+                runCatching {
+                    child.async { cancelling.confirmPulledDocument(scope, confirmation(), lease) }.await()
+                }.exceptionOrNull()
+
+            assertNotNull(failure)
+            assertTrue(failure is kotlinx.coroutines.CancellationException)
+            assertNull(db.syncShadowDao().get(OWNER, PROFILE, "task", "doc-1"))
+        }
+
+    @Test
+    fun `a confirmation that is replayed after a failure completes safely`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            db.useWriterConnection { connection ->
+                connection.executeSQL(
+                    "CREATE TRIGGER boom BEFORE INSERT ON sync_shadow BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+                )
+            }
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+            runCatching { storage.confirmPulledDocument(scope, confirmation(), lease) }
+            db.useWriterConnection { connection ->
+                connection.executeSQL("DROP TRIGGER boom")
+            }
+
+            val outcome = storage.confirmPulledDocument(scope, confirmation(), lease)
+
+            assertEquals(SyncShadowConfirmationOutcome.Confirmed, outcome)
+            val record = storage.loadShadow(scope, "task", "doc-1")
+            assertEquals(3L, record?.confirmedVersion)
+            assertEquals(mapOf("title" to SyncValue.Text("from the server")), record?.confirmedFields)
+        }
+
+    private fun confirmation(
+        version: Long = 3,
+        title: String = "from the server",
+    ): SyncShadowConfirmation =
+        SyncShadowConfirmation(
+            documentType = "task",
+            documentId = "doc-1",
+            confirmedVersion = version,
+            confirmedFields = mapOf("title" to SyncValue.Text(title)),
+        )
+}
