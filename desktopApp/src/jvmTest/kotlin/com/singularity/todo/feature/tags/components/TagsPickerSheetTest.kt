@@ -19,7 +19,9 @@ import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.fakes.TestUsers
 import com.singularity.todo.test.helpers.assertTagDisplayed
+import com.singularity.todo.test.helpers.assertTagFocused
 import com.singularity.todo.test.helpers.assertTagNotExists
+import com.singularity.todo.test.helpers.assertTagTextEquals
 import com.singularity.todo.test.helpers.awaitAnyDisplayed
 import com.singularity.todo.test.helpers.awaitText
 import com.singularity.todo.test.helpers.clickTag
@@ -36,6 +38,24 @@ import org.junit.jupiter.api.Tag as JUnitTag
 @OptIn(ExperimentalTestApi::class)
 @JUnitTag("fast")
 class TagsPickerSheetTest {
+    @Test
+    fun `the search field takes the focus when the sheet opens`() =
+        runIsolatedComposeTest {
+            val repo = FakeTagsRepository().apply { seed(tag("a", "Alpha"), tag("b", "Beta")) }
+            setContent { Picker(repo) }
+
+            awaitAnyDisplayed(TestTags.TAGS_PICKER_SEARCH)
+
+            // The sheet was opened to narrow a list by typing, so the field takes
+            // the focus by itself — no tap on it, and no other control in the way.
+            assertTagFocused(TestTags.TAGS_PICKER_SEARCH)
+
+            // The focus is not a decoration: the keystrokes land in that field.
+            typeIntoTag(TestTags.TAGS_PICKER_SEARCH, "alp")
+            assertTagTextEquals(TestTags.TAGS_PICKER_SEARCH, "alp")
+            awaitAnyDisplayed(TagsPickerTestTags.row("Alpha"))
+        }
+
     @Test
     fun `tag search filters locally and clearing the query restores the list`() =
         runIsolatedComposeTest {

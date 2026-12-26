@@ -32,14 +32,57 @@ jobs:
       uses: ./.github/actions/setup-jvm-gradle
       with:
         cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+    - name: Read the Kotlin version the scan would compile
+      id: toolchain
+      env:
+        CODEQL_MAX_KOTLIN: 2.4.30
+      run: |-
+        set -euo pipefail
+        kotlin_version="$(sed -n 's/^kotlin = "\(.*\)"$/\1/p' gradle/libs.versions.toml | head -1)"
+        [ -n "$kotlin_version" ] || {
+          echo "::error::the Kotlin version is not declared in gradle/libs.versions.toml"
+          exit 1
+        }
+        codeql_max="$CODEQL_MAX_KOTLIN"
+        # `sort -V` orders the two versions the way a human reads them, so
+        # "2.5.0" is newer than "2.4.30" and "2.4.10" is older.
+        newest="$(printf '%s\n%s\n' "$codeql_max" "$kotlin_version" | sort -V | tail -1)"
+        if [ "$newest" = "$kotlin_version" ] && [ "$kotlin_version" != "$codeql_max" ]; then
+          echo "paused=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "paused=false" >> "$GITHUB_OUTPUT"
+        fi
+        echo "kotlin=$kotlin_version" >> "$GITHUB_OUTPUT"
+        echo "the scan would compile Kotlin $kotlin_version; the extractor accepts up to $codeql_max"
     - name: Initialize CodeQL
+      if: steps.toolchain.outputs.paused != 'true'
       uses: github/codeql-action/init@1ae25a2e63a270ed588caaa7e9f2d4e9e29179c2 # v4
       with:
         languages: ${{ matrix.language }}
         build-mode: manual
     - name: Build the Kotlin sources
+      if: steps.toolchain.outputs.paused != 'true'
       run: ./gradlew --no-build-cache :shared:compileKotlinJvm :core-base:compileKotlinJvm
     - name: Perform CodeQL Analysis
+      if: steps.toolchain.outputs.paused != 'true'
       uses: github/codeql-action/analyze@1ae25a2e63a270ed588caaa7e9f2d4e9e29179c2 # v4
       with:
         category: /language:${{ matrix.language }}
+    - name: Report the paused scan
+      if: steps.toolchain.outputs.paused == 'true'
+      env:
+        KOTLIN: ${{ steps.toolchain.outputs.kotlin }}
+      run: |-
+        set -euo pipefail
+        {
+          echo "## CodeQL: the Kotlin scan is paused"
+          echo ""
+          echo "The CodeQL extractor refuses to instrument Kotlin $KOTLIN: every published"
+          echo "bundle accepts Kotlin below 2.4.30, and the refusal is in the compiler"
+          echo "plugin, so the build fails before the scanner reads a line of the code."
+          echo ""
+          echo "The scan runs again when a bundle accepts this Kotlin — tracked in"
+          echo "issue #4012 and in the ADR"
+          echo "2026-12-25-the-codeql-scan-waits-for-a-compiler-it-can-instrument.md."
+        } >> "$GITHUB_STEP_SUMMARY"
+        echo "::notice::the CodeQL Kotlin scan is paused: the extractor cannot instrument Kotlin $KOTLIN"

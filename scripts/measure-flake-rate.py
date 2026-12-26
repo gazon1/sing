@@ -108,7 +108,7 @@ import importlib.util  # noqa: E402
 
 from traceability.junit_xml import (  # noqa: E402
     TestCaseResult,
-    parse_junit,
+    parse_junit_file,
     parse_junit_file_strict,
 )
 
@@ -124,6 +124,18 @@ _flaky_spec.loader.exec_module(_check_flaky)  # type: ignore[union-attr]
 # is therefore the number of *failed attempts* for an otherwise-passing test.
 # The reader counts them (`TestCaseResult.flaky_attempts`).
 
+def _result_files(directory: pathlib.Path) -> list[pathlib.Path]:
+    """Every JUnit XML file under ``directory``, recursively, in a stable order.
+
+    A run directory is the ROOT of one attempt of the flake workflow: Gradle
+    writes its XML under `<root>/<module>/build/test-results/<source set>/`,
+    so the reports are NOT in the root itself. The glob is recursive because
+    the root is a container of source sets, not a source set.
+    """
+    if not directory.is_dir():
+        return []
+    return sorted(directory.glob("**/*.xml"))
+
 def _flaky_failure_count(directory: pathlib.Path) -> dict[str, int]:
     """test id -> number of `<flakyFailure>` children across every run XML.
 
@@ -135,16 +147,15 @@ def _flaky_failure_count(directory: pathlib.Path) -> dict[str, int]:
     the same file is how the annotation script and the console reporter came to
     disagree about what had failed.
 
-    The file glob stays local because it differs from the reader's: this counts
-    recursively over every `*.xml` under the run directory, while the reader's
-    `iter_result_files` selects the XML files of ONE directory — the top level
-    only, and by any name (Gradle names its reports after the test class,
-    Maestro after the flow).
+    The file glob is local: this counts recursively over every `*.xml` under
+    the run directory, while the reader's `iter_result_files` selects the XML
+    files of ONE directory — the top level only, and by any name (Gradle names
+    its reports after the test class, Maestro after the flow).
     """
     counts: dict[str, int] = {}
     if not directory.is_dir():
         return counts
-    for xml_file in sorted(directory.glob("**/*.xml")):
+    for xml_file in _result_files(directory):
         try:
             results = parse_junit_file_strict(xml_file)
         except (ET.ParseError, OSError):
@@ -157,8 +168,21 @@ def _flaky_failure_count(directory: pathlib.Path) -> dict[str, int]:
 
 
 def _per_run_status(directory: pathlib.Path) -> dict[str, str]:
-    """test id -> terminal status for one run's JUnit XML directory."""
-    results = parse_junit([directory])
+    """test id -> terminal status for one run's JUnit XML directory.
+
+    The run directory is the ROOT of an attempt, not the directory of a test
+    source set: the XML of a Gradle run lives at
+    `<attempt>/shared/build/test-results/jvmTest/*.xml`, two levels below the
+    root the workflow hands over. The reader's `iter_result_files` selects the
+    top level of the directory it is given, so reading the attempt root with
+    it found nothing — and the measurement reported "no JUnit XML found in any
+    run directory" for every nightly run, which is the sound of a detector that
+    measures nothing. The recursion is the fix; the reader's contract stays
+    the reader's.
+    """
+    results: list[TestCaseResult] = []
+    for xml_file in _result_files(directory):
+        results.extend(parse_junit_file(xml_file))
     return {f"{r.classname}::{r.name}": r.status for r in results}
 
 

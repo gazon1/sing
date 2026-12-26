@@ -14,6 +14,22 @@ amends "../lib/Workflow.pkl"
 
 import "../lib/Policy.pkl" as Policy
 
+// The highest Kotlin the CodeQL extractor accepts.
+//
+// Every published CodeQL bundle refuses to compile a Kotlin newer than this:
+// the Kotlin extractor of the bundle checks the compiler version it is asked
+// to instrument and refuses the build outright — "Kotlin version 2.5.0 is too
+// recent. CodeQL currently supports versions below 2.4.30" (bundle 2.27.7,
+// the newest one published as of 2026-12-25). The refusal is in the compiler
+// plugin, so it fires for EVERY Kotlin compilation of the build, not only for
+// the sources the scanner wanted.
+//
+// The number is a fact about the tool, and it moves when the tool moves: when
+// a bundle accepts the Kotlin of this repository, this number moves with it
+// and the scan below comes back on its own. ADR
+// `2026-12-25-the-codeql-scan-waits-for-a-compiler-it-can-instrument.md`.
+local const CODEQL_MAX_KOTLIN = "2.4.30"
+
 name = "CodeQL"
 
 on {
@@ -59,8 +75,47 @@ jobs {
     steps {
       Policy.checkoutWithName("Checkout repository")
       Policy.setupJvmGradleWithKeyAndName("Set up JVM + Gradle", "${{ secrets.GRADLE_ENCRYPTION_KEY }}")
+      // The scan runs only when the tool can instrument the compiler this
+      // repository uses. The version is read from the version catalog — the
+      // one place the Kotlin of the repository is written down — and compared
+      // with the highest version the extractor accepts.
+      //
+      // The comparison is the point: the scan is not switched off, it is
+      // switched off for exactly one reason, and the reason is visible in the
+      // run. A workflow that failed every week because the tool cannot read
+      // the code is a red check that teaches everyone to ignore red; a
+      // workflow that says "the scan waits for a compiler it can instrument"
+      // says the truth and comes back by itself.
+      new {
+        id = "toolchain"
+        name = "Read the Kotlin version the scan would compile"
+        env {
+          ["CODEQL_MAX_KOTLIN"] = CODEQL_MAX_KOTLIN
+        }
+        run =
+"""
+          set -euo pipefail
+          kotlin_version="$(sed -n 's/^kotlin = "\\(.*\\)"$/\\1/p' gradle/libs.versions.toml | head -1)"
+          [ -n "$kotlin_version" ] || {
+            echo "::error::the Kotlin version is not declared in gradle/libs.versions.toml"
+            exit 1
+          }
+          codeql_max="$CODEQL_MAX_KOTLIN"
+          # `sort -V` orders the two versions the way a human reads them, so
+          # "2.5.0" is newer than "2.4.30" and "2.4.10" is older.
+          newest="$(printf '%s\\n%s\\n' "$codeql_max" "$kotlin_version" | sort -V | tail -1)"
+          if [ "$newest" = "$kotlin_version" ] && [ "$kotlin_version" != "$codeql_max" ]; then
+            echo "paused=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "paused=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "kotlin=$kotlin_version" >> "$GITHUB_OUTPUT"
+          echo "the scan would compile Kotlin $kotlin_version; the extractor accepts up to $codeql_max"
+          """
+      }
       new {
         name = "Initialize CodeQL"
+        `if` = "steps.toolchain.outputs.paused != 'true'"
         uses = "github/codeql-action/init"
         with {
           ["languages"] = "${{ matrix.language }}"
@@ -73,6 +128,7 @@ jobs {
       // the cache policy in one place.
       new {
         name = "Build the Kotlin sources"
+        `if` = "steps.toolchain.outputs.paused != 'true'"
         run = "./gradlew --no-build-cache :shared:compileKotlinJvm :core-base:compileKotlinJvm"
       }
       // `manual`, not `none` and not `autobuild`.
@@ -93,10 +149,37 @@ jobs {
       // extractor sees the compiled classes and maps them back to sources.
       new {
         name = "Perform CodeQL Analysis"
+        `if` = "steps.toolchain.outputs.paused != 'true'"
         uses = "github/codeql-action/analyze"
         with {
           ["category"] = "/language:${{ matrix.language }}"
         }
+      }
+      // The scan did not run, and the run says so out loud. A paused gate
+      // that looks like a green gate is a lie; a paused gate that names its
+      // blocker and the issue that tracks it is a pause.
+      new {
+        name = "Report the paused scan"
+        `if` = "steps.toolchain.outputs.paused == 'true'"
+        env {
+          ["KOTLIN"] = "${{ steps.toolchain.outputs.kotlin }}"
+        }
+        run =
+"""
+          set -euo pipefail
+          {
+            echo "## CodeQL: the Kotlin scan is paused"
+            echo ""
+            echo "The CodeQL extractor refuses to instrument Kotlin $KOTLIN: every published"
+            echo "bundle accepts Kotlin below 2.4.30, and the refusal is in the compiler"
+            echo "plugin, so the build fails before the scanner reads a line of the code."
+            echo ""
+            echo "The scan runs again when a bundle accepts this Kotlin — tracked in"
+            echo "issue #4012 and in the ADR"
+            echo "2026-12-25-the-codeql-scan-waits-for-a-compiler-it-can-instrument.md."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice::the CodeQL Kotlin scan is paused: the extractor cannot instrument Kotlin $KOTLIN"
+          """
       }
     }
   }

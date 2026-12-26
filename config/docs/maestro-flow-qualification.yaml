@@ -3569,57 +3569,57 @@ qualifications:
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/tasks/21-planning-reminder.yaml:
-    fingerprint: sha256:abbd67c980f200a7dfb8df25d1412e7d700b6a35f5feba7b34677343e4a138c8
-    qualified_at: '2026-11-26'
+    fingerprint: sha256:db447c0a23e702dea1109da51e9bde5088326a167c7e6bdec293d0ee7c16924f
+    qualified_at: '2026-12-26'
     environment:
       kind: emulator
       api: 36
       device: sdk_gphone64_x86_64
-      serial: emulator-5590
-    commit: 3c637206d564
-    apk_commit_sha: 3c637206d564
+      serial: emulator-5554
+    commit: d659ccf12cc0
+    apk_commit_sha: d659ccf12cc0
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
       outcome: pass
       reason: test passed
-      results_dir: build/diagnostics/qualify-r16/Maestro/flows/tasks/21-planning-reminder/attempt-1
-      junit: build/diagnostics/qualify-r16/Maestro/flows/tasks/21-planning-reminder/attempt-1/21-planning-reminder.xml
+      results_dir: build/maestro-qualification/Maestro/flows/tasks/21-planning-reminder/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/tasks/21-planning-reminder/attempt-1/21-planning-reminder.xml
       environment:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5590
-      commit: 3c637206d564
-      apk_commit_sha: 3c637206d564
+        serial: emulator-5554
+      commit: d659ccf12cc0
+      apk_commit_sha: d659ccf12cc0
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
       outcome: pass
       reason: test passed
-      results_dir: build/diagnostics/qualify-r16/Maestro/flows/tasks/21-planning-reminder/attempt-2
-      junit: build/diagnostics/qualify-r16/Maestro/flows/tasks/21-planning-reminder/attempt-2/21-planning-reminder.xml
+      results_dir: build/maestro-qualification/Maestro/flows/tasks/21-planning-reminder/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/tasks/21-planning-reminder/attempt-2/21-planning-reminder.xml
       environment:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5590
-      commit: 3c637206d564
-      apk_commit_sha: 3c637206d564
+        serial: emulator-5554
+      commit: d659ccf12cc0
+      apk_commit_sha: d659ccf12cc0
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
       outcome: pass
       reason: test passed
-      results_dir: build/diagnostics/qualify-r16/Maestro/flows/tasks/21-planning-reminder/attempt-3
-      junit: build/diagnostics/qualify-r16/Maestro/flows/tasks/21-planning-reminder/attempt-3/21-planning-reminder.xml
+      results_dir: build/maestro-qualification/Maestro/flows/tasks/21-planning-reminder/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/tasks/21-planning-reminder/attempt-3/21-planning-reminder.xml
       environment:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5590
-      commit: 3c637206d564
-      apk_commit_sha: 3c637206d564
+        serial: emulator-5554
+      commit: d659ccf12cc0
+      apk_commit_sha: d659ccf12cc0
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/tasks/logbook/TASK-LOG-01.yaml:
@@ -4948,15 +4948,18 @@ exceptions:
       is a reviewed admission for the contract-text change only.'
     evidence: gazon1/sing#3435
   Maestro/flows/profile/02-isolation.yaml:
-    fingerprint: sha256:0d3e698a1bbbe0c3e657aa3ab55afa6b7763bdbd706289a02a045341df7d1ad1
-    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
-      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
-      the helper it runs only gained comment lines -- the helper''s steps, its selectors
-      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
-      no selector, timing, navigation, assertion, or seeded data changed. Requalification
-      on device is required before treating this as runtime-qualified; this exception
-      is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#3435
+    fingerprint: sha256:d49674369eb3030e44682948bcd4f94e75426a49a533f0288c636628d4414d92
+    reason: 'Fingerprint changed by #4014: the flow now taps the name field before
+      it types, and retypes the name until the field holds it. The change makes the
+      flow stricter, not weaker -- the profile it asserts on (`profile_item_work`)
+      is the same one, the seeded data is the same, the scope is the same, and the
+      flow gained a wait on the typed name rather than losing an assertion. It is
+      admitted because the input injection on a loaded CI host dropped a character
+      (2026-12-25, CI run 51816461730: the profile came out as "Wrk"), and the flow
+      typed into a field it never tapped. Requalification on device is still required
+      before treating this as runtime-qualified; this exception is a reviewed admission
+      for the strengthened flow only.'
+    evidence: gazon1/sing#4014
   Maestro/flows/search/02-cyrillic.yaml:
     fingerprint: sha256:99df3c180016c2c867e890f3e45fd81492572335fc5d15d9f43ee0bb36c19d67
     reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
@@ -5349,16 +5352,6 @@ exceptions:
     evidence: gazon1/sing#3435
   Maestro/flows/tasks/09-rename-empty.yaml:
     fingerprint: sha256:3e948189100e10adf7b4c3988acddff902f373292bea35cb4ec81c992b8b9dba
-    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
-      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
-      the helper it runs only gained comment lines -- the helper''s steps, its selectors
-      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
-      no selector, timing, navigation, assertion, or seeded data changed. Requalification
-      on device is required before treating this as runtime-qualified; this exception
-      is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#3435
-  Maestro/flows/tasks/21-planning-reminder.yaml:
-    fingerprint: sha256:b2ad912f999960b9be48cf775fc0ba4e6d442d99eb6d215f4da063d18a464414
     reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
       states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
       the helper it runs only gained comment lines -- the helper''s steps, its selectors

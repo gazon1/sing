@@ -20,25 +20,27 @@ name = "Semantic release"
 // current `main` — so the release is computed from the state CI tested.
 //
 // There is no `workflow_dispatch` here: this workflow is REUSABLE, and a
-// reusable workflow is reached by a caller. The manual path is a caller of
-// its own — `.github/workflows/semantic-release-dry-run.yml` — and the split
-// is what makes the permissions of the two paths independent. A called
-// workflow may only narrow the permissions of its caller, so a workflow that
-// declares its own permissions is either narrower than every caller or it
-// breaks every caller that grants less. This workflow therefore declares
-// none: it inherits whatever its caller grants, and the callers decide.
+// reusable workflow is reached by a caller. The manual path is a workflow of
+// its own — `.github/workflows/semantic-release-dry-run.yml` — and it is a
+// rehearsal: it analyses the commits, prints the version and the notes, and
+// writes nothing. There is no input that turns it into a publication.
 //
-// The manual caller is a dry run: it analyses the commits, prints the
-// version and the notes, and writes nothing — no tag, no release, no
-// production credential. There is no input that turns it into a publication.
+// The two paths do not share a workflow, and that is what makes their
+// permissions independent. A called workflow may only narrow the permissions
+// of its caller, so a workflow that declares `contents: write` breaks every
+// caller that grants less — and a caller that grants less does not get a
+// degraded called workflow, it gets a workflow that does not start at all.
+// The publication grants `contents: read`; the rehearsal grants
+// `contents: write`, because the tool verifies that its credential may push
+// the tag BEFORE it looks at whether it is a dry run. One of the two paths
+// has to own the write, and the one that owns it has to be the one that runs
+// the tool: a workflow that only calls the release workflow does not run it.
+// So the rehearsal runs semantic-release itself, and this workflow is the
+// publication.
 //
-// The manual path does hold a credential that may write the repository: the
-// token of the run. It holds it because the tool refuses to compute
-// anything until it has verified that its credential may push a tag, and a
-// read-only token fails that check. The credential is the token of the run —
-// it expires with the job and it reads no secret — and the step proves that
-// the run wrote nothing by reading the tags and the releases before and after
-// the analysis.
+// This workflow therefore declares `contents: read`, which is what its only
+// caller grants: the tag is pushed with the App token, and the token of the
+// run only reads.
 //
 // The tag is pushed with a GitHub App installation token, not with
 // `GITHUB_TOKEN`: a tag pushed with `GITHUB_TOKEN` does NOT trigger another
@@ -49,20 +51,13 @@ name = "Semantic release"
 // workflow creates a release on its own.
 on {
   workflow_call {
-    inputs {
-      ["publish"] {
-        description = "Publish the release. Only the CI pipeline may set this."
-        type = "boolean"
-        default = false
-      }
-    }
     secrets {
-      // The key is not required at the call site: the rehearsal holds no
-      // secret at all, and a workflow that demands the key of a caller that
-      // deliberately holds none cannot be called by that caller. The
-      // publication still fails closed without it — the App token step
-      // refuses an empty token, and the minting of the token fails without a
-      // key — so nothing is published without the credential.
+      // The key is not required at the call site: a workflow that demands
+      // the key of a caller that holds none cannot be called by that caller,
+      // and the rehearsal holds none. The publication still fails closed
+      // without it — the App token step refuses an empty token, and the
+      // minting of the token fails without a key — so nothing is published
+      // without the credential.
       ["RELEASE_APP_PRIVATE_KEY"] {
         required = false
       }
@@ -76,24 +71,25 @@ on {
   }
 }
 
-// This workflow declares NO permissions of its own, and that is the point.
+// This workflow declares `contents: read`, and that is the point.
 //
 // A called workflow may only narrow the permissions of its caller; a
 // workflow that asks for more than its caller granted does not get a
-// degraded permission, it gets a workflow that does not start at all. So the
-// permissions live with the callers, and each caller says what its own path
-// needs:
+// degraded permission, it gets a workflow that does not start at all. The
+// only caller of this workflow is the publication (`ci.yml`), and the
+// publication grants `contents: read` — it pushes the tag with the App
+// token, and the token of the run only reads. So the declaration below is
+// the same permission the caller grants, and it says it out loud instead of
+// inheriting it.
 //
-// * the publication (`ci.yml`) grants `contents: read` — it pushes the tag
-//   with the App token, and the token of the run only reads;
-// * the rehearsal (`semantic-release-dry-run.yml`) grants `contents: write`
-//   — semantic-release verifies that its credential may push the tag BEFORE
-//   it looks at whether it is a dry run, so the validation needs a
-//   credential it can verify a push with, and the narrowest one is the token
-//   of the run.
-//
-// The two paths therefore do not share a permission, and the rehearsal of
-// one cannot widen the publication of the other.
+// The rehearsal (`semantic-release-dry-run.yml`) is a workflow of its own,
+// and it grants `contents: write`: semantic-release verifies that its
+// credential may push the tag BEFORE it looks at whether it is a dry run, so
+// the validation needs a credential it can verify a push with, and the
+// narrowest one is the token of the run. The two paths therefore do not
+// share a permission, and the rehearsal of one cannot widen the publication
+// of the other.
+permissions = Policy.readOnlyPermissions()
 
 // Serialised on the branch: two runs must never calculate a version for the
 // same commits at the same time. A retry of the same commit finds the tag
@@ -105,7 +101,7 @@ jobs {
     `runs-on` = "ubuntu-24.04"
     `timeout-minutes` = 60
     // No permissions here either: the job inherits the permissions of the
-    // caller, and the caller is the one that knows which path this run is.
+    // workflow, which are the ones its only caller grants.
     steps {
       // A publication may only come from the CI pipeline, on a push to main.
       // The check fails the run instead of quietly doing nothing: a release
@@ -117,7 +113,6 @@ jobs {
       // App token at all.
       new {
         name = "Only a push to main may publish"
-        `if` = "inputs.publish == true"
         env {
           ["EVENT"] = "${{ github.event_name }}"
           ["REF"] = "${{ github.ref }}"
@@ -161,7 +156,6 @@ jobs {
       // artifacts nobody ever builds.
       new {
         id = "app-token"
-        `if` = "inputs.publish == true"
         uses = "actions/create-github-app-token"
         with {
           // The App id is read from the repository variable first and from the
@@ -181,7 +175,6 @@ jobs {
       // and before the release.
       new {
         name = "A publication holds no other credential"
-        `if` = "inputs.publish == true"
         env {
           ["APP_TOKEN"] = "${{ steps.app-token.outputs.token }}"
         }
@@ -193,15 +186,15 @@ jobs {
 
           """
       }
-      // The App token for a publication, the workflow's own token for the dry
-      // run. The dry run holds the token of the run because the tool verifies
-      // a push before it computes anything; a publication pushes a tag, and
-      // the only credential that may push it is the App token. The step above
-      // refuses to let a publication continue with an empty App token, so the
-      // `github.token` branch is reachable only by the dry run.
+      // The App token is the credential of the checkout: a publication pushes
+      // a tag, and the only credential that may push it is the App token. The
+      // token of the run cannot create a tag at all, and a tag pushed with it
+      // does not trigger the release workflow — so the checkout below carries
+      // the App token and nothing else. The step above refuses to let the run
+      // continue with an empty App token.
       // The whole history: the release is calculated from the commits since
       // the previous tag, and the commit has to be provably ON main.
-      Policy.checkoutWithToken("${{ inputs.publish == true && steps.app-token.outputs.token || github.token }}")
+      Policy.checkoutWithToken("${{ steps.app-token.outputs.token }}")
       // The Node toolchain is pinned in mise.toml — the same file every other
       // tool version of this repository is written down in.
       new {
@@ -271,7 +264,6 @@ jobs {
       // a green CI gate of its own.
       new {
         name = "The commit must be the tip of main"
-        `if` = "inputs.publish == true"
         env {
           ["SHA"] = "${{ github.sha }}"
         }
@@ -298,7 +290,6 @@ jobs {
       // commit is one of them.
       new {
         name = "main must still be at this commit"
-        `if` = "inputs.publish == true"
         env {
           ["SHA"] = "${{ github.sha }}"
         }
@@ -317,51 +308,10 @@ jobs {
       // it, and creates the draft that carries the notes.
       new {
         name = "Create the release"
-        `if` = "inputs.publish == true"
         env {
           ["GITHUB_TOKEN"] = "${{ steps.app-token.outputs.token }}"
         }
         run = "npx semantic-release"
-      }
-      // The validation mode: the same analysis, the same version, the same
-      // notes — and no tag, no release, no write of any kind. `--no-ci` keeps
-      // the branch check, so a validation run from a branch that is not main
-      // reports that no release would be published.
-      //
-      // The tool decides whether it may push BEFORE it decides whether it is
-      // a dry run: `verifyAuth` runs first, and it asks the remote whether
-      // the credential may push the tag. A read-only token fails there with
-      // EGITNOPERMISSION and the run computes nothing — the validation is
-      // not a rehearsal of a broken path, it is a broken path. So the
-      // validation holds the token of the run, which may write the
-      // repository, expires with the job and reads no secret.
-      //
-      // A credential that may write is a promise, and the step keeps the
-      // promise instead of making it: the tags and the releases of the
-      // repository are read before and after the analysis, and a difference
-      // fails the step. The validation writes nothing, and this is what
-      // makes that a fact rather than a claim.
-      new {
-        name = "Validate the release without publishing it"
-        `if` = "inputs.publish != true"
-        env {
-          ["GITHUB_TOKEN"] = "${{ github.token }}"
-        }
-        run =
-"""
-          set -euo pipefail
-          tags_before="$(git ls-remote --tags origin | sort)"
-          releases_before="$(gh release list --limit 100 --json tagName | sort)"
-          npx semantic-release --dry-run --no-ci
-          tags_after="$(git ls-remote --tags origin | sort)"
-          releases_after="$(gh release list --limit 100 --json tagName | sort)"
-          [ "$tags_before" = "$tags_after" ] \
-            || { echo "::error::the validation run changed the tags of the repository"; exit 1; }
-          [ "$releases_before" = "$releases_after" ] \
-            || { echo "::error::the validation run changed the releases of the repository"; exit 1; }
-          echo "the validation run wrote nothing: the tags and the releases are the ones it found"
-
-          """
       }
     }
   }

@@ -67,7 +67,7 @@ REPORT_PATH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 # What a fetched history tarball may hold. The tarball is a copy of a branch
 # this repository published, so its size is bounded by the retention window:
-# twenty reports per population (~4 900 files each). Until the first run that
+# twenty reports per population, two populations. Until the first run that
 # drops the legacy root, the branch still carries the root-level reports the
 # legacy layout left behind — 25 249 of them, 136 MB — and after that run it
 # carries the two populations and the root index, and it stops growing there.
@@ -75,10 +75,15 @@ REPORT_PATH_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 # The caps sit well above that steady state. A cap that normal operation
 # reaches is not a safety feature: it is a pipeline that fails on the day
 # the history grows past it, which is what 20 000 members did — the branch
-# held 25 249 files in that root. A tarball far past these numbers is not one,
-# and unpacking it is how a disk gets filled.
-MAX_TAR_MEMBERS = 500_000
-MAX_TAR_BYTES = 4 * 1024 * 1024 * 1024
+# held 25 249 files in that root — and what 4 GiB did: a published report
+# carries its own Allure history, so it grows with the suite, and the branch
+# measured 289 858 members and 4 346 510 769 bytes of files (4.05 GiB, 577 MB
+# compressed) on 2026-12-26, with one report at 7 216 files and 122 MB. The
+# caps are twice that, so the pipeline keeps working while the reports grow;
+# a tarball far past these numbers is not one, and unpacking it is how a disk
+# gets filled.
+MAX_TAR_MEMBERS = 1_000_000
+MAX_TAR_BYTES = 16 * 1024 * 1024 * 1024
 
 
 class PublishError(Exception):

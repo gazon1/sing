@@ -2,11 +2,6 @@
 name: Semantic release
 'on':
   workflow_call:
-    inputs:
-      publish:
-        description: Publish the release. Only the CI pipeline may set this.
-        default: false
-        type: boolean
     secrets:
       RELEASE_APP_PRIVATE_KEY:
         required: false
@@ -15,13 +10,14 @@ name: Semantic release
 concurrency:
   group: semantic-release-${{ github.ref }}
   cancel-in-progress: false
+permissions:
+  contents: read
 jobs:
   release:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
     - name: Only a push to main may publish
-      if: inputs.publish == true
       env:
         EVENT: ${{ github.event_name }}
         REF: ${{ github.ref }}
@@ -32,13 +28,11 @@ jobs:
         [ "$REF" = "refs/heads/main" ] \
           || { echo "::error::a release may only be published from main, not from $REF"; exit 1; }
     - id: app-token
-      if: inputs.publish == true
       uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
       with:
         app-id: ${{ vars.RELEASE_APP_ID || secrets.RELEASE_APP_ID }}
         private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
     - name: A publication holds no other credential
-      if: inputs.publish == true
       env:
         APP_TOKEN: ${{ steps.app-token.outputs.token }}
       run: |
@@ -48,14 +42,13 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         fetch-depth: 0
-        token: ${{ inputs.publish == true && steps.app-token.outputs.token || github.token }}
+        token: ${{ steps.app-token.outputs.token }}
     - uses: jdx/mise-action@c2a87611a18de5b3828c5652fe268e992400cb5c # v4.3.0
       with:
         install: true
     - name: Install the release toolchain
       run: npm ci
     - name: The commit must be the tip of main
-      if: inputs.publish == true
       env:
         SHA: ${{ github.sha }}
       run: |
@@ -67,7 +60,6 @@ jobs:
         [ "$tip" = "$SHA" ] \
           || { echo "::error::main is at $tip, not at $SHA — releasing $SHA would publish a stale version; no release is created"; exit 1; }
     - name: main must still be at this commit
-      if: inputs.publish == true
       env:
         SHA: ${{ github.sha }}
       run: |
@@ -77,21 +69,6 @@ jobs:
         [ "$tip" = "$SHA" ] \
           || { echo "::error::main moved to $tip while the release was waiting — no tag, no release"; exit 1; }
     - name: Create the release
-      if: inputs.publish == true
       env:
         GITHUB_TOKEN: ${{ steps.app-token.outputs.token }}
       run: npx semantic-release
-    - name: Validate the release without publishing it
-      if: inputs.publish != true
-      env:
-        GITHUB_TOKEN: ${{ github.token }}
-      run: |
-        set -euo pipefail
-        tags_before="$(git ls-remote --tags origin | sort)"
-        releases_before="$(gh release list --limit 100 --json tagName | sort)"
-        npx semantic-release --dry-run --no-ci
-        tags_after="$(git ls-remote --tags origin | sort)"
-        releases_after="$(gh release list --limit 100 --json tagName | sort)"
-        [ "$tags_before" = "$tags_after" ]   || { echo "::error::the validation run changed the tags of the repository"; exit 1; }
-        [ "$releases_before" = "$releases_after" ]   || { echo "::error::the validation run changed the releases of the repository"; exit 1; }
-        echo "the validation run wrote nothing: the tags and the releases are the ones it found"

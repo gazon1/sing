@@ -43,7 +43,38 @@ tags:
     visible:
       id: profile_create_name_input
     timeout: 5000
+# The name is typed into a field that was tapped first, and it is typed until
+# the field holds it.
+#
+# Two things go wrong otherwise. The keyboard types into whatever has focus,
+# and a field nobody tapped is not the one that has it — every other flow in
+# the tree taps the field before it types (see the saved-search dialog). And a
+# character the input injection drops on a loaded host leaves the field
+# holding a name that is not the one the flow typed: on 2026-12-25 (CI run
+# 51816461730) the profile came out as "Wrk", and the id the flow looks for —
+# the slug of the name — was a profile that was not there.
+#
+# The field publishes its value as the node's text (measured on the device,
+# 2026-10-28), so the flow can read what it typed and type it again.
+- tapOn:
+    id: profile_create_name_input
 - inputText: "Work"
+- repeat:
+    times: 2
+    commands:
+      - runFlow:
+          when:
+            notVisible:
+              id: profile_create_name_input
+              text: "Work"
+          commands:
+            - eraseText
+            - inputText: "Work"
+- extendedWaitUntil:
+    visible:
+      id: profile_create_name_input
+      text: "Work"
+    timeout: 5000
 # The keyboard covers the dialog's buttons: the confirm button was not on the
 # screen, so the tap could not reach it. The keyboard is dismissed first.
 - hideKeyboard

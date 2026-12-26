@@ -997,6 +997,17 @@ object TestTags {
     const val NOTES_QUICK_ADD_INPUT = "notes_quick_add_input"
 
     /**
+     * The search field of the notes list.
+     *
+     * The quick-add row has a tag and this one did not, which left the notes screen
+     * with exactly one addressable field — and the keyboard traversal over the screen
+     * could not say where it had arrived. The two fields sit next to each other, so
+     * a traversal that cannot name the second one cannot say whether the Tab key
+     * crossed from one to the other.
+     */
+    const val NOTES_SEARCH_INPUT = "notes_search_input"
+
+    /**
      * Dynamic tag of the form `note_item_<slug>`, keyed by note id.
      */
     fun noteItem(id: String) = "note_item_${slug(id)}"
@@ -1409,6 +1420,17 @@ object TestTags {
 
         const val SAVE_CHIP = "search_save_chip"
         const val SAVE_DIALOG_CONFIRM = "search_save_dialog_confirm"
+
+        /**
+         * Cancel button of the save dialog — the way out that saves nothing.
+         *
+         * The dialog's other two controls are addressed by their own tags, and
+         * without one for this button the dialog had a control that a test could
+         * not name: the traversal over the dialog could then only be said to
+         * reach *something*, and not to reach the button the person would press
+         * to walk away from it.
+         */
+        const val SAVE_DIALOG_CANCEL = "search_save_dialog_cancel"
 
         /**
          * The name field of the save dialog.
