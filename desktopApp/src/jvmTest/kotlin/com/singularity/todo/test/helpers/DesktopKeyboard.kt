@@ -84,13 +84,18 @@ private fun DesktopComposeUiTest.keyTarget() =
  * journey rather than as the list of places it arrived at. The walk is bounded:
  * a form that traps the focus would otherwise keep the loop going forever, and a
  * test that never finished would hang rather than fail.
+ *
+ * A step where nothing holds the focus is kept as a `null` — the walk really
+ * did leave the focus nowhere, and a trail that dropped those entries would
+ * report a journey that never happened. The caller reads the whole trail and
+ * decides what a gap means for the screen under test.
  */
-fun DesktopComposeUiTest.focusTrailAfterTabs(steps: Int): List<String> {
+fun DesktopComposeUiTest.focusTrailAfterTabs(steps: Int): List<String?> {
     val trail = mutableListOf<String?>()
     repeat(steps) {
         trail += focusedTag()
         pressTab()
     }
     trail += focusedTag()
-    return trail.filterNotNull()
+    return trail
 }

@@ -299,6 +299,8 @@ class TabTraversalTest {
             // off into whatever the desktop shell has next.
             val trail = focusTrailAfterTabs(steps = 10)
 
+            assertNoFocusLoss(trail, "the task detail")
+
             assertTrue(
                 trail.contains(TestTags.NAV_MENU_BUTTON),
                 "the tab key reaches the shell's menu button; the trail was $trail",
@@ -383,6 +385,8 @@ class TabTraversalTest {
             tapTab("Settings")
 
             val trail = focusTrailAfterTabs(steps = 12)
+
+            assertNoFocusLoss(trail, "the settings screen")
 
             // A form that traps the focus visits the same node over and over; a form
             // that traverses visits several. The count is what is being asserted,
@@ -526,5 +530,37 @@ class TabTraversalTest {
             tag != null && tag in allowed,
             "$what; the focus is on '$tag'",
         )
+    }
+
+    /**
+     * Asserts that the focus was somewhere after every press of the walk.
+     *
+     * A walk that lost the focus in the middle and picked it up again would still
+     * reach the control the test is about — but it went through a state where
+     * nothing held the focus, and a trail that dropped those steps would report a
+     * journey the screen never made. So the trail is read whole, and the message
+     * says at which step the focus was gone.
+     *
+     * The trail's first entry is where the focus already was — the starting point,
+     * not a step of the walk — so the check is about the states the presses made.
+     */
+    private fun assertNoFocusLoss(
+        trail: List<String?>,
+        screen: String,
+    ) {
+        val lost = trail.withIndex().filter { it.index > 0 && it.value == null }.map { it.index }
+        assertTrue(
+            lost.isEmpty(),
+            "the focus is nowhere on $screen at ${lost.joinToString { it.atStep() }}; " +
+                "the trail was $trail",
+        )
+    }
+
+    /**
+     * Where in the trail the focus was gone, and after how many presses.
+     */
+    private fun Int.atStep(): String {
+        val presses = this - 1
+        return "trail position $this (after $presses Tab presses)"
     }
 }
