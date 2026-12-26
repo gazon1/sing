@@ -326,6 +326,53 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             assertEquals(schedule, JobScheduleCodec.decode(JobScheduleCodec.encode(schedule)))
         }
     }
+
+    @Test
+    fun `the serialization state of a job id is released when it falls idle`() =
+        runTest {
+            val job = RecordingBackgroundJob("job")
+            val scheduler = schedulerUnderTest(this, listOf(job), virtualClock(), RecordingCrashReporter())
+
+            scheduler.schedule("job", JobSchedule.OnDemand)
+            runCurrent()
+
+            assertEquals(
+                0,
+                scheduler.activeLaneCount(),
+                "the state of a job id nobody uses any more outlived the work it ordered",
+            )
+        }
+
+    @Test
+    fun `a command that arrives after the state was released still reaches the backend`() =
+        runTest {
+            val clock = virtualClock()
+            val backend = JvmBackend(clock = JavaClockAdapter(clock), scope = backgroundScope)
+            val job = RecordingBackgroundJob("job")
+            val scheduler =
+                schedulerUnderTest(
+                    this,
+                    listOf(job),
+                    clock,
+                    RecordingCrashReporter(),
+                    backend = backend,
+                )
+
+            scheduler.schedule("job", JobSchedule.Daily(atHour = 3, atMinute = 0))
+            runCurrent()
+            assertEquals(0, scheduler.activeLaneCount(), "the state of the id was not released")
+
+            // The next command of the same id has to find the backend again: the released
+            // state must not swallow it.
+            scheduler.cancel("job")
+            runCurrent()
+
+            assertEquals(
+                TaskState.Cancelled,
+                taskStateOf(backend, "job"),
+                "the command after the release did not reach the backend",
+            )
+        }
 }
 
 /** Monday 2026-01-05 00:00 UTC: a Monday, so a weekly boundary falls on the first day. */

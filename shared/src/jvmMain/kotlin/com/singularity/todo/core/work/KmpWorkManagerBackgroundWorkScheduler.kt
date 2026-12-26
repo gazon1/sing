@@ -29,6 +29,7 @@ import java.time.ZoneId
 import java.time.ZoneOffset
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.time.Clock
 
 /**
@@ -128,7 +129,15 @@ class KmpWorkManagerBackgroundWorkScheduler(
         )
 
     /** One command lane per job id; the lanes of different ids never touch each other. */
-    private val lanes = ConcurrentHashMap<String, CommandLane>()
+    private val lanes = HashMap<String, CommandLane>()
+
+    /**
+     * The lock of the lanes.
+     *
+     * A lane is created, used and dropped under this lock, so a command never lands in a lane
+     * that has just been removed - and two commands of one id never end up in two lanes.
+     */
+    private val laneLock = Any()
 
     override fun schedule(
         jobId: String,
@@ -179,15 +188,29 @@ class KmpWorkManagerBackgroundWorkScheduler(
         jobId: String,
         command: suspend () -> Unit,
     ) {
-        lanes
-            .computeIfAbsent(jobId) { id ->
-                CommandLane(
-                    jobId = id,
-                    scope = scope,
-                    execute = { block -> commands.execute("background_command.failed", block) },
-                )
-            }.submit(command)
+        synchronized(laneLock) {
+            val lane =
+                lanes.getOrPut(jobId) {
+                    CommandLane(
+                        jobId = jobId,
+                        scope = scope,
+                        execute = { block -> commands.execute("background_command.failed", block) },
+                        lock = laneLock,
+                        onIdle = { idle -> lanes.remove(jobId, idle) },
+                    )
+                }
+            lane.submit(command)
+        }
     }
+
+    /**
+     * How many job ids currently hold a serialization state.
+     *
+     * A lane that ran out of commands is dropped, so a job id that is never used again does
+     * not keep an entry alive for the lifetime of the process. The number is a resource
+     * measure, not a behaviour: it exists for the test that watches the lanes go away.
+     */
+    internal fun activeLaneCount(): Int = synchronized(laneLock) { lanes.size }
 
     /**
      * The re-arm of a worker, awaited by that worker.
@@ -641,26 +664,55 @@ internal class CommandLane(
     private val jobId: String,
     private val scope: CoroutineScope,
     private val execute: suspend (suspend () -> Unit) -> Unit,
+    private val lock: Any,
+    private val onIdle: (CommandLane) -> Unit,
 ) {
     private val commands = Channel<suspend () -> Unit>(Channel.UNLIMITED)
 
     private val started = AtomicBoolean(false)
 
+    /** The commands that were submitted and are not finished yet. */
+    private val pending = AtomicInteger(0)
+
     /**
      * Puts a command into the lane.
      *
      * The runner starts with the first command: a lane nobody uses costs nothing, and the
-     * commands of one id keep the order they were submitted in.
+     * commands of one id keep the order they were submitted in. The count of the commands
+     * and the removal of an idle lane happen under the lock, so a command can never land in
+     * a lane that is on its way out.
      */
     fun submit(command: suspend () -> Unit) {
-        if (started.compareAndSet(false, true)) {
-            scope.launch(CoroutineName("bg-lane-$jobId")) {
-                for (queued in commands) {
-                    execute { queued() }
+        synchronized(lock) {
+            pending.incrementAndGet()
+            if (started.compareAndSet(false, true)) {
+                scope.launch(CoroutineName("bg-lane-$jobId")) {
+                    while (true) {
+                        val queued = commands.receive()
+                        var idle = false
+                        try {
+                            execute { queued() }
+                        } finally {
+                            idle =
+                                synchronized(lock) {
+                                    pending.decrementAndGet()
+                                    if (pending.get() == 0) {
+                                        // Nothing is left for this id: the lane gives its
+                                        // place back, so the state of an id nobody uses any
+                                        // more does not outlive the work it ordered.
+                                        onIdle(this@CommandLane)
+                                        true
+                                    } else {
+                                        false
+                                    }
+                                }
+                        }
+                        if (idle) return@launch
+                    }
                 }
             }
+            commands.trySend(command)
         }
-        commands.trySend(command)
     }
 }
 
