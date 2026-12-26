@@ -580,6 +580,20 @@ kotlin {
             // `SyncProtobufTypesStayOutOfFeaturesTest` holds that line.
             api(project(":sync-proto"))
 
+            // The published Sync Engine (#4004).
+            //
+            // `:shared` is the composition root of the application: it owns the
+            // runtime, so it is the module that declares the ENGINE. The engine
+            // depends on the contract, and the contract reaches this module
+            // through `:core-database`'s `api` declaration — the adapter in
+            // `:core-database` implements the contract's storage ports, so the
+            // contract's types are on this module's compile classpath already.
+            //
+            // `implementation`, not `api`: the engine's types are the
+            // composition root's business, and a consumer of `:shared` (the
+            // Android shell, the desktop shell) has no use for them.
+            implementation(libs.sync.engine)
+
             // Room/KSP and the persistence layer. The feature data implementations and
             // the DI graph use the AppDatabase/DAOs; KSP runs only in :core-database.
             implementation(project(":core-database"))

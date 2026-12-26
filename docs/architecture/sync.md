@@ -26,6 +26,11 @@ moving towards — two modules, a contract and an engine — is written down in
 `2026-12-18-the-sync-core-is-two-modules.md`); nothing in the code has moved
 yet.
 
+The reusable core itself is NOT code of this repository: it is consumed as a
+published artifact (`com.github.gazon1.sync-engine`, through JitPack). The
+coordinates, the pinned version and the procedure that moves the version are
+in [The published Sync Engine](#the-published-sync-engine) below.
+
 Offline-first sync using Hybrid Logical Clock (HLC) timestamps + a Room-backed outbox + conflict resolution on merge. Supabase is the backend (PostgREST + Auth).
 
 ```
@@ -735,6 +740,153 @@ test applies the migrations committed (other connections must see the schema)
 and cleans up its own accounts. The commands are in
 `docs/architecture/local-stack.md`.
 
+## The published Sync Engine
+
+> The Sync Engine is not code of this repository. It is a separately maintained and
+> published Kotlin Multiplatform library — [gazon1/sync-engine](https://github.com/gazon1/sync-engine)
+> — that this application consumes as an ordinary Gradle dependency, the way it
+> consumes any other library. There is no copy of it here, no composite build that
+> builds it from a checkout, and no module of this repository that shadows its names.
+>
+> Issue #4004 introduced the dependency. Issues #3750 and #4019 are its first
+> consumers inside the application.
+
+### What is consumed, and from where
+
+Two artifacts are published, and they are published as a pair:
+
+| Coordinate | Holds | Consumed by |
+|---|---|---|
+| `com.github.gazon1.sync-engine:sync-contract` | the vocabulary and the ports | `:core-database` |
+| `com.github.gazon1.sync-engine:sync-engine` | the orchestration | `:shared` |
+
+They are distributed through [JitPack](https://jitpack.io/), which builds the
+library's Git tags on demand. The repository that publishes them is added to
+the build in the narrow form — `exclusiveContent` for the one group — so that
+the build cannot resolve an artifact from an arbitrary GitHub repository:
+
+```kotlin
+// settings.gradle.kts
+exclusiveContent {
+    forRepository {
+        maven {
+            name = "JitPack"
+            url = uri("https://jitpack.io")
+        }
+    }
+    filter {
+        includeGroup("com.github.gazon1.sync-engine")
+    }
+}
+```
+
+The dependency direction is the one the sync-core ADR asks for:
+
+```text
+:shared ───────────────> :sync-engine ──> :sync-contract
+   │
+   └──> :core-database ────────────────> :sync-contract
+```
+
+`:core-database` implements the contract's storage ports, so it declares the
+CONTRACT with `api` — the contract's types are part of its public API, and a
+consumer that holds a `SyncStorage` has to be able to implement it. `:shared` is
+the composition root of the application and owns the runtime, so it declares the
+ENGINE with `implementation`: the engine's types are the composition root's
+business, and neither application shell has a use for them.
+
+The modules of this repository that are named `:sync-proto`, `:sync-ingress`
+and `:sync-integration` are NOT the published library and are not aliases of
+it. They are the application's own Protobuf contract, the binary ingress
+service and the PostgreSQL proof of the transport. The name `:sync-contract`
+is reserved for the published contract of the reusable library — see ADR
+`2026-12-18-the-sync-core-is-two-modules.md`.
+
+### The version
+
+One number, in one place: the `sync-engine` entry of the `[versions]` table of
+`gradle/libs.versions.toml`. Both library aliases read it with `version.ref`, so
+there is no second copy of the number to drift.
+
+The version is the release TAG, `v` included — JitPack publishes the
+coordinate under the tag, and `1.0.0` without the `v` names a coordinate that
+does not exist.
+
+The API of the library is **pre-stable**. A published version is a distribution
+coordinate, not a promise of API stability: the versions below `1.0.0` carry no
+compatibility guarantee, and the `1.0.0` version number alone does not declare
+the API stable. A bump is therefore a change that has to be read, not a
+routine dependency update.
+
+#### The bump procedure
+
+1. **Read the release notes of the tag.** The upstream CHANGELOG lists what
+   changed, and the upstream README names the coordinate of the latest release.
+   A bump is a change of the contract the application compiles against, so the
+   diff of the contract's public API is part of the change, not an
+   afterthought.
+2. **Check that the release builds.** JitPack publishes the build log of a
+   release at
+   `https://jitpack.io/com/github/gazon1/sync-engine/<tag>/build.log`, and the
+   state of the builds is at `https://jitpack.io/api/builds/com.github.gazon1.sync-engine`.
+   A tag whose build failed is not a coordinate to pin.
+3. **Change the one number** in `gradle/libs.versions.toml`:
+
+   ```toml
+   sync-engine = "v1.0.0"   # -> "v1.0.1"
+   ```
+
+4. **Run the resolution gate**:
+
+   ```bash
+   python3 scripts/check-sync-engine-resolution.py
+   ```
+
+   It resolves the JVM and the Android runtime graph of `:core-database` and of
+   `:shared`, and it fails when the contract or the engine does not resolve, when
+   the wrong platform variant was selected, or when the transitive contract
+   dependency is missing.
+5. **Compile both targets**: `./gw :core-database:compileKotlinJvm
+   :shared:compileKotlinJvm` and the Android variants.
+6. **Update this file** when the version, the coordinates or the reasons change.
+
+#### What happens when the coordinate is wrong
+
+The build fails; it does not fall back to anything local. There is nothing to
+fall back to: this repository carries no copy of the library, no module named
+after it, and no composite build that would produce one. A coordinate that does
+not exist fails the resolution of the graph that names it, and the gate above
+fails on the report of a graph that does not resolve.
+
+The two failure modes are different, and both are failures:
+
+| What is wrong | What happens |
+|---|---|
+| the version names a tag that was never published | the graph does not resolve; the build stops |
+| the version names a tag whose JitPack build failed | the graph resolves to nothing usable; the build stops |
+| the alias carries a version of its own | the resolution gate fails — there is a second source of truth about one number |
+
+### The gate
+
+`scripts/check-sync-engine-resolution.py` is the consumer-resolution check. It
+reads the runtime graphs the build produces and proves that the contract and
+the engine resolve on both targets, that the contract reaches the application
+through the engine, and that every coordinate carries the pinned version. The
+version it checks is read from the catalogue, so the check cannot hold a second
+copy of the number it checks.
+
+It runs in the local loop (`hk.pkl`) and in CI (`.github/pkl/workflows/ci.pkl`,
+which generates `.github/workflows/ci.yml`).
+
+### Links
+
+- #4004 — consume the published artifacts
+- #3750 — implement the storage ports in `:core-database`
+- #4019 — implement `confirmPulledDocument` in the Room adapter
+- [gazon1/sync-engine](https://github.com/gazon1/sync-engine) — the library
+- ADR `2026-12-18-the-sync-core-is-two-modules.md` — the boundary this dependency crosses
+- `docs/architecture/sync-module-boundary.md` — the audited state and the target graph
+
 ## Key Files
 
 | File | Purpose |
@@ -754,6 +906,7 @@ and cleans up its own accounts. The commands are in
 | `core/sync/binary/RoutingSyncApiClient.kt` | Picks the wire per request: Protobuf when the project has an ingress, JSON otherwise |
 | `core/sync/binary/SyncIngressProvider.kt` | Where the project's ingress address comes from |
 | `scripts/check-sync-json-removal.py` | The gate: the JSON client may go only with measured numbers behind it |
+| `scripts/check-sync-engine-resolution.py` | The gate: the published contract and the engine resolve on both targets |
 | `core/refresh/RefreshCoordinator.kt` | The one owner of a refresh: archive first, then one sync cycle |
 | `core/refresh/RefreshableContent.kt` | The gesture every screen wraps its content in |
 | `core/database/Entities.kt` | TaskEntity, NoteEntity, ProjectEntity, TagEntity (with sync columns) |

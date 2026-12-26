@@ -557,6 +557,8 @@ jobs:
       run: APP_CONFIG_PRODUCTION_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_production_app_config.py' -t scripts/tests -v
     - name: No Pkl artifact reaches a runtime
       run: python3 scripts/check-app-config-runtime-deps.py --gradle ./gradlew
+    - name: The published Sync Engine resolves
+      run: python3 scripts/check-sync-engine-resolution.py --gradle ./gradlew
   tests:
     name: JVM tests
     if: |
@@ -630,6 +632,8 @@ jobs:
       run: APP_CONFIG_PRODUCTION_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_production_app_config.py' -t scripts/tests -v
     - name: No Pkl artifact reaches a runtime
       run: python3 scripts/check-app-config-runtime-deps.py --gradle ./gradlew
+    - name: The published Sync Engine resolves
+      run: python3 scripts/check-sync-engine-resolution.py --gradle ./gradlew
     - name: MVI library boundaries
       run: |
         set -o pipefail
