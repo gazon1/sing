@@ -76,12 +76,17 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             override fun all(): List<BackgroundJob> = listOf(job)
         }
 
+    /** What the scheduler reported, so a test can assert that a refusal was reported. */
+    private val reported = mutableListOf<Pair<Throwable, String>>()
+
     private val crashReporter =
         object : CrashReportingPort {
             override fun report(
                 error: Throwable,
                 issueKey: String,
-            ) = Unit
+            ) {
+                reported += error to issueKey
+            }
 
             override fun addBreadcrumb(message: String) = Unit
         }
@@ -175,6 +180,63 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
                 assertFalse(job.runs.isCompleted, "a cancelled job ran")
             } finally {
                 scheduler.close()
+            }
+        }
+
+    @Test
+    @Suppress("NoRealDelayInTest") // the engine polls on wall-clock time, not on the test clock
+    fun aDifferentScheduleReplacesTheOldChain() =
+        runBlocking {
+            // A job runs on one schedule, not on two. The old chain is cancelled when a
+            // different schedule arrives, so the boundary the old chain was armed for
+            // passes without the job running, and the new boundary runs it once.
+            val scheduler = scheduler()
+            try {
+                scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+                scheduler.awaitIdle()
+                scheduler.schedule(job.id, JobSchedule.Daily(3, 0))
+                scheduler.awaitIdle()
+
+                clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+                delay(1_000)
+                assertFalse(job.runs.isCompleted, "the replaced schedule ran")
+
+                clock.setNow(Instant.parse("2026-03-01T03:00:00Z"))
+                withTimeout(RUN_TIMEOUT) { job.runs.await() }
+            } finally {
+                scheduler.close()
+            }
+        }
+
+    @Test
+    @Suppress("NoRealDelayInTest") // the engine polls on wall-clock time, not on the test clock
+    fun aSecondSchedulerOverTheSameDatabaseIsRefusedTheOwnership() =
+        runBlocking {
+            // The desktop runs a second process over the same database file (the tool
+            // server). That process must be able to start, but it must not claim work it
+            // does not own: the backend refuses the ownership lease, and the adapter
+            // reports the refusal instead of pretending to schedule.
+            val owner = scheduler()
+            val intruder = scheduler()
+            try {
+                // The first scheduler takes the ownership when it arms its first schedule.
+                owner.schedule(job.id, JobSchedule.Periodic(HOUR))
+                owner.awaitIdle()
+
+                intruder.runNow(job.id)
+                intruder.awaitIdle()
+
+                assertTrue(
+                    reported.any { it.second == "background_job.backend_unavailable" },
+                    "the refused ownership was not reported: $reported",
+                )
+                // The intruder armed nothing: the immediate run it asked for belongs to
+                // the owner, and the owner has no reason to run it.
+                delay(1_000)
+                assertFalse(job.runs.isCompleted, "the intruder ran the work it does not own")
+            } finally {
+                intruder.close()
+                owner.close()
             }
         }
 
