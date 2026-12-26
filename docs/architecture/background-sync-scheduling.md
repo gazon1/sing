@@ -114,6 +114,22 @@ older build opens the same database and ignores them. The transition decision an
 evidence are in the ADR
 `docs/decisions/2026-12-27-the-desktop-scheduler-state-is-disposable.md`.
 
+The backend is the published release `gazon1/kmpworkmanager` **v4.2.1** (commit
+`f39076a`), consumed as
+`com.github.gazon1.kmpworkmanager:kmpworkmanager-jvm-durable:v4.2.1` from `jvmMain`
+only. Its scheduler schema is version 4, and the tables it owns are
+`kmp_scheduler_task`, `kmp_work_meta`, `kmp_work_tag`, `kmp_work_execution`,
+`kmp_work_quarantine`, `kmp_work_schema` and `kmp_scheduler_owner`.
+
+Two consequences of that storage belong to the reader of this document:
+
+- **One owner per database.** The backend takes a single-owner lease on the file it
+  is given. The desktop runs a second process over the same file (the tool server),
+  and that process is refused the ownership: it reports the refusal and schedules
+  nothing, rather than claiming work it does not own.
+- **A downgrade leaves rows behind.** The old build ignores them; the pending work
+  does not run on it, and a later roll-forward finds it again.
+
 ## Links
 
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/work/BackgroundWorkScheduler.kt`
