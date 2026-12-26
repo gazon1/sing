@@ -878,6 +878,40 @@ copy of the number it checks.
 It runs in the local loop (`hk.pkl`) and in CI (`.github/pkl/workflows/ci.pkl`,
 which generates `.github/workflows/ci.yml`).
 
+### The Room adapter in `:core-database`
+
+The engine's storage ports are implemented by the application, not by the library. The adapter
+lives in `com.singularity.todo.core.sync.engine` inside `:core-database`, next to the DAOs it calls:
+
+| Port | Implementation | Backed by |
+|---|---|---|
+| `SyncStorage` | `RoomSyncStorage` | `sync_outbox`, `sync_shadow`, `sync_dead_letter` |
+| `SyncCursorStore` | `RoomSyncCursorStore` | `sync_state` |
+
+Three things about that adapter are worth knowing before reading the code:
+
+- **The lease is the incarnation token.** A scope lease is the account's `sync_owner_incarnations`
+  token together with the profile's `profile_incarnations` token. It is a value, so two
+  representations of one incarnation compare equal, and it is verified inside the write transaction
+  it guards. A lease built only from the scope would compare equal for a profile that was deleted
+  and recreated — the one case the lease exists to catch.
+- **The engine's payloads are enveloped.** The adapter writes a JSON envelope with a marker key
+  (`syncEnginePatch`, `syncEngineFields`, `syncEngineValue`) into the columns the app's own sync
+  path also writes, and it reads a column without the marker as absent rather than as its own
+  payload. The two paths therefore do not read each other's rows until #3751 decides which one owns
+  the tables.
+- **A pulled document is confirmed conditionally.** The confirmed state is written only when the
+  stored `server_version` is not newer than the incoming one, and the write touches the confirmed
+  columns only — the in-flight marker and the in-flight fields survive. The compare and the write
+  are one statement, so a delayed pull cannot overwrite a newer confirmed state.
+
+No table, column, index or migration changed for this: the exported schema of version 61 is the
+schema the adapter runs on. The adapter is deliberately not wired into the application yet — the
+transport, the auth binding and the composition belong to #4001, #3988 and #3751 — so the two
+classes carry an exemption row in `scripts/find-unwired-surfaces-baseline.txt`, scoped to their
+file. ADR `2026-12-26-the-room-sync-engine-adapter-reuses-the-apps-tables.md` has the full
+rationale.
+
 ### Links
 
 - #4004 — consume the published artifacts
@@ -907,6 +941,14 @@ which generates `.github/workflows/ci.yml`).
 | `core/sync/binary/SyncIngressProvider.kt` | Where the project's ingress address comes from |
 | `scripts/check-sync-json-removal.py` | The gate: the JSON client may go only with measured numbers behind it |
 | `scripts/check-sync-engine-resolution.py` | The gate: the published contract and the engine resolve on both targets |
+| `core/sync/engine/RoomSyncStorage.kt` | The engine's `SyncStorage` port over the app's outbox, shadow and shelf |
+| `core/sync/engine/RoomSyncCursorStore.kt` | The engine's `SyncCursorStore` port over the app's `sync_state` position |
+| `core/sync/engine/SyncScopeLeaseIssuer.kt` | Mints and verifies the lease: the owner and profile incarnation tokens |
+| `core/sync/engine/RoomSyncScopeLease.kt` | The lease value the engine compares by value |
+| `core/sync/engine/SyncEngineCodec.kt` | The envelope with a marker key, so the two sync paths do not read each other's rows |
+| `core/sync/engine/SyncDocumentScopeResolver.kt` | Which scope a document's confirmed state belongs to |
+| `shared/src/jvmTest/.../core/sync/engine/RoomSyncStorageTest.kt` | The storage port against a real Room database |
+| `shared/src/jvmTest/.../core/sync/engine/RoomSyncConfirmPulledDocumentTest.kt` | The inbound confirmation: conditional write, lease, no in-flight loss |
 | `core/refresh/RefreshCoordinator.kt` | The one owner of a refresh: archive first, then one sync cycle |
 | `core/refresh/RefreshableContent.kt` | The gesture every screen wraps its content in |
 | `core/database/Entities.kt` | TaskEntity, NoteEntity, ProjectEntity, TagEntity (with sync columns) |

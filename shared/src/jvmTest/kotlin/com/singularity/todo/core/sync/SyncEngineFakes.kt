@@ -140,6 +140,50 @@ open class FakeSyncOutboxDao(private val shelved: Flow<List<SyncDeadLetterEntity
 
     override suspend fun getByPatchId(id: String): SyncOutboxEntity? = queue.value.firstOrNull { it.patchId == id }
 
+    /** The row of one patch **inside one scope** — the scoped form of [getByPatchId]. */
+    override suspend fun getByPatchIdInScope(
+        patchId: String,
+        ownerId: String,
+        profileId: String,
+    ): SyncOutboxEntity? =
+        queue.value.firstOrNull {
+            it.patchId == patchId && it.ownerId == ownerId && it.profileId == profileId
+        }
+
+    /** The rows claimed under one claim token, oldest first. */
+    override suspend fun getClaimed(
+        ownerId: String,
+        claimToken: String,
+    ): List<SyncOutboxEntity> = snapshot().filter { it.ownerId == ownerId && it.claimToken == claimToken }
+
+    /** Removes one patch of one scope — the scoped form of [delete]. */
+    override suspend fun deleteInScope(
+        patchId: String,
+        ownerId: String,
+        profileId: String,
+    ): Int {
+        val doomed = rows.filter { it.patchId == patchId && it.ownerId == ownerId && it.profileId == profileId }
+        rows.removeAll { it.patchId == patchId && it.ownerId == ownerId && it.profileId == profileId }
+        return doomed.size
+    }
+
+    /** Counts one failed delivery and gives the claim back. */
+    override suspend fun bumpAttempt(
+        patchId: String,
+        ownerId: String,
+        profileId: String,
+        claimToken: String,
+    ): Int {
+        val index =
+            rows.indexOfFirst {
+                it.patchId == patchId && it.ownerId == ownerId && it.profileId == profileId &&
+                    it.claimToken == claimToken
+            }
+        if (index < 0) return 0
+        rows[index] = rows[index].copy(attempts = rows[index].attempts + 1, claimToken = null)
+        return 1
+    }
+
     override suspend fun insertIfAbsent(entity: SyncOutboxEntity): Long {
         if (getByPatchId(entity.patchId) != null) return -1
         insert(entity)
@@ -832,6 +876,30 @@ open class FakeSyncShadowDao : SyncShadowDao {
     /** The row keeps the owner and profile it was written under. */
     override suspend fun upsert(entity: SyncShadowEntity) {
         rows[Key(entity.ownerId, entity.profileId, entity.entityType, entity.entityId)] = entity
+    }
+
+    /** The ignored insert: the id of the new row, or `-1` when the row was there. */
+    override suspend fun insertIfAbsent(entity: SyncShadowEntity): Long {
+        val key = Key(entity.ownerId, entity.profileId, entity.entityType, entity.entityId)
+        if (rows.containsKey(key)) return -1
+        rows[key] = entity
+        return 1
+    }
+
+    /** The conditional write: only over an equal or older confirmed version. */
+    override suspend fun confirmPulled(
+        ownerId: String,
+        profileId: String,
+        entityType: String,
+        entityId: String,
+        json: String,
+        version: Long,
+    ): Int {
+        val key = Key(ownerId, profileId, entityType, entityId)
+        val row = rows[key] ?: return 0
+        if (row.serverVersion > version) return 0
+        rows[key] = row.copy(confirmedJson = json, serverVersion = version)
+        return 1
     }
 
     /** The batched read: the same scope as [get], over many ids. */
