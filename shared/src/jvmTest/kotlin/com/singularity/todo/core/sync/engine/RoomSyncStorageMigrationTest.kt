@@ -7,6 +7,7 @@ import io.github.gazon1.syncengine.contract.SyncShadowConfirmation
 import io.github.gazon1.syncengine.contract.SyncShadowConfirmationOutcome
 import io.github.gazon1.syncengine.contract.SyncValue
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -19,6 +20,8 @@ import kotlin.test.assertEquals
  * The schema that is planted here is Room's own export of the version before the
  * head, and Room runs the real chain over it when the file is opened.
  */
+@Tag("slow")
+@Tag("slow:migration")
 class RoomSyncStorageMigrationTest {
     @Test
     fun `an existing database opens with the same schema and serves the adapter`() =

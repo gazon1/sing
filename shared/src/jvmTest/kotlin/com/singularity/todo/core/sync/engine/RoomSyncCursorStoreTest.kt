@@ -5,6 +5,7 @@ import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.sync.SyncStateEntity
 import io.github.gazon1.syncengine.contract.SyncCursor
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Tag
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -19,6 +20,8 @@ import kotlin.test.assertNull
  * things it has to get right are the position it hands out and the position it
  * refuses to move. Both are proved against the database that holds the position.
  */
+@Tag("slow")
+@Tag("slow:data")
 class RoomSyncCursorStoreTest {
     private lateinit var fixture: DatabaseTestFixture
     private lateinit var db: AppDatabase

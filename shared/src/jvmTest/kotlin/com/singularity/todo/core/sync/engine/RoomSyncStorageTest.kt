@@ -10,6 +10,7 @@ import io.github.gazon1.syncengine.contract.SyncDeadLetterRecord
 import io.github.gazon1.syncengine.contract.SyncInFlightMarker
 import io.github.gazon1.syncengine.contract.SyncValue
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Tag
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -26,6 +27,8 @@ import kotlin.test.assertTrue
  * transactions, the same guards — because the thing under test is the atomicity and
  * the scoping of the adapter, and a fake proves neither.
  */
+@Tag("slow")
+@Tag("slow:data")
 class RoomSyncStorageTest {
     private lateinit var fixture: DatabaseTestFixture
     private lateinit var db: AppDatabase

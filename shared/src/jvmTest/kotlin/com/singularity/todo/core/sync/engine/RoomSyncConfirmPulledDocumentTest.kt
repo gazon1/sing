@@ -7,6 +7,7 @@ import io.github.gazon1.syncengine.contract.SyncShadowConfirmation
 import io.github.gazon1.syncengine.contract.SyncShadowConfirmationOutcome
 import io.github.gazon1.syncengine.contract.SyncValue
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Tag
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -23,6 +24,8 @@ import kotlin.test.assertTrue
  * the scope the row lands in. A fake would prove that the adapter asked the right
  * questions, not that the database answered them.
  */
+@Tag("slow")
+@Tag("slow:data")
 class RoomSyncConfirmPulledDocumentTest {
     private lateinit var fixture: DatabaseTestFixture
     private lateinit var db: AppDatabase

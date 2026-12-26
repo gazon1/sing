@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Tag
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -27,6 +28,8 @@ import kotlin.test.assertTrue
  * the first because the incarnation rows are the database's, the second because
  * only the database can roll back.
  */
+@Tag("slow")
+@Tag("slow:data")
 class RoomSyncConfirmPulledDocumentLeaseTest {
     private lateinit var fixture: DatabaseTestFixture
     private lateinit var db: AppDatabase
