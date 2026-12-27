@@ -97,6 +97,18 @@ tags:
     text: "Filter"
 - tapOn:
     text: "Completed"
+# The sheet's body is taller than the sheet, and the actions are at its end.
+# The travel is split in two on purpose: on a loaded runner a single swipe
+# costs seconds, and the eight seconds the button's budget gives the scroll
+# only bought three of them — the sheet expanded on the last one and the
+# button was still never found. The switches are the first thing below the
+# chip rows, so the body is scrolled to them first and to the actions after
+# that, the way the filter flows that reach the same actions do it.
+- scrollUntilVisible:
+    element:
+      id: search_filter_pinned_switch
+    direction: DOWN
+    timeout: 8000
 - scrollUntilVisible:
     element:
       id: search_filter_apply_button

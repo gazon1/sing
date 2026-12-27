@@ -20,18 +20,75 @@ tags:
 - runFlow: ../../helpers/open-attachments-sheet.yaml
 
 # Add a URL attachment.
+#
+# The URL is typed, then checked, and typed again while the field does not hold
+# the URL the flow means. On a loaded runner the IME that `inputText` drives
+# can send a character twice: a nightly run typed "httttps://example.com/article",
+# the app refused it ("Invalid URL format"), and no attachment was ever added —
+# so the tile the flow waits for below was never there. The field is erased and
+# typed again while it does not hold the URL.
 - tapOn:
     id: attachments_url_input
 - inputText: "https://example.com/article"
+- repeat:
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            notVisible:
+              id: attachments_url_input
+              text: "https://example.com/article"
+          commands:
+            - eraseText
+            - inputText: "https://example.com/article"
+- extendedWaitUntil:
+    visible:
+      id: attachments_url_input
+      text: "https://example.com/article"
+    timeout: 5000
+# The title names the tile the flow waits for below, and a doubled character in
+# it is a tile the flow cannot name: the same IME, the same repair.
 - tapOn:
     id: attachments_title_input
 - inputText: "Example Article"
+- repeat:
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            notVisible:
+              id: attachments_title_input
+              text: "Example Article"
+          commands:
+            - eraseText
+            - inputText: "Example Article"
+- extendedWaitUntil:
+    visible:
+      id: attachments_title_input
+      text: "Example Article"
+    timeout: 5000
 - tapOn:
     id: attachments_add_url_button
 
 # The sheet closes automatically after adding, and the pick that opened it also
 # opened the section. Reveal its rows: an open section grows past the fold.
 - runFlow: ../../helpers/reveal-attachments-section.yaml
+
+# The screen behind the sheet is rebuilt when the link lands, and a rebuilt
+# screen starts at the top: the section that was on the screen a moment ago is
+# below the fold again, out of the accessibility tree. Scrolling to the header
+# of the section puts it back on the screen, and the tile of the new
+# attachment is inside it.
+- scrollUntilVisible:
+    element:
+      id: attachments_section
+    direction: DOWN
+    timeout: 8000
+- scrollUntilVisible:
+    element:
+      text: "Example Article"
+    direction: DOWN
+    timeout: 8000
 - extendedWaitUntil:
     visible:
       text: "Example Article"
