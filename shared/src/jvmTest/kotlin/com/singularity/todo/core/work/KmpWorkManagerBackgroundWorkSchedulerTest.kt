@@ -111,6 +111,40 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         }
 
     @Test
+    fun theFailureOfOneJobIdDoesNotTakeTheWorkOfAnother() =
+        runBlocking {
+            // A failure is the failure of one job: it is reported once, it is retried
+            // within the cap and it ends the chain it belongs to. It must not reach the
+            // work of another job — the chains are separate, and a job that fails must
+            // not take the schedule of its neighbour with it.
+            val fixture = newFixture()
+            val failing = FailingJob("failing-job")
+            val healthy = TestJob("healthy-job")
+            val scheduler = scheduler(TestCatalog(listOf(failing, healthy)), fixture.database(), newScope())
+
+            scheduler.runNow(failing.id)
+            scheduler.runNow(healthy.id)
+            scheduler.awaitIdle()
+
+            withTimeout(RUN_TIMEOUT) { failing.started.await() }
+            withTimeout(RUN_TIMEOUT) { healthy.finished.await() }
+
+            val registration = scheduler.registrationsOf(healthy.id).single()
+            val state = awaitTerminalState(scheduler, healthy.id, registration.id)
+            assertEquals(
+                TaskState.Kind.SUCCEEDED,
+                state,
+                "the failure of the other job took the healthy work with it",
+            )
+
+            withTimeout(RUN_TIMEOUT) {
+                while (reported.none { it.second == "background_job.failed" }) {
+                    delay(POLL_MILLIS)
+                }
+            }
+        }
+
+    @Test
     fun closingTheSchedulerLeavesTheApplicationDatabaseOpen() =
         runBlocking {
             // The application owns the database and its lifecycle; the backend never closes
@@ -1005,6 +1039,19 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         override suspend fun run(): JobOutcome {
             finished.complete(Unit)
             return JobOutcome.Success
+        }
+    }
+
+    /** A job whose work fails: it throws, and the failure is the job's own. */
+    private class FailingJob(override val id: String) : BackgroundJob {
+        override val requiresNetwork: Boolean = false
+
+        /** Completed when the work was entered. */
+        val started = CompletableDeferred<Unit>()
+
+        override suspend fun run(): JobOutcome {
+            started.complete(Unit)
+            error("the work of '$id' failed")
         }
     }
 
