@@ -12,6 +12,7 @@ import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.helpers.assertTagExists
 import com.singularity.todo.test.helpers.assertTagFocused
 import com.singularity.todo.test.helpers.assertTagNotExists
+import com.singularity.todo.test.helpers.assertTagTextEquals
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.awaitTagGone
 import com.singularity.todo.test.helpers.pressShortcut
@@ -29,6 +30,7 @@ import org.koin.dsl.module
 import kotlin.test.Test
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
@@ -266,6 +268,49 @@ class CommandPaletteTest {
             awaitTagGone(TestTags.COMMAND_PALETTE)
         }
 
+    @Test
+    @DisplayName("the arrow moves the highlight, and Enter runs the command it is on")
+    fun the_arrow_moves_the_highlight() =
+        runDesktopAppTest {
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE_SEARCH)
+
+            // The highlight starts on the first command of the context — the
+            // palette itself. The arrow moves it down one row, and Enter runs
+            // the command the highlight is on: the row below, not the row the
+            // palette opened on. A palette that always ran the first command
+            // would make the arrow a decoration.
+            pressShortcut(Key.DirectionDown)
+            pressShortcut(Key.Enter)
+
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+        }
+
+    @Test
+    @DisplayName("the delete command deletes the task and offers the undo")
+    fun the_delete_command_keeps_the_undo_offer() =
+        runDesktopAppTest(clock = TEST_CLOCK, overrides = testTimeZoneModule()) { koin ->
+            val taskId = seedTask(koin)
+            tapTab("Today")
+            awaitTag(TestTags.taskItem(TASK_TITLE)).performClick()
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+
+            pressShortcut(Key.Backspace, ctrl = true)
+
+            // The destructive command goes through the same flow the menu row
+            // goes through, so the way back comes with it: the offer is the
+            // undo, and a command that deleted without it would be a command
+            // with no way back.
+            awaitTag(TestTags.SNACKBAR_MESSAGE)
+            assertTagTextEquals(TestTags.SNACKBAR_MESSAGE, DELETED_OFFER)
+            awaitTag(TestTags.SNACKBAR_ACTION)
+            assertTrue(
+                koin.get<TaskRepository>().get(taskId)?.isTrashed == true,
+                "the delete command did not delete the task: the shortcut went nowhere",
+            )
+        }
+
     private suspend fun DesktopComposeUiTest.seedTask(koin: Koin) =
         requireNotNull(
             tasks(koin)
@@ -275,6 +320,15 @@ class CommandPaletteTest {
 
     private companion object {
         const val TASK_TITLE = "Palette task"
+
+        /**
+         * The offer the delete publishes.
+         *
+         * A literal in the task detail, not a resource, so the test reads the
+         * same thing the person reads; the same literal is asserted by the
+         * overflow menu's own test.
+         */
+        const val DELETED_OFFER = "Task deleted"
 
         /**
          * Midday UTC on a Saturday, so no zone that can reach this test rolls the
