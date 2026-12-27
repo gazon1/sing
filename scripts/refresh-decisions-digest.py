@@ -75,11 +75,18 @@ ORIENTATION_TAGS = 120
 #
 # So the paragraph is bounded by lines as well: the least-used tag is dropped until
 # the paragraph fits, and the layer keeps the size it had whatever the vocabulary
-# does. Thirteen is the measured size of the paragraph, not a number tuned to today's
-# corpus — and the number of tags the layer names shrinks as the vocabulary grows,
-# which is the trade the layer makes: the vocabulary it names is the most-used slice
-# of a slice, and the whole of it is one line away in `DIGEST-full.md`.
-ORIENTATION_TAG_LINES = 13
+# does. The number is the measured size of the paragraph, not a number tuned to
+# today's corpus — and the number of tags the layer names shrinks as the vocabulary
+# grows, which is the trade the layer makes: the vocabulary it names is the most-used
+# slice of a slice, and the whole of it is one line away in `DIGEST-full.md`.
+#
+# It is twelve, not thirteen, since the Desktop command table
+# (`docs/architecture/desktop-commands.md`) took the line the paragraph gave: the
+# layer was at its ceiling, and the tree that names `docs/architecture/` by name is
+# the only part of it that grows with a document. The paragraph is the section that
+# is bounded by lines on purpose, so it is the one that pays — a tag leaves the
+# layer's vocabulary slice, and the slice is the layer's to lose, not the tree's.
+ORIENTATION_TAG_LINES = 12
 
 # ── The fold (2026-10-23, `2026-10-23-the-full-digest-does-not-grow`) ──────────
 #
