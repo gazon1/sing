@@ -2,22 +2,31 @@
 
 package com.singularity.todo.core.work
 
+import co.touchlab.kermit.Logger
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.test.fakes.FakeClock
+import dev.brewkits.kmpworkmanager.background.domain.TaskState
+import dev.brewkits.kmpworkmanager.background.domain.kind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.datetime.TimeZone
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Tag
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -31,7 +40,9 @@ import kotlin.time.Instant
  * published Room-backed backend create its scheduler tables inside it, and let the real
  * engine claim and run the work. What they prove is the behaviour the cutover depends on
  * — the work runs, the schedule is armed, the schedule survives the scheduler that armed
- * it, and closing the scheduler leaves the application's database open.
+ * it *and the application that closed the database*, a replaced chain does not come back,
+ * a second process is refused the ownership, and closing the scheduler leaves the
+ * application's database open.
  *
  * ## Why this file uses `runBlocking` and a real dispatcher
  *
@@ -46,37 +57,23 @@ import kotlin.time.Instant
  * repository's performance harnesses (`@file:Suppress("NoRunBlocking")`): the file-level
  * suppression is the escape hatch the `NoRunBlocking` rule documents for the tests that
  * cannot use virtual time.
+ *
+ * ## Why the tests do not wait a fixed second to prove that nothing happened
+ *
+ * "The job did not run" is not proved by sleeping: the sleep would end whether the engine
+ * had polled or not. Every such assertion here is proved by a *state the backend reports*
+ * — a registration the backend refused to claim is in the `CANCELLED` state — and by a
+ * positive observation that the engine was alive and polling past the deadline (another
+ * job of the same scheduler ran). A test that waits for a state has no arbitrary window in
+ * it, and it cannot pass by accident.
  */
 @Tag("slow")
 @Tag("slow:data")
 class KmpWorkManagerBackgroundWorkSchedulerTest {
-    private val fixture = DatabaseTestFixture.inMemory()
-    private val database: AppDatabase = fixture.database()
     private val clock = FakeClock(Instant.parse("2026-03-01T00:00:00Z"))
-
-    @Suppress("InjectDispatcher") // the engine polls on real time; a test dispatcher would never fire it
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-
-    private val job =
-        object : BackgroundJob {
-            override val id: String = "sync-push"
-            override val requiresNetwork: Boolean = false
-            val runs = CompletableDeferred<Unit>()
-
-            override suspend fun run(): JobOutcome {
-                runs.complete(Unit)
-                return JobOutcome.Success
-            }
-        }
-
-    private val catalog =
-        object : BackgroundJobCatalog {
-            override fun find(jobId: String): BackgroundJob? = job.takeIf { it.id == jobId }
-
-            override fun all(): List<BackgroundJob> = listOf(job)
-        }
-
-    /** What the scheduler reported, so a test can assert that a refusal was reported. */
+    private val fixtures = mutableListOf<DatabaseTestFixture>()
+    private val scopes = mutableListOf<CoroutineScope>()
+    private val schedulers = mutableListOf<KmpWorkManagerBackgroundWorkScheduler>()
     private val reported = mutableListOf<Pair<Throwable, String>>()
 
     private val crashReporter =
@@ -91,32 +88,21 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             override fun addBreadcrumb(message: String) = Unit
         }
 
-    private fun scheduler() =
-        KmpWorkManagerBackgroundWorkScheduler(
-            catalog = catalog,
-            database = database,
-            clock = clock,
-            scope = scope,
-            crashReporter = crashReporter,
-            zone = TimeZone.UTC,
-        )
-
     @Test
     fun anUnknownJobIdIsRefused() {
-        val scheduler = scheduler()
+        val fixture = newFixture()
+        val scheduler = scheduler(TestCatalog(listOf(TestJob("sync-push"))), fixture.database(), newScope())
         assertFailsWith<IllegalStateException> { scheduler.runNow("no-such-job") }
     }
 
     @Test
     fun runNowRunsTheJob() =
         runBlocking {
-            val scheduler = scheduler()
-            try {
-                scheduler.runNow(job.id)
-                withTimeout(RUN_TIMEOUT) { job.runs.await() }
-            } finally {
-                scheduler.close()
-            }
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+            scheduler.runNow(job.id)
+            withTimeout(RUN_TIMEOUT) { job.finished.await() }
         }
 
     @Test
@@ -125,9 +111,12 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             // The application owns the database and its lifecycle; the backend never closes
             // a database it was given. A scheduler that closed it would take the whole
             // application down with it.
-            val scheduler = scheduler()
+            val fixture = newFixture()
+            val database = fixture.database()
+            val job = TestJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), database, newScope())
             scheduler.runNow(job.id)
-            withTimeout(RUN_TIMEOUT) { job.runs.await() }
+            withTimeout(RUN_TIMEOUT) { job.finished.await() }
             scheduler.close()
             // The database is still usable: a scheduler that had closed it would answer
             // this query with an exception instead of an empty list.
@@ -138,112 +127,415 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
     fun theArmedScheduleSurvivesTheSchedulerThatArmedIt() =
         runBlocking {
             // The first scheduler arms a periodic schedule and goes away. The second one
-            // opens the same database and finds the schedule still armed — which is the
-            // guarantee the in-process scheduler never had.
-            //
-            // The second scheduler re-arms the schedule the way the application does at
-            // start-up. That call is also what starts its engine: the engine is created
-            // on the first command, so a process that never schedules anything never
-            // claims the ownership of the database.
-            val first = scheduler()
+            // opens the same *file* and finds the schedule still armed — which is the
+            // guarantee the in-process scheduler never had. The database is closed and
+            // opened again in between, so what survives is the file, not an open handle.
+            val fixture = newFixture(onDisk = true)
+            val database = fixture.database()
+            val scope = newScope()
+            val job = TestJob("sync-push")
+            val catalog = TestCatalog(listOf(job))
+
+            val first = scheduler(catalog, database, scope)
             first.schedule(job.id, JobSchedule.Periodic(HOUR))
             first.awaitIdle()
+            val armed = first.registrationsOf(job.id).single()
             first.close()
+            database.close()
 
-            val second = scheduler()
-            try {
-                // Half an hour later: a scheduler that re-armed the schedule instead of
-                // keeping the armed registration would move its boundary to 01:30.
-                clock.setNow(Instant.parse("2026-03-01T00:30:00Z"))
-                second.schedule(job.id, JobSchedule.Periodic(HOUR))
-                second.awaitIdle()
-                clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
-                withTimeout(RUN_TIMEOUT) { job.runs.await() }
-            } finally {
-                second.close()
-            }
+            // The application starts again: a new database over the same file.
+            val reopened = fixture.reopen()
+            val second = scheduler(catalog, reopened, scope)
+
+            // Half an hour later: a scheduler that re-armed the schedule instead of
+            // keeping the armed registration would move the deadline to 01:30.
+            clock.setNow(Instant.parse("2026-03-01T00:30:00Z"))
+            second.schedule(job.id, JobSchedule.Periodic(HOUR))
+            second.awaitIdle()
+
+            val registrations = second.registrationsOf(job.id)
+            assertEquals(1, registrations.size, "the schedule was armed twice: $registrations")
+            assertEquals(armed.id, registrations.single().id, "the armed registration changed")
+
+            // The original deadline is the one that fires: 01:00, not 01:30.
+            clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { job.finished.await() }
+
+            // The chain continues: the run armed its own successor.
+            val afterRun = second.registrationsOf(job.id)
+            assertEquals(2, afterRun.size, "the schedule did not continue: $afterRun")
         }
 
     @Test
-    @Suppress("NoRealDelayInTest") // the engine polls on wall-clock time, not on the test clock
     fun aCancelledJobNeverRuns() =
         runBlocking {
-            val scheduler = scheduler()
-            try {
-                scheduler.schedule(job.id, JobSchedule.Daily(3, 0))
-                scheduler.awaitIdle()
-                scheduler.cancel(job.id)
-                scheduler.awaitIdle()
-                clock.setNow(Instant.parse("2026-03-01T03:00:00Z"))
-                // Nothing is armed any more, so the boundary passes without the job.
-                delay(1_000)
-                assertFalse(job.runs.isCompleted, "a cancelled job ran")
-            } finally {
-                scheduler.close()
-            }
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val probe = TestJob("probe")
+            val scheduler = scheduler(TestCatalog(listOf(job, probe)), fixture.database(), newScope())
+
+            scheduler.schedule(job.id, JobSchedule.Daily(3, 0))
+            scheduler.schedule(probe.id, JobSchedule.Daily(4, 0))
+            scheduler.awaitIdle()
+            scheduler.cancel(job.id)
+            scheduler.awaitIdle()
+
+            val cancelled = scheduler.registrationsOf(job.id).single()
+            assertEquals(TaskState.Kind.CANCELLED, cancelled.state.kind)
+
+            // The probe is due *after* the cancelled job's deadline, so the probe running
+            // is the proof that the engine polled past that deadline.
+            clock.setNow(Instant.parse("2026-03-01T04:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { probe.finished.await() }
+
+            assertFalse(job.finished.isCompleted, "a cancelled job ran")
+            assertEquals(
+                TaskState.Kind.CANCELLED,
+                scheduler
+                    .registrationsOf(job.id)
+                    .single()
+                    .state.kind,
+                "the cancelled registration was claimed after all",
+            )
         }
 
     @Test
-    @Suppress("NoRealDelayInTest") // the engine polls on wall-clock time, not on the test clock
     fun aDifferentScheduleReplacesTheOldChain() =
         runBlocking {
             // A job runs on one schedule, not on two. The old chain is cancelled when a
             // different schedule arrives, so the boundary the old chain was armed for
             // passes without the job running, and the new boundary runs it once.
-            val scheduler = scheduler()
-            try {
-                scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
-                scheduler.awaitIdle()
-                scheduler.schedule(job.id, JobSchedule.Daily(3, 0))
-                scheduler.awaitIdle()
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val probe = TestJob("probe")
+            val scheduler = scheduler(TestCatalog(listOf(job, probe)), fixture.database(), newScope())
 
-                clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
-                delay(1_000)
-                assertFalse(job.runs.isCompleted, "the replaced schedule ran")
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.schedule(probe.id, JobSchedule.Daily(2, 0))
+            scheduler.awaitIdle()
+            val old = scheduler.registrationsOf(job.id).single()
 
-                clock.setNow(Instant.parse("2026-03-01T03:00:00Z"))
-                withTimeout(RUN_TIMEOUT) { job.runs.await() }
-            } finally {
-                scheduler.close()
-            }
+            scheduler.schedule(job.id, JobSchedule.Daily(3, 0))
+            scheduler.awaitIdle()
+
+            val registrations = scheduler.registrationsOf(job.id)
+            assertEquals(2, registrations.size, "the replacement did not take the old chain away: $registrations")
+            assertEquals(
+                TaskState.Kind.CANCELLED,
+                registrations.first { it.id == old.id }.state.kind,
+                "the old chain was not cancelled",
+            )
+
+            // The probe is due after the old chain's deadline (01:00) and before the new
+            // chain's one (03:00): its running is the proof that the engine polled past
+            // the old deadline without picking the replaced chain up.
+            clock.setNow(Instant.parse("2026-03-01T02:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { probe.finished.await() }
+            assertFalse(job.finished.isCompleted, "the replaced schedule ran")
+
+            // The new chain fires on its own boundary.
+            clock.setNow(Instant.parse("2026-03-01T03:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { job.finished.await() }
         }
 
     @Test
-    @Suppress("NoRealDelayInTest") // the engine polls on wall-clock time, not on the test clock
+    fun aPendingPushDoesNotCancelThePeriodicSchedule() =
+        runBlocking {
+            // The sync scheduler's push and its periodic schedule are one job. The push
+            // must not take the periodic chain away: a sign-in would otherwise cancel
+            // the polling the application armed at start-up.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+            scheduler.runNow(job.id)
+            scheduler.awaitIdle()
+
+            val registrations = scheduler.registrationsOf(job.id)
+            assertEquals(2, registrations.size, "the push took the periodic schedule away: $registrations")
+            assertTrue(
+                registrations.any { it.id.contains("@p3600000@") },
+                "the periodic chain is gone: $registrations",
+            )
+            assertTrue(
+                registrations.any { it.id.contains("@ondemand@") },
+                "the immediate run is gone: $registrations",
+            )
+        }
+
+    @Test
     fun aSecondSchedulerOverTheSameDatabaseIsRefusedTheOwnership() =
         runBlocking {
             // The desktop runs a second process over the same database file (the tool
             // server). That process must be able to start, but it must not claim work it
             // does not own: the backend refuses the ownership lease, and the adapter
             // reports the refusal instead of pretending to schedule.
-            val owner = scheduler()
-            val intruder = scheduler()
-            try {
-                // The first scheduler takes the ownership when it arms its first schedule.
-                owner.schedule(job.id, JobSchedule.Periodic(HOUR))
-                owner.awaitIdle()
+            val fixture = newFixture()
+            val database = fixture.database()
+            val scope = newScope()
+            val ownerJob = TestJob("owner-job")
+            val intruderJob = TestJob("intruder-job")
+            val catalog = TestCatalog(listOf(ownerJob, intruderJob))
+            val owner = scheduler(catalog, database, scope)
+            val intruder = scheduler(catalog, database, scope)
 
-                intruder.runNow(job.id)
-                intruder.awaitIdle()
+            // The first scheduler takes the ownership when it arms its first schedule.
+            owner.schedule(ownerJob.id, JobSchedule.Periodic(HOUR))
+            owner.awaitIdle()
 
-                assertTrue(
-                    reported.any { it.second == "background_job.backend_unavailable" },
-                    "the refused ownership was not reported: $reported",
-                )
-                // The intruder armed nothing: the immediate run it asked for belongs to
-                // the owner, and the owner has no reason to run it.
-                delay(1_000)
-                assertFalse(job.runs.isCompleted, "the intruder ran the work it does not own")
-            } finally {
-                intruder.close()
-                owner.close()
-            }
+            intruder.runNow(intruderJob.id)
+            intruder.awaitIdle()
+
+            assertTrue(
+                reported.any { it.second == "background_job.backend_unavailable" },
+                "the refused ownership was not reported: $reported",
+            )
+            // The intruder armed nothing: it has no backend at all.
+            assertTrue(intruder.registrationsOf(intruderJob.id).isEmpty())
+
+            // The owner's own work still runs: the engine that owns the database works.
+            clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { ownerJob.finished.await() }
+            assertFalse(intruderJob.finished.isCompleted, "the intruder ran the work it does not own")
+        }
+
+    @Test
+    fun theSchedulerReleasesTheOwnershipOnClose() =
+        runBlocking {
+            // The ownership is a lease, and a lease that is only left to expire would keep
+            // the database unusable for the lease duration after every restart. The close
+            // releases it, so the next owner takes over at once.
+            val fixture = newFixture()
+            val database = fixture.database()
+            val scope = newScope()
+            val job = TestJob("sync-push")
+            val catalog = TestCatalog(listOf(job))
+
+            val first = scheduler(catalog, database, scope)
+            first.schedule(job.id, JobSchedule.Periodic(HOUR))
+            first.awaitIdle()
+            first.close()
+
+            val second = scheduler(catalog, database, scope)
+            second.schedule(job.id, JobSchedule.Periodic(HOUR))
+            second.awaitIdle()
+
+            assertFalse(
+                reported.any { it.second == "background_job.backend_unavailable" },
+                "the ownership was not released: $reported",
+            )
+            // The second scheduler has a backend of its own: the query answers.
+            assertTrue(second.registrationsOf(job.id).isNotEmpty())
+        }
+
+    @Test
+    fun aCommandAfterTheCloseIsRefused() =
+        runBlocking {
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+            scheduler.close()
+            scheduler.runNow(job.id)
+            assertTrue(
+                reported.any { it.second == "background_job.command_rejected" },
+                "the refused command was not reported: $reported",
+            )
+        }
+
+    @Test
+    fun closingTheSchedulerTwiceIsSafe() =
+        runBlocking {
+            val fixture = newFixture()
+            val scheduler = scheduler(TestCatalog(listOf(TestJob("sync-push"))), fixture.database(), newScope())
+            scheduler.close()
+            scheduler.close()
+        }
+
+    @Test
+    fun closingTheSchedulerWhileTheEngineRunsIsSafe() =
+        runBlocking {
+            // The close waits for the running work, and the work waits for the test: the
+            // close has to finish once the work is let go, and it has to leave the
+            // database without an owner behind.
+            val fixture = newFixture()
+            val database = fixture.database()
+            val scope = newScope()
+            val job = TestJob("sync-push")
+            val catalog = TestCatalog(listOf(job), blockedJob = job.id)
+            val scheduler = scheduler(catalog, database, scope)
+
+            scheduler.runNow(job.id)
+            assertTrue(awaitLatch(catalog.entered), "the work was never claimed")
+
+            val closing = async { scheduler.close() }
+            catalog.release.countDown()
+            withTimeout(RUN_TIMEOUT) { closing.await() }
+
+            // The ownership is gone: another scheduler takes over the same database.
+            val second = scheduler(TestCatalog(listOf(job)), database, scope)
+            second.schedule(job.id, JobSchedule.Periodic(HOUR))
+            second.awaitIdle()
+            assertFalse(
+                reported.any { it.second == "background_job.backend_unavailable" },
+                "the ownership was left behind: $reported",
+            )
+        }
+
+    @Test
+    fun aCancelledScopeRefusesFurtherCommands() =
+        runBlocking {
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val scope = newScope()
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), scope)
+            scope.cancel()
+            scheduler.runNow(job.id)
+            assertTrue(
+                reported.any { it.second == "background_job.command_rejected" },
+                "the refused command was not reported: $reported",
+            )
+            // The close still works on a cancelled scope: it has to release the lease.
+            scheduler.close()
+        }
+
+    @Test
+    fun theOldChainDoesNotComeBackAfterAReplacementWhileTheJobRuns() =
+        runBlocking {
+            // The race the lock exists for: the old generation is running, the
+            // application replaces the schedule, and the old generation then tries to
+            // register its successor. The successor must not come back — the backend runs
+            // the worker on its own coroutine, so a sequential command processor alone
+            // would not have prevented it.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val catalog = TestCatalog(listOf(job), blockedJob = job.id)
+            val scheduler = scheduler(catalog, fixture.database(), newScope())
+
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+
+            clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+            assertTrue(awaitLatch(catalog.entered), "the work was never claimed")
+
+            // The application replaces the schedule while the old generation runs.
+            scheduler.schedule(job.id, JobSchedule.Daily(3, 0))
+            scheduler.awaitIdle()
+
+            // The old generation finishes: it must not arm the old chain again.
+            catalog.release.countDown()
+            withTimeout(RUN_TIMEOUT) { job.finished.await() }
+
+            val ids = scheduler.registrationsOf(job.id).map { it.id }.toSet()
+            assertEquals(
+                setOf("bg-sync-push@p3600000@first", "bg-sync-push@d3:0@first"),
+                ids,
+                "the old chain came back",
+            )
         }
 
     @AfterEach
-    fun tearDown() {
-        scope.cancel()
-        fixture.close()
+    fun tearDown() =
+        runBlocking {
+            schedulers.forEach { scheduler ->
+                runCatching { scheduler.close() }.onFailure { failure ->
+                    Logger.withTag("bg-scheduler-test").e(failure) { "the scheduler did not close cleanly" }
+                }
+            }
+            schedulers.clear()
+            scopes.forEach { it.cancel() }
+            scopes.clear()
+            fixtures.forEach { it.close() }
+            fixtures.clear()
+            reported.clear()
+        }
+
+    private fun newFixture(onDisk: Boolean = false): DatabaseTestFixture =
+        (if (onDisk) DatabaseTestFixture.onDisk() else DatabaseTestFixture.inMemory()).also { fixtures += it }
+
+    /**
+     * The scope of the scheduler under test.
+     *
+     * `Dispatchers.IO` and not `Dispatchers.Default`: the backend runs the worker on the
+     * default pool, and a test that blocks a thread there must not take the engine's own
+     * threads away from it.
+     */
+    @Suppress("InjectDispatcher") // the backend runs its engine on real threads; a test dispatcher would not be it
+    private fun newScope(): CoroutineScope =
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).also { scopes += it }
+
+    private fun scheduler(
+        catalog: BackgroundJobCatalog,
+        database: AppDatabase,
+        scope: CoroutineScope,
+    ): KmpWorkManagerBackgroundWorkScheduler =
+        KmpWorkManagerBackgroundWorkScheduler(
+            catalog = catalog,
+            database = database,
+            clock = clock,
+            scope = scope,
+            crashReporter = crashReporter,
+            zone = TimeZone.UTC,
+        ).also { schedulers += it }
+
+    /** Waits for a latch without blocking the test's thread for longer than the timeout. */
+    @Suppress("InjectDispatcher") // the latch is waited for on a real thread: the worker it guards is on one too
+    private suspend fun awaitLatch(latch: CountDownLatch): Boolean =
+        withContext(Dispatchers.IO) {
+            latch.await(LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        }
+
+    /**
+     * A job that records that it ran.
+     *
+     * [finished] is completed when the work is *done*, not when it starts: a test that
+     * waits for the start would prove nothing about the run.
+     */
+    private class TestJob(override val id: String) : BackgroundJob {
+        override val requiresNetwork: Boolean = false
+
+        /** Completed when the work finished. */
+        val finished = CompletableDeferred<Unit>()
+
+        override suspend fun run(): JobOutcome {
+            finished.complete(Unit)
+            return JobOutcome.Success
+        }
+    }
+
+    /**
+     * The catalogue the scheduler resolves its jobs in.
+     *
+     * [blockedJob] is the job whose *worker resolution* waits: the library resolves the
+     * worker before the work starts, so a catalogue that waits there holds the work item
+     * in the RUNNING state while the application is still free to act — which is the
+     * window the race needs.
+     *
+     * The *second* lookup of that job is the one that waits. The first is the scheduler's
+     * own check that the job is known, which happens on the caller's thread; the second
+     * is the library's worker resolution, which happens on the backend's thread.
+     */
+    private class TestCatalog(private val jobs: List<BackgroundJob>, private val blockedJob: String? = null) :
+        BackgroundJobCatalog {
+        /** Counted down when the worker resolution of [blockedJob] started waiting. */
+        val entered = CountDownLatch(1)
+
+        /** Counted down by the test to let the worker resolution go on. */
+        val release = CountDownLatch(1)
+
+        private val lookups = ConcurrentHashMap<String, AtomicInteger>()
+
+        override fun find(jobId: String): BackgroundJob? {
+            val count = lookups.computeIfAbsent(jobId) { AtomicInteger() }.incrementAndGet()
+            if (jobId == blockedJob && count == WORKER_LOOKUP) {
+                entered.countDown()
+                release.await(LOCK_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+            }
+            return jobs.firstOrNull { it.id == jobId }
+        }
+
+        override fun all(): List<BackgroundJob> = jobs
     }
 
     private companion object {
@@ -252,5 +544,11 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
 
         /** The interval of the periodic schedule the tests arm. */
         val HOUR: Duration = Duration.parse("1h")
+
+        /** How long a latch wait may take before the test gives up. */
+        const val LOCK_TIMEOUT_SECONDS: Long = 30
+
+        /** The lookup that resolves the worker: the second one for the blocked job. */
+        const val WORKER_LOOKUP: Int = 2
     }
 }
