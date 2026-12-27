@@ -4,12 +4,18 @@ package com.singularity.todo.core.linkpreview
 
 import kotlinx.coroutines.test.runTest
 import okio.FileSystem
+import okio.ForwardingFileSystem
+import okio.ForwardingSink
+import okio.IOException
+import okio.Path
 import okio.Path.Companion.toPath
+import okio.Sink
 import org.junit.jupiter.api.Tag
 import java.nio.file.Files
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -33,6 +39,12 @@ class OkioPreviewImageStorageTest {
     private fun storage(): OkioPreviewImageStorage {
         val directory = Files.createTempDirectory("preview-image-test").toString().toPath()
         return OkioPreviewImageStorage(fileSystem = fileSystem, directory = directory)
+    }
+
+    /** The same storage, on a filesystem that fails where it is told to. */
+    private fun storage(fs: FileSystem): OkioPreviewImageStorage {
+        val directory = Files.createTempDirectory("preview-image-test").toString().toPath()
+        return OkioPreviewImageStorage(fileSystem = fs, directory = directory)
     }
 
     @Test
@@ -107,4 +119,86 @@ class OkioPreviewImageStorageTest {
 
             assertEquals(listOf("img-1"), listed)
         }
+
+    @Test
+    fun `a write that cannot be closed is a failed write and leaves nothing behind`() =
+        runTest {
+            val sut = storage(FaultInjectingFileSystem(failClose = true))
+
+            val failure = assertFailsWith<IOException> { sut.write("img-1", byteArrayOf(1, 2, 3)) }
+
+            assertEquals("the sink could not be closed", failure.message)
+            assertFalse(sut.exists("img-1"), "a failed write must leave no file behind")
+        }
+
+    @Test
+    fun `a cleanup that fails does not hide why the write failed`() =
+        runTest {
+            val sut = storage(FaultInjectingFileSystem(failClose = true, failDelete = true))
+
+            val failure = assertFailsWith<IOException> { sut.write("img-1", byteArrayOf(1, 2, 3)) }
+
+            assertEquals("the sink could not be closed", failure.message)
+            assertEquals(
+                listOf("the file could not be deleted"),
+                failure.suppressed.map { it.message },
+                "the cleanup failure belongs to the write failure, not over it",
+            )
+            assertTrue(sut.exists("img-1"), "the file stays for the reconciler to find")
+        }
+
+    @Test
+    fun `a write under an id that is taken touches nothing and deletes nothing`() =
+        runTest {
+            val sut = storage(FaultInjectingFileSystem(failDelete = true))
+            assertTrue(sut.write("img-1", byteArrayOf(1, 2, 3)))
+
+            val accepted = sut.write("img-1", byteArrayOf(9, 9, 9))
+
+            assertFalse(accepted, "a published id must not be overwritten")
+            assertTrue(sut.exists("img-1"), "the file that was there is not ours to delete")
+            assertContentEquals(
+                byteArrayOf(1, 2, 3),
+                fileSystem.read(sut.pathOf("img-1").toPath()) { readByteArray() },
+                "the refused write changed the file",
+            )
+        }
+}
+
+/**
+ * A filesystem that fails exactly where it is told to.
+ *
+ * The close of a sink is the failure that matters and the one a disk gives rarely:
+ * the file is created, the bytes are written and flushed, and only the close says
+ * no. The delete is broken the same way, for the case where the cleanup of a failed
+ * write fails as well. Everything else is the real filesystem, so the file that is
+ * left behind is a real file.
+ */
+private class FaultInjectingFileSystem(
+    private val failClose: Boolean = false,
+    private val failDelete: Boolean = false,
+) : ForwardingFileSystem(FileSystem.SYSTEM) {
+    override fun sink(
+        file: Path,
+        mustCreate: Boolean,
+    ): Sink {
+        val sink = super.sink(file, mustCreate)
+        if (!failClose) return sink
+        return object : ForwardingSink(sink) {
+            override fun close() {
+                // The bytes are on disk and the file is closed; the close is what
+                // says no, and the caller has to hear it.
+                super.close()
+                throw IOException("the sink could not be closed")
+            }
+        }
+    }
+
+    override fun delete(
+        path: Path,
+        mustExist: Boolean,
+    ) {
+        if (failDelete) throw IOException("the file could not be deleted")
+        super.delete(path, mustExist)
+    }
 }
