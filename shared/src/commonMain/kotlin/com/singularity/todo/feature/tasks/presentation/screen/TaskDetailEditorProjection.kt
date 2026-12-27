@@ -1,7 +1,6 @@
 package com.singularity.todo.feature.tasks.presentation.screen
 
 import androidx.compose.runtime.Composable
-import com.singularity.todo.core.linkpreview.PreviewUrls
 import com.singularity.todo.core.reminders.ReminderOffsetState
 import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.core.ui.rich.LinkKind
@@ -198,8 +197,6 @@ internal fun taskDetailEditorCallbacks(
         .withValueRows(onIntent, showSheet, bindings.visibleProperties)
         .withScreenRows(bindings, extraSections)
 }
-
-internal fun taskDetailLinkPreviewUrl(title: String): String? = PreviewUrls.firstIn(title)
 
 private fun TaskEditorCallbacks.withScheduleRows(
     onIntent: (TaskDetailIntent.Domain) -> Unit,

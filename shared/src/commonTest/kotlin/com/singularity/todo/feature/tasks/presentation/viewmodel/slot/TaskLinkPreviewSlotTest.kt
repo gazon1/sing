@@ -3,11 +3,11 @@ package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 import com.singularity.todo.core.linkpreview.LinkPreview
 import com.singularity.todo.core.linkpreview.LinkPreviewRepository
 import com.singularity.todo.core.linkpreview.LinkPreviewState
-import com.singularity.todo.core.text.Revisioned
+import com.singularity.todo.core.linkpreview.PreviewUrls
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
-import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailDraft
+import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailDraftState
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runCurrent
@@ -17,195 +17,186 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
-/**
- * The title's address drives the card, and hiding it touches nothing else.
- *
- * The repository is a fake, so the tests can say both what was shown and what the
- * network would have been asked for — the second is the caching requirement.
- */
 @Tag("fast")
 class TaskLinkPreviewSlotTest {
-    /** Records refreshes and hides, and answers `observe` from what the test stored. */
     private class FakePreviews : LinkPreviewRepository {
         val refreshed = mutableListOf<String>()
         val hidden = mutableListOf<String>()
-        var stored: LinkPreviewState = LinkPreviewState.Loading
+        val holds = mutableMapOf<String, CompletableDeferred<Unit>>()
+        private val states = mutableMapOf<String, MutableStateFlow<LinkPreviewState>>()
 
-        /** What [refresh] answers, when it differs from [stored]. */
-        var refreshResult: LinkPreviewState? = null
+        private fun state(url: String) =
+            states.getOrPut(PreviewUrls.keyOf(url)) { MutableStateFlow(LinkPreviewState.Loading) }
 
-        /** Run when [refresh] is called, so a test can change the title mid-flight. */
-        var onRefresh: suspend () -> Unit = {}
-
-        /** Answers per address, so a test can say what the *new* address shows. */
-        val byUrl = mutableMapOf<String, LinkPreviewState>()
-
-        override fun observe(url: String?): Flow<LinkPreviewState> =
-            when {
-                url == null -> flowOf(LinkPreviewState.None)
-                else -> flowOf(byUrl[url] ?: stored)
-            }
+        override fun observe(url: String?) = url?.let(::state) ?: flowOf(LinkPreviewState.None)
 
         override suspend fun refresh(url: String): LinkPreviewState {
             refreshed += url
-            val answer = refreshResult ?: stored
-            onRefresh()
-            return answer
+            holds[url]?.await()
+            return LinkPreviewState
+                .Ready(
+                    LinkPreview(url, "Example", "Page $url", null, null, 0L),
+                ).also { state(url).value = it }
         }
 
         override suspend fun hide(url: String) {
             hidden += url
+            state(url).value = LinkPreviewState.Hidden
         }
     }
 
-    private fun draft(title: String) =
-        MutableStateFlow(
-            TaskDetailDraft(
-                title = Revisioned.initial(title),
-                description = Revisioned.initial(""),
-                originalTitle = title,
-                originalDescription = "",
-                initialized = true,
-            ),
-        )
-
-    private fun preview(url: String) =
-        LinkPreview(
-            url = url,
-            siteName = "Example",
-            title = "A page",
-            description = null,
-            imageUrl = null,
-            fetchedAt = 0L,
-        )
+    private fun draft(
+        title: String,
+        description: String = "",
+    ) = TaskDetailDraftState().apply { seed(title, description) }
 
     @Test
-    fun `a title with an address is refreshed`() =
+    fun `title links precede description anchors and the first three distinct urls start in parallel`() =
         runTest {
+            val first = "https://example.com/first"
+            val second = "https://example.com/second"
+            val third = "https://example.com/third?a=1&b=2"
             val previews = FakePreviews()
-            val slot =
-                TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft("read https://example.com/a"))
+            for (url in listOf(first, second, third)) previews.holds[url] = CompletableDeferred()
+            val draft =
+                draft(
+                    "task://abc https:///broken $first $second $second#same",
+                    """
+                    <p><a href="https://EXAMPLE.com:443/first#duplicate">Duplicate</a>
+                    <a href="https://example.com/third?a=1&amp;b=2">Third</a>
+                    <a href="https://example.com/fourth">Beyond the cap</a></p>
+                    """.trimIndent(),
+                )
+            val slot = TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft.state)
             runCurrent()
-            slot.onIntent(TaskDetailIntent.Domain.RefreshLinkPreview)
-            runCurrent()
-            assertEquals(listOf("https://example.com/a"), previews.refreshed)
-        }
+            assertEquals(listOf(first, second, third), previews.refreshed)
+            assertEquals(List(3) { LinkPreviewState.Loading }, slot.state.value.map { it.state })
 
-    @Test
-    fun `a title with no address refreshes nothing`() =
-        runTest {
-            val previews = FakePreviews()
-            val slot = TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft("Buy milk"))
+            // Completion order must not reorder cards or postpone the earlier slots.
+            previews.holds.getValue(third).complete(Unit)
             runCurrent()
-            slot.onIntent(TaskDetailIntent.Domain.RefreshLinkPreview)
-            runCurrent()
-            assertTrue(previews.refreshed.isEmpty())
-        }
-
-    @Test
-    fun `an internal link alone refreshes nothing`() =
-        runTest {
-            val previews = FakePreviews()
-            val slot = TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft("see task://abc"))
-            runCurrent()
-            slot.onIntent(TaskDetailIntent.Domain.RefreshLinkPreview)
-            runCurrent()
-            assertTrue(previews.refreshed.isEmpty())
-        }
-
-    @Test
-    fun `hiding dismisses the address the card is showing`() =
-        runTest {
-            val previews = FakePreviews()
-            previews.stored = LinkPreviewState.Ready(preview("https://example.com/a"))
-            val slot =
-                TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft("read https://example.com/a"))
-            runCurrent()
-            slot.onIntent(TaskDetailIntent.Domain.HideLinkPreview)
-            runCurrent()
-            assertEquals(listOf("https://example.com/a"), previews.hidden)
-        }
-
-    @Test
-    fun `hiding while the card is only loading does nothing`() =
-        runTest {
-            val previews = FakePreviews()
-            val slot =
-                TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft("read https://example.com/a"))
-            runCurrent()
-            // There is no card to dismiss yet — the state is Loading — and a dismissal
-            // of a card nobody can see is not a decision the user made.
-            slot.onIntent(TaskDetailIntent.Domain.HideLinkPreview)
-            runCurrent()
-            assertTrue(previews.hidden.isEmpty())
-        }
-
-    @Test
-    fun `hiding with nothing shown does nothing`() =
-        runTest {
-            val previews = FakePreviews()
-            val slot = TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft("Buy milk"))
-            runCurrent()
-            slot.onIntent(TaskDetailIntent.Domain.HideLinkPreview)
-            runCurrent()
-            assertTrue(previews.hidden.isEmpty())
-        }
-
-    @Test
-    fun `the observed state is what the repository holds for the title's address`() =
-        runTest {
-            val previews = FakePreviews()
-            previews.stored = LinkPreviewState.Ready(preview("https://example.com/a"))
-            val slot =
-                TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft("read https://example.com/a"))
-            runCurrent()
-            assertEquals(previews.stored, slot.state.value)
-        }
-
-    @Test
-    fun `a title without an address shows no card`() =
-        runTest {
-            val previews = FakePreviews()
-            val slot = TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft("Buy milk"))
-            runCurrent()
-            assertEquals(LinkPreviewState.None, slot.state.value)
-        }
-
-    @Test
-    fun `an answer for an address the title no longer names is not shown`() =
-        runTest {
-            // The title names one address when the fetch starts and another when it
-            // finishes. The card describes the title *now*, so the late answer for the
-            // first address must not replace what the collector is showing. The fetch is
-            // held open until the title has moved on, which is what makes the two orders
-            // distinguishable — otherwise whichever coroutine runs last wins, and a broken
-            // guard would pass.
-            val previews = FakePreviews()
-            previews.stored = LinkPreviewState.Ready(preview("https://example.com/a"))
-            val draft = draft("read https://example.com/a")
-            val slot = TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft)
-            runCurrent()
-
-            val gate = CompletableDeferred<Unit>()
-            previews.refreshResult = LinkPreviewState.Ready(preview("https://example.com/a"))
-            previews.onRefresh = { gate.await() }
-            slot.onIntent(TaskDetailIntent.Domain.RefreshLinkPreview)
-            runCurrent()
-
-            // The title moves to an address that has no card of its own.
-            previews.byUrl["https://example.com/b"] = LinkPreviewState.None
-            draft.value = draft.value.copy(title = Revisioned.initial("now https://example.com/b"))
-            runCurrent()
-            assertEquals(LinkPreviewState.None, slot.state.value)
-
-            // Now the fetch for the *old* address lands.
-            gate.complete(Unit)
-            runCurrent()
-
+            assertEquals(listOf(first, second, third), slot.state.value.map { it.key })
+            assertTrue(
+                slot.state.value
+                    .last()
+                    .state is LinkPreviewState.Ready,
+            )
             assertEquals(
-                LinkPreviewState.None,
-                slot.state.value,
-                "a card for the address the title no longer names must not be shown",
+                LinkPreviewState.Loading,
+                slot.state.value
+                    .first()
+                    .state,
+            )
+        }
+
+    @Test
+    fun `description only reads absolute anchors including recoverable markup`() =
+        runTest {
+            val previews = FakePreviews()
+            val draft =
+                draft(
+                    "Buy milk",
+                    """
+                    <p>https://example.com/plain <a href="/relative">Relative</a>
+                    <a href="task://1">Task</a><a href="note://2">Note</a><a href="mailto:a@b.test">Email</a>
+                    <a href="https://">Empty host</a><a href=https://example.com/a>A
+                    <a href=https://example.com/b>B
+                    """.trimIndent(),
+                )
+            val slot = TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft.state)
+            runCurrent()
+            assertEquals(listOf("https://example.com/a", "https://example.com/b"), previews.refreshed)
+            assertTrue(slot.state.value.all { it.state is LinkPreviewState.Ready })
+
+            draft.setDescription("")
+            runCurrent()
+            assertTrue(slot.state.value.isEmpty())
+        }
+
+    @Test
+    fun `a task whose fields have no eligible address stays empty`() =
+        runTest {
+            val previews = FakePreviews()
+            val draft = draft("See task://abc", "<p>Buy milk</p>")
+            val slot = TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft.state)
+            runCurrent()
+            assertTrue(previews.refreshed.isEmpty())
+            assertTrue(slot.state.value.isEmpty())
+        }
+
+    @Test
+    fun `describing a link again keeps its slot when the title changes`() =
+        runTest {
+            val existing = "https://example.com/a"
+            val added = "https://example.com/b"
+            val previews = FakePreviews()
+            val draft = draft("Buy milk", """<a href="$existing">Read</a>""")
+            val slot = TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft.state)
+            runCurrent()
+
+            draft.setTitle("Read $added then $existing")
+            runCurrent()
+            assertEquals(listOf(added, existing), slot.state.value.map { it.key })
+            assertEquals(listOf(existing, added), previews.refreshed)
+        }
+
+    @Test
+    fun `dismissing one ready card leaves the other visible`() =
+        runTest {
+            val first = "https://example.com/a"
+            val second = "https://example.com/b"
+            val previews = FakePreviews()
+            val draft = draft("Read $first and $second")
+            val slot = TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft.state)
+            runCurrent()
+            slot.onIntent(TaskDetailIntent.Domain.HideLinkPreview(second))
+            runCurrent()
+            assertEquals(listOf(second), previews.hidden)
+            assertTrue(
+                slot.state.value
+                    .first()
+                    .state is LinkPreviewState.Ready,
+            )
+            assertEquals(
+                LinkPreviewState.Hidden,
+                slot.state.value
+                    .last()
+                    .state,
+            )
+        }
+
+    @Test
+    fun `description edits and closing task detail discard pending work`() =
+        runTest {
+            val first = "https://example.com/a"
+            val next = "https://example.com/b"
+            val previews = FakePreviews()
+            val firstGate = CompletableDeferred<Unit>().also { previews.holds[first] = it }
+            val nextGate = CompletableDeferred<Unit>().also { previews.holds[next] = it }
+            val draft = draft("Read", """<a href="$first">First</a>""")
+            val owner = testSlotScope(backgroundScope)
+            val slot = TaskLinkPreviewSlot(previews, owner, draft.state)
+            runCurrent()
+
+            draft.setDescription("""<a href="$next">Next</a>""")
+            firstGate.complete(Unit)
+            runCurrent()
+            assertEquals(listOf(next), slot.state.value.map { it.key })
+            assertEquals(
+                LinkPreviewState.Loading,
+                slot.state.value
+                    .single()
+                    .state,
+            )
+
+            owner.cancel()
+            nextGate.complete(Unit)
+            runCurrent()
+            assertEquals(
+                LinkPreviewState.Loading,
+                slot.state.value
+                    .single()
+                    .state,
             )
         }
 }
