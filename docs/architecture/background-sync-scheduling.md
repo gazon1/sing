@@ -135,6 +135,17 @@ start cancels; the opposite order would leave the job with no schedule at all. A
 registration that carries no generation — an immediate run, or a registration of a build
 that predates the generation — is never a chain and arms nothing.
 
+**The history of the generations is the backend's contract.** "The highest generation
+among its registrations" is only the newest generation the job *ever* had if the
+backend keeps a registration after it ran and after it was cancelled: the generations of
+the chains that are already over are what tells the adapter that a chain it finds armed
+is a stale one. That is a property of the published
+`kmpworkmanager-jvm-durable` backend and not of the adapter, and it is locked by a
+contract test against the real backend over a file-backed database
+(`KmpWorkManagerGenerationHistoryContractTest`): a backend that dropped the finished
+registrations would make the adapter arm a generation that is already in use, and the
+test fails before that can reach a user's database.
+
 **A cancelled job arms nothing either.** A cancellation *disarms* the job: the successor
 of the generation that is running finds the job armed with nothing and arms nothing. A
 cancelled chain does not come back, and it does not come back because of a check that
