@@ -953,14 +953,57 @@ The profile snapshot, the device registry, the connectivity probe and the remote
 are **not** part of this transport: they are the application's own surfaces, and the
 engine's port has no room for them.
 
-The adapter is not wired into the application yet — the auth binding is #3988 and the
-composition root is #3751 — so its symbols carry exemption rows in
-`scripts/find-unwired-surfaces-baseline.txt`.
+The adapter is not wired into the application yet — the composition root is #3751 — so its
+symbols carry exemption rows in `scripts/find-unwired-surfaces-baseline.txt`.
 
 One defect was fixed on the way, because the adapter could not be correct without it:
 `SyncWire.toPatchResult()` did not read the server's `lost` flag, so a lost race arrived
 as a plain acceptance. The flag is now read, and the mapper turns `ok` + `lost` into a
 conflict.
+
+### The session of a lease, and the credentials a request carries
+
+The transport's port asks one question: *which session belongs to this lease?* The answer is
+`AccountBoundSyncSessionSource`, and it is the place where the account switch is made harmless.
+
+| Piece | What it is |
+|---|---|
+| `AccountBoundSyncSessionSource` | captures the session of a lease: read, validate, compare |
+| `LeaseLiveness` | the narrow door: "is this lease still the live lease of its scope" |
+| `RoomLeaseLiveness` | the answer, from the incarnation rows the database already keeps |
+| `KtorSyncSessionRpc` | the RPC over PostgREST, with the captured token as a header |
+
+The capture has three steps, in this order:
+
+1. **the session is read once, without suspending.** The app publishes the session as one value,
+   and a value read whole cannot be seen half-applied;
+2. **the lease is validated.** `RoomLeaseLiveness` asks `SyncScopeLeaseIssuer`, which compares the
+   lease with the account's and the profile's incarnation rows — the rows an account switch, a
+   recreated profile and a deleted profile each move;
+3. **the accounts are compared.** The session's user id and the lease's owner id have to be the
+   same account, or nothing is captured.
+
+The order is what makes a switch safe, and there are only two outcomes:
+
+- **A switch before the capture** is seen by the read or by the validation, and the capture returns
+  nothing. A refusal is a request that never went out.
+- **A switch after the capture** leaves the captured token in the request, and the request is the
+  old account's — which is what the lease says it is. It is never re-authenticated as the new
+  account.
+
+There is no third outcome because the credentials are resolved once and never again.
+
+The wire itself is spoken over the project's own HTTP client rather than through the Supabase SDK:
+the SDK's `rpc` takes no token and puts the bearer of its **current** session on every request,
+which is the answer to "whoever is signed in now" and not to "the account of this lease".
+`KtorSyncSessionRpc` posts to `{project}/rest/v1/rpc/{function}` with the `apikey` header and the
+captured bearer token, so no plugin can replace it. The RPC names and the payload builders are the
+application's own, so the two sync paths speak one protocol. ADR
+`2026-12-27-the-request-carries-the-token-the-lease-was-captured-with.md` has the full rationale.
+
+No lock is held across the network: the capture is atomic with respect to the account switch because
+the credentials are resolved once, and holding a lock across a request would block the sign-out of
+the very account the request belongs to.
 
 ### Links
 
@@ -968,6 +1011,7 @@ conflict.
 - #3750 — implement the storage ports in `:core-database`
 - #4019 — implement `confirmPulledDocument` in the Room adapter
 - #4001 — implement the Supabase transport adapter in `:shared`
+- #3988 — bind the transport requests to the captured lease and session
 - [gazon1/sync-engine](https://github.com/gazon1/sync-engine) — the library
 - ADR `2026-12-18-the-sync-core-is-two-modules.md` — the boundary this dependency crosses
 - `docs/architecture/sync-module-boundary.md` — the audited state and the target graph
@@ -1004,10 +1048,16 @@ conflict.
 | `core/sync/engine/SyncEngineValues.kt` | The contract's value algebra as JSON, without losing a number's text |
 | `core/sync/engine/SyncSession.kt` | The session a lease speaks for, and the seam that captures it |
 | `core/sync/engine/SyncSessionRpc.kt` | The RPC seam that takes the token as an argument |
+| `core/sync/engine/AccountBoundSyncSessionSource.kt` | The session of a lease: read once, validated, compared with the lease's owner |
+| `core/sync/engine/RoomLeaseLiveness.kt` | The liveness of a lease, answered from the incarnation rows |
+| `core/sync/engine/KtorSyncSessionRpc.kt` | The RPC over PostgREST, with the captured token as a header |
 | `core/sync/SyncShadowPull.kt` | The two statements a pulled document writes into the shadow |
 | `shared/src/jvmTest/.../core/sync/engine/RoomSyncStorageTest.kt` | The storage port against a real Room database |
 | `shared/src/jvmTest/.../core/sync/engine/RoomSyncConfirmPulledDocumentTest.kt` | The inbound confirmation: conditional write, lease, no in-flight loss |
 | `shared/src/commonTest/.../core/sync/engine/SupabaseSyncTransportTest.kt` | The transport: the wire it speaks, the per-patch outcomes, the refusals |
+| `shared/src/commonTest/.../core/sync/engine/AccountBoundSyncSessionSourceTest.kt` | The session of a lease: the switch, the races, and the token the client received |
+| `shared/src/jvmTest/.../core/sync/engine/KtorSyncSessionRpcTest.kt` | The RPC over PostgREST: the address, the headers, the failures |
+| `shared/src/jvmTest/.../core/sync/engine/RoomLeaseLivenessTest.kt` | The liveness of a lease against a real Room database |
 | `core/refresh/RefreshCoordinator.kt` | The one owner of a refresh: archive first, then one sync cycle |
 | `core/refresh/RefreshableContent.kt` | The gesture every screen wraps its content in |
 | `core/database/Entities.kt` | TaskEntity, NoteEntity, ProjectEntity, TagEntity (with sync columns) |
