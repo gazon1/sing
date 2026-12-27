@@ -18,6 +18,8 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import org.junit.jupiter.api.Tag
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.CyclicBarrier
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -149,6 +151,72 @@ class SyncEngineCompositionTest {
             // callers is told that its request was absorbed.
             assertEquals(1, outcomes.count { it is SingSyncOutcome.Coalesced })
             assertEquals(1, outcomes.count { it is SingSyncOutcome.Ran })
+        }
+
+    /**
+     * The composition under callers that arrive at once.
+     *
+     * The engine and the facade are built lazily, and a lazy that is not safe under
+     * a parallel first call would build two of them: two callers would each get a
+     * facade, each facade would hold an engine, and two engines over one outbox are
+     * two runtimes - the exact defect the composition root exists to prevent. The
+     * barrier puts the callers in the window where that window exists, which is the
+     * window a coroutine-based version of this test cannot enter: virtual time is
+     * single-threaded, so the race would simply not happen.
+     *
+     * One round of four callers is a window too small to trust: the builders are
+     * quick, and a quick builder loses the race more often than it wins it. So the
+     * race is played many times - a fresh composition per round, every round a fresh
+     * set of callers released together by the barrier - and the verdict is per round:
+     * a round that handed out two facades handed out two engines.
+     */
+    @Test
+    fun `callers that arrive at once get one facade and one engine`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val diagnostics = RecordingDiagnostics()
+            val composed = composition(diagnostics = diagnostics)
+            val threads = 4
+            val rounds = 50
+            val barrier = CyclicBarrier(threads)
+            val compositions = List(rounds) { composition() }
+            val facades = List(rounds) { ConcurrentLinkedQueue<SingSyncFacade>() }
+
+            val workers =
+                (0 until threads).map {
+                    Thread {
+                        repeat(rounds) { round ->
+                            barrier.await()
+                            facades[round] += compositions[round].facade()
+                        }
+                    }.apply { isDaemon = true }
+                }
+            workers.forEach { it.start() }
+            workers.forEach { it.join(30_000) }
+
+            assertEquals(
+                threads * rounds,
+                facades.sumOf { it.size },
+                "every caller must finish every round; a smaller count means one never got " +
+                    "a facade, which is a different failure and should not read as a pass",
+            )
+            facades.forEach { round ->
+                assertEquals(
+                    1,
+                    round.distinct().size,
+                    "a composition handed out ${round.distinct().size} facades to callers " +
+                        "that arrived together. Each of them holds an engine of its own, and " +
+                        "two engines over one outbox are two runtimes.",
+                )
+            }
+
+            // And the engine behind the one facade is the one engine: the cycle ids come
+            // from a counter the engine owns, so a second engine would start at cycle-1
+            // again and the diagnostics of two cycles would look like one.
+            composed.facade().syncOnce()
+            composed.facade().syncOnce()
+
+            assertEquals(listOf("cycle-1", "cycle-2"), diagnostics.cycleIds)
         }
 
     @Test

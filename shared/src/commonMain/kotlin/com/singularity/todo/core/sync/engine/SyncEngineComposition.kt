@@ -52,6 +52,12 @@ import io.github.gazon1.syncengine.contract.SyncScopeProvider as EngineScopeProv
  * the engine's cycle ids are unique within one engine, so a second engine would mint
  * the same ids and the diagnostics of two cycles would look like one.
  *
+ * Every one of them is built lazily, and Kotlin's default lazy mode is synchronized:
+ * callers that arrive at the same time and find the composition empty do not build it
+ * twice. That is a promise about a race, so it is tested like one - the composition
+ * test releases several callers into the first call at once and reads back what they
+ * were given.
+ *
  * ## The engine is behind the facade
  *
  * The composition hands out one thing: [SingSyncFacade]. The engine itself is a
