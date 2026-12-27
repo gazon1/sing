@@ -1,3 +1,5 @@
+import dev.gazon1.pkl.PklEnvironmentVariable
+import dev.gazon1.pkl.PklValueClassification
 import org.gradle.api.file.RegularFile
 import org.gradle.api.tasks.PathSensitive
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -16,10 +18,7 @@ plugins {
     // No @Single/@Factory annotations needed; koin-annotations 4.x is incompatible (see AGENTS.md).
     id("io.insert-koin.compiler.plugin")
     alias(libs.plugins.detekt)
-    // The Pkl codegen plugin (#3798) — the Pkl-to-Kotlin generation and its
-    // registration in `commonMain`. It is an included build of this
-    // repository (`build-logic/pkl`), not a published artifact.
-    id("singularity.pkl")
+    id("dev.gazon1.pkl-kmp")
 }
 
 koinCompiler {
@@ -37,57 +36,8 @@ koinCompiler {
     strictSafetyForceOff = true
 }
 
-// ── The Pkl configuration codegen (#3665, #3798) ───────────────────────────
-//
-// Pkl ships an official Gradle plugin (`org.pkl-lang`) that evaluates the
-// configuration modules and runs the official Kotlin code generator over them.
-// The plugin registers the generated Kotlin into a JVM `SourceSet` and fails
-// at CONFIGURATION time when there is none — and in this build there is none:
-// `:shared` is a Kotlin Multiplatform module, the Kotlin Multiplatform plugin
-// refuses the `java` plugin outright ("'java' Plugin Incompatible with
-// 'org.jetbrains.kotlin.multiplatform' Plugin"), and the source roots
-// inventory refuses a plain Java module as well.
-//
-// So the official PLUGIN does not fit this build, but the official CODE
-// GENERATOR does: `org.pkl.codegen.kotlin.Main` turns a Pkl module into plain
-// Kotlin, and plain Kotlin is what `commonMain` compiles — for the Android
-// target and for the JVM Desktop one, out of ONE generated directory.
-//
-// What is left is a plugin of THIS repository: `singularity.pkl`, built in
-// `build-logic/pkl`. It owns the tasks that run the official generator over
-// the configuration modules, the declaration of their inputs and outputs, the
-// sanitized environment the evaluation may read, and the registration of the
-// generated directory as a source directory of `commonMain`. Nothing of Pkl
-// reaches an application artifact — the tools sit on the classpath of the
-// TASK, not of a compilation.
-//
-// The POLICY of the evaluation — what it may read, and what it must refuse —
-// lives in the plugin, and the plugin is the ONLY thing the pipeline runs:
-// the official Pkl CLI evaluates the modules and generates the Kotlin, and
-// everything else — the allowlist, the secret scan, the value channel and
-// the check of the generated tree — is Kotlin of the plugin. A pipeline that
-// runs a script and a plugin that runs another copy of the same rules is a
-// pipeline with two answers to the question "what may this read".
-
-// The configuration modules of the application, and the three artifacts the
-// pipeline produces. All of them are under `build/` — nothing generated is
-// ever committed, and a clean checkout builds the configuration from the Pkl
-// modules alone.
-//
-//   types/   the Kotlin the official generator writes: the SHAPE of the
-//            configuration;
-//   .json    the evaluated module: the VALUES of the configuration;
-//   values/  the Kotlin that carries the values: the CHANNEL between them.
-//
-// The directory and the output root can be pointed elsewhere by a build
-// property, and the reason is the FINGERPRINT check: the contract of the
-// environment allowlist is that a changed approved value re-runs the
-// evaluation, and a contract that can only be checked against the PRODUCTION
-// allowlist is not checkable at all — the production allowlist is empty on
-// purpose. The check therefore runs the real tasks against a temporary
-// configuration and a temporary allowlist, and the properties are how it
-// points the build at them. The defaults are the production paths, so a
-// build that says nothing about them is the production build.
+// The standalone plugin generates the AppConfig types and values for commonMain.
+// These paths also let the configuration checks run against isolated fixtures.
 val appConfigConfigDir =
     providers.gradleProperty("appConfig.configDir").orNull
         ?: rootProject.layout.projectDirectory
@@ -107,40 +57,53 @@ val appConfigAllowlist =
             ?: "config/app-config/approved-environment.tsv",
     )
 
-// The declaration of the configuration.
-//
-// The name is `AppConfig` because the TASKS are named after it —
-// `generateAppConfig`, `evaluateAppConfig`, `generateAppConfigValues` and
-// `checkAppConfigPolicy` — and those names are what the CI, the hooks and
-// the scripts of the repository know. The source set is `commonMain` on
-// purpose: the generated Kotlin is plain Kotlin, and both targets — Android
-// and JVM Desktop — must compile the same configuration. A platform-specific
-// registration would compile it once per platform and let the two drift.
-// The checkout's own `local.properties`: the per-checkout channel of the
-// build-time values. A developer puts the project their build talks to
-// there, and CI puts it in the environment instead; the environment wins.
-//
-// The file is the one in the root of the checkout, unless a build points the
-// channel at another one with the `appConfig.localProperties` property. A
-// check that has to prove what the channel reads cannot use the developer's
-// own file: it would have to write to it, and a check that writes to a
-// developer's file is a check that breaks their checkout.
+// Developer properties are an optional fallback for approved environment values.
 val appConfigLocalPropertiesFile: Provider<RegularFile> =
-    providers
-        .gradleProperty("appConfig.localProperties")
-        .map { rootProject.layout.projectDirectory.file(it) }
-        .orElse(rootProject.layout.projectDirectory.file("local.properties"))
+    rootProject.layout.projectDirectory.let { checkout ->
+        providers
+            .gradleProperty("appConfig.localProperties")
+            .map(checkout::file)
+            .orElse(checkout.file("local.properties"))
+    }
 
-pklCodegen {
-    name.set("AppConfig")
-    modules.set(appConfigModules)
-    rootModule.set("AppConfig.pkl")
-    rootClass.set("AppConfig")
-    allowlist.set(appConfigAllowlist)
-    localProperties.set(appConfigLocalPropertiesFile)
-    fixtures.set(rootProject.layout.projectDirectory.dir("config/test-fixtures/app-config"))
-    outputDir.set(appConfigOutput)
-    sourceSets.add("commonMain")
+val appConfigEnvironment =
+    providers.fileContents(appConfigAllowlist).asText.map { text ->
+        buildMap {
+            text.lineSequence().forEachIndexed { index, line ->
+                val row = line.trim()
+                if (row.isNotEmpty() && !row.startsWith("#")) {
+                    val fields = row.split('\t').map(String::trim)
+                    require(fields.size in 2..4 && fields[0].isNotEmpty()) {
+                        "Invalid AppConfig environment declaration on line ${index + 1}."
+                    }
+                    val name = fields[0]
+                    val classification =
+                        when (fields[1]) {
+                            "public-identifier" -> PklValueClassification.PUBLIC_IDENTIFIER
+                            "publishable-client-config" -> PklValueClassification.PUBLISHABLE_CLIENT_CONFIG
+                            "secret" -> PklValueClassification.SECRET
+                            else -> error("Invalid AppConfig classification on line ${index + 1}.")
+                        }
+                    require(name !in this) { "Duplicate AppConfig environment variable '$name'." }
+                    put(name, PklEnvironmentVariable(classification, fields.getOrNull(3)?.takeIf(String::isNotEmpty)))
+                }
+            }
+        }
+    }
+
+pklCodegens {
+    register("AppConfig") {
+        modules.set(appConfigModules)
+        rootModule.set("AppConfig.pkl")
+        rootClass.set("AppConfig")
+        environment.set(appConfigEnvironment)
+        propertiesFile.set(appConfigLocalPropertiesFile)
+        fixtures {
+            directory.set(rootProject.layout.projectDirectory.dir("config/test-fixtures/app-config"))
+        }
+        outputDir.set(appConfigOutput)
+        sourceSets.add("commonMain")
+    }
 }
 
 //

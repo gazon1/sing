@@ -178,7 +178,9 @@ class TheGateTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.workspace = pathlib.Path(tempfile.mkdtemp(prefix="app-config-production-"))
+        build_dir = ROOT / "shared" / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        cls.workspace = pathlib.Path(tempfile.mkdtemp(prefix="app-config-production-", dir=build_dir))
         config = cls.workspace / "config"
         config.mkdir()
         (config / "AppConfig.pkl").write_text(FIXTURE_MODULE, encoding="utf-8")

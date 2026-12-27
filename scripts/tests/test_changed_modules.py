@@ -180,7 +180,7 @@ class PlanTest(unittest.TestCase):
         the name the plan names.
         """
         tasks, reasons = changed.plan([
-            'build-logic/pkl/src/main/kotlin/com/singularity/todo/pkl/PklCodegenPlugin.kt',
+            'gradle/pkl-plugin-revision.txt',
         ])
 
         self.assertIn(':pklPluginTest', tasks)

@@ -138,7 +138,7 @@ def task_ran(log: str) -> bool:
     """
     for line in log.splitlines():
         stripped = line.strip()
-        if not stripped.startswith('> Task :shared:evaluateAppConfig'):
+        if not stripped.startswith('> Task :shared:buildAppConfigPklBundle'):
             continue
         return not ('UP-TO-DATE' in stripped or 'FROM-CACHE' in stripped)
     raise FingerprintError(f'the build does not mention the evaluation task\n{log.strip()}')
@@ -146,7 +146,9 @@ def task_ran(log: str) -> bool:
 
 def check_fingerprint(gradle: str, root: pathlib.Path) -> None:
     """Run the builds of the fingerprint, and raise when the contract breaks."""
-    with tempfile.TemporaryDirectory(prefix='app-config-fingerprint-') as temporary:
+    build_dir = root / 'shared' / 'build'
+    build_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='app-config-fingerprint-', dir=build_dir) as temporary:
         workspace = pathlib.Path(temporary)
         config = workspace / 'config'
         config.mkdir()

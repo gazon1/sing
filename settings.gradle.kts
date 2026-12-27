@@ -104,19 +104,17 @@ pluginManagement {
             }
         }
     }
-    // The Pkl codegen plugin (#3798).
-    //
-    // It is an INCLUDED build: a plugin of the repository itself has to be
-    // resolvable by id, and the only way to have an id without publishing an
-    // artifact anywhere is a composite build. The plugin is NOT a module of
-    // this build — a module cannot be applied by a module of the same build,
-    // because the plugin classes would have to be on the buildscript
-    // classpath of a project that does not depend on them.
-    //
-    // The build lives in `build-logic/pkl` and reads the version catalogue of
-    // the root, so that the plugin compiles against the same Kotlin the
-    // application compiles with.
-    includeBuild("build-logic/pkl")
+    val ciPluginCheckout = settingsDir.resolve(".gradle/pkl-plugin")
+    val pluginCheckout =
+        providers.gradleProperty("pklPluginCheckout").orNull?.let(::file)
+            ?: ciPluginCheckout.takeIf { it.isDirectory }
+            ?: settingsDir.resolve("../pkl-kotlin-gradle-plugin")
+    val pklBuild = pluginCheckout.resolve("plugin-build")
+    require(pklBuild.resolve("settings.gradle.kts").isFile) {
+        "Check out gazon1/pkl-kotlin-gradle-plugin next to this repository or set " +
+            "-PpklPluginCheckout=/path/to/its/checkout. Expected the plugin build at $pklBuild."
+    }
+    includeBuild(pklBuild) { name = "pkl-codegen" }
 }
 
 dependencyResolutionManagement {

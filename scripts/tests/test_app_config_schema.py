@@ -1,6 +1,6 @@
 """The schema of the application configuration, proven by a REAL evaluation.
 
-The suite of the Pkl codegen plugin (`build-logic/pkl`) proves the POLICY of
+The suite of the Pkl codegen plugin (`dev.gazon1.pkl-kmp`) proves the POLICY of
 the evaluation: what it may read, what it refuses, and what it never prints.
 This file proves the SCHEMA — the constraints the Pkl modules declare — and
 it proves it the only way a constraint can be proven: by evaluating the real
@@ -125,23 +125,25 @@ def evaluate_with_the_build(values: dict[str, str]) -> subprocess.CompletedProce
     checkout of the developer who runs it.
     """
 
-    workspace = pathlib.Path(tempfile.mkdtemp(prefix="app-config-schema-"))
-    result = subprocess.run(
-        [
-            WRAPPER,
-            ":shared:evaluateAppConfig",
-            "-PappConfig.outputDir=" + str(workspace / "out"),
-            "-PappConfig.localProperties=" + str(workspace / "there-is-no-such-file"),
-            "--console=plain",
-        ],
-        cwd=REPO,
-        env={**os.environ, **values},
-        capture_output=True,
-        text=True,
-        timeout=GRADLE_TIMEOUT,
-        check=False,
-    )
-    return result
+    build_dir = REPO / "shared" / "build"
+    build_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="app-config-schema-", dir=build_dir) as temporary:
+        workspace = pathlib.Path(temporary)
+        return subprocess.run(
+            [
+                WRAPPER,
+                ":shared:evaluateAppConfig",
+                "-PappConfig.outputDir=" + str(workspace / "out"),
+                "-PappConfig.localProperties=" + str(workspace / "there-is-no-such-file"),
+                "--console=plain",
+            ],
+            cwd=REPO,
+            env={**os.environ, **values},
+            capture_output=True,
+            text=True,
+            timeout=GRADLE_TIMEOUT,
+            check=False,
+        )
 
 
 def approved_names() -> list[str]:
@@ -291,6 +293,10 @@ class SupabaseKeyTest(unittest.TestCase):
             evaluated["supabase"]["development"]["anonKey"], PUBLISHABLE_KEY
         )
 
+    @unittest.skipUnless(
+        os.environ.get("APP_CONFIG_SCHEMA_PKL") == "1",
+        "the Gradle-backed policy runs in the schema verification lane",
+    )
     def test_the_secret_key_of_the_new_format_never_reaches_the_evaluator(self):
         """The build refuses the key BEFORE the evaluator starts.
 
@@ -380,6 +386,10 @@ class TheTwoPairsTest(unittest.TestCase):
         self.assertNotEqual(code, 0, "a malformed production URL was accepted")
         self.assertIn("url", diagnostics)
 
+    @unittest.skipUnless(
+        os.environ.get("APP_CONFIG_SCHEMA_PKL") == "1",
+        "the Gradle-backed policy runs in the schema verification lane",
+    )
     def test_the_secret_key_of_the_new_format_never_reaches_the_production_pair(self):
         result = evaluate_with_the_build(
             {

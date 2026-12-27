@@ -5,7 +5,7 @@
 `java.util.Properties`: the Android plugin reads it that way, and so does
 every other tool that has to read it. The channel that fills the build-time
 configuration reads it that way too — the channel lives in the Pkl codegen
-plugin (`build-logic/pkl`), and the plugin reads the file with
+plugin (`dev.gazon1.pkl-kmp`), and the plugin reads the file with
 `java.util.Properties`: a hand-written parser that accepts `=` and nothing
 else rejects the other forms of the format — `key: value`, `key value`, the
 escaped characters and the continued lines — and rejects them silently,
@@ -28,7 +28,7 @@ cannot:
 The rules of the channel itself — the environment first, the file second, the
 trimming of the values and the refusal of an empty value — are proved by the
 suite of the plugin that owns the channel
-(`build-logic/pkl/src/test/kotlin/com/singularity/todo/pkl/PklPolicyTest.kt`),
+(`PklCodegenPluginTest` and `PklPolicyTest` in the standalone repository),
 where they are functions and not the lines of a build script.
 
 The channel test does NOT use the checkout's own `local.properties`: it points
@@ -263,7 +263,9 @@ class LocalPropertiesChannelTest(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.workspace = pathlib.Path(tempfile.mkdtemp(prefix="app-config-channel-"))
+        build_dir = ROOT / "shared" / "build"
+        build_dir.mkdir(parents=True, exist_ok=True)
+        cls.workspace = pathlib.Path(tempfile.mkdtemp(prefix="app-config-channel-", dir=build_dir))
         cls._evaluations = {}
         config = cls.workspace / "config"
         config.mkdir()
