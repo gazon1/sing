@@ -9,14 +9,11 @@ import io.ktor.http.takeFrom
 /**
  * Which address a piece of text previews, and what to cache it under.
  *
- * ## The first address
+ * ## Address order
  *
- * A text may hold several addresses. The preview shows **the first one that is a
- * web address**, in the order it appears in the text. The rule is the detector's
- * own order, so there is no second opinion about what an address is: the same
- * [TextLinkDetector] that underlines the links decides which one is first. The
- * other addresses are left exactly as they are — they stay tappable, and nothing
- * rewrites the text.
+ * Both entry points follow the order of the [TextLinkDetector] that underlines
+ * the links. Callers choose how many of those addresses to preview. All links
+ * stay tappable in the original text.
  *
  * An internal link (`task://…`) is never previewed: it points inside the app, and
  * fetching it would be a request to nothing.
@@ -50,6 +47,26 @@ object PreviewUrls {
         TextLinkDetector
             .detect(text)
             .firstNotNullOfOrNull { (it.link as? TextLink.Web)?.url }
+
+    /** Web addresses in detector order, keeping the first spelling of each cache key. */
+    fun allIn(text: String): Sequence<String> =
+        TextLinkDetector
+            .detect(text)
+            .asSequence()
+            .mapNotNull { (it.link as? TextLink.Web)?.url }
+            .mapNotNull(::absoluteWebAddress)
+            .distinctBy(::keyOf)
+
+    /** Accepts a written HTTP(S) address with an explicit host, preserving its spelling. */
+    internal fun absoluteWebAddress(raw: String): String? {
+        val candidate = raw.trim()
+        val scheme = candidate.substringBefore("://", "").lowercase()
+        if (scheme != "http" && scheme != "https") return null
+        // Ktor's relative URL parsing can supply a host for an empty authority.
+        val authority = candidate.substringAfter("://").takeWhile { it !in "/?#" }
+        if (authority.isEmpty() || authority.startsWith(':') || candidate.any { it.isWhitespace() }) return null
+        return candidate.takeIf { host(it).isNotBlank() }
+    }
 
     /**
      * The cache key of [url]: scheme and host lowercased, fragment dropped.
@@ -92,8 +109,7 @@ object PreviewUrls {
     /**
      * [ref] as an absolute address, resolved against the page address [base].
      *
-     * A page names its image and its canonical address relative to itself, and a
-     * relative address means nothing to an image loader. Everything the standard
+     * A page names its images relative to its document base. Everything the standard
      * defines — a root-relative path, a protocol-relative one, a query-only or
      * fragment-only reference — is [URLBuilder.takeFrom]'s answer; the one thing it
      * leaves undone is the `..` in the resulting path, which is collapsed here.
