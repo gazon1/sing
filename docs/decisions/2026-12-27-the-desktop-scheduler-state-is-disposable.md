@@ -133,6 +133,24 @@ disposable, because it was never persisted.
    yet": it reports the failure and keeps working without a scheduler instead of
    claiming work it does not own.
 
+7. **The ownership is released at shutdown, not left to expire.** The lease is
+   released by closing the scheduler, and the close is part of the production
+   shutdown: the desktop entry point installs a shutdown hook that closes the
+   scheduler on the way out of the process. A lease that were only left to expire
+   would keep the database unusable for the lease duration (eight seconds) after
+   every restart, and a desktop that restarts inside that window would find a
+   database it does not own and schedule nothing while looking healthy. A process
+   that is killed outright leaves the lease to expire — the lease is the fence, and
+   the fence is what makes the crash recoverable.
+
+8. **An unknown state is not an empty state.** The adapter asks the backend what is
+   armed before it changes anything, and a query that *fails* is the answer
+   "unknown", not the answer "nothing is armed". A failed query arms nothing,
+   cancels nothing and is reported (`background_job.query_failed`); a registration
+   that was refused is reported (`background_job.arm_failed`) and the chain it was
+   to replace stays armed. A decision made on an unknown state is how two chains
+   end up running the same job, so no decision is made on one.
+
 ## The state-by-state disposition
 
 The audit asks for every category of scheduler state to have an explicit disposition.
@@ -177,6 +195,7 @@ over the pre-states a real machine can be in when the new build starts.
 | 5 | A file the new build has written, then the application is rolled forward again | The backend finds its schema row at version 4, adopts nothing, and finds the armed chain still there | `KmpWorkManagerBackgroundWorkSchedulerTest.theArmedScheduleSurvivesTheSchedulerThatArmedIt` |
 | 6 | The same file, opened by a second process (the desktop runs the tool server beside the GUI) | The second engine is **refused** the ownership lease (`DurableOwnershipException`), reports it, and schedules nothing. The first owner keeps the scheduler | `KmpWorkManagerBackgroundWorkSchedulerTest.aSecondSchedulerOverTheSameDatabaseIsRefusedTheOwnership` |
 | 7 | A file carrying the *library's own* legacy table `scheduled_tasks` (the JDBC db-scheduler of the library, task name `kmp-work`) | The library adopts those rows in its own format. Sing never had that table — its old scheduler was in-process — so the adoption path is a no-op here | `SchedulerSchema.migrateFrom` of v4.2.1; the absence of `scheduled_tasks` in the application's own schema exports |
+| 8 | A file the new build has written, then the application is closed normally | The scheduler is closed on the way out, the ownership lease is released, and the next start takes the ownership at once instead of waiting for the lease to expire | `KmpWorkManagerBackgroundWorkSchedulerTest.theSchedulerReleasesTheOwnershipOnClose`; `installBackgroundSchedulerShutdownHook` in the desktop entry point |
 
 ## Rationale
 

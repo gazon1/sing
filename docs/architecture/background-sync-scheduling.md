@@ -71,6 +71,82 @@ The desktop's immediate run is a registration of its own under the *one follow-u
 policy, so a second immediate request while one is pending is coalesced into it, and
 one that arrives while the work runs is kept as the single follow-up.
 
+## What the desktop adapter decides, and what it refuses to decide
+
+The desktop adapter (`KmpWorkManagerBackgroundWorkScheduler`) is the only place that
+knows how a schedule becomes registrations, so it is also the only place where a wrong
+decision can leave two chains running the same job. Four decisions are worth writing
+down, because each of them has a failure mode that is invisible from the outside.
+
+**An unknown state is not an empty state.** Before the adapter changes anything it asks
+the backend what is armed. A query that *fails* is not the answer "nothing is armed" —
+it is the answer "unknown", and a decision made on an unknown answer is how two chains end
+up running the same job. So a failed query arms nothing, cancels nothing and reports
+`background_job.query_failed`; the schedule is left exactly as it was. The same holds
+for the arming itself: a registration that was refused is reported
+(`background_job.arm_failed`) and the chain it was to replace stays armed — a failed
+replacement is not a replacement.
+
+**One chain at a time, even under a race.** Every path that changes the armed chain —
+the `schedule` command, the `cancel` command, the immediate run, and the successor the
+worker arms before it does the work — runs under one lock. The worker runs on the
+backend's own coroutine, not on the command processor's, so a sequential processor alone
+would not be enough: the old worker could check the current tag and the replacement could
+arrive in between the check and the arming. The lock covers the check *and* the
+arming.
+
+**A replaced chain cannot come back.** The tag a job is armed with is remembered per
+process, and the successor of a generation is armed only under the tag that is still
+current. A generation whose schedule was replaced while the job ran arms nothing.
+
+**A cancelled job arms nothing either.** The backend does not stop a running work item,
+so the generation that is running when the user cancels stays alive until it finishes —
+and it is that generation that arms the successor. A cancellation therefore *disarms*
+the job: the successor finds the job armed with nothing and arms nothing. A cancelled
+chain does not come back, and it does not come back because of a check that could race,
+but because the check and the arming are one indivisible step.
+
+What the adapter deliberately does **not** do: it does not treat a refused cancellation
+of a *running* registration as a failed cancellation. The backend says so explicitly
+(`WORK_ITEM_CURRENTLY_EXECUTING`), and the job is disarmed anyway, so the running
+generation cannot restore the chain. Every other refusal or failure *is* reported
+(`background_job.cancel_failed`).
+
+## The push and the periodic schedule are one job
+
+On the desktop, the immediate sync push and the periodic sync schedule are the same
+worker: both are `SyncPushJob.ID`. The consequences are stated rather than hidden:
+
+- `enqueuePush` is an immediate run under a registration of its own, so it does **not**
+  take the periodic chain away — a sign-in does not cancel the polling.
+- `cancelPush` cancels the whole job, so it cancels the periodic chain with it.
+- `cancelPeriodic` cancels the whole job too, so a pending push goes with it.
+
+The callers make this safe. A push is cancelled only when the session is not signed in
+(`SyncAuthBridge`), and in that state the periodic sync must not run either; the
+periodic schedule is re-armed when the session becomes active again, because the scope
+`SyncRunner` watches is derived from that same session. The periodic trigger is stopped
+when the scope goes away or when the user turns auto-sync off — in both cases the user
+asked for no background sync.
+
+The remedy, when the coupling has to go, is a second catalogue entry with its own worker
+id (and the matching unique-work name on Android). That is a change to the *worker
+identity*, which the cutover decided; it is not a change this adapter may take on its
+own. `JvmSyncWorkSchedulerTest` pins the coupling so that a change which breaks it
+fails there rather than in a desktop that silently stops syncing.
+
+## The scheduler is closed when the application is
+
+The scheduler holds the backend's single-owner lease on the application's database, and
+the lease is released when the scheduler is closed. The close is therefore part of the
+production shutdown, not only of the tests: the desktop entry point installs a shutdown
+hook that closes the scheduler on the way out of the process, whatever ended it. A
+process that is killed outright leaves the lease to expire (eight seconds) — the next
+start waits for it, and the desktop schedules nothing in that window.
+
+The close does not close the database: the database belongs to the application, and the
+scheduler's own close needs it — the lease is released *in* it.
+
 ## Platform differences that are deliberate
 
 - **Android** uses WorkManager. Periodic work is a periodic request; a wall-clock
@@ -126,7 +202,9 @@ Two consequences of that storage belong to the reader of this document:
 - **One owner per database.** The backend takes a single-owner lease on the file it
   is given. The desktop runs a second process over the same file (the tool server),
   and that process is refused the ownership: it reports the refusal and schedules
-  nothing, rather than claiming work it does not own.
+  nothing, rather than claiming work it does not own. The lease is released when the
+  owner closes its scheduler, so a restart of the application does not have to wait for
+  it to expire.
 - **A downgrade leaves rows behind.** The old build ignores them; the pending work
   does not run on it, and a later roll-forward finds it again.
 
