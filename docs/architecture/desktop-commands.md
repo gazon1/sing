@@ -65,8 +65,13 @@ the way a real window asks its preview handler before the tree.
 The Desktop window menu (`File`, `Edit`) binds `Ctrl+N`, `Ctrl+,` and `Ctrl+F`
 for *New Task*, *Settings* and *Find*. The command table uses the same three
 keys for the same three actions, and the palette prints them. The menu and the
-keyboard therefore cannot disagree: they are the same bindings, read from the
-same table.
+keyboard therefore cannot disagree about *which* key does what.
+
+They are two bindings that happen to agree, not one binding read twice: the
+menu item opens the destination itself, and the command runs through the
+dispatcher. The menu is not an adapter of the command table today — the
+proposal says so, and the table above is the audit that keeps the two from
+drifting apart.
 
 ### The keys the app never takes
 

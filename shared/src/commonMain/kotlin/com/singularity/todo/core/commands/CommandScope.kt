@@ -19,8 +19,8 @@ import kotlinx.collections.immutable.toImmutableList
  * palette, make a task, find something) and the screen on top (complete *this*
  * task, schedule *this* task). The holder keeps both, and the screen on top
  * wins over the one underneath it — a task screen opened over the agenda
- * offers the agenda's task commands and its own, and only the ones that are
- * still true.
+ * offers its own commands, and the agenda's commands come back when the task
+ * screen leaves the composition.
  *
  * This is a holder, not a store: it holds no task, no screen and no state of
  * its own. What it holds is a list of actions, and the actions belong to

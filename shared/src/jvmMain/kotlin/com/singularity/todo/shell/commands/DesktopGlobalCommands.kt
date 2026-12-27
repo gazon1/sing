@@ -26,8 +26,9 @@ import singularity_todo.shared.generated.resources.command_settings
  * screen, not here.
  *
  * The shortcuts are the ones the window menu already showed, so the menu and
- * the keyboard cannot disagree: the menu reads the same table the keyboard
- * does.
+ * the keyboard cannot disagree about *which* key does what. They are two
+ * bindings that happen to agree, not one binding read twice: the menu opens
+ * the destination itself, and the command runs through the dispatcher.
  */
 @Composable
 internal fun desktopGlobalCommands(
