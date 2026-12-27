@@ -1,0 +1,150 @@
+# Desktop commands and their shortcuts
+
+The Desktop keyboard and the command palette are two adapters over one command
+model. This page is the table of what the app binds, and the audit of what it
+deliberately does not bind.
+
+The decision behind the model is
+`docs/decisions/2026-12-27-the-command-model-is-one-thing-with-many-adapters.md`.
+
+## The table
+
+| Command id | Title | Shortcut | Published by | Navigates |
+|---|---|---|---|---|
+| `palette.open` | Command palette | `Ctrl+Shift+P` | the shell | no |
+| `task.create` | New task | `Ctrl+N` | the shell | yes |
+| `search.open` | Search | `Ctrl+F` | the shell | yes |
+| `settings.open` | Settings | `Ctrl+,` | the shell | yes |
+| `task.toggleComplete` | Complete task / Reopen task | `Ctrl+Enter` | the task detail screen | no |
+| `task.schedule.today` | Schedule for today | `Ctrl+1` | the task detail screen | no |
+| `task.schedule.tomorrow` | Schedule for tomorrow | `Ctrl+2` | the task detail screen | no |
+| `task.schedule.open` | Open the date picker | `Ctrl+D` | the task detail screen | no |
+| `task.priority.open` | Open the priority picker | `Ctrl+P` | the task detail screen | no |
+| `task.delete` | Delete task | `Ctrl+Backspace` | the task detail screen | no |
+
+The titles are localized; the ids are not. An id names the command for as long as
+the command exists, and it is what a test and a palette row name the same thing
+by.
+
+**One key is not a command.** `Ctrl+Q` leaves the app, and it does so through
+the window rather than through the app — so it has no command id, no palette
+row, and no place in the table above.
+
+## The conflict audit
+
+### Where the key is read
+
+Compose gives a key event to the **focus chain**: to the node that holds the
+focus and to its ancestors, from the root down. When nothing holds the focus
+there is no chain, and no `onPreviewKeyEvent` in the tree is ever asked — and
+that is not an edge case on the Desktop. It is what a window looks like
+between a click on a list row and a Tab: the click moved the pointer, not the
+focus, and "complete *this* task" is asked by exactly that person.
+
+So the shortcut is read **at the window**, which sees every key, and the window
+hands it to the shell over a seam that holds nothing but a handler:
+`DesktopShortcutDispatch` (`shared/src/jvmMain/.../shell/`). The shell
+installs its handler into the seam on every recomposition, because the handler
+reads the state of the moment — whether the palette is open, whether a text
+field owns the keyboard. A handler installed once would answer with the state
+it was built with.
+
+The seam carries no state, no screen and no task: the handler belongs to the
+shell, and the shell asks its own dispatcher — so a shortcut and a palette row
+run the same command through the same path. `Ctrl+Q` is the one key that does
+not go through it: quitting belongs to the window, so the window's own adapter
+answers it (`handleDesktopQuit`), and it is deliberately *not* a command — it
+has no id, no palette row and no place in the table above.
+
+The Desktop test harness is the window in a test: `DesktopWindowShortcuts`
+holds the seam, and `pressShortcut` asks the window before the Compose tree,
+the way a real window asks its preview handler before the tree.
+
+### The window menu already binds half of these
+
+The Desktop window menu (`File`, `Edit`) binds `Ctrl+N`, `Ctrl+,` and `Ctrl+F`
+for *New Task*, *Settings* and *Find*. The command table uses the same three
+keys for the same three actions, and the palette prints them. The menu and the
+keyboard therefore cannot disagree: they are the same bindings, read from the
+same table.
+
+### The keys the app never takes
+
+`Tab`, `Enter`, `Space`, `Delete`, `Escape` and the plain letter keys are never
+intercepted by the app-wide handler.
+
+- `Tab` and `Shift+Tab` belong to the focus traversal
+  (`Modifier.tabMovesFocus`, and Compose's own traversal everywhere else).
+- `Enter` belongs to the field that has the focus — it submits, or it inserts a
+  line. `Ctrl+Enter` is a different key event, and only that one is a command.
+- `Space` belongs to the button that has the focus.
+- `Delete` and `Backspace` belong to the field being typed into. The app binds
+  `Ctrl+Backspace` and only that.
+- `Escape` belongs to the sheet or the dialog that is open (`RelatedTaskPickerSheet`
+  closes itself with it).
+- A plain letter is text. Every shortcut in the table carries a modifier, so a
+  letter typed into a field is never a command.
+
+### The text editors keep their own keys
+
+A field that holds the focus says that it owns the keyboard
+(`Modifier.keyboardOwnedByTextEntry`), and the app-wide handler stands down
+while it does. So:
+
+- `Ctrl+B`, `Ctrl+I`, `Ctrl+U` and the rest of the rich editor's own shortcuts
+  stay with the editor;
+- `Ctrl+Backspace` (delete the word before the caret) and `Ctrl+Enter` (insert a
+  line) in a text field stay with the field;
+- the app's `Ctrl+Enter`, `Ctrl+Backspace` and `Ctrl+P` fire only when no field
+  owns the keyboard.
+
+The one thing the editor does not own is its *root* node's focus: the modifier
+is applied to the editor surface, and a focus change on that surface is what
+publishes the ownership.
+
+### Keys reserved by the operating system
+
+`Ctrl+N`, `Ctrl+F`, `Ctrl+P`, `Ctrl+D` and `Ctrl+1`/`Ctrl+2` are reserved by
+some other applications (a browser, a terminal, a window manager). Inside this
+window they are the app's: a desktop application owns its window's keys, and
+the bindings here are the ones the window menu already showed, so the person
+learns them from the menu rather than from a shortcut they cannot discover.
+`Ctrl+P` (print) and `Ctrl+D` (bookmark) are the two that are *not* in the
+menu; they are bound because the task workflows need a key for the priority and
+the date picker, and the alternatives — `Ctrl+Alt+P`, `Ctrl+Alt+D` — are
+harder to remember than the key they replace.
+
+### Nothing is bound twice
+
+The command scope is: the app's commands, then the screen on top's commands. A
+screen publishes commands that act on what it shows, and the shell publishes the
+commands that are true everywhere. The two sets do not overlap today, and the
+dispatcher resolves a shortcut against the *combined* list in that order, so a
+collision would be resolved by the app's command rather than by a screen's.
+The table above is the audit that keeps them from colliding: no id and no
+shortcut appears twice.
+
+## How a command is added
+
+1. **The action.** A command runs an existing app-owned action — an intent the
+   coordinator understands, a sheet the editor opens, a destination the
+   navigator opens. A command that writes a task itself is a command that has
+   duplicated the task's rules.
+2. **The availability.** A question, not a value: `CommandAction` holds a lambda,
+   and the lambda is asked again when the command is about to run.
+3. **The publisher.** A screen publishes the commands that act on what it shows
+   (`PublishCommands`); the shell publishes the app-wide ones. On Android the
+   scope is `null`, so publishing is a no-op there.
+4. **The row in the table above**, and a unit test for the search ranking if the
+   command has keywords.
+
+## Where the code is
+
+| What | Where |
+|---|---|
+| the model | `shared/src/commonMain/kotlin/com/singularity/todo/core/commands/` |
+| the task commands | `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/commands/TaskCommands.kt` |
+| the keyboard owner and the focus registry | `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/focus/` |
+| the key tokens, the palette, the app commands | `shared/src/jvmMain/kotlin/com/singularity/todo/shell/commands/` |
+| the shell wiring | `shared/src/jvmMain/kotlin/com/singularity/todo/shell/DesktopShellNav3.kt` |
+| the tests | `shared/src/commonTest/kotlin/com/singularity/todo/core/commands/`, `desktopApp/src/jvmTest/kotlin/com/singularity/todo/shell/commands/` |

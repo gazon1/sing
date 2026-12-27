@@ -1,0 +1,72 @@
+# Tasks — Desktop app commands and the command palette
+
+Status: **accepted**
+
+## Stage 1 — the model
+
+- [x] `shared/core/commands/CommandId.kt` — the stable identity
+- [x] `shared/core/commands/CommandShortcut.kt` — the shortcut as a token, with its
+      modifiers and the name a person reads
+- [x] `shared/core/commands/AppCommand.kt` — id, title, keywords, shortcut
+- [x] `shared/core/commands/CommandAction.kt` — availability as a question, the
+      action, and whether the command navigates
+- [x] `shared/core/commands/CommandScope.kt` — the holder, the local, the
+      publishing composable
+- [x] `shared/core/commands/CommandDispatcher.kt` — the one execution path
+- [x] `shared/core/commands/CommandSearch.kt` — the ranking rules
+- [x] `shared/commonTest/core/commands/CommandSearchTest.kt`
+- [x] `shared/commonTest/core/commands/CommandDispatcherTest.kt`
+
+## Stage 2 — the publishers
+
+- [x] `shared/feature/tasks/presentation/commands/TaskCommands.kt` — the six task
+      commands, each delegating to the coordinator intents or the editor sheets
+- [x] The title and the description say that they own the keyboard while they
+      hold the focus
+- [x] The rich-text editor surface says the same
+
+## Stage 3 — the Desktop adapters
+
+- [x] `shared/jvmMain/shell/commands/DesktopCommandKeys.kt` — the key tokens and
+      the key event that is a shortcut
+- [x] `shared/jvmMain/shell/commands/DesktopGlobalCommands.kt` — the app four
+      commands
+- [x] `shared/jvmMain/shell/commands/CommandPalette.kt` — the overlay
+- [x] `shared/jvmMain/shell/DesktopShellNav3.kt` — the scope, the dispatcher, the
+      palette, the focus registry and the shortcut handling
+- [x] `shared/jvmMain/shell/DesktopShortcutDispatch.kt` — the seam the window
+      reads the key through, and the shell answers through
+- [x] `desktopApp/main.kt` — the window's preview handler asks the seam, and
+      answers `Ctrl+Q` itself
+
+## Stage 4 — the focus lifecycle
+
+- [x] `shared/commonMain/core/ui/focus/KeyboardOwner.kt` — who owns the keyboard
+- [x] `shared/commonMain/core/ui/focus/FocusRestore.kt` — the registry the palette
+      gives the focus back through
+- [x] The palette asks for the focus of its search field once, not on every
+      recomposition
+
+## Stage 5 — the strings and the tags
+
+- [x] `composeResources/values/strings.xml` and `values-ru/strings.xml` — the
+      command titles, in both bundles
+- [x] `core/ui/TestTags.kt` — the palette tags, and the row tag that names a
+      command rather than a position
+- [x] `Maestro/TAGS.md` — regenerated
+
+## Stage 6 — the tests
+
+- [x] `desktopApp/jvmTest/shell/commands/CommandPaletteTest.kt` — the palette
+      opens, filters, navigates, runs, closes and gives the focus back
+- [x] The task commands are absent with no task on screen
+- [x] A shortcut stands down while a field owns the keyboard
+- [x] The shortcut and the palette reach the same screen
+- [x] `desktopApp/jvmTest/test/helpers/DesktopWindowShortcuts.kt` — the harness
+      is the window in a test: it holds the seam and asks it before the tree
+
+## Stage 7 — the documents
+
+- [x] `docs/decisions/2026-12-27-the-command-model-is-one-thing-with-many-adapters.md`
+- [x] `docs/architecture/desktop-commands.md` — the shortcut table and the
+      conflict audit

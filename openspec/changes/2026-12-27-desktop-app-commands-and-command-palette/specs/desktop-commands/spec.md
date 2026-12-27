@@ -1,0 +1,227 @@
+# Desktop app commands — Observable Behavior
+
+**capability:** `desktop-commands` | **status:** accepted
+
+---
+
+## ADDED Requirements
+
+### Requirement: REQ-CMD-001
+
+A command **SHALL** have one stable identity that every adapter uses, and that
+identity **SHALL** be independent of the words the person reads.
+
+**Rationale:** two adapters that answer to two ids for one action are two
+commands that can drift apart. The title is a word in a language, and a
+language changes; the id is not.
+
+**Test coverage:** the command ids are asserted by the palette tests, which
+address a row by its command rather than by its position.
+
+#### Scenario: The shortcut and the palette name the same command
+
+- **Given** a command that the keyboard can run
+- **When** the same command is found in the palette
+- **Then** both name it by the same identity
+
+---
+
+### Requirement: REQ-CMD-002
+
+A command's availability **SHALL** be evaluated against the current context, and
+**SHALL** be evaluated again at the moment the command runs.
+
+**Rationale:** a list drawn a moment ago is not authority. The task may have
+been closed, the selection may have changed, the sheet may already be open. A
+command that runs on a stale answer writes to a world that is no longer there.
+
+**Test coverage:** a unit test that a command whose availability changed
+between listing and execution runs nothing.
+
+#### Scenario: A command that stopped being possible does not run
+
+- **Given** a command that was listed while it could run
+- **And** the screen it acted on left the screen
+- **When** the command is executed
+- **Then** nothing happens
+
+---
+
+### Requirement: REQ-CMD-003
+
+The keyboard adapter and the palette adapter **SHALL** run a command through the
+same execution path, and **SHALL** produce the same outcome.
+
+**Rationale:** the shortcut that opens the create screen *here* and the palette
+entry that opens it *there* are the same command, and two implementations of one
+command drift — one knows a route the other does not, one carries a
+confirmation the other does not.
+
+**Test coverage:** a Desktop test that runs one command by shortcut and the
+same command by palette and asserts the same screen.
+
+#### Scenario: Both ways of asking reach the same screen
+
+- **Given** a command that opens a screen
+- **When** it is run by its shortcut
+- **And** the same command is run from the palette
+- **Then** both arrive at that screen
+
+---
+
+### Requirement: REQ-CMD-004
+
+The palette **SHALL** be an overlay over the screen that was on top, and **SHALL NOT**
+be a destination the app navigates to.
+
+**Rationale:** the screen underneath the palette is still there when the
+palette closes, and the person returns to it rather than to a page they had to
+navigate back from.
+
+**Test coverage:** a Desktop test that the screen under the palette is still
+present after the palette closes.
+
+#### Scenario: The screen underneath survives the palette
+
+- **Given** a screen with a task on it
+- **When** the palette is opened and closed
+- **Then** the screen with the task is still on top
+
+---
+
+### Requirement: REQ-CMD-005
+
+Opening the palette **SHALL** capture the current focus owner, **SHALL** move the
+focus into the palette's search field exactly once, and **SHALL** return the
+focus to the captured owner when the palette closes without navigating.
+
+**Rationale:** a palette that pulled the focus back on every keystroke would
+fight the person who moved it, and a palette that dropped the focus on the
+floor would leave the person with nowhere to type. The primary-input policy of
+the screen underneath is not replaced by this; the palette borrows the focus
+for as long as it is open.
+
+**Test coverage:** Desktop tests that assert the focus is in the search field
+after the palette opens, that it stays there while the query is typed, and
+that closing the palette gives the focus back.
+
+#### Scenario: The focus enters the search field once
+
+- **Given** the palette is opened
+- **Then** the search field holds the focus
+- **When** the person types a query
+- **Then** the search field still holds the focus
+
+#### Scenario: Closing gives the focus back
+
+- **Given** the palette was opened from a control that still exists
+- **When** the palette is closed without running a command
+- **Then** that control holds the focus again
+
+#### Scenario: A command that navigates leaves the focus alone
+
+- **Given** the palette ran a command that opens another screen
+- **Then** the focus follows the destination's own policy
+- **And** it is not forced back to the control the palette was opened from
+
+---
+
+### Requirement: REQ-CMD-006
+
+The palette **SHALL** list the commands that can run in the current context,
+**SHALL** search them by their title and by their keywords, and **SHALL** show
+the effective shortcut beside each of them.
+
+**Rationale:** a person who does not know the shortcut is the person the palette
+exists for, so the shortcut is shown rather than hidden; and a command that
+cannot run is not an answer to "what can I do here".
+
+**Test coverage:** unit tests for the ranking rules, and a Desktop test that a
+query narrows the list and that a query nothing matches leaves an empty state.
+
+#### Scenario: A keyword finds a command whose title does not carry it
+
+- **Given** a command titled "Search"
+- **And** a keyword "find"
+- **When** the person types "find"
+- **Then** that command is in the list
+
+#### Scenario: A command that cannot run is not listed
+
+- **Given** no task is on screen
+- **When** the palette is opened
+- **Then** no task command is in the list
+
+#### Scenario: A query nothing matches says so
+
+- **Given** the palette is open
+- **When** the query matches no command
+- **Then** the palette shows an empty state
+
+---
+
+### Requirement: REQ-CMD-007
+
+While a text field or a rich-text editor holds the focus, **SHALL** the
+app-wide shortcuts stand down, and **SHALL** the field keep its own keys —
+including the keys it uses for formatting, selection and line breaks.
+
+**Rationale:** a shortcut that fired while the person was typing would take a
+keystroke away from the field. The keys the editor has are the product's, and
+a global handler would take them away.
+
+**Test coverage:** a Desktop test that a shortcut does not run while a field
+owns the keyboard, and that it runs when nothing owns it.
+
+#### Scenario: A shortcut stands down for a field
+
+- **Given** the title of a task is being edited
+- **When** the shortcut for completing the task is pressed
+- **Then** the task is not completed
+
+#### Scenario: The same shortcut runs when nothing owns the keyboard
+
+- **Given** the title of a task is not being edited
+- **When** the shortcut for completing the task is pressed
+- **Then** the task is completed
+
+---
+
+### Requirement: REQ-CMD-008
+
+The commands that act on a task **SHALL** act on the task the screen on top
+shows, and **SHALL** do nothing at all when there is no such task.
+
+**Rationale:** "the focused task" needs one answer, and the screen that shows a
+single task is the only place in the app that has one. A command that acted on
+some other task — the last one opened, the first in the list — would act on a
+task the person cannot see.
+
+**Test coverage:** a Desktop test that the task commands are absent with no
+task on screen and present with one.
+
+#### Scenario: No task, no task commands
+
+- **Given** a list of tasks and no task open
+- **When** the palette is opened
+- **Then** no command that acts on a task is offered
+- **And** the shortcut of such a command does nothing
+
+---
+
+### Requirement: REQ-CMD-009
+
+The Desktop keyboard and the palette **SHALL NOT** change Android behaviour.
+
+**Rationale:** the model is shared so that the *identity* of a command is one
+thing, not because Android needs the feature. Android has no keyboard adapter
+and no palette, so the publishing is a no-op there.
+
+**Test coverage:** the existing Android and shared task tests are unchanged and
+still pass.
+
+#### Scenario: Android is unaffected
+
+- **Given** the app on Android
+- **When** a screen that publishes commands is composed
+- **Then** nothing about the screen's behaviour changes
