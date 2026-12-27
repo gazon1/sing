@@ -21,15 +21,27 @@ import io.github.gazon1.syncengine.contract.SyncScopeProvider as EngineScopeProv
  *
  * ## Why the scope is asked for and not held
  *
- * The engine asks which scope it may work on at the start of a cycle, and a cycle
- * without a scope is skipped rather than finished against nothing. The answer is the
- * application's — the signed-in account and the profile this device works in — and
- * the application only has to answer honestly about the scope that is current *now*.
+ * The engine has no account-selection policy of its own: it asks which scope it may
+ * work on, and a cycle without a scope is skipped rather than finished against
+ * nothing. The answer is the application's — the signed-in account and the
+ * profile this device works in — and the application only has to answer
+ * honestly about the scope that is current *now*.
  *
- * The answer is the scope the whole cycle works on. The application must not
- * re-resolve the active profile halfway through a cycle, and it must not: a cycle
- * that started against one profile and finished against another would write one
- * profile's work into another.
+ * The engine asks more than once per cycle, and the later answers are not read as
+ * news: they are compared with the first one. The published engine (v1.0.0) asks
+ * three times — before the cycle, at the start of the cycle's body, and after the
+ * push — and a later answer that names a different scope ends the cycle,
+ * because the active profile changed under it; a later answer that names no scope
+ * says the scope is gone.
+ *
+ * So the application's own guarantee is not "never re-resolve" — the engine asks,
+ * and an honest answer is the only thing there is to compare. The guarantee is
+ * this: every write of the cycle carries the scope the cycle was started with and
+ * the lease that was captured with the cursor, and the write path never resolves
+ * the active profile for itself. A cycle that started against one profile therefore
+ * cannot write another profile's work into it — not because the profile was
+ * frozen, but because the write is bound to the scope and the lease the cycle
+ * carries.
  *
  * The lease is the other half of the capture, and it is captured once: the cursor store
  * mints it together with the cursor at the start of the pull, and every write of the

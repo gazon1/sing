@@ -7,6 +7,7 @@ import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.sync.SyncScopeProvider
 import io.github.gazon1.syncengine.contract.SyncScopeLease
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
@@ -103,13 +104,46 @@ class SyncEngineCompositionTest {
         assertSame(composed.facade(), composed.facade())
     }
 
+    @Test
+    fun `a profile that changes under the cycle ends it before anything is sent`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            db.profileDao().upsert(profileRow(OTHER_PROFILE))
+
+            val outcome =
+                composition(
+                    scopes =
+                        switchingScopeProvider(
+                            listOf(
+                                AppSyncScope(OWNER, PROFILE),
+                                AppSyncScope(OWNER, OTHER_PROFILE),
+                            ),
+                        ),
+                ).facade().syncOnce()
+
+            // The engine asked which scope it may work on, was told one, and asked
+            // again: the answer had changed, so the cycle ended before it sent
+            // anything. The profile the user moved to was never worked on, and the
+            // profile the cycle started with was not written to either.
+            assertTrue(rpc.calls.isEmpty())
+            assertTrue(sink.upserts.isEmpty())
+
+            // The library reports a cycle that did not run as "coalesced" - it has
+            // one word for "not completed", and the reason it did not complete is
+            // in the diagnostics, not in the outcome.
+            assertEquals(SingSyncOutcome.Coalesced, outcome)
+        }
+
     // ── the fixtures ──────────────────────────────────────────────────────────
 
-    private fun composition(scope: AppSyncScope? = AppSyncScope(OWNER, PROFILE)): SyncEngineComposition =
+    private fun composition(
+        scope: AppSyncScope? = AppSyncScope(OWNER, PROFILE),
+        scopes: SyncScopeProvider = FixedScopeProvider(scope),
+    ): SyncEngineComposition =
         SyncEngineComposition(
             database = db,
             leases = issuer,
-            scopes = FixedScopeProvider(scope),
+            scopes = scopes,
             documents = sink,
             sessions = FakeSessionSource(),
             rpc = rpc,
@@ -120,6 +154,26 @@ class SyncEngineCompositionTest {
     /** The app's scope provider, publishing one scope. */
     private class FixedScopeProvider(scope: AppSyncScope?) : SyncScopeProvider {
         override val current: Flow<AppSyncScope?> = flowOf(scope)
+    }
+
+    /**
+     * The scope provider of an app whose active profile changes under a cycle.
+     *
+     * Every collection of the flow answers with the next scope of the list, so the
+     * engine's second question about the scope is answered with a different profile
+     * than the first one.
+     */
+    private fun switchingScopeProvider(scopes: List<AppSyncScope>): SyncScopeProvider {
+        var asked = 0
+
+        return object : SyncScopeProvider {
+            override val current: Flow<AppSyncScope?> =
+                flow {
+                    val scope = scopes[minOf(asked, scopes.lastIndex)]
+                    asked += 1
+                    emit(scope)
+                }
+        }
     }
 
     /** The session of every lease: this account, this token. */

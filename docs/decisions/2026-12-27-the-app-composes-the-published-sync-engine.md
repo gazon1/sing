@@ -63,11 +63,15 @@ composition root puts the answers and the library together — once.
    incarnation is this".
 3. **The scope is the application's own.** `AppSyncScopeProvider` translates the scope
    the app's sync path already publishes — the signed-in account and the active profile
-   — into the engine's `SyncScope`. The engine asks for it once, at the start of a
-   cycle, and skips a cycle that has no scope, so the answer is the scope the whole
-   cycle works on and the application does not re-resolve the active profile halfway
-   through it. The lease is the other half of the capture: it is minted once, by the
-   cursor store, together with the cursor, and it is never re-minted.
+   — into the engine's `SyncScope`. The engine asks for it more than once per
+   cycle (v1.0.0 asks three times: before the cycle, at the start of the cycle's body
+   and after the push) and compares the later answers with the first, so a profile that
+   changes under a running cycle ends that cycle instead of being adopted by it. The
+   application answers honestly every time it is asked, and the guarantee it owns is
+   that every write of the cycle carries the scope the cycle was started with: the
+   write path never resolves the active profile for itself. The lease is the other half
+   of the capture: it is minted once, by the cursor store, together with the cursor,
+   and it is never re-minted.
 4. **The applier is the application's own document registry.** `AppSyncEventApplier` knows
    the app's document types, refuses what this build cannot read, and writes through the
    app's own `SyncDocumentWriter` behind the narrow `PulledDocumentSink` port. The
@@ -108,6 +112,14 @@ composition root puts the answers and the library together — once.
   exactly one production runtime owns the cycle, and a graph that holds an unused engine
   makes that rule a matter of discipline rather than of structure. The wiring and the
   switch are one step, and that step belongs after the parity gate.
+- **Why does the application not freeze the scope for the length of a cycle?** Because
+  the engine asks for the scope itself, and it compares the answers it gets: a scope
+  that changes under a running cycle ends that cycle, and the engine says so in its
+  diagnostics. An application that answered with a frozen scope would hide that
+  change from the engine's own check, and the engine would keep pushing and pulling
+  against a profile the user has already left. So the application answers honestly
+  every time it is asked, and the guarantee it owns is that every write of the cycle
+  carries the scope the cycle was started with and the lease captured with the cursor.
 - **Why not reuse the app's own `PullEventHandler`?** It is the app's answer to the same
   question, but it is the answer in the *legacy* runtime's vocabulary: its outcomes are
   the app's own `ApplyOutcome`, and it reads the scope from a coroutine-context element

@@ -65,7 +65,15 @@ sealed interface SingSyncOutcome {
      */
     data object NoScope : SingSyncOutcome
 
-    /** The request was absorbed by a cycle that was already running. */
+    /**
+     * The request was absorbed by a cycle that was already running.
+     *
+     * The library has one word for a cycle that did not run, and it uses it for two
+     * facts: a request that arrived while a cycle was running, and a cycle that ended
+     * because the scope changed under it. The reason is in the engine's diagnostics,
+     * not in the outcome - so a caller that has to tell the two apart reads the
+     * diagnostics, and the outcome stays the library's word.
+     */
     data object Coalesced : SingSyncOutcome
 
     /**
