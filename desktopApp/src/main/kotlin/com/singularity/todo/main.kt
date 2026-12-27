@@ -79,11 +79,6 @@ private val ToolServerKoin =
         startKoin {
             modules(toolServerModules(fixedProfileId))
         }
-        // The server mode is a process of its own over the same database. It never
-        // arms a schedule of its own, so it never takes the ownership lease — but if
-        // it ever did, the lease has to be given back on the way out, exactly as the
-        // GUI does it.
-        installBackgroundSchedulerShutdownHook(GlobalContext.get().get())
     }
 
 /**

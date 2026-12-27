@@ -4,6 +4,8 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.log.RedactingLogWriter
 import com.singularity.todo.core.log.StderrLogWriter
 import com.singularity.todo.core.mcp.McpServerCommandProvider
+import com.singularity.todo.core.work.BackgroundWorkScheduler
+import com.singularity.todo.core.work.installBackgroundSchedulerShutdownHook
 import io.ktor.utils.io.asSink
 import io.ktor.utils.io.asSource
 import io.ktor.utils.io.jvm.javaio.toByteReadChannel
@@ -13,6 +15,7 @@ import io.modelcontextprotocol.kotlin.sdk.server.StdioServerTransport
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.runBlocking
 import kotlinx.io.buffered
+import org.koin.core.context.GlobalContext
 import java.io.OutputStreamWriter
 import kotlin.system.exitProcess
 
@@ -110,6 +113,22 @@ fun runToolServer(
             }
 
             is ToolServerStartup.Ready -> {
+                // The server runs over the same database as the desktop application, and
+                // the background scheduler holds the durable backend's ownership lease on
+                // it. The lease is released by closing the scheduler, and the close is
+                // part of the shutdown of the process — so it is installed here, in the
+                // shared runtime, where both launchers reach it: the desktop's own
+                // server mode and the standalone server jar.
+                //
+                // The launcher owns the graph, so the scheduler is resolved from the
+                // global context; a graph without one simply has no lease to release.
+                val scheduler =
+                    runCatching { GlobalContext.get() }
+                        .getOrNull()
+                        ?.getOrNull<BackgroundWorkScheduler>()
+                if (scheduler != null) {
+                    installBackgroundSchedulerShutdownHook(scheduler)
+                }
                 serve(startup.server, startup.sessionContext, protocolOut)
             }
         }

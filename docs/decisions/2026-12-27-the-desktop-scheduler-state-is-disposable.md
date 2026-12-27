@@ -136,7 +136,10 @@ disposable, because it was never persisted.
 7. **The ownership is released at shutdown, not left to expire.** The lease is
    released by closing the scheduler, and the close is part of the production
    shutdown: the desktop entry point installs a shutdown hook that closes the
-   scheduler on the way out of the process. A lease that were only left to expire
+   scheduler on the way out of the process, and the shared tool-server runtime
+   installs the same hook for the server mode — the desktop's own `--mcp-server`
+   mode and the standalone server jar are two processes over the same database, and
+   both of them have to give the lease back. A lease that were only left to expire
    would keep the database unusable for the lease duration (eight seconds) after
    every restart, and a desktop that restarts inside that window would find a
    database it does not own and schedule nothing while looking healthy. A process
