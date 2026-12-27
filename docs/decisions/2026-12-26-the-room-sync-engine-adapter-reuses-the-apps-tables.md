@@ -86,6 +86,13 @@ document's confirmed state belong?" — be answered by data the database already
    `SyncDocumentScopeResolver` maps a document type to the scope its confirmed state belongs to.
    An account-scoped document belongs to the account even when the pull runs in another profile, and
    the adapter never derives that from the active profile of the UI.
+   The mapping answers which scope a document belongs to; the boundary of the write is the
+   adapter's own, and it is drawn the same way everywhere the adapter writes: a cycle may write
+   into its own scope or into the account scope of its owner, and into nothing else. A mapping that
+   names another profile of the same owner is refused — the lease carries the incarnation of the
+   profile the cycle runs in, and says nothing about the incarnation of the other profiles, so a
+   profile deleted and recreated behind the cycle's back would otherwise be written to under a
+   lease that never spoke for it.
 7. **The cursor is the app's `sync_state` row, and the lease guards its commit.**
    The contract's cursor is opaque text and the app's position is a log sequence number, so the
    number is written as its decimal text. `capture` pairs the position with the lease of the live
@@ -140,6 +147,9 @@ and a write are three statements, and the window between them is where a delayed
 - The adapter writes the app's `sync_outbox`, `sync_shadow` and `sync_dead_letter` rows, so the
   two paths share one queue. That is safe while only one path runs, and it is the first thing
   #3751 has to look at.
+- A cycle of a profile writes only into that profile's scope and into the account scope of its
+  owner. The mapping of the document types and the scope of a record cannot widen that: a scope of
+  another profile, or of another owner, is refused before anything is written.
 
 ## Links
 

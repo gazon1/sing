@@ -4,6 +4,7 @@ import androidx.room3.executeSQL
 import androidx.room3.useWriterConnection
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import io.github.gazon1.syncengine.contract.SyncScope
 import io.github.gazon1.syncengine.contract.SyncShadowConfirmation
 import io.github.gazon1.syncengine.contract.SyncShadowConfirmationOutcome
 import io.github.gazon1.syncengine.contract.SyncValue
@@ -187,6 +188,76 @@ class RoomSyncConfirmPulledDocumentLeaseTest {
             assertEquals(3L, record?.confirmedVersion)
             assertEquals(mapOf("title" to SyncValue.Text("from the server")), record?.confirmedFields)
         }
+
+    @Test
+    fun `a document of another profile of the same owner is refused`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            db.profileDao().upsert(profileRow(OTHER_PROFILE))
+            val scoped = storageWithScope(engineScope(profileId = OTHER_PROFILE))
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+
+            val outcome = scoped.confirmPulledDocument(scope, confirmation(), lease)
+
+            assertEquals(SyncShadowConfirmationOutcome.ScopeGone, outcome)
+            assertNull(db.syncShadowDao().get(OWNER, OTHER_PROFILE, "task", "doc-1"))
+        }
+
+    @Test
+    fun `a document of another profile recreated after the lease is refused`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            db.profileDao().upsert(profileRow(OTHER_PROFILE))
+            val scoped = storageWithScope(engineScope(profileId = OTHER_PROFILE))
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+            // The other profile is deleted and created anew: its id is the same, its
+            // incarnation is not, and the lease of this cycle says nothing about it.
+            db.profileDao().deleteById(OTHER_PROFILE)
+            db.profileDao().upsert(profileRow(OTHER_PROFILE))
+
+            val outcome = scoped.confirmPulledDocument(scope, confirmation(), lease)
+
+            assertEquals(SyncShadowConfirmationOutcome.ScopeGone, outcome)
+            assertNull(db.syncShadowDao().get(OWNER, OTHER_PROFILE, "task", "doc-1"))
+        }
+
+    @Test
+    fun `an account-scoped document is confirmed in the account scope of the cycle's owner`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val scoped = storageWithScope(accountScope())
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+
+            val outcome = scoped.confirmPulledDocument(scope, confirmation(), lease)
+
+            assertEquals(SyncShadowConfirmationOutcome.Confirmed, outcome)
+            assertNotNull(db.syncShadowDao().get(OWNER, "", "task", "doc-1"))
+            assertNull(db.syncShadowDao().get(OWNER, PROFILE, "task", "doc-1"))
+        }
+
+    @Test
+    fun `a document of the cycle's own scope is confirmed`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val scope = engineScope()
+            val lease = leases.mint(scope)
+            assertNotNull(lease)
+
+            val outcome = storage.confirmPulledDocument(scope, confirmation(), lease)
+
+            assertEquals(SyncShadowConfirmationOutcome.Confirmed, outcome)
+            assertNotNull(db.syncShadowDao().get(OWNER, PROFILE, "task", "doc-1"))
+        }
+
+    /** A storage whose resolver answers with [target] for every document type. */
+    private fun storageWithScope(target: SyncScope): RoomSyncStorage =
+        RoomSyncStorage(db, leases, SyncDocumentScopeResolver { _, _ -> target })
 
     private fun confirmation(
         version: Long = 3,

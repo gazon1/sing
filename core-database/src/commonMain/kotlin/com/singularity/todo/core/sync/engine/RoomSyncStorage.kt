@@ -288,6 +288,16 @@ class RoomSyncStorage(
             val ours =
                 leases.requireLive(scope, lease) ?: return@withWriteTransaction SyncShadowConfirmationOutcome.ScopeGone
             val target = documentScopes.resolve(scope, confirmation.documentType)
+            // The scope the shadow is written into has to be one this cycle may write:
+            // its own scope, or the account scope of its owner. The resolver answers
+            // which scope a document belongs to; the boundary of the write is the
+            // adapter's business, and it is drawn here rather than in the mapping.
+            // Another profile of the same owner is not this cycle's scope: the lease
+            // carries the incarnation of the profile the pull runs in, and it says
+            // nothing about the incarnation of the other profiles — so a profile that
+            // was deleted and recreated behind the cycle's back would be written to
+            // under a lease that never spoke for it.
+            if (!isScopeOfCycle(scope, target)) return@withWriteTransaction SyncShadowConfirmationOutcome.ScopeGone
             // The scope the shadow lives in has to be live as well: an account-scoped
             // document is confirmed in the account scope, and that scope can be gone while
             // the pull's own scope is not.
