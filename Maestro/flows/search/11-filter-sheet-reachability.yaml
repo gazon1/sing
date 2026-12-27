@@ -52,7 +52,10 @@ tags:
     direction: DOWN
     timeout: 8000
 
-# Both actions are on screen, above the system navigation.
+# Both actions are on screen. They are the last row of the sheet's body, and
+# on a device where the sheet reaches the bottom of the display that row's
+# box touches the bottom edge of the screen - the press below is aimed
+# accordingly.
 - assertVisible:
     id: search_filter_apply_button
 - assertVisible:
@@ -64,7 +67,16 @@ tags:
     text: "Descending"
 
 # And they can be pressed: Cancel closes the sheet.
+#
+# The tap is aimed at the top of the button, not at its middle. Measured on
+# the CI device (1080x2400, API 36): the row's box was [667,2303][841,2400]
+# and the gesture navigation frame started at y=2337 - the middle of the row
+# (y=2351) was a tap on the navigation strip, the sheet stayed open, and the
+# flow failed on the actions still being on screen. The top of the row is the
+# app's own content; this is the same reason the backup flow aims at the top
+# of its last row.
 - tapOn:
     id: search_filter_cancel_button
+    point: "50%,10%"
 - assertNotVisible:
     id: search_filter_apply_button
