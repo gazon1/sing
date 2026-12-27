@@ -14,7 +14,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -69,6 +71,7 @@ import kotlin.time.Instant
  */
 @Tag("slow")
 @Tag("slow:data")
+@Suppress("LargeClass") // the scheduler's contract is one story: the fence, the cancellation and the ownership
 class KmpWorkManagerBackgroundWorkSchedulerTest {
     private val clock = FakeClock(Instant.parse("2026-03-01T00:00:00Z"))
     private val fixtures = mutableListOf<DatabaseTestFixture>()
@@ -205,14 +208,17 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             // The backend does not stop a running work item, so a cancellation that
             // arrives while the work runs cannot be carried out by the backend. The
             // chain is therefore disarmed in the process instead — and the run that is
-            // already on its way must not leave a successor behind: a cancelled job that
-            // comes back is a job the user cancelled and that keeps running.
+            // already on its way must not do the work either and must not leave a
+            // successor behind: a cancelled job that comes back is a job the user
+            // cancelled and that keeps running.
             val fixture = newFixture()
             val job = TestJob("sync-push")
-            val catalog = TestCatalog(listOf(job), blockedJob = job.id)
+            val probe = TestJob("probe")
+            val catalog = TestCatalog(listOf(job, probe), blockedJob = job.id)
             val scheduler = scheduler(catalog, fixture.database(), newScope())
 
             scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.schedule(probe.id, JobSchedule.Daily(2, 0))
             scheduler.awaitIdle()
 
             clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
@@ -223,14 +229,220 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             scheduler.awaitIdle()
 
             catalog.release.countDown()
-            withTimeout(RUN_TIMEOUT) { job.finished.await() }
 
-            // The chain did not continue itself: the registration that fired is the only
-            // one of the chain — there is no successor behind it.
-            val registrations = scheduler.registrationsOf(job.id)
-            val chain = registrations.map { it.id }.filter { it.startsWith("bg-sync-push@p3600000@1@") }
-            assertEquals(1, chain.size, "the cancelled chain came back: $chain")
-            assertEquals("bg-sync-push@p3600000@1@first", chain.single())
+            // The worker of the cancelled registration runs, and it refuses to do the
+            // work: the job was disarmed while the worker was waiting for it.
+            val state = awaitTerminalState(scheduler, job.id, FIRST_CHAIN_ID)
+            assertTrue(state in TERMINAL_STATES, "the cancelled registration is still alive: $state")
+
+            // The chain did not continue itself: nothing of it is armed any more.
+            val armed = scheduler.registrationsOf(job.id).filter { it.state.kind == TaskState.Kind.ENQUEUED }
+            assertTrue(armed.isEmpty(), "the cancelled chain came back: $armed")
+
+            // The probe is due after the cancelled job's deadline (01:00), so its running
+            // is the proof that the engine polled past that deadline — and the cancelled
+            // job did not run at all.
+            clock.setNow(Instant.parse("2026-03-01T02:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { probe.finished.await() }
+            assertFalse(job.finished.isCompleted, "the cancelled job did the work")
+        }
+
+    @Test
+    fun aCancelledJobStopsTheWorkThatIsRunning() =
+        runBlocking {
+            // The backend refuses the cancellation of a running work item and says so —
+            // it does not stop the work. The adapter is what stops it: the coroutine the
+            // worker runs the job in is cancelled, and the job's own `run` sees the
+            // cancellation. Without that, the work the user cancelled would go on until
+            // it finished on its own.
+            val fixture = newFixture()
+            val job = BlockingJob("sync-push")
+            val probe = TestJob("probe")
+            val scheduler = scheduler(TestCatalog(listOf(job, probe)), fixture.database(), newScope())
+
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.schedule(probe.id, JobSchedule.Daily(2, 0))
+            scheduler.awaitIdle()
+
+            clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { job.started.await() }
+
+            // The user cancels while the work is running.
+            scheduler.cancel(job.id)
+            scheduler.awaitIdle()
+
+            // The work stopped: the job's own run saw the cancellation.
+            withTimeout(RUN_TIMEOUT) { job.stopped.await() }
+
+            // Nothing of the chain is armed any more: the successor the fired
+            // generation armed before the work went with the cancellation.
+            val armed = scheduler.registrationsOf(job.id).filter { it.state.kind == TaskState.Kind.ENQUEUED }
+            assertTrue(armed.isEmpty(), "the cancelled chain is armed again: $armed")
+
+            // The probe is due after the cancelled job's deadline: its running is the
+            // proof that the engine polled past that deadline without running the
+            // cancelled job a second time.
+            clock.setNow(Instant.parse("2026-03-01T02:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { probe.finished.await() }
+            assertEquals(1, job.runs.get(), "the cancelled job ran again")
+        }
+
+    @Test
+    fun aReplacementStopsTheGenerationThatIsRunning() =
+        runBlocking {
+            // A replacement is not only a new chain: the generation it replaces must stop
+            // doing the work. The side effect of a schedule the user has already changed
+            // is the thing a replacement exists to prevent.
+            val fixture = newFixture()
+            val job = BlockingJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+
+            clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { job.started.await() }
+
+            // The application replaces the schedule while the old generation runs.
+            scheduler.schedule(job.id, JobSchedule.Daily(3, 0))
+            scheduler.awaitIdle()
+
+            // The old generation stopped.
+            withTimeout(RUN_TIMEOUT) { job.stopped.await() }
+
+            // The new chain is the only armed one: the successor of the old generation
+            // went with it.
+            val armed = scheduler.registrationsOf(job.id).filter { it.state.kind == TaskState.Kind.ENQUEUED }
+            assertEquals(
+                listOf("bg-sync-push@d3:0@2@first"),
+                armed.map { it.id },
+                "the replaced chain is armed next to the new one",
+            )
+        }
+
+    @Test
+    fun aRepeatedCancelIsSafe() =
+        runBlocking {
+            // Cancelling twice is what a user does when a button is pressed twice, and
+            // the second cancellation must not undo the first or fail: the job stays
+            // cancelled and nothing is armed for it.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+
+            scheduler.cancel(job.id)
+            scheduler.awaitIdle()
+            scheduler.cancel(job.id)
+            scheduler.awaitIdle()
+
+            val armed = scheduler.registrationsOf(job.id).filter { it.state.kind == TaskState.Kind.ENQUEUED }
+            assertTrue(armed.isEmpty(), "the cancelled job is armed again: $armed")
+            assertTrue(
+                reported.none { it.second == "background_job.cancel_failed" },
+                "the second cancellation failed: $reported",
+            )
+        }
+
+    @Test
+    fun aNewOwnerTakesOverAfterTheOwnerCrashed() =
+        runBlocking {
+            // The ownership is a lease, and a process that dies cannot give it back — it
+            // is gone. The lease expires and the next owner takes over; the window is
+            // short and it is the price of a single owner. What must not happen is two
+            // owners running the work at the same time, and it cannot: the crashed
+            // owner is dead with its scope.
+            val fixture = newFixture(onDisk = true)
+            val database = fixture.database()
+            val crashedScope = newScope()
+            val job = TestJob("sync-push")
+            val catalog = TestCatalog(listOf(job))
+
+            val crashed = scheduler(catalog, database, crashedScope)
+            crashed.schedule(job.id, JobSchedule.Periodic(HOUR))
+            crashed.awaitIdle()
+
+            // The crash: the process is gone without closing the scheduler, so nothing
+            // releases the lease — and the file goes with it, which is what the
+            // operating system does to a process that dies. The lease row stays in
+            // the file; that is the whole point of a lease.
+            crashedScope.cancel()
+            database.close()
+
+            // The next owner arrives while the lease is still valid: it is refused, and
+            // it says so instead of pretending to schedule.
+            val second = scheduler(catalog, fixture.reopen(), newScope())
+            second.schedule(job.id, JobSchedule.Periodic(HOUR))
+            second.awaitIdle()
+            assertTrue(
+                reported.any { it.second == "background_job.backend_unavailable" },
+                "the lease of the crashed owner was not respected: $reported",
+            )
+
+            // The lease expires: the owner that is alive takes the database over, and
+            // the schedule that the crashed owner armed is still there.
+            clock.setNow(Instant.parse("2026-03-01T00:10:00Z"))
+            reported.clear()
+            second.schedule(job.id, JobSchedule.Periodic(HOUR))
+            second.awaitIdle()
+
+            assertFalse(
+                reported.any { it.second == "background_job.backend_unavailable" },
+                "the ownership was not taken over after the lease expired: $reported",
+            )
+            assertTrue(
+                second.registrationsOf(job.id).isNotEmpty(),
+                "the new owner owns nothing",
+            )
+        }
+
+    @Test
+    fun aDowngradedApplicationLeavesTheSchedulerRowsAlone() =
+        runBlocking {
+            // The scheduler tables are not Room entities: an older build opens the same
+            // database file, validates the same identity hash and ignores the extra
+            // tables. The rows are left behind — inert rather than lost — and rolling
+            // forward again finds them under the backend's own schema version.
+            val fixture = newFixture(onDisk = true)
+            val database = fixture.database()
+            val job = TestJob("sync-push")
+            val catalog = TestCatalog(listOf(job))
+
+            val scheduler = scheduler(catalog, database, newScope())
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+            val armed = scheduler.registrationsOf(job.id).single()
+            scheduler.close()
+            database.close()
+
+            // The downgraded build: the same database file, opened by an application
+            // that has no scheduler at all.
+            val downgraded = fixture.reopen()
+            assertTrue(
+                downgraded.syncStateDao().profileIncarnations().isEmpty(),
+                "the downgraded application cannot use the database",
+            )
+
+            // The rows are not its data and it does not touch them.
+            val rows =
+                fixture.connect().use { connection ->
+                    connection.prepare("SELECT COUNT(*) FROM kmp_scheduler_task").use { statement ->
+                        assertTrue(statement.step(), "the scheduler's rows cannot be read")
+                        statement.getLong(0).toInt()
+                    }
+                }
+            assertEquals(1, rows, "the downgraded application changed the scheduler's rows")
+
+            // Rolling forward again finds the schedule where it was.
+            val rolledForward = scheduler(catalog, downgraded, newScope())
+            rolledForward.schedule(job.id, JobSchedule.Periodic(HOUR))
+            rolledForward.awaitIdle()
+
+            val registrations = rolledForward.registrationsOf(job.id)
+            assertEquals(1, registrations.size, "the schedule was armed twice: $registrations")
+            assertEquals(armed.id, registrations.single().id, "the armed registration changed")
         }
 
     @Test
@@ -457,9 +669,13 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             scheduler.schedule(job.id, JobSchedule.Daily(3, 0))
             scheduler.awaitIdle()
 
-            // The old generation finishes: it must not arm the old chain again.
+            // The old generation is let go: it must not arm the old chain again, and it
+            // must not do the work either — the schedule it was armed with is not the
+            // schedule of the job any more.
             catalog.release.countDown()
-            withTimeout(RUN_TIMEOUT) { job.finished.await() }
+            val state = awaitTerminalState(scheduler, job.id, FIRST_CHAIN_ID)
+            assertTrue(state in TERMINAL_STATES, "the old generation is still alive: $state")
+            assertFalse(job.finished.isCompleted, "the replaced generation did the work")
 
             val ids = scheduler.registrationsOf(job.id).map { it.id }.toSet()
             assertEquals(
@@ -540,10 +756,15 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
     @Test
     fun aChainThatWasReplacedDoesNotArmASuccessorOfItsOwn() =
         runBlocking {
-            // The generation is the durable veto. The chain that was replaced may not arm
-            // its successor, even though this process still remembers the schedule the
-            // chain was armed with: the worker of the old chain runs after the
-            // replacement and tries.
+            // The generation is the durable veto. The chain that was replaced may neither
+            // arm its successor nor do the work, even though this process still
+            // remembers the schedule the chain was armed with: the worker of the old
+            // chain runs after the replacement and tries.
+            //
+            // The veto is what makes a replacement a replacement: the side effect of a
+            // schedule the user has already changed is the thing the replacement exists
+            // to prevent, and a veto that only guards the *next* generation leaves that
+            // side effect in place.
             val fixture = newFixture()
             val job = TestJob("sync-push")
             val catalog = TestCatalog(listOf(job), blockedJob = job.id)
@@ -559,7 +780,11 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
             assertTrue(awaitLatch(catalog.entered), "the work was never claimed")
             catalog.release.countDown()
-            withTimeout(RUN_TIMEOUT) { job.finished.await() }
+
+            // The stale generation runs, sees that it is stale, and does nothing.
+            val state = awaitTerminalState(scheduler, job.id, FIRST_CHAIN_ID)
+            assertTrue(state in TERMINAL_STATES, "the stale generation is still alive: $state")
+            assertFalse(job.finished.isCompleted, "the stale generation did the work")
 
             // The old chain did not arm a successor of its own: the successor of the
             // generation that fired would be a third registration.
@@ -733,6 +958,37 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         }
 
     /**
+     * Waits until the registration [id] of [jobId] is in a state it does not leave.
+     *
+     * The backend is a real engine on a real clock, so the only honest way to wait for
+     * a registration is to ask the backend about it until the answer is the one the
+     * test is waiting for. The wait is bounded, and it ends in a failure that says
+     * what the state was — not in a sleep that would pass either way.
+     */
+    private suspend fun awaitTerminalState(
+        scheduler: KmpWorkManagerBackgroundWorkScheduler,
+        jobId: String,
+        id: String,
+    ): TaskState.Kind? =
+        withTimeout(RUN_TIMEOUT) {
+            var state: TaskState.Kind? = null
+            while (state == null) {
+                val kind =
+                    scheduler
+                        .registrationsOf(jobId)
+                        .firstOrNull { it.id == id }
+                        ?.state
+                        ?.kind
+                if (kind != null && kind in TERMINAL_STATES) {
+                    state = kind
+                } else {
+                    delay(POLL_MILLIS)
+                }
+            }
+            state
+        }
+
+    /**
      * A job that records that it ran.
      *
      * [finished] is completed when the work is *done*, not when it starts: a test that
@@ -747,6 +1003,40 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         override suspend fun run(): JobOutcome {
             finished.complete(Unit)
             return JobOutcome.Success
+        }
+    }
+
+    /**
+     * A job that only stops when it is cancelled.
+     *
+     * The work it does is the wait: the job stays in its `run` until the application
+     * cancels it, which is the only way to see whether the cancellation reaches the work
+     * that is running and not only the schedule that is armed.
+     */
+    private class BlockingJob(override val id: String) : BackgroundJob {
+        override val requiresNetwork: Boolean = false
+
+        /** Completed when the work started. */
+        val started = CompletableDeferred<Unit>()
+
+        /** Completed when the work saw the cancellation. */
+        val stopped = CompletableDeferred<Unit>()
+
+        /** How often the work was entered. */
+        val runs = AtomicInteger()
+
+        override suspend fun run(): JobOutcome {
+            runs.incrementAndGet()
+            started.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                // The work stopped: the signal is the cancellation itself, and the
+                // cancellation is not caught at all — it travels out of the work on its
+                // own, and the rule that bans a swallowed cancellation is satisfied by
+                // there being no catch to swallow it.
+                stopped.complete(Unit)
+            }
         }
     }
 
@@ -790,6 +1080,16 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
 
         /** The interval of the periodic schedule the tests arm. */
         val HOUR: Duration = Duration.parse("1h")
+
+        /** The id of the first chain of the `sync-push` job the tests arm. */
+        const val FIRST_CHAIN_ID: String = "bg-sync-push@p3600000@1@first"
+
+        /** The states a registration does not leave any more. */
+        val TERMINAL_STATES: Set<TaskState.Kind> =
+            setOf(TaskState.Kind.SUCCEEDED, TaskState.Kind.FAILED, TaskState.Kind.CANCELLED)
+
+        /** How long the tests wait between two questions to the backend. */
+        const val POLL_MILLIS: Long = 50
 
         /** How long a latch wait may take before the test gives up. */
         const val LOCK_TIMEOUT_SECONDS: Long = 30
