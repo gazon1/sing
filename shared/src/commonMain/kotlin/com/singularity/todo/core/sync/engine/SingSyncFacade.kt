@@ -82,6 +82,14 @@ sealed interface SingSyncOutcome {
      * A phase is null when it did not run: a cycle that held before the push has no
      * push summary, and reporting a zeroed one would say "nothing was sent" about a
      * push that never started.
+     *
+     * The pull summary carries the counts of the pull and not its status. The engine
+     * ends a pull in one of four states - committed, held, scope gone or failed - and
+     * the app's summary has no field for them: the counts of a held pull are the
+     * counts of the pages it did commit, and reading them without the status would
+     * say "the events are stored" about a pull that stopped halfway. The status
+     * itself lives in the engine's diagnostics, which is where the reason for it is
+     * as well; nothing here is invented to fill the gap.
      */
     data class Ran(val push: PushSummary?, val pull: PullSummary?) : SingSyncOutcome
 }
@@ -105,7 +113,10 @@ private fun SyncCycleResult.toSingOutcome(): SingSyncOutcome =
         is SyncCycleResult.Ran -> {
             SingSyncOutcome.Ran(
                 push = push?.toPushSummary(),
-                pull = pull?.let { PullSummary(received = it.received, applied = it.applied, dropped = it.dropped) },
+                pull =
+                    pull?.let {
+                        PullSummary(received = it.received, applied = it.applied, dropped = it.dropped)
+                    },
             )
         }
     }
@@ -118,14 +129,29 @@ private fun SyncCycleResult.toSingOutcome(): SingSyncOutcome =
  * the ones that were shelved. The records that were released without a settlement
  * are the ones that keep their identity too, so they are counted as retried: they
  * are still queued, and a queued record is what [PushSummary.pending] counts.
+ *
+ * ## The two counts that stay at zero
+ *
+ * [PushSummary.lost] and [PushSummary.superseded] describe two things the engine's
+ * summary does not report: a patch whose every field lost a per-field race on the
+ * server, and a patch the server confirmed whose local outbox row was already gone.
+ * The engine settles a conflict - the outcome of a patch that lost the optimistic
+ * concurrency race - and records it in the diagnostics as a superseded outcome with
+ * the reason `conflict`, but its summary carries no number for it. So there is
+ * nothing here to translate: the two counts stay at zero, and the conflict itself is
+ * visible in the diagnostics rather than in the summary.
+ *
+ * This is the difference between "the number is zero" and "the number is not known":
+ * the engine reports neither, so the app claims neither. A field the library cannot
+ * speak is not filled with a guess here - it stays the gap it is.
  */
 private fun EnginePushSummary.toPushSummary(): PushSummary =
     PushSummary(
         processed = processed,
         succeeded = accepted,
-        failed = retried,
+        failed = retried + releasedClaims,
         discarded = deadLettered,
         lost = 0,
         superseded = 0,
-        pending = retried,
+        pending = retried + releasedClaims,
     )

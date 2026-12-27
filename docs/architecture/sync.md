@@ -1072,7 +1072,16 @@ scope, was absorbed by a running cycle, or ran, and the summaries the app alread
 speaks. The library's types stop at the facade, so a feature screen never learns the
 vocabulary of a published artifact the app does not own. The composition publishes the
 facade and nothing else — the engine behind it is a private detail of the composition
-root, so the library cannot be reached around the facade. One composition holds one
+root, so the library cannot be reached around the facade. The summaries the facade
+answers with are the engine's counts in the app's words: `accepted`, `retried` and
+`deadLettered` become `succeeded`, `failed` and `discarded`, and a claim released
+without a settlement is counted the way a retried record is counted, because it keeps
+its identity and stays queued. Two counts stay at zero on purpose - `lost` and
+`superseded` describe facts the engine's summary does not report; the engine settles a
+conflict and records it in the diagnostics, and a number the library cannot speak is
+not invented at the facade. The pull summary carries the counts of the pull and not its
+status, because the app's summary has no field for a status; the status of a pull that
+was held or that lost its scope lives in the diagnostics. One composition holds one
 engine, one facade and one coordinator, built lazily and kept for its lifetime: the
 engine's cycle ids are unique within one engine, so a second engine over one outbox
 would mint the same ids and two cycles would look like one. The lazy build is safe
