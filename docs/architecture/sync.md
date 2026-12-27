@@ -961,6 +961,7 @@ One defect was fixed on the way, because the adapter could not be correct withou
 `SyncWire.toPatchResult()` did not read the server's `lost` flag, so a lost race arrived
 as a plain acceptance. The flag is now read, and the mapper turns `ok` + `lost` into a
 conflict.
+
 ### Links
 
 - #4004 — consume the published artifacts
@@ -970,7 +971,6 @@ conflict.
 - [gazon1/sync-engine](https://github.com/gazon1/sync-engine) — the library
 - ADR `2026-12-18-the-sync-core-is-two-modules.md` — the boundary this dependency crosses
 - `docs/architecture/sync-module-boundary.md` — the audited state and the target graph
-
 
 ## Key Files
 
