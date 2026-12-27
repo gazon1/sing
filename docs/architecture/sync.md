@@ -912,14 +912,65 @@ classes carry an exemption row in `scripts/find-unwired-surfaces-baseline.txt`, 
 file. ADR `2026-12-26-the-room-sync-engine-adapter-reuses-the-apps-tables.md` has the full
 rationale.
 
+### The Supabase transport adapter in `:shared`
+
+The engine's transport port is implemented by the application, because the library may
+not know what a server is. The adapter lives in `com.singularity.todo.core.sync.engine`
+inside `:shared` and speaks the wire the application has always spoken:
+
+| Piece | What it is |
+|---|---|
+| `SupabaseSyncTransport` | the engine's `SyncTransport`: push and pull over two RPCs |
+| `SyncEngineWireMapper` | the translation between the contract's types and the application's own |
+| `SyncEngineValues` | the translation between the contract's value algebra and JSON |
+| `SyncSessionRpc` | the RPC seam that takes the token as an argument instead of reading it |
+| `SyncSessionSource` | the seam that answers "which session belongs to this lease" |
+
+Four decisions are worth knowing before reading the code:
+
+- **The wire stays the application's wire.** The push is `sync_batch_apply` with the
+  application's own `p_patches` payload, and the pull is `sync_events_since` with the
+  application's own page. The request builders and the readers are the same functions
+  the app's own sync path uses, so the two paths cannot drift into two dialects of the
+  same protocol.
+- **Every patch settles on its own outcome.** The answer is read patch by patch:
+  `ok` is an acceptance, `ok` together with `lost` is a lost race (a conflict, not an
+  acceptance), a code in `SyncProtocol.TERMINAL_ERRORS` is a terminal rejection, and any
+  other code is a retryable failure. A refused batch is a failure, not a batch of zero
+  results: the transport throws, and the engine turns that into a delivery-unknown
+  outcome per patch, which is the truth about a request whose answer never came.
+- **The request is bound to the session the lease speaks for.** The transport asks the
+  `SyncSessionSource` for the session of the lease and sends that session's token — it
+  never reads the current session at the moment of the request. A lease that is stale,
+  and a session that belongs to another account, are both refusals, and a refusal is a
+  request that never went out.
+- **The cursor is the log position.** The engine carries the cursor text unchanged; the
+  adapter reads it as the decimal LSN the server understands. A page that advances
+  nothing carries no cursor — the engine validates the page and holds the cursor at the
+  last safe checkpoint, which keeps the position and offers the events again.
+
+The profile snapshot, the device registry, the connectivity probe and the remote config
+are **not** part of this transport: they are the application's own surfaces, and the
+engine's port has no room for them.
+
+The adapter is not wired into the application yet — the auth binding is #3988 and the
+composition root is #3751 — so its symbols carry exemption rows in
+`scripts/find-unwired-surfaces-baseline.txt`.
+
+One defect was fixed on the way, because the adapter could not be correct without it:
+`SyncWire.toPatchResult()` did not read the server's `lost` flag, so a lost race arrived
+as a plain acceptance. The flag is now read, and the mapper turns `ok` + `lost` into a
+conflict.
 ### Links
 
 - #4004 — consume the published artifacts
 - #3750 — implement the storage ports in `:core-database`
 - #4019 — implement `confirmPulledDocument` in the Room adapter
+- #4001 — implement the Supabase transport adapter in `:shared`
 - [gazon1/sync-engine](https://github.com/gazon1/sync-engine) — the library
 - ADR `2026-12-18-the-sync-core-is-two-modules.md` — the boundary this dependency crosses
 - `docs/architecture/sync-module-boundary.md` — the audited state and the target graph
+
 
 ## Key Files
 
@@ -948,9 +999,15 @@ rationale.
 | `core/sync/engine/RoomSyncScopeLease.kt` | The lease value the engine compares by value |
 | `core/sync/engine/SyncEngineCodec.kt` | The envelope with a marker key, so the two sync paths do not read each other's rows |
 | `core/sync/engine/SyncDocumentScopeResolver.kt` | Which scope a document's confirmed state belongs to |
+| `core/sync/engine/SupabaseSyncTransport.kt` | The engine's `SyncTransport` over the application's own RPCs |
+| `core/sync/engine/SyncEngineWireMapper.kt` | The contract's types on the application's wire, in one place |
+| `core/sync/engine/SyncEngineValues.kt` | The contract's value algebra as JSON, without losing a number's text |
+| `core/sync/engine/SyncSession.kt` | The session a lease speaks for, and the seam that captures it |
+| `core/sync/engine/SyncSessionRpc.kt` | The RPC seam that takes the token as an argument |
 | `core/sync/SyncShadowPull.kt` | The two statements a pulled document writes into the shadow |
 | `shared/src/jvmTest/.../core/sync/engine/RoomSyncStorageTest.kt` | The storage port against a real Room database |
 | `shared/src/jvmTest/.../core/sync/engine/RoomSyncConfirmPulledDocumentTest.kt` | The inbound confirmation: conditional write, lease, no in-flight loss |
+| `shared/src/commonTest/.../core/sync/engine/SupabaseSyncTransportTest.kt` | The transport: the wire it speaks, the per-patch outcomes, the refusals |
 | `core/refresh/RefreshCoordinator.kt` | The one owner of a refresh: archive first, then one sync cycle |
 | `core/refresh/RefreshableContent.kt` | The gesture every screen wraps its content in |
 | `core/database/Entities.kt` | TaskEntity, NoteEntity, ProjectEntity, TagEntity (with sync columns) |
