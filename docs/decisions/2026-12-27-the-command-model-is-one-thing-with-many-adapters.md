@@ -117,6 +117,22 @@ and a handler installed once would answer with the state it was built with.
 `Ctrl+Q` is the exception: quitting belongs to the window, so the window's own
 adapter answers it, and it is not a command — it has no id and no palette row.
 
+**Every field of the task screen says that it owns the keyboard.** The rule
+that a field owns the keyboard is only as good as the fields that claim it,
+and a field that forgot to claim it lost the keys it should have kept: the
+checklist's "Add item…" field, the subtask's "Add subtask…" field, the
+estimate sheet's minutes field, the two fields of the recurrence sheet and the
+project picker's search field all carry the modifier now. The alternative was
+a field where `Ctrl+Backspace` — the delete-the-task command — deleted the task
+the person was writing a checklist item for.
+
+**`Ctrl+Q` does not ask whether a field owns the keyboard.** Quitting is the
+window's own business and it is not a command, so it does not go through the
+shell's rule about standing down. A window that asked first would keep a
+person in a field they cannot leave: the field goes with the window either
+way, and a keystroke that closes the window takes nothing away from a person
+who was typing into it.
+
 **The palette's focus lifecycle is a hand-back, and the shell owns it.** The
 palette captures the control that had the focus when it opens, borrows the
 focus for its search field, and hands the focus back when it closes: to the

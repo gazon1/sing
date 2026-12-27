@@ -182,6 +182,14 @@ person goes when they do not know the shortcut they need.
 keystroke away from the field. The keys the editor has are the product's, and
 a global handler would take them away.
 
+**Every field of the task screen** — the checklist's "Add item…" field, the
+subtask's "Add subtask…" field, the estimate sheet's minutes field, the two
+fields of the recurrence sheet and the project picker's search field —
+**SHALL** say that it owns the keyboard while it holds the focus. A field
+that does not say so loses the keys it should have kept, and `Ctrl+Backspace`
+— the delete-the-task command — would delete the task the person is writing a
+checklist item for.
+
 **Test coverage:** a Desktop test that a shortcut does not run while a field
 owns the keyboard, and that it runs when nothing owns it.
 
@@ -203,6 +211,13 @@ owns the keyboard, and that it runs when nothing owns it.
 - **When** the palette's shortcut is pressed
 - **Then** the palette opens
 - **And** the typing goes to the palette's own field
+
+#### Scenario: A field of the task screen keeps the keys it should have kept
+
+- **Given** the checklist of the task on screen is open and its "Add item…"
+  field holds the focus
+- **When** the shortcut for deleting the task is pressed
+- **Then** the task is not deleted
 
 ---
 

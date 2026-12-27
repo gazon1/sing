@@ -33,7 +33,11 @@ the focus belongs to the command and not to the screen it was asked from.
 
 **One key is not a command.** `Ctrl+Q` leaves the app, and it does so through
 the window rather than through the app — so it has no command id, no palette
-row, and no place in the table above.
+row, and no place in the table above. It is also the one key that does not ask
+whether a field owns the keyboard: quitting is the window's own business, it
+takes nothing away from a person who is typing (nothing is typed into a window
+that is closing), and a window that asked first would keep a person in a field
+they cannot leave — the field is gone with the window either way.
 
 ## The conflict audit
 
@@ -107,6 +111,14 @@ while it does. So:
   line) in a text field stay with the field;
 - the app's `Ctrl+Enter`, `Ctrl+Backspace` and `Ctrl+P` fire only when no field
   owns the keyboard.
+
+Saying it is the field's own job, and a field that forgets it is a field that
+loses the keys it should have kept: the checklist's "Add item…" field, the
+subtask's "Add subtask…" field, the estimate sheet's minutes field, the two
+fields of the recurrence sheet and the project picker's search field all say
+it. Every field of the task screen says it, because the alternative is a
+field where `Ctrl+Backspace` deletes the task the person is writing a
+checklist item for.
 
 The one exception is the palette's own shortcut: `Ctrl+Shift+P` opens the
 palette even while a field owns the keyboard. It is a chord that opens an
