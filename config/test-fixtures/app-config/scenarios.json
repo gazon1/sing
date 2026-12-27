@@ -1,0 +1,248 @@
+{
+  "evaluations": [
+    {
+      "name": "a valid module evaluates",
+      "fixture": "Valid.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": true,
+      "outputContains": [
+        "gpt-4o-mini"
+      ]
+    },
+    {
+      "name": "an approved variable reaches the output",
+      "fixture": "ApprovedEnv.pkl",
+      "approved": [
+        "APPROVED_FIXTURE_ID"
+      ],
+      "environment": {
+        "APPROVED_FIXTURE_ID": "fixture-approved-value"
+      },
+      "succeeds": true,
+      "outputContains": [
+        "fixture-approved-value"
+      ]
+    },
+    {
+      "name": "the one allowed property is readable",
+      "fixture": "AllowedProp.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": true
+    },
+    {
+      "name": "an unapproved variable is invisible",
+      "fixture": "UnapprovedEnv.pkl",
+      "approved": [],
+      "environment": {
+        "UNAPPROVED_FIXTURE_ID": "fixture-unapproved-value-must-not-leak"
+      },
+      "succeeds": false,
+      "diagnosticsMention": [
+        "UNAPPROVED_FIXTURE_ID"
+      ],
+      "diagnosticsExclude": [
+        "fixture-unapproved-value-must-not-leak"
+      ]
+    },
+    {
+      "name": "an approved variable whose value is shaped like a secret is refused",
+      "fixture": "ApprovedEnv.pkl",
+      "approved": [
+        "APPROVED_FIXTURE_ID"
+      ],
+      "environment": {
+        "APPROVED_FIXTURE_ID": "sk-0123456789abcdef01234567"
+      },
+      "succeeds": false,
+      "diagnosticsMention": [
+        "APPROVED_FIXTURE_ID"
+      ],
+      "diagnosticsExclude": [
+        "sk-0123456789abcdef01234567"
+      ]
+    },
+    {
+      "name": "a system property is refused",
+      "fixture": "ForbiddenProp.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": false,
+      "diagnosticsMention": [
+        "prop"
+      ]
+    },
+    {
+      "name": "a package module is refused",
+      "fixture": "ForbiddenPackage.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": false,
+      "diagnosticsMention": [
+        "package://"
+      ]
+    },
+    {
+      "name": "a file outside the configuration root is refused",
+      "fixture": "OutOfRoot.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": false,
+      "diagnosticsMention": [
+        "outside.txt"
+      ]
+    },
+    {
+      "name": "an import inside the configuration root resolves",
+      "fixture": "NestedImport.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": true,
+      "outputContains": [
+        "nested-import-value"
+      ],
+      "companions": [
+        "parts/Helper.pkl"
+      ]
+    },
+    {
+      "name": "a Pkl module outside the configuration root is refused",
+      "fixture": "OutOfRootModule.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": false,
+      "diagnosticsMention": [
+        "Outside.pkl",
+        "root directory"
+      ],
+      "outsideModule": true
+    },
+    {
+      "name": "a Pkl module behind a symlink out of the root is refused",
+      "fixture": "SymlinkEscape.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": false,
+      "diagnosticsMention": [
+        "root directory"
+      ],
+      "symlink": true
+    },
+    {
+      "name": "an empty endpoint fails the evaluation with the property",
+      "fixture": "EmptyEndpoint.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": false,
+      "diagnosticsMention": [
+        "EmptyEndpoint",
+        "openAiBaseUrl"
+      ]
+    },
+    {
+      "name": "a required value that nothing provides fails with the property",
+      "fixture": "MissingRequired.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": false,
+      "diagnosticsMention": [
+        "MissingRequired",
+        "id"
+      ]
+    },
+    {
+      "name": "a malformed module fails with the module name",
+      "fixture": "Malformed.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": false,
+      "diagnosticsMention": [
+        "Malformed"
+      ]
+    },
+    {
+      "name": "a value of the wrong type fails with the property",
+      "fixture": "WrongType.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": false,
+      "diagnosticsMention": [
+        "WrongType",
+        "id"
+      ]
+    },
+    {
+      "name": "a property named like a secret is refused",
+      "fixture": "SecretName.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": false,
+      "diagnosticsMention": [
+        "SecretName",
+        "apiKey"
+      ]
+    },
+    {
+      "name": "a value shaped like a secret is refused",
+      "fixture": "SecretValue.pkl",
+      "approved": [],
+      "environment": {},
+      "succeeds": false,
+      "diagnosticsMention": [
+        "SecretValue",
+        "defaultModelId"
+      ]
+    }
+  ],
+  "generations": [
+    {
+      "name": "the generated tree carries no stale Kotlin",
+      "fixture": "Valid.pkl",
+      "succeeds": true,
+      "staleFile": "Stale.kt"
+    },
+    {
+      "name": "a failed generation leaves no complete output",
+      "fixture": "Malformed.pkl",
+      "succeeds": false,
+      "outputMustBeEmpty": true
+    },
+    {
+      "name": "an import inside the configuration root generates",
+      "fixture": "NestedImport.pkl",
+      "succeeds": true,
+      "companions": [
+        "parts/Helper.pkl"
+      ],
+      "generatedFiles": [
+        "NestedImport.kt",
+        "Helper.kt"
+      ]
+    },
+    {
+      "name": "a Pkl module outside the configuration root is refused",
+      "fixture": "OutOfRootModule.pkl",
+      "succeeds": false,
+      "outsideModule": true,
+      "outputMustBeEmpty": true
+    },
+    {
+      "name": "a Pkl module behind a symlink out of the root is refused",
+      "fixture": "SymlinkEscape.pkl",
+      "succeeds": false,
+      "symlink": true,
+      "outputMustBeEmpty": true
+    }
+  ],
+  "sequences": [
+    {
+      "name": "a removed module leaves no Kotlin behind",
+      "first": "sequence/First.pkl",
+      "second": "sequence/Second.pkl",
+      "firstClass": "First",
+      "secondClass": "Second"
+    }
+  ],
+  "outsideFixture": "outside/Outside.pkl"
+}

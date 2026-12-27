@@ -1061,13 +1061,15 @@ PRODUCTION_CONFIG_AREAS = tuple(EXTERNAL_INPUT_AREAS)
 #: it still does what it says — and a plugin that is applied but never tested
 #: is a plugin that breaks the build of everybody who applies it.
 PLUGIN_AREAS = (
+    'gradle/pkl-plugin-revision.txt',
+    'config/test-fixtures/app-config/',
     'build-logic/',
     'settings.gradle.kts',
 )
 
 #: The task that runs the tests of the Pkl codegen plugin.
 #:
-#: The plugin's test task is `:test` of the INCLUDED build, and a task of an
+#: The plugin's test task is `:plugin:test` of the included build, and a task of an
 #: included build is not addressable as `:pkl:test` from this one. The root
 #: build holds a bridge task — `:pklPluginTest` — and the bridge is the one
 #: name the plan, the CI and the developer use.

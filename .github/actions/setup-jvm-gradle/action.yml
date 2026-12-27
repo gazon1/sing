@@ -24,6 +24,22 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Read the pinned Pkl plugin revision
+      id: pkl-plugin
+      shell: bash
+      run: |
+        revision=$(cat gradle/pkl-plugin-revision.txt)
+        [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
+        echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
+    - name: Check out the standalone Pkl Gradle plugin
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        repository: gazon1/pkl-kotlin-gradle-plugin
+        ref: ${{ steps.pkl-plugin.outputs.revision }}
+        path: .gradle/pkl-plugin
+        persist-credentials: false
+
     - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
       with:
         # Zulu 21 is the JDK the whole build asks for: every module declares
