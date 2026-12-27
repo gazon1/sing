@@ -46,7 +46,9 @@ import com.singularity.todo.core.settings.SettingsDataStoreMigration
 import com.singularity.todo.core.settings.SettingsMigrationGate
 import com.singularity.todo.core.sync.SyncPeriodicTrigger
 import com.singularity.todo.core.sync.work.SyncWorkScheduler
+import com.singularity.todo.core.work.BackgroundJobCatalog
 import com.singularity.todo.core.work.BackgroundWorkScheduler
+import com.singularity.todo.core.work.KmpWorkManagerBackgroundWorkScheduler
 import com.singularity.todo.feature.calendarSync.auth.GoogleAccessTokenProvider
 import com.singularity.todo.feature.calendarSync.auth.GoogleGrantRedeemer
 import com.singularity.todo.feature.calendarSync.auth.GoogleGrantRevoker
@@ -80,6 +82,7 @@ import org.koin.dsl.module
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.time.Clock
 
 /**
  * The JVM platform bindings a desktop flow test needs, rebuilt without touching
@@ -344,7 +347,29 @@ private fun testOsPortModule(): Module =
         // application's database and owns a scheduler engine for the rest of the run, and
         // the `DelayLoop*PeriodicTrigger` runs a delay loop that outlives its own class and
         // makes every later timing measurement depend on test ordering.
-        single<BackgroundWorkScheduler> { InertBackgroundWorkScheduler() }
+        // The production graph binds the durable scheduler under its concrete type as
+        // well: the shutdown of the application closes it through that binding, so that
+        // the ownership lease on the database is given back. The mirror has to carry the
+        // same type, or `TestPlatformModuleParityTest` reports the graph as incomplete —
+        // and a missing definition throws INSIDE composition, which Compose retries every
+        // frame.
+        //
+        // What the *port* hands out is the inert one, and it is a single instance: a flow
+        // test must not start the durable backend, which would claim the ownership of a
+        // database the test owns and would outlive the test that started it. The concrete
+        // binding below mirrors the production shape — it is created, never asked to do
+        // anything, and the backend inside it is opened lazily on the first command.
+        single { InertBackgroundWorkScheduler() }
+        single<BackgroundWorkScheduler> { get<InertBackgroundWorkScheduler>() }
+        single<KmpWorkManagerBackgroundWorkScheduler> {
+            KmpWorkManagerBackgroundWorkScheduler(
+                catalog = get<BackgroundJobCatalog>(),
+                database = get<AppDatabase>(),
+                clock = get<Clock>(),
+                scope = get<CoroutineScope>(),
+                crashReporter = get<CrashReportingPort>(),
+            )
+        }
         single<Notifier> { RecordingNotifier() }
         single<GoogleSyncPeriodicTrigger> { InertGoogleSyncPeriodicTrigger() }
 
