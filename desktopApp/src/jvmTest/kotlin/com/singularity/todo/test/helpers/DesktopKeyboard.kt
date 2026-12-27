@@ -11,6 +11,8 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
+import com.singularity.todo.core.commands.CommandShortcut
+import com.singularity.todo.shell.commands.commandToken
 
 /**
  * Presses Tab, the way a keyboard does.
@@ -41,6 +43,77 @@ fun DesktopComposeUiTest.pressShiftTab() {
         withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) }
     }
     waitForIdle()
+}
+
+/**
+ * Presses a shortcut: the key with its modifiers held down.
+ *
+ * A shortcut is a key *and* the modifiers that were down when it was pressed —
+ * a key event carries the state of the modifier keys, so a test that pressed
+ * `P` with `Control` and `Shift` down is the only way to say "Ctrl+Shift+P"
+ * the way a keyboard says it.
+ *
+ * The event goes to the window first, and to the node that holds the focus
+ * when the window does not claim it — the same rule a real window follows:
+ * the window's preview handler is asked before the Compose tree, and a key it
+ * claims never reaches the tree. The window is what makes an app-wide
+ * shortcut work at all: Compose gives a key event to the focus chain, and a
+ * click on a list row moves the pointer and not the focus.
+ */
+fun DesktopComposeUiTest.pressShortcut(
+    key: Key,
+    ctrl: Boolean = false,
+    shift: Boolean = false,
+    alt: Boolean = false,
+) {
+    if (!claimedByWindow(key, ctrl, shift, alt)) {
+        keyTarget().performKeyInput {
+            when {
+                ctrl && shift -> {
+                    withKeyDown(Key.CtrlLeft) {
+                        withKeyDown(Key.ShiftLeft) { pressKey(key) }
+                    }
+                }
+
+                ctrl -> {
+                    withKeyDown(Key.CtrlLeft) { pressKey(key) }
+                }
+
+                shift -> {
+                    withKeyDown(Key.ShiftLeft) { pressKey(key) }
+                }
+
+                alt -> {
+                    withKeyDown(Key.AltLeft) { pressKey(key) }
+                }
+
+                else -> {
+                    pressKey(key)
+                }
+            }
+        }
+    }
+    waitForIdle()
+}
+
+/**
+ * Asks the window whether it claims this key.
+ *
+ * A key without a modifier is not a shortcut: it is a character, or it is
+ * the palette's own Escape, and the window never claims those — they belong
+ * to whatever is under them.
+ */
+private fun claimedByWindow(
+    key: Key,
+    ctrl: Boolean,
+    shift: Boolean,
+    alt: Boolean,
+): Boolean {
+    val dispatch = DesktopWindowShortcuts.dispatch ?: return false
+    if (!ctrl && !shift && !alt) return false
+    val token = key.commandToken() ?: return false
+    val shortcut = CommandShortcut(key = token, ctrl = ctrl, shift = shift, alt = alt)
+    return dispatch.handle(shortcut)
 }
 
 /**

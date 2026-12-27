@@ -42,7 +42,11 @@ import com.singularity.todo.feature.tasks.domain.usecase.RepairRecurringSeriesUs
 import com.singularity.todo.mcp.ToolServerKoinStartup
 import com.singularity.todo.mcp.runToolServer
 import com.singularity.todo.mcp.toolServerModules
+import com.singularity.todo.shell.DesktopShortcutDispatch
+import com.singularity.todo.shell.LocalDesktopShortcutDispatch
 import com.singularity.todo.shell.LocalWindowCloseRequest
+import com.singularity.todo.shell.commands.commandShortcut
+import com.singularity.todo.shell.handleDesktopQuit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -162,7 +166,26 @@ fun main(args: Array<String>) {
         return
     }
 
-    singleWindowApplication(title = "Singularity Todo") {
+    // The window's shortcut seam.
+    //
+    // The app-wide shortcuts are read at the window, and not in the Compose
+    // tree, because Compose gives a key event to the focus chain: to the node
+    // that holds the focus and to its ancestors. A person who has just
+    // clicked a task in a list has moved the pointer and not the focus — and
+    // "complete *this* task" is asked by exactly that person. The window
+    // sees every key, so the window is where the shortcut is read.
+    val shortcutDispatch = DesktopShortcutDispatch()
+
+    singleWindowApplication(
+        title = "Singularity Todo",
+        onPreviewKeyEvent = { event ->
+            // The preview handler runs before the Compose tree: a shortcut it
+            // claims never reaches the field that is being typed into, and a
+            // shortcut it does not claim belongs to whatever is under it.
+            val shortcut = event.commandShortcut() ?: return@singleWindowApplication false
+            shortcutDispatch.handle(shortcut) || handleDesktopQuit(shortcut)
+        },
+    ) {
         // Ensure data directory exists
         prepareDataDirectory()
 
@@ -238,7 +261,10 @@ fun main(args: Array<String>) {
             remember(window) {
                 { window.dispatchEvent(WindowEvent(window, WindowEvent.WINDOW_CLOSING)) }
             }
-        CompositionLocalProvider(LocalWindowCloseRequest provides closeWindow) {
+        CompositionLocalProvider(
+            LocalWindowCloseRequest provides closeWindow,
+            LocalDesktopShortcutDispatch provides shortcutDispatch,
+        ) {
             Surface {
                 LocalDesktopImageLoader()
                 App(deepLinkTarget = launch.resolveDeepLinkTarget())

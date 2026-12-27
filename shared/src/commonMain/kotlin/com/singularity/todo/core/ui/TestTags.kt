@@ -2259,6 +2259,26 @@ object TestTags {
 
     /** The line that says how many attention items the list did not show. */
     const val ATTENTION_NUDGES_MORE = "attention_nudges_more"
+
+    // ─── The command palette (Desktop) ───────────────────────────────────────
+
+    /** The palette itself — the overlay that draws over the screen. */
+    const val COMMAND_PALETTE = "command_palette"
+
+    /** The field the palette searches in. */
+    const val COMMAND_PALETTE_SEARCH = "command_palette_search"
+
+    /** The palette's empty state — no command matches the query. */
+    const val COMMAND_PALETTE_EMPTY = "command_palette_empty"
+
+    /**
+     * One row of the palette.
+     *
+     * The tag names the *command*, not its position: the rows move as the query
+     * changes, and a test that asserts on the third row would be asserting on
+     * the ranking rather than on the command.
+     */
+    fun commandPaletteRow(commandId: String) = "command_palette_row_${slug(commandId)}"
 }
 
 /**

@@ -866,5 +866,21 @@
     <string name="devices_delete_body">Удалить %1$s из списка устройств аккаунта? Будет удалена только запись в реестре; задачи, заметки, профили, вложения и история синхронизации сохранятся. Это не выход из аккаунта и не отзыв авторизационной сессии устройства.</string>
     <string name="devices_delete_confirm">Удалить</string>
     <string name="pending_sync_marker">Ожидает отправки</string>
+    <!-- The app commands (#3951, #3952): the words the palette shows and the
+         words the search matches on. -->
+    <string name="command_palette">Палитра команд</string>
+    <string name="command_palette_hint">Введите команду</string>
+    <string name="command_palette_empty">Нет подходящих команд</string>
+    <string name="command_palette_title">Команды</string>
+    <string name="command_new_task">Новая задача</string>
+    <string name="command_search">Поиск задач</string>
+    <string name="command_settings">Настройки</string>
+    <string name="command_task_complete">Закрыть задачу</string>
+    <string name="command_task_reopen">Переоткрыть задачу</string>
+    <string name="command_task_schedule_today">Запланировать на сегодня</string>
+    <string name="command_task_schedule_tomorrow">Запланировать на завтра</string>
+    <string name="command_task_schedule_open">Открыть выбор даты</string>
+    <string name="command_task_priority">Изменить приоритет</string>
+    <string name="command_task_delete">Удалить задачу</string>
 </resources>
 

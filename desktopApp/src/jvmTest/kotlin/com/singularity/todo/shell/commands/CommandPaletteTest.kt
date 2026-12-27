@@ -1,0 +1,238 @@
+package com.singularity.todo.shell.commands
+
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.test.DesktopComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.performClick
+import com.singularity.todo.core.platform.TimeZoneProvider
+import com.singularity.todo.core.platform.todayAt
+import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.feature.tasks.domain.port.TaskRepository
+import com.singularity.todo.test.fakes.FakeClock
+import com.singularity.todo.test.helpers.assertTagExists
+import com.singularity.todo.test.helpers.assertTagFocused
+import com.singularity.todo.test.helpers.assertTagNotExists
+import com.singularity.todo.test.helpers.awaitTag
+import com.singularity.todo.test.helpers.awaitTagGone
+import com.singularity.todo.test.helpers.pressShortcut
+import com.singularity.todo.test.helpers.runDesktopAppTest
+import com.singularity.todo.test.helpers.tapTab
+import com.singularity.todo.test.helpers.tapTaskTitle
+import com.singularity.todo.test.helpers.tasks
+import com.singularity.todo.test.helpers.typeIntoTag
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import org.junit.jupiter.api.DisplayName
+import org.junit.jupiter.api.Tag
+import org.koin.core.Koin
+import org.koin.dsl.module
+import kotlin.test.Test
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.time.Instant
+
+/**
+ * The command palette, driven by real key events.
+ *
+ * The palette is the second half of the command model: the shortcut asks for a
+ * command, the palette asks for a command too, and both go through the same
+ * dispatcher. What these tests prove is the *behaviour* of the palette — it
+ * opens, it searches, it navigates, it runs, it closes, and it gives the focus
+ * back — and that the shortcut and the palette reach the same screen.
+ *
+ * Every key here is a real key event: the harness dispatches it to the node
+ * that holds the focus, so a shortcut that is never delivered is a shortcut
+ * that never fires, and the test says so.
+ */
+@OptIn(ExperimentalTestApi::class)
+@Tag("slow")
+@Tag("slow:compose")
+class CommandPaletteTest {
+    @Test
+    @DisplayName("the shortcut opens the palette, and the palette lists the app's commands")
+    fun the_shortcut_opens_the_palette() =
+        runDesktopAppTest {
+            pressShortcut(Key.P, ctrl = true, shift = true)
+
+            awaitTag(TestTags.COMMAND_PALETTE)
+            assertTagExists(TestTags.commandPaletteRow("palette.open"))
+            assertTagExists(TestTags.commandPaletteRow("task.create"))
+            assertTagExists(TestTags.commandPaletteRow("search.open"))
+            assertTagExists(TestTags.commandPaletteRow("settings.open"))
+        }
+
+    @Test
+    @DisplayName("the palette finds a command by a word its title does not carry")
+    fun the_palette_filters_the_commands() =
+        runDesktopAppTest {
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE_SEARCH)
+
+            typeIntoTag(TestTags.COMMAND_PALETTE_SEARCH, "find")
+
+            assertTagExists(TestTags.commandPaletteRow("search.open"))
+            assertTagNotExists(TestTags.commandPaletteRow("settings.open"))
+        }
+
+    @Test
+    @DisplayName("a query nothing matches leaves the palette with an empty state")
+    fun the_palette_says_when_nothing_matches() =
+        runDesktopAppTest {
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE_SEARCH)
+
+            typeIntoTag(TestTags.COMMAND_PALETTE_SEARCH, "qqqqzzz")
+
+            awaitTag(TestTags.COMMAND_PALETTE_EMPTY)
+        }
+
+    @Test
+    @DisplayName("Escape closes the palette")
+    fun escape_closes_the_palette() =
+        runDesktopAppTest {
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE)
+
+            pressShortcut(Key.Escape)
+
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+        }
+
+    @Test
+    @DisplayName("the focus goes into the search field, and stays there while the query is typed")
+    fun the_focus_enters_the_search_field_once() =
+        runDesktopAppTest {
+            pressShortcut(Key.P, ctrl = true, shift = true)
+
+            assertTagFocused(TestTags.COMMAND_PALETTE_SEARCH)
+
+            typeIntoTag(TestTags.COMMAND_PALETTE_SEARCH, "new")
+
+            // The palette asks for the focus once, when it appears. A palette
+            // that took the focus back on every keystroke would fight the
+            // person who moved it.
+            assertTagFocused(TestTags.COMMAND_PALETTE_SEARCH)
+        }
+
+    @Test
+    @DisplayName("Enter runs the highlighted command, and the palette closes")
+    fun enter_runs_the_highlighted_command() =
+        runDesktopAppTest {
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE_SEARCH)
+
+            typeIntoTag(TestTags.COMMAND_PALETTE_SEARCH, "new task")
+            pressShortcut(Key.Enter)
+
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+        }
+
+    @Test
+    @DisplayName("the shortcut and the palette reach the same screen")
+    fun the_shortcut_and_the_palette_reach_the_same_screen() =
+        runDesktopAppTest {
+            pressShortcut(Key.F, ctrl = true)
+            awaitTag(TestTags.SEARCH_INPUT)
+
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE_SEARCH)
+            typeIntoTag(TestTags.COMMAND_PALETTE_SEARCH, "find")
+            pressShortcut(Key.Enter)
+
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+            awaitTag(TestTags.SEARCH_INPUT)
+        }
+
+    @Test
+    @DisplayName("the task commands are offered only when a task is on screen")
+    fun the_task_commands_need_a_task() =
+        runDesktopAppTest(clock = TEST_CLOCK, overrides = testTimeZoneModule()) { koin ->
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE)
+            assertTagNotExists(TestTags.commandPaletteRow("task.toggleComplete"))
+            pressShortcut(Key.Escape)
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+
+            seedTask(koin)
+            tapTab("Today")
+            awaitTag(TestTags.taskItem(TASK_TITLE)).performClick()
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE)
+            assertTagExists(TestTags.commandPaletteRow("task.toggleComplete"))
+            assertTagExists(TestTags.commandPaletteRow("task.delete"))
+        }
+
+    @Test
+    @DisplayName("a shortcut is ignored while the title field owns the keyboard")
+    fun a_shortcut_is_ignored_while_a_field_owns_the_keyboard() =
+        runDesktopAppTest(clock = TEST_CLOCK, overrides = testTimeZoneModule()) { koin ->
+            val taskId = seedTask(koin)
+            tapTab("Today")
+            awaitTag(TestTags.taskItem(TASK_TITLE)).performClick()
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+
+            // The title is text until it is tapped: the tap is what opens the
+            // field, and the field is what owns the keyboard afterwards.
+            tapTaskTitle()
+            assertTagFocused(TestTags.TASK_EDITOR_TITLE_INPUT)
+
+            pressShortcut(Key.Enter, ctrl = true)
+
+            // The screen does not say the task is done: the command never ran.
+            awaitTagGone(TestTags.TASK_DETAIL_COMPLETED_LABEL)
+
+            assertNull(
+                koin.get<TaskRepository>().get(taskId)?.completedAt,
+                "the shortcut ran while the title field had the keyboard: a command " +
+                    "that fires while the person is typing takes the keystroke away",
+            )
+        }
+
+    @Test
+    @DisplayName("the shortcut completes the task when no field owns the keyboard")
+    fun the_shortcut_completes_the_task() =
+        runDesktopAppTest(clock = TEST_CLOCK, overrides = testTimeZoneModule()) { koin ->
+            val taskId = seedTask(koin)
+            tapTab("Today")
+            awaitTag(TestTags.taskItem(TASK_TITLE)).performClick()
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+
+            pressShortcut(Key.Enter, ctrl = true)
+
+            // The write is asynchronous, so the screen is what is waited for: it
+            // draws the completion date once the write has landed.
+            awaitTag(TestTags.TASK_DETAIL_COMPLETED_LABEL)
+
+            val completed = koin.get<TaskRepository>().get(taskId)?.completedAt
+            assertNotNull(completed, "the shortcut did not complete the task")
+        }
+
+    private suspend fun DesktopComposeUiTest.seedTask(koin: Koin) =
+        requireNotNull(
+            tasks(koin)
+                .given(due = TODAY, title = TASK_TITLE)
+                .lastTaskId,
+        )
+
+    private companion object {
+        const val TASK_TITLE = "Palette task"
+
+        /**
+         * Midday UTC on a Saturday, so no zone that can reach this test rolls the
+         * date across midnight and empties the Today tab.
+         */
+        val TEST_CLOCK = FakeClock(Instant.parse("2026-03-14T12:00:00Z"))
+
+        /** The date the agenda's Today tab shows. */
+        val TODAY: LocalDate = todayAt(TEST_CLOCK, TimeZone.UTC)
+
+        fun testTimeZoneModule() = module { single<TimeZoneProvider> { TestTimeZone } }
+    }
+
+    private object TestTimeZone : TimeZoneProvider {
+        override fun current(): TimeZone = TimeZone.UTC
+    }
+}

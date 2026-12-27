@@ -91,6 +91,7 @@ object TagsMd {
             "Calendar sync",
             "Search filters",
             "Statistics",
+            "Commands",
         )
 
     // ─── Rendering ─────────────────────────────────────────────────────────────
@@ -494,6 +495,10 @@ object TagsMd {
 
             "attentionNudgeDismiss" -> {
                 DynamicMeta(fnName, "Statistics", "task:t1", "The button that sets an attention item aside")
+            }
+
+            "commandPaletteRow" -> {
+                DynamicMeta(fnName, "Commands", "task.toggleComplete", "Command palette rows, one per command")
             }
 
             // A new dynamic function must be described here, not silently dropped:
