@@ -67,9 +67,13 @@ second one. That is a scheduler-level guarantee about *the schedule*, not about 
 *work*: two immediate runs may still be requested, and the engine's own claim is what
 keeps one scope from being synced twice at once.
 
-The desktop's immediate run is a registration of its own under the *one follow-up*
-policy, so a second immediate request while one is pending is coalesced into it, and
-one that arrives while the work runs is kept as the single follow-up.
+The desktop's immediate run is a registration of its own under the *keep* policy, and
+the port's promise is what decides: a request that arrives while the immediate run is
+still pending is coalesced into it, and a request that arrives while the work is
+running is satisfied by that work — it does not become a second execution. The
+library's *one follow-up* policy keeps a second execution for the request that came
+while the first one was running; that is a run the caller did not ask for, and the
+port does not promise it.
 
 ## What the desktop adapter decides, and what it refuses to decide
 
@@ -112,6 +116,23 @@ adapter before it does anything, and the answer is the same check that decides w
 chain may arm its successor — the registration is the current chain of its job, or it is
 not. A registration that was replaced, or whose chain the backend cannot name, ends
 without doing the work: a replaced one as a success, an unknown one as a retry.
+
+**A work runs only behind an armed successor.** Each generation of a chain arms its
+successor *before* it does the work, and the answer of that arming decides whether the
+work runs at all. A refusal that may pass — a backend that is busy, a storage that is
+momentally unavailable — is retried, and the attempt arms the *same* successor under the
+same id, so the retry does not add a second one. A refusal that will not pass ends the
+registration. Either way the work does not run, and either way the refusal is reported
+(`background_job.arm_failed`): a work that runs without a successor ends the schedule
+silently, and a schedule that cannot be armed has to be heard about.
+
+**A registration nobody can read does not run.** The payload of a registration is
+persisted state — it was written days ago, by a build that may have been a different
+one — so it may be damaged. Damage is not a schedule: an unreadable payload does not
+become an on-demand run, it does not do the work, it arms no successor, and it is
+reported (`background_job.payload_invalid`). Reading it as an on-demand run would run
+the job outside the schedule it was armed for, and would lose the chain that was to
+replace it.
 
 An immediate run is not a chain and is not fenced by the generation: it runs once, arms
 nothing, and is governed by the cancellation alone. What says that an immediate run is
