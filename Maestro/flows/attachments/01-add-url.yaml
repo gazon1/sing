@@ -32,6 +32,22 @@ tags:
 # The sheet closes automatically after adding, and the pick that opened it also
 # opened the section. Reveal its rows: an open section grows past the fold.
 - runFlow: ../../helpers/reveal-attachments-section.yaml
+
+# The screen behind the sheet is rebuilt when the link lands, and a rebuilt
+# screen starts at the top: the section that was on the screen a moment ago is
+# below the fold again, out of the accessibility tree. Scrolling to the header
+# of the section puts it back on the screen, and the tile of the new
+# attachment is inside it.
+- scrollUntilVisible:
+    element:
+      id: attachments_section
+    direction: DOWN
+    timeout: 8000
+- scrollUntilVisible:
+    element:
+      text: "Example Article"
+    direction: DOWN
+    timeout: 8000
 - extendedWaitUntil:
     visible:
       text: "Example Article"
