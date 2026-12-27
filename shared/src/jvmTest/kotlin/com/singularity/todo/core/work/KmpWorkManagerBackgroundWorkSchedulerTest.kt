@@ -198,6 +198,10 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             job.gate.complete(Unit)
             runCurrent()
 
+            // The successor is the next boundary - not an immediate re-run. The check is
+            // before the first advance: a successor that runs at once is visible here.
+            assertEquals(1, job.runs, "the successor ran before the next boundary")
+
             // The successor is the next boundary - not an immediate re-run.
             advanceTimeBy(1.minutes)
             assertEquals(1, job.runs, "the successor ran immediately instead of at the next boundary")
@@ -235,6 +239,8 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             job.gate.complete(Unit)
             runCurrent()
 
+            assertEquals(1, job.runs, "the successor ran before the next boundary")
+
             advanceTimeBy(1.minutes)
             assertEquals(1, job.runs, "the successor ran immediately instead of at the next boundary")
 
@@ -252,6 +258,72 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             advanceTimeBy(3.hours + 1.minutes)
 
             assertEquals(3, job.runs, "the periodic job ran more often than its period")
+        }
+
+    @Test
+    fun `an on-demand job gets no successor of its own`() =
+        runTest {
+            val job = RecordingBackgroundJob("job")
+            val scheduler = schedulerUnderTest(this, listOf(job), virtualClock(), RecordingCrashReporter())
+
+            scheduler.runNow("job")
+            runCurrent()
+            assertEquals(1, job.runs, "the immediate request did not run the job")
+
+            // A job that runs on demand has no schedule behind it: nothing may run it a
+            // second time without a new request.
+            advanceTimeBy(24.hours)
+
+            assertEquals(1, job.runs, "an on-demand job armed a successor of its own")
+        }
+
+    @Test
+    fun `the work of one job id does not block the work of another`() =
+        runTest {
+            val blocked = BlockingBackgroundJob("blocked")
+            val quick = RecordingBackgroundJob("quick")
+            val scheduler =
+                schedulerUnderTest(
+                    this,
+                    listOf(blocked, quick),
+                    virtualClock(),
+                    RecordingCrashReporter(),
+                )
+
+            scheduler.schedule("blocked", JobSchedule.Daily(atHour = 3, atMinute = 0))
+            scheduler.schedule("quick", JobSchedule.Daily(atHour = 3, atMinute = 0))
+            advanceTimeBy(3.hours + 1.minutes)
+
+            // The blocked job holds its execution open. The other one has run anyway: the
+            // ids do not share a lock.
+            assertEquals(1, blocked.runs, "the blocked job did not start")
+            assertEquals(1, quick.runs, "the work of one id waited for the other")
+
+            blocked.gate.complete(Unit)
+        }
+
+    @Test
+    fun `the cancellation of one job id leaves the other job id alone`() =
+        runTest {
+            val cancelled = RecordingBackgroundJob("cancelled")
+            val kept = RecordingBackgroundJob("kept")
+            val scheduler =
+                schedulerUnderTest(
+                    this,
+                    listOf(cancelled, kept),
+                    virtualClock(),
+                    RecordingCrashReporter(),
+                )
+
+            scheduler.schedule("cancelled", JobSchedule.Daily(atHour = 3, atMinute = 0))
+            scheduler.schedule("kept", JobSchedule.Daily(atHour = 3, atMinute = 0))
+            scheduler.cancel("cancelled")
+            runCurrent()
+
+            advanceTimeBy(3.hours + 1.minutes)
+
+            assertEquals(0, cancelled.runs, "the cancelled job ran")
+            assertEquals(1, kept.runs, "the cancellation of one id reached the other")
         }
 
     @Test

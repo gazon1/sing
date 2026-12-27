@@ -14,8 +14,10 @@ import dev.brewkits.kmpworkmanager.background.domain.Worker
 import dev.brewkits.kmpworkmanager.background.domain.WorkerFactory
 import dev.brewkits.kmpworkmanager.jvm.JvmBackend
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -387,6 +389,111 @@ class KmpWorkManagerBackgroundWorkSchedulerFailureTest {
             runCurrent()
 
             assertEquals(1, job.runs, "the explicit request was not honoured")
+        }
+
+    @Test
+    fun `a schedule after a cancel arms the schedule again`() =
+        runTest {
+            val clock = virtualClock()
+            val backend = JvmBackend(clock = JavaClockAdapter(clock), scope = backgroundScope)
+            val job = RecordingBackgroundJob("job")
+            val scheduler =
+                schedulerUnderTest(
+                    this,
+                    listOf(job),
+                    clock,
+                    RecordingCrashReporter(),
+                    backend = backend,
+                )
+
+            scheduler.schedule("job", JobSchedule.Daily(atHour = 3, atMinute = 0))
+            scheduler.cancel("job")
+            // The cancellation is the caller's last word, but a schedule that comes after
+            // it is a new decision: the job has to run again.
+            scheduler.schedule("job", JobSchedule.Daily(atHour = 3, atMinute = 0))
+            runCurrent()
+
+            advanceTimeBy(3.hours + 1.minutes)
+
+            assertEquals(1, job.runs, "the schedule after the cancel did not arm the job")
+        }
+
+    @Test
+    fun `a schedule and a cancel that race end in the order they were called`() =
+        runTest {
+            val clock = virtualClock()
+            val backend = JvmBackend(clock = JavaClockAdapter(clock), scope = backgroundScope)
+            val job = RecordingBackgroundJob("job")
+            val scheduler =
+                schedulerUnderTest(
+                    this,
+                    listOf(job),
+                    clock,
+                    RecordingCrashReporter(),
+                    backend = backend,
+                )
+
+            // The two calls come from two coroutines, but the order in which they reach the
+            // scheduler is fixed by the barrier: the schedule is in first, the cancel after.
+            val scheduleEntered = CompletableDeferred<Unit>()
+            val schedule =
+                async {
+                    scheduler.schedule("job", JobSchedule.Daily(atHour = 3, atMinute = 0))
+                    // The signal goes out after the call: the cancel can only start once
+                    // the schedule has reached the scheduler.
+                    scheduleEntered.complete(Unit)
+                }
+            val cancel =
+                async {
+                    scheduleEntered.await()
+                    scheduler.cancel("job")
+                }
+            schedule.await()
+            cancel.await()
+            runCurrent()
+
+            assertEquals(
+                TaskState.Cancelled,
+                taskStateOf(backend, "job"),
+                "the cancel that came after the schedule did not win",
+            )
+        }
+
+    @Test
+    fun `an immediate request and a cancel that race end in the order they were called`() =
+        runTest {
+            val clock = virtualClock()
+            val backend = JvmBackend(clock = JavaClockAdapter(clock), scope = backgroundScope)
+            val job = RecordingBackgroundJob("job")
+            val scheduler =
+                schedulerUnderTest(
+                    this,
+                    listOf(job),
+                    clock,
+                    RecordingCrashReporter(),
+                    backend = backend,
+                )
+
+            val requestEntered = CompletableDeferred<Unit>()
+            val request =
+                async {
+                    scheduler.runNow("job")
+                    requestEntered.complete(Unit)
+                }
+            val cancel =
+                async {
+                    requestEntered.await()
+                    scheduler.cancel("job")
+                }
+            request.await()
+            cancel.await()
+            runCurrent()
+
+            assertEquals(
+                TaskState.Cancelled,
+                taskStateOf(backend, "job"),
+                "the cancel that came after the request did not win",
+            )
         }
 
     @Test
