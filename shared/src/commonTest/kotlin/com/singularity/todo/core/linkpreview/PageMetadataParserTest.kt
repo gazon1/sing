@@ -14,6 +14,32 @@ import kotlin.test.assertNull
 @Tag("fast")
 class PageMetadataParserTest {
     @Test
+    fun `cover resolution keeps the reference query and drops the previous URL query`() {
+        val html =
+            """
+            <base href="https://cdn.example/assets/?base=1">
+            <meta property="og:image" content="cover.png?size=large">
+            """.trimIndent()
+        val meta = PageMetadataParser.parse(html, "https://example.com/final/article?view=2#heading")
+        assertEquals("https://cdn.example/assets/cover.png?size=large", meta.imageUrl)
+    }
+
+    @Test
+    fun `an inert or malformed base does not override the first usable base`() {
+        val invalidBases =
+            listOf(
+                """<template><base href="https://unused.example/assets/"></template>""",
+                """<base href="https://[bogus]/">""",
+                """<base href="https://unused.example^/assets/">""",
+            )
+        for (invalid in invalidBases) {
+            val html = """$invalid<base href="/images/"><meta property="og:image" content="cover.png">"""
+            val meta = PageMetadataParser.parse(html, "https://example.com/final/article")
+            assertEquals("https://example.com/images/cover.png", meta.imageUrl)
+        }
+    }
+
+    @Test
     fun `open graph wins over twitter and the plain html head`() {
         val html =
             """
@@ -209,6 +235,8 @@ class PageMetadataParserTest {
     fun `invalid image candidates fall through to twitter image and then image src`() {
         val graph =
             """
+            <meta property=og:title content="Publisher title">
+            <meta name=description content="Publisher description">
             <meta property=og:image content="https:///missing-host.jpg">
             <meta property=og:image:secure_url content="https://bad host/image.jpg">
             <meta property=og:image content=" ">
@@ -219,12 +247,27 @@ class PageMetadataParserTest {
         val preferred = PageMetadataParser.parse(graph + twitterSrc + twitter, url)
         assertEquals("https://example.com/preferred.jpg", preferred.imageUrl)
 
-        for (invalid in listOf("", "data:image/png;base64,xxx", "https://", "//:443/cover.jpg", "/bad%url")) {
+        val invalidImages =
+            listOf(
+                "",
+                "data:image/png;base64,xxx",
+                "https://",
+                "//:443/cover.jpg",
+                "/bad%url",
+                "https://publisher@images.example.com/cover.jpg",
+                "https://[bogus]/cover.jpg",
+                "https://images.example.com^/cover.jpg",
+                "https://images.example.com:65536/cover.jpg",
+            )
+        for (invalid in invalidImages) {
             val invalidTwitter = """<meta name=twitter:image content="$invalid">"""
+            val metadata = PageMetadataParser.parse(graph + invalidTwitter + twitterSrc, url)
             assertEquals(
                 "https://example.com/posts/images/cover.jpg?one=1&two=2",
-                PageMetadataParser.parse(graph + invalidTwitter + twitterSrc, url).imageUrl,
+                metadata.imageUrl,
             )
+            assertEquals("Publisher title", metadata.title)
+            assertEquals("Publisher description", metadata.description)
         }
     }
 

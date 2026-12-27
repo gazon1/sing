@@ -67,6 +67,8 @@ object PageMetadataParser {
         head: Element,
         baseUrl: String,
     ): PageMetadata {
+        // Template contents do not participate in the document head.
+        head.select("template").remove()
         val meta = Ksoup.parseMetaData(head)
         // Use the raw hrefs so an unusable base cannot override the response URL.
         val base =
@@ -123,9 +125,26 @@ object PageMetadataParser {
         val webReference = WEB_SCHEME.replaceFirst(reference, "")
         if (webReference.startsWith("//")) {
             val authority = webReference.drop(2).takeWhile { it !in "/?#" }
-            if (authority.isEmpty() || authority.startsWith(':') || '@' in authority) return null
+            if (!validAuthority(authority)) return null
         }
-        return PreviewUrls.resolve(reference, base)?.let(PreviewUrls::absoluteWebAddress)
+        // Ktor merges query parameters into the builder. Only fragment-only references
+        // inherit the base query, and a reference never inherits the base fragment.
+        val document = base.substringBefore('#')
+        val resolutionBase = if (reference.startsWith('#')) document else document.substringBefore('?')
+        return PreviewUrls
+            .resolve(reference, resolutionBase)
+            ?.let(PreviewUrls::absoluteWebAddress)
+            ?.takeIf { validAuthority(it.substringAfter("://").takeWhile { char -> char !in "/?#" }) }
+    }
+
+    private fun validAuthority(authority: String): Boolean {
+        if (authority.isEmpty() || authority.startsWith(':') || '@' in authority) return false
+        if (!authority.startsWith('[')) {
+            return REG_NAME.matches(authority.substringBefore(':'))
+        }
+        val literal = authority.substringAfter('[').substringBefore(']', "")
+        val suffix = authority.substringAfter(']', "")
+        return ':' in literal && PublicAddresses.isLiteral(literal) && (suffix.isEmpty() || suffix.startsWith(':'))
     }
 
     private fun firstText(vararg candidates: String?): String? = candidates.firstNotNullOfOrNull(::clean)
@@ -140,5 +159,6 @@ object PageMetadataParser {
 
     private val WHITESPACE = Regex("""\s+""")
     private val INVALID_REFERENCE = Regex("""[\s\p{Cc}\\<>"]|%(?![0-9a-fA-F]{2})""")
+    private val REG_NAME = Regex("""(?:[a-zA-Z0-9._~!$&'()*+,;=-]|%[0-9a-fA-F]{2}|[^\x00-\x7f])+""")
     private val WEB_SCHEME = Regex("^https?:(?=//)", RegexOption.IGNORE_CASE)
 }
