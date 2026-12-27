@@ -41,6 +41,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.celebration.Celebration
 import com.singularity.todo.core.ui.focus.RequestPrimaryInputFocus
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
+import com.singularity.todo.core.ui.focus.restorableFocus
 import com.singularity.todo.core.ui.focus.tabMovesFocus
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
@@ -295,6 +297,10 @@ private fun RowScope.TitleEditor(
             Modifier
                 .weight(1f)
                 .focusRequester(focusRequester)
+                // A field being typed into owns the keyboard: the app-wide
+                // shortcuts stand down while the caret is in it.
+                .keyboardOwnedByTextEntry()
+                .restorableFocus(focusRequester)
                 // The title is one logical line, so the Tab key means "the next
                 // field" here, not "a tab character in the task's name". The field
                 // is drawn as several lines, and a multiline field swallows the key.

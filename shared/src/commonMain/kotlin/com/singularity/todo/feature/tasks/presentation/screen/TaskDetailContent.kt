@@ -37,6 +37,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.singularity.todo.core.platform.localTimeAt
 import com.singularity.todo.core.refresh.RefreshableContent
 import com.singularity.todo.core.ui.components.BlockedCompletionDialog
 import com.singularity.todo.core.ui.components.ImeAwareNavigationBackHandler
@@ -52,6 +53,7 @@ import com.singularity.todo.feature.tasks.domain.state.TaskDetailExtras
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailUiEvent
 import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
+import com.singularity.todo.feature.tasks.presentation.commands.PublishTaskCommands
 import com.singularity.todo.feature.tasks.presentation.components.TaskAiBottomSheet
 import com.singularity.todo.feature.tasks.presentation.nav.LocalTasksNavigator
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUiState
@@ -360,6 +362,17 @@ private fun TaskDetailLoadedContent(
     context: TaskDetailContext,
     overlays: TaskDetailOverlays,
 ) {
+    // The commands of this task. The screen publishes them, and the keyboard
+    // and the command palette run the same ones: there is one action per
+    // command, and the task is written by the coordinator's own intents.
+    val today = remember(context.now) { localTimeAt(context.now).date }
+    PublishTaskCommands(
+        state = state,
+        coordinator = context.coordinator,
+        sheets = context.sheets,
+        today = today,
+    )
+
     // The offers the screen makes to the person: the first-run banner and the
     // pending AI proposals.
     //
