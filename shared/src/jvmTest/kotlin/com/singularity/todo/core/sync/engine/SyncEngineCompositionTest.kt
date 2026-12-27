@@ -16,6 +16,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import com.singularity.todo.core.sync.SyncScope as AppSyncScope
@@ -90,6 +91,17 @@ class SyncEngineCompositionTest {
             assertEquals(SingSyncOutcome.NoScope, outcome)
             assertTrue(rpc.calls.isEmpty())
         }
+
+    @Test
+    fun `the composition builds one engine and one facade`() {
+        val composed = composition()
+
+        // Two engines over one outbox are two runtimes, and the engine's cycle ids
+        // are unique within one engine - so a second engine would mint the same ids
+        // and the diagnostics of two cycles would look like one.
+        assertSame(composed.engine(), composed.engine())
+        assertSame(composed.facade(), composed.facade())
+    }
 
     // ── the fixtures ──────────────────────────────────────────────────────────
 

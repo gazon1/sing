@@ -164,10 +164,17 @@ class SyncEngineComposition(
     /**
      * The composed engine.
      *
-     * One engine for the app: the composition builds it, and the facade is the only
-     * thing that talks to it.
+     * One engine for the app, built once and kept: the composition builds it, and the
+     * facade is the only thing that talks to it.
+     *
+     * It is built lazily rather than in the constructor for the same reason every other
+     * adapter here is: the engine is the last thing to exist, and building it before
+     * its collaborators would build it out of order. It is *kept* because a second
+     * engine over one outbox is a second runtime - and because the engine's cycle ids
+     * are unique within one engine, so two engines would mint the same ids and the
+     * diagnostics of two cycles would look like one.
      */
-    fun engine(): SyncEngine =
+    private val composedEngine: SyncEngine by lazy {
         SyncEngine(
             scopeProvider = scopeProvider,
             pushPhase = pushPhase,
@@ -176,14 +183,27 @@ class SyncEngineComposition(
             monotonicClock = monotonicClock,
             diagnostics = diagnostics,
         )
+    }
 
     /**
      * The application's face of the composed engine.
+     *
+     * One facade over the one engine, so that two callers of the composition ask the
+     * same engine for a cycle and the engine's own coalescing is what answers them.
      */
-    fun facade(): SingSyncFacade {
-        val engine = engine()
-        return SingSyncFacade { engine.requestSync() }
+    private val composedFacade: SingSyncFacade by lazy {
+        SingSyncFacade { composedEngine.requestSync() }
     }
+
+    /**
+     * The one engine of this composition.
+     */
+    fun engine(): SyncEngine = composedEngine
+
+    /**
+     * The one facade of this composition.
+     */
+    fun facade(): SingSyncFacade = composedFacade
 
     private companion object {
         /** How many times one patch is sent before it is shelved. */
