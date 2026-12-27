@@ -266,6 +266,28 @@ class LinkPreviewRepositoryTest {
         }
 
     @Test
+    fun `a failed download for old metadata leaves the replacement cover pending`() =
+        runTest {
+            val oldImage = "https://example.com/cover.png"
+            val nextImage = "https://example.com/new.png"
+            val cache = LinkPreviewCache(MemoryPreferences(), MapFileSystem(), "/previews", clock)
+            val source = FakeSource(mapOf(url to html), mapOf(nextImage to byteArrayOf(2)))
+            source.holds[oldImage] = CompletableDeferred()
+            val repo = repository(source, cache = cache)
+            val oldRefresh = async { repo.refresh(url) }
+            runCurrent()
+
+            val old = (repo.observe(url).first() as LinkPreviewState.Ready).preview
+            cache.put(old.copy(title = "New title", imageUrl = nextImage))
+            source.holds.getValue(oldImage).complete(Unit)
+            assertNull((oldRefresh.await() as LinkPreviewState.Ready).image)
+            val ready = repo.refresh(url) as LinkPreviewState.Ready
+            assertEquals("New title", ready.preview.title)
+            assertNotNull(ready.image)
+            assertEquals(listOf(url, oldImage, nextImage), source.requested)
+        }
+
+    @Test
     fun `the image uses the redirected document base and the entry keeps the requested address`() =
         runTest {
             val image = "https://redirect.example.com/served/images/cover.png"

@@ -209,7 +209,7 @@ class LinkPreviewRepositoryImpl(
         if (image != null && suppressedState(key) == null) {
             coroutineContext.ensureActive()
             runCatchingCancellable { storeImage(key, image) }
-                .onFailure { cache.discardPendingImage(key) }
+                .onFailure { cache.discardPendingImage(key, image) }
         }
         return cache.ready(key) ?: fetched?.let(LinkPreviewState::Ready) ?: LinkPreviewState.Loading
     }
@@ -243,7 +243,7 @@ class LinkPreviewRepositoryImpl(
     ) {
         val image = source.fetch(imageUrl, LinkPreviewCache.MAX_IMAGE_BYTES, FetchKind.Image)
         coroutineContext.ensureActive()
-        cache.putImage(key, image.bytes)
+        cache.putImage(key, imageUrl, image.bytes)
     }
 }
 
