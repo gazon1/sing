@@ -1,2 +1,0 @@
-[08:13:44.450] Debug SyncRunner: Scheduled sync stopped
-[08:13:46.078] Info TaskCreateViewModel: task created, clearing draft
