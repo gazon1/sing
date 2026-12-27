@@ -953,8 +953,8 @@ The profile snapshot, the device registry, the connectivity probe and the remote
 are **not** part of this transport: they are the application's own surfaces, and the
 engine's port has no room for them.
 
-The adapter is not wired into the application yet — the composition root is #3751 — so its
-symbols carry exemption rows in `scripts/find-unwired-surfaces-baseline.txt`.
+The adapter is not in the production graph yet — the composition root is #3751 — so the
+composition is what reaches it today.
 
 One defect was fixed on the way, because the adapter could not be correct without it:
 `SyncWire.toPatchResult()` did not read the server's `lost` flag, so a lost race arrived
@@ -1004,6 +1004,56 @@ application's own, so the two sync paths speak one protocol. ADR
 No lock is held across the network: the capture is atomic with respect to the account switch because
 the credentials are resolved once, and holding a lock across a request would block the sign-out of
 the very account the request belongs to.
+
+### The composition root, and the app's own answers
+
+The published engine is put together in one place, and that place is the application:
+`SyncEngineComposition` in `com.singularity.todo.core.sync.engine` inside `:shared`. It builds the
+storage, the cursor store, the transport, the applier, the two phases and the engine,
+and it is the only place that meets them — a second composition would be a second
+engine, and two engines writing one outbox is the one thing the cutover must never do.
+
+The four ports the library cannot answer for itself are answered by the application, in
+the application's vocabulary:
+
+| Port | Answer | What it knows |
+|---|---|---|
+| `SyncScopeProvider` | `AppSyncScopeProvider` | the signed-in account and the active profile |
+| `SyncEventApplier` | `AppSyncEventApplier` | the document types and the app's write path |
+| `SyncDiagnostics` | `AppSyncDiagnostics` | the app's log |
+| `WallClock`, `MonotonicClock` | `AppWallClock`, `AppMonotonicClock` | the app's clocks |
+
+Four things about them are worth knowing before reading the code:
+
+- **The scope is asked for, the lease is captured.** The engine asks the scope twice per
+  cycle and compares the answers itself; a cycle whose scope changed under it is skipped
+  rather than finished against the wrong profile. The lease is the other half of the
+  capture, it is minted once by the cursor store together with the cursor, and it is
+  never re-minted.
+- **The lease check and the write are one transaction.** The applier opens one Room write
+  transaction, verifies the lease inside it, and writes through the app's own
+  `SyncDocumentWriter` — whose nested unit of work joins the transaction that is already
+  open. A lease that no longer holds leaves the state exactly as it was.
+- **What this build cannot read holds the cursor.** A newer protocol version, an unknown
+  document type and an unknown event kind are `Unsupported`; a payload that is not a
+  document is `Corrupt`. The server still holds the change and nobody will send it
+  again, so advancing the cursor would lose it.
+- **The write path is behind a narrow port.** `PulledDocumentSink` is the app's write path
+  reduced to what an applier needs, so that a test of the applier does not have to build
+  seven repositories to find out what the applier decided.
+
+The facade is the other half of the composition: `SingSyncFacade` is the only thing
+feature code may talk to, and it answers in the app's words — whether a cycle found a
+scope, was absorbed by a running cycle, or ran, and the summaries the app already
+speaks. The library's types stop at the facade, so a feature screen never learns the
+vocabulary of a published artifact the app does not own.
+
+The composition is **not in the production graph yet**: the production entry point still
+runs the app's own runtime, because the pre-cutover parity gate (#3752) has not passed.
+Until the switch, the composition root carries an exemption row in
+`scripts/find-unwired-surfaces-baseline.txt` — the adapters it builds are reached by it, and
+the root itself is reached by nothing the app runs. ADR
+`2026-12-27-the-app-composes-the-published-sync-engine.md` has the full rationale.
 
 ### Links
 
@@ -1058,6 +1108,14 @@ the very account the request belongs to.
 | `shared/src/commonTest/.../core/sync/engine/AccountBoundSyncSessionSourceTest.kt` | The session of a lease: the switch, the races, and the token the client received |
 | `shared/src/jvmTest/.../core/sync/engine/KtorSyncSessionRpcTest.kt` | The RPC over PostgREST: the address, the headers, the failures |
 | `shared/src/jvmTest/.../core/sync/engine/RoomLeaseLivenessTest.kt` | The liveness of a lease against a real Room database |
+| `core/sync/engine/SyncEngineComposition.kt` | The one place the published engine is put together |
+| `core/sync/engine/AppSyncScopeProvider.kt` | The scope the engine may work on: the account and the active profile |
+| `core/sync/engine/AppSyncEventApplier.kt` | The applier: the app's document types, the app's write path, the lease in the same transaction |
+| `core/sync/engine/AppSyncDiagnostics.kt` | The engine's typed events, written down; the app's wall and monotonic clocks |
+| `core/sync/engine/SingSyncFacade.kt` | The app's face of the engine: the only thing feature code may talk to |
+| `shared/src/commonTest/.../core/sync/engine/AppSyncScopeProviderTest.kt` | The scope handed to the engine: the account, the profile, and nothing at all |
+| `shared/src/commonTest/.../core/sync/engine/SingSyncFacadeTest.kt` | The facade: no scope, a coalesced cycle, a cycle that ran |
+| `shared/src/jvmTest/.../core/sync/engine/AppSyncEventApplierTest.kt` | The applier against a real Room database: applied, deleted, stale, refused |
 | `core/refresh/RefreshCoordinator.kt` | The one owner of a refresh: archive first, then one sync cycle |
 | `core/refresh/RefreshableContent.kt` | The gesture every screen wraps its content in |
 | `core/database/Entities.kt` | TaskEntity, NoteEntity, ProjectEntity, TagEntity (with sync columns) |
