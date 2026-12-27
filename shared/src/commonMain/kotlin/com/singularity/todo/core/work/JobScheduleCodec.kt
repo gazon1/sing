@@ -57,11 +57,18 @@ object JobScheduleCodec {
      *
      * So the reading is strict: the tokens are the ones this codec writes, the numbers
      * are numbers, and the hours and minutes are hours and minutes.
+     *
+     * The count of the tokens is part of that strictness: a schedule has exactly as many
+     * parts as its shape has fields — one for an on-demand run, two for an interval,
+     * three for a day and four for a week. A string that carries more is a string this
+     * codec did not write, and a persisted string this codec did not write is damage:
+     * read leniently, `daily:3:30:unexpected` would be a day at half past three, and
+     * whatever the extra part was meant to say would be lost.
      */
     fun decodeOrNull(encoded: String): JobSchedule? {
         val parts = encoded.split(':')
         return when (parts.firstOrNull()) {
-            ON_DEMAND -> JobSchedule.OnDemand
+            ON_DEMAND -> if (parts.size == ON_DEMAND_PARTS) JobSchedule.OnDemand else null
             DAILY -> daily(parts)
             WEEKLY -> weekly(parts)
             PERIODIC -> periodic(parts)
@@ -73,7 +80,7 @@ object JobScheduleCodec {
     private fun daily(parts: List<String>): JobSchedule? {
         val hour = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in HOURS } ?: return null
         val minute = parts.getOrNull(2)?.toIntOrNull()?.takeIf { it in MINUTES } ?: return null
-        return JobSchedule.Daily(hour, minute)
+        return if (parts.size == DAILY_PARTS) JobSchedule.Daily(hour, minute) else null
     }
 
     /** The schedule of a week, or null when the numbers are not a day, an hour and a minute. */
@@ -85,13 +92,13 @@ object JobScheduleCodec {
             } ?: return null
         val hour = parts.getOrNull(2)?.toIntOrNull()?.takeIf { it in HOURS } ?: return null
         val minute = parts.getOrNull(3)?.toIntOrNull()?.takeIf { it in MINUTES } ?: return null
-        return JobSchedule.Weekly(day, hour, minute)
+        return if (parts.size == WEEKLY_PARTS) JobSchedule.Weekly(day, hour, minute) else null
     }
 
     /** The schedule of an interval, or null when the interval is not a positive number. */
     private fun periodic(parts: List<String>): JobSchedule? {
         val millis = parts.getOrNull(1)?.toLongOrNull()
-        return if (millis != null && millis > 0L) {
+        return if (millis != null && millis > 0L && parts.size == PERIODIC_PARTS) {
             JobSchedule.Periodic(kotlin.time.Duration.parse("${millis}ms"))
         } else {
             null
@@ -115,6 +122,13 @@ object JobScheduleCodec {
     private const val PERIODIC = "periodic"
     private const val DAILY = "daily"
     private const val WEEKLY = "weekly"
+
+    /** The parts a schedule of each shape has. A schedule with more is not that shape. */
+    private const val ON_DEMAND_PARTS = 1
+
+    private const val PERIODIC_PARTS = 2
+    private const val DAILY_PARTS = 3
+    private const val WEEKLY_PARTS = 4
 
     /** The hours of a wall-clock schedule. */
     private val HOURS = 0..23

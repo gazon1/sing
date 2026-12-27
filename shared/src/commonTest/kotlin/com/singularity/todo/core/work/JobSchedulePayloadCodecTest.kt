@@ -157,6 +157,48 @@ class JobSchedulePayloadCodecTest {
         assertIs<DecodedJobSchedulePayload.Invalid>(JobSchedulePayloadCodec.decode("weekly:0:3:61|1700000000000|1"))
     }
 
+    @Test
+    fun anOnDemandScheduleWithAnExtraPartIsNotDecoded() {
+        // The grammar of a schedule is exact: `ondemand` and nothing else. A string that
+        // carries more is a string this codec did not write, and a persisted string that
+        // this codec did not write is damage.
+        assertIs<DecodedJobSchedulePayload.Invalid>(
+            JobSchedulePayloadCodec.decode("ondemand:unexpected|1700000000000|1"),
+        )
+    }
+
+    @Test
+    fun aPeriodicScheduleWithAnExtraPartIsNotDecoded() {
+        assertIs<DecodedJobSchedulePayload.Invalid>(
+            JobSchedulePayloadCodec.decode("periodic:60000:unexpected|1700000000000|1"),
+        )
+    }
+
+    @Test
+    fun aDailyScheduleWithAnExtraPartIsNotDecoded() {
+        // A daily schedule that carries a fourth number is not a daily schedule: read as
+        // one, it would fire at a time nobody asked for.
+        assertIs<DecodedJobSchedulePayload.Invalid>(
+            JobSchedulePayloadCodec.decode("daily:3:30:unexpected|1700000000000|1"),
+        )
+    }
+
+    @Test
+    fun aWeeklyScheduleWithAnExtraPartIsNotDecoded() {
+        assertIs<DecodedJobSchedulePayload.Invalid>(
+            JobSchedulePayloadCodec.decode("weekly:1:3:30:unexpected|1700000000000|1"),
+        )
+    }
+
+    @Test
+    fun everyScheduleOfTheGrammarIsStillDecoded() {
+        // The strictness is about damage only: everything this codec writes is read.
+        assertEquals(JobSchedule.OnDemand, decode("ondemand|1700000000000|1").schedule)
+        assertEquals(JobSchedule.Periodic(Duration.parse("1m")), decode("periodic:60000|1700000000000|1").schedule)
+        assertEquals(JobSchedule.Daily(3, 30), decode("daily:3:30|1700000000000|1").schedule)
+        assertEquals(JobSchedule.Weekly(DayOfWeek.TUESDAY, 3, 30), decode("weekly:1:3:30|1700000000000|1").schedule)
+    }
+
     /** The payload of a registration that was read. */
     private fun decode(encoded: String): JobSchedulePayload =
         assertIs<DecodedJobSchedulePayload.Valid>(JobSchedulePayloadCodec.decode(encoded)).payload
