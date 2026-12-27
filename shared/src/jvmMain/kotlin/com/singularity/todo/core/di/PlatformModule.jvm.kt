@@ -411,9 +411,24 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         // Real, not a no-op: `SyncEngine` calls enqueuePush() on every sign-in, and this used
         // to discard it silently. Registry row `SyncWorkScheduler` records why.
         single<SyncWorkScheduler> { JvmSyncWorkScheduler(get()) }
+
+        // The desktop background work scheduler: the published Room-backed KMP
+        // WorkManager backend, running in the application's own database.
+        //
+        // The database is the application's — the backend keeps the scheduler state in
+        // tables it creates inside it and never closes it. The scope is the graph's
+        // background scope, and the clock is the graph's clock, so the schedule the tests
+        // see is the schedule the application runs.
+        //
+        // Only the port type is bound. The desktop's own shutdown closes the scheduler,
+        // and it finds it through the port as well — a second binding under the concrete
+        // type would be a second name for the same object, and the parity guard between
+        // the production graph and the test graph would then demand a definition the
+        // test graph has no reason to have.
         single<BackgroundWorkScheduler> {
             KmpWorkManagerBackgroundWorkScheduler(
                 catalog = get(),
+                database = get<AppDatabase>(),
                 clock = get(),
                 scope = get(),
                 // The wall-clock schedules are read in the zone the graph reads them in, not

@@ -1,5 +1,7 @@
 package com.singularity.todo.mcp
 
+import com.singularity.todo.core.work.installBackgroundSchedulerShutdownHook
+import org.koin.core.context.GlobalContext
 import org.koin.core.context.startKoin
 
 /**
@@ -40,4 +42,8 @@ private val KoinStartup =
         startKoin {
             modules(toolServerModules(fixedProfileId))
         }
+        // The background scheduler holds the durable backend's ownership lease on the
+        // application's database, and the lease is released when the scheduler is closed.
+        // The hook runs on the way out of the process, whatever ended it.
+        installBackgroundSchedulerShutdownHook(GlobalContext.get().get())
     }

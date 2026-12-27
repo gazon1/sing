@@ -790,10 +790,14 @@ kotlin {
             // Kermit Koin integration (JVM-only)
             implementation(libs.kermit.koin)
 
-            // KMP WorkManager JVM backend (JitPack). Retained only in jvmMain; common/android
-            // source sets must not acquire it. Sync policy stays in Sing.
-            implementation(libs.kmpworkmanager.core)
-            implementation(libs.kmpworkmanager.jvm)
+            // KMP WorkManager — the published Room-backed durable backend (JitPack).
+            //
+            // JVM-only: the Android side keeps the platform WorkManager adapter (the OS
+            // owns the schedule there), and this backend is the desktop counterpart that
+            // persists the schedule in the application's own Room database. It brings the
+            // core runtime and the Room scheduler engine transitively. Sync policy stays
+            // in Sing.
+            implementation(libs.kmpworkmanager.jvm.durable)
 
             // The published backend is compiled against kotlinx-datetime 0.6.1 and still calls
             // `kotlinx.datetime.Instant`, which 0.8.0 removed. The compat build is the 0.8.0
