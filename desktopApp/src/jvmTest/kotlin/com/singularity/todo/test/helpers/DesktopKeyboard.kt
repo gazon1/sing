@@ -3,6 +3,7 @@
 package com.singularity.todo.test.helpers
 
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.DesktopComposeUiTest
@@ -11,8 +12,7 @@ import androidx.compose.ui.test.isRoot
 import androidx.compose.ui.test.performKeyInput
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
-import com.singularity.todo.core.commands.CommandShortcut
-import com.singularity.todo.shell.commands.commandToken
+import com.singularity.todo.shell.commands.shortcutOf
 
 /**
  * Presses Tab, the way a keyboard does.
@@ -110,9 +110,17 @@ private fun claimedByWindow(
     alt: Boolean,
 ): Boolean {
     val dispatch = DesktopWindowShortcuts.dispatch ?: return false
-    if (!ctrl && !shift && !alt) return false
-    val token = key.commandToken() ?: return false
-    val shortcut = CommandShortcut(key = token, ctrl = ctrl, shift = shift, alt = alt)
+    // The same mapping the window reads a key event through: a harness that
+    // spelled the mapping out again was a second mapping, and a green test
+    // said nothing about the window.
+    val shortcut =
+        shortcutOf(
+            key = key,
+            type = KeyEventType.KeyDown,
+            ctrl = ctrl,
+            shift = shift,
+            alt = alt,
+        ) ?: return false
     return dispatch.handle(shortcut)
 }
 

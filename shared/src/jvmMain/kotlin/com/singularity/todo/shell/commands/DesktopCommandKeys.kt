@@ -107,13 +107,39 @@ fun Key.commandToken(): String? = LETTER_TOKENS[this] ?: DIGIT_TOKENS[this] ?: N
  * A key without a modifier is not a shortcut: it is a character, and a
  * character belongs to whatever is being typed into.
  */
-fun KeyEvent.commandShortcut(): CommandShortcut? {
+fun KeyEvent.commandShortcut(): CommandShortcut? =
+    shortcutOf(
+        key = key,
+        type = type,
+        ctrl = isCtrlPressed,
+        shift = isShiftPressed,
+        alt = isAltPressed,
+        meta = isMetaPressed,
+    )
+
+/**
+ * The shortcut these facts of a key make, or null when they make none.
+ *
+ * The mapping lives here and not in the event, so that the window and the
+ * test harness read it the same way. A harness that spelled the mapping out
+ * again was a second mapping: a green test said nothing about the window, and
+ * the two drifted apart the way two copies always drift.
+ *
+ * - a key that is not down is not a key press, and not a shortcut;
+ * - a key the app binds nothing on is not a shortcut;
+ * - a key without a modifier is a character, and a character belongs to
+ *   whatever is being typed into.
+ */
+fun shortcutOf(
+    key: Key,
+    type: KeyEventType,
+    ctrl: Boolean = false,
+    shift: Boolean = false,
+    alt: Boolean = false,
+    meta: Boolean = false,
+): CommandShortcut? {
     if (type != KeyEventType.KeyDown) return null
     val token = key.commandToken() ?: return null
-    val ctrl = isCtrlPressed
-    val shift = isShiftPressed
-    val alt = isAltPressed
-    val meta = isMetaPressed
     if (listOf(ctrl, shift, alt, meta).none { it }) return null
     return CommandShortcut(key = token, ctrl = ctrl, shift = shift, alt = alt, meta = meta)
 }
