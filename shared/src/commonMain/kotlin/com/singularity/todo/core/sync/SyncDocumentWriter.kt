@@ -414,6 +414,14 @@ internal class SyncDocumentWriter(
     /**
      * Soft-deletes the row of [type] with [id].
      *
+     * This is the delete of the app's own runtime, and it lands in the namespace
+     * this device writes into — the namespace of the profile the device works in.
+     * The published engine's path is [deleteInScope], which binds the delete to the
+     * scope of the event it applies; the two are kept apart on purpose, because the
+     * legacy runtime reads its scope from the coroutine context it installs and has
+     * no scope to hand over. See ADR
+     * `2026-12-27-the-app-composes-the-published-sync-engine.md`.
+     *
      * Every repository reached here makes this a soft delete — `TaskRepositoryImpl`
      * delegates to `softDelete`, the rest call `softDeleteForUser` — which is what
      * keeps the trash item on a receiving device. That is a property of those
@@ -429,6 +437,109 @@ internal class SyncDocumentWriter(
      * pass by accident.
      */
     suspend fun delete(
+        type: DocType,
+        id: String,
+    ): Result<Unit> = deleteRow(type, id)
+
+    /**
+     * Soft-deletes the row of [type] with [id], in the scope of the event.
+     *
+     * ## Why the scope decides, and not the session
+     *
+     * The repositories resolve the owner of a row themselves: the row of an ordinary
+     * document belongs to the scoped user id of the profile this device works in, and
+     * the row of a profile document belongs to the account of the session. A delete
+     * that does not say which scope it belongs to therefore deletes *in the namespace
+     * the device works in now* — and when the profile changed under the cycle that
+     * delivered the event, that is not the namespace the event is about.
+     *
+     * The lease does not answer this. The lease says that the incarnation of the
+     * scope is still the live one; it says nothing about which namespace a delete
+     * lands in. Those are two different invariants, and only one of them is the
+     * lease's.
+     *
+     * For the ordinary documents the repositories have a guard of their own: they
+     * delete with the current user id in the where clause and refuse a delete that
+     * matched no row, so a document of the old scope is not found in the new one and
+     * the delete is refused. The **profile** document has no such guard — a profile is
+     * deleted by its id, and the content of the profile goes with it — so the binding
+     * of the delete to the scope of the event has to be a property of this write path.
+     *
+     * So the delete is bound to the scope of the event, and it is refused when the
+     * write would land in another namespace. A refused delete changes nothing: the
+     * event is not applied, the cursor holds, and the event is offered again in the
+     * cycle of the scope it belongs to.
+     *
+     * The comparison is made against the same identity the repositories read, so the
+     * check and the write agree even while a profile switch is on its way through
+     * the process.
+     *
+     * @param scope the scope the event was accepted for.
+     */
+    suspend fun deleteInScope(
+        type: DocType,
+        id: String,
+        scope: SyncScope,
+    ): Result<Unit> {
+        if (!writesInto(type, scope)) {
+            return Result.failure(
+                ForeignScopeWriteException(
+                    "the delete of $id belongs to the scope ${scope.ownerId}/${scope.profileId}, " +
+                        "and this device writes into another one",
+                ),
+            )
+        }
+        return deleteRow(type, id)
+    }
+
+    /**
+     * Whether a write for [scope] lands in the namespace this device writes into.
+     *
+     * An ordinary document belongs to the profile of the scope, and a profile
+     * document belongs to the account of the scope — the same two namespaces the
+     * repositories write into.
+     */
+    private fun writesInto(
+        type: DocType,
+        scope: SyncScope,
+    ): Boolean {
+        val target =
+            if (type.isAccountScoped) {
+                UserId.fromString(scope.ownerId)
+            } else if (scope.isAccountScoped) {
+                // The account scope holds the profile documents and nothing else,
+                // so an ordinary document has no namespace there.
+                return false
+            } else {
+                scopedUserIdFor(ProfileId.fromString(scope.profileId), UserId.fromString(scope.ownerId))
+            }
+        val active =
+            if (type.isAccountScoped) {
+                currentUser.userId.value
+            } else {
+                currentUser.scopedUserId.value
+            }
+        return target == active
+    }
+
+    /**
+     * The delete of one row, in the namespace this device writes into.
+     *
+     * Every repository reached here makes this a soft delete — `TaskRepositoryImpl`
+     * delegates to `softDelete`, the rest call `softDeleteForUser` — which is what
+     * keeps the trash item on a receiving device. That is a property of those
+     * repositories and not of this dispatch, and nothing here checks it: a new synced
+     * type whose `delete` were a genuine hard delete would silently remove the row,
+     * trash and all, on every other device. `SyncedEntityDeleteIsSoftTest` reads
+     * [supportedTypes] and checks each repository it names. See #195.
+     *
+     * The one exception is the **profile**: a profile is a namespace of the account,
+     * and a namespace has no trash — there is nothing to restore it from and no row
+     * of it that may be kept under a tombstone. Its delete removes the profile and
+     * its content, and the gate is taught that exception by name rather than left to
+     * pass by accident.
+     */
+    private suspend fun deleteRow(
         type: DocType,
         id: String,
     ): Result<Unit> =
@@ -462,6 +573,18 @@ internal class SyncDocumentWriter(
  * into a skip, so the cursor advances; retrying it would wedge the account.
  */
 internal class InadmissibleTaskDocumentException(message: String) : RuntimeException(message)
+
+/**
+ * A write that belongs to a scope this device does not write into.
+ *
+ * The delete of a pulled document is bound to the scope of the event: the row it
+ * removes belongs to the profile of that scope, and a delete that landed in another
+ * namespace would take a row of another profile away — or, for a profile document,
+ * the profile of this account. The write is refused instead of redirected: the row of
+ * the other profile stays, and the event of this scope is offered again in the cycle
+ * of the scope it belongs to.
+ */
+internal class ForeignScopeWriteException(message: String) : IllegalStateException(message)
 
 /**
  * The keys of the parts of a task document that live outside the row.

@@ -58,6 +58,22 @@ import com.singularity.todo.core.sync.SyncScope as AppSyncScope
  * The outcome of an applied event is therefore decided *after* the transaction: an
  * `Applied` event is one that is committed, and a `RetryableFailure` is one that is not
  * committed at all and can be offered again safely.
+ *
+ * ## The write belongs to the scope of the event
+ *
+ * Both halves of the write carry the scope of the event: the upsert writes the
+ * document under the owner the scope names, and the delete removes the row of that
+ * scope. The delete is the half that needs saying out loud, because a delete without
+ * a scope lands in the namespace the device writes into *now* — the profile the user
+ * works in at this moment — and the profile may have changed under the cycle that
+ * delivered the event.
+ *
+ * The lease does not answer this. The lease says that the incarnation of the scope is
+ * still the live one; which namespace a delete lands in is a different fact about a
+ * different thing, and only the write path knows it. So the delete is refused when it
+ * would land in another namespace: nothing is deleted, the outcome is a
+ * `RetryableFailure`, and the event is offered again in the cycle of the scope it
+ * belongs to.
  */
 class AppSyncEventApplier(
     private val database: AppDatabase,
@@ -146,7 +162,9 @@ class AppSyncEventApplier(
     ): ApplyOutcome =
         when (event.kind) {
             SyncEventKind.DELETED -> {
-                documents.delete(type, event.documentId).getOrElse { it.asWriteFailure() }
+                documents
+                    .delete(type, event.documentId, scope.toAppScope())
+                    .getOrElse { it.asWriteFailure() }
                 ApplyOutcome.Applied
             }
 
@@ -266,10 +284,20 @@ interface PulledDocumentSink {
         scope: AppSyncScope,
     ): Result<Unit>
 
-    /** Removes the document of [type] with [documentId]. */
+    /**
+     * Removes the document of [type] with [documentId], in the [scope] of the event.
+     *
+     * The scope is named here for the same reason the upsert names it: the document
+     * belongs to the scope it was accepted for, and a delete that does not say which
+     * scope it belongs to removes the row of the profile this device works in *now* -
+     * which is another namespace when the profile changed under the cycle. For a
+     * profile document that is the profile of this account, and a profile takes its
+     * content with it.
+     */
     suspend fun delete(
         type: DocType,
         documentId: String,
+        scope: AppSyncScope,
     ): Result<Unit>
 }
 
@@ -294,7 +322,8 @@ internal class SyncDocumentWriterSink(private val writer: SyncDocumentWriter) : 
     override suspend fun delete(
         type: DocType,
         documentId: String,
-    ): Result<Unit> = writer.delete(type, documentId)
+        scope: AppSyncScope,
+    ): Result<Unit> = writer.deleteInScope(type, documentId, scope)
 }
 
 /**

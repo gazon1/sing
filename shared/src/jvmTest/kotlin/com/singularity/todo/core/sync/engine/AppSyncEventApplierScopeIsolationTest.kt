@@ -1,0 +1,395 @@
+package com.singularity.todo.core.sync.engine
+
+import com.singularity.todo.core.auth.CurrentUser
+import com.singularity.todo.core.auth.Session
+import com.singularity.todo.core.database.AppDatabase
+import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.NoteEntity
+import com.singularity.todo.core.database.textIndex
+import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.sync.FakeSyncRepository
+import com.singularity.todo.core.sync.fakeSyncDocumentWriter
+import com.singularity.todo.feature.notes.data.NotesRepositoryImpl
+import com.singularity.todo.feature.profile.Profile
+import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.profile.scopedUserIdFor
+import com.singularity.todo.test.fakes.FakeAuthRepository
+import com.singularity.todo.test.fakes.FakeProfileRepository
+import com.singularity.todo.test.fakes.FakeUnitOfWork
+import io.github.gazon1.syncengine.contract.ApplyOutcome
+import io.github.gazon1.syncengine.contract.HlcTimestamp
+import io.github.gazon1.syncengine.contract.SyncEvent
+import io.github.gazon1.syncengine.contract.SyncEventKind
+import io.github.gazon1.syncengine.contract.SyncScopeLease
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Tag
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
+
+/**
+ * The scope of a delete, and the row it is allowed to take away.
+ *
+ * ## What is at stake
+ *
+ * The lease and the delete are two different questions, and only one of them is the
+ * lease's. The lease says that the incarnation of the scope is still the live one —
+ * that the profile the event belongs to was not deleted and the account was not
+ * switched away from. It says nothing about *which namespace a delete lands in*: the
+ * repositories resolve the owner of a row themselves, and the owner they resolve is
+ * the profile the device works in *now*.
+ *
+ * For an ordinary document the repositories' own guard saves the row: they delete
+ * with the current user id in the where clause and refuse a delete that matched no
+ * row, so the delete of a document of the old scope finds nothing in the new one and
+ * is refused. For a **profile** document there is no such guard — the profile is
+ * deleted by its id, and the content of the profile goes with it — so the binding of
+ * the delete to the scope of the event is a property of the write path itself.
+ *
+ * The tests below are made against a real database and the real write path, because
+ * the property is about which row of which table survives, and a fake of the write
+ * path would only prove that the fake agrees with itself.
+ */
+@Tag("slow")
+@Tag("slow:data")
+class AppSyncEventApplierScopeIsolationTest {
+    private lateinit var fixture: DatabaseTestFixture
+    private lateinit var db: AppDatabase
+    private lateinit var issuer: SyncScopeLeaseIssuer
+    private lateinit var identity: SwitchableCurrentUser
+    private lateinit var profiles: FakeProfileRepository
+
+    @BeforeTest
+    fun setUp() {
+        fixture = DatabaseTestFixture.inMemory()
+        db = fixture.database()
+        issuer = SyncScopeLeaseIssuer(db.syncStateDao())
+        profiles = FakeProfileRepository()
+    }
+
+    @AfterTest
+    fun tearDown() {
+        fixture.close()
+    }
+
+    @Test
+    fun `a delete of the current scope takes the row of that scope away`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            identity.workIn(ProfileId(PROFILE))
+            db.noteDao().upsert(note(NOTE_ID, namespace(PROFILE)))
+
+            val outcome = apply(engineScope(OWNER, PROFILE), deleteEvent(NOTE_ID))
+
+            assertEquals(ApplyOutcome.Applied, outcome)
+            assertNotNull(
+                db.noteDao().getByIdForUser(NOTE_ID, namespace(PROFILE))?.deletedAt,
+                "the row of the scope the event belongs to was not deleted",
+            )
+        }
+
+    @Test
+    fun `the delete of a scope leaves the rows of another scope alone`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            identity.workIn(ProfileId(PROFILE))
+            db.noteDao().upsert(note(NOTE_ID, namespace(PROFILE)))
+            db.noteDao().upsert(note(OTHER_NOTE_ID, namespace(OTHER_PROFILE)))
+
+            val outcome = apply(engineScope(OWNER, PROFILE), deleteEvent(NOTE_ID))
+
+            assertEquals(ApplyOutcome.Applied, outcome)
+            assertNotNull(
+                db.noteDao().getByIdForUser(NOTE_ID, namespace(PROFILE))?.deletedAt,
+                "the row of the scope the event belongs to was not deleted",
+            )
+            assertNull(
+                db.noteDao().getByIdForUser(OTHER_NOTE_ID, namespace(OTHER_PROFILE))?.deletedAt,
+                "the delete of one scope took a row of another scope away",
+            )
+        }
+
+    @Test
+    fun `a profile that changed under the cycle does not lose its row to the new profile`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            // The cycle starts for the first profile, and the lease is minted for it.
+            identity.workIn(ProfileId(PROFILE))
+            db.noteDao().upsert(note(NOTE_ID, namespace(PROFILE)))
+            db.noteDao().upsert(note(OTHER_NOTE_ID, namespace(OTHER_PROFILE)))
+            val lease = lease(engineScope(OWNER, PROFILE))
+
+            // The user moves to the other profile while the cycle runs. The lease of
+            // the first profile is still live — the profile was not deleted — so the
+            // lease does not stop the event.
+            identity.workIn(ProfileId(OTHER_PROFILE))
+
+            val outcome = apply(engineScope(OWNER, PROFILE), deleteEvent(NOTE_ID), lease)
+
+            assertTrue(
+                outcome is ApplyOutcome.RetryableFailure,
+                "a delete that lands in another namespace must not be reported as applied: $outcome",
+            )
+            assertNull(
+                db.noteDao().getByIdForUser(OTHER_NOTE_ID, namespace(OTHER_PROFILE))?.deletedAt,
+                "the delete of the old scope took the row of the profile the device works " +
+                    "in now away",
+            )
+            assertNull(
+                db.noteDao().getByIdForUser(NOTE_ID, namespace(PROFILE))?.deletedAt,
+                "the refused delete was redirected instead of refused",
+            )
+        }
+
+    @Test
+    fun `a delete of another scope does not touch the row of this scope`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            identity.workIn(ProfileId(PROFILE))
+            db.noteDao().upsert(note(NOTE_ID, namespace(PROFILE)))
+
+            // The event belongs to the other scope, and the lease of that scope is
+            // live: the delete is refused because of the namespace it would land in,
+            // not because of the lease.
+            val outcome = apply(engineScope(OWNER, OTHER_PROFILE), deleteEvent(NOTE_ID))
+
+            assertTrue(
+                outcome is ApplyOutcome.RetryableFailure,
+                "the delete of another scope must not be reported as applied: $outcome",
+            )
+            assertNull(
+                db.noteDao().getByIdForUser(NOTE_ID, namespace(PROFILE))?.deletedAt,
+                "the delete of another scope took the row of this scope away",
+            )
+        }
+
+    @Test
+    fun `the delete of a profile keeps the semantics of a namespace`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            // A profile is a namespace of the account: its delete is a real one, with
+            // the profile's content, and it is not a soft delete of a row. The profile
+            // itself is one of the ones the account really has.
+            identity.workIn(ProfileId(PROFILE))
+
+            val outcome =
+                apply(
+                    engineScope(OWNER, PROFILE),
+                    deleteEvent(PROFILE, documentType = "profile"),
+                )
+
+            assertEquals(ApplyOutcome.Applied, outcome)
+            assertNull(
+                profiles.get(ProfileId(PROFILE)),
+                "the namespace of the deleted profile is still there",
+            )
+        }
+
+    @Test
+    fun `the delete of a profile of another account is refused`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            identity.workIn(ProfileId(PROFILE))
+
+            // The event belongs to another account. The profile repository would
+            // delete the profile of *this* account, whose id happens to be the same.
+            val outcome =
+                apply(
+                    engineScope(OTHER_OWNER, PROFILE),
+                    deleteEvent(PROFILE, documentType = "profile"),
+                )
+
+            assertTrue(
+                outcome is ApplyOutcome.RetryableFailure,
+                "the delete of another account's profile must not be reported as applied: $outcome",
+            )
+            assertNotNull(
+                profiles.get(ProfileId(PROFILE)),
+                "the profile of this account was deleted by an event of another account",
+            )
+        }
+
+    // ── the fixtures ──────────────────────────────────────────────────────────
+
+    /**
+     * The identity of the device, with a profile that can be switched under it.
+     *
+     * It lives in the scope of the test, so that the collector the production
+     * identity starts runs on the test's dispatcher and not on a thread of its own.
+     */
+    private fun TestScope.givenIdentity() {
+        identity =
+            SwitchableCurrentUser(
+                owner = UserId(OWNER),
+                scope = backgroundScope,
+                profiles = profiles,
+            )
+    }
+
+    /**
+     * The profiles the account really has.
+     *
+     * A write into a scope whose profile is gone is refused by the app's own guard,
+     * and that refusal is not the one these tests are about: the profiles have to be
+     * there, so that a refusal can only come from the namespace a delete would land
+     * in.
+     */
+    private suspend fun givenProfilesOfTheAccount() {
+        assertTrue(profiles.create(profile(PROFILE)).isSuccess)
+        assertTrue(profiles.create(profile(OTHER_PROFILE)).isSuccess)
+    }
+
+    /**
+     * The event of a delete, in the scope the cycle carries.
+     */
+    private fun deleteEvent(
+        documentId: String,
+        documentType: String = "note",
+    ): SyncEvent =
+        SyncEvent(
+            eventId = "lsn-1",
+            documentType = documentType,
+            documentId = documentId,
+            version = 1L,
+            kind = SyncEventKind.DELETED,
+            timestamp = HlcTimestamp(physicalTimeMillis = 1_700_000_000_000, logicalCounter = 1, nodeId = "node-1"),
+            payload = null,
+            protocolVersion = 1,
+            profileId = PROFILE,
+        )
+
+    /**
+     * The applier of the event, over the app's own write path.
+     */
+    private fun applier() =
+        AppSyncEventApplier(
+            database = db,
+            leases = issuer,
+            documents =
+                SyncDocumentWriterSink(
+                    fakeSyncDocumentWriter(
+                        notes = notes(),
+                        profiles = profiles,
+                        currentUser = identity,
+                    ),
+                ),
+        )
+
+    /**
+     * The notes of the app, over the real table.
+     */
+    private fun notes() =
+        NotesRepositoryImpl(
+            noteDao = db.noteDao(),
+            textIndex = db.textIndex(identity),
+            clock = Clock.System,
+            currentUser = identity,
+            syncRepository = FakeSyncRepository(),
+            unitOfWork = FakeUnitOfWork(),
+        )
+
+    /**
+     * Applies the event in the scope, with a lease of that scope.
+     */
+    private suspend fun apply(
+        scope: io.github.gazon1.syncengine.contract.SyncScope,
+        event: SyncEvent,
+        lease: SyncScopeLease? = null,
+    ): ApplyOutcome = applier().apply(scope, lease ?: lease(scope), event)
+
+    /**
+     * The lease of the scope, minted against a profile that is really there.
+     */
+    private suspend fun lease(scope: io.github.gazon1.syncengine.contract.SyncScope): SyncScopeLease {
+        db.profileDao().upsert(profileRow(scope.profileId, scope.ownerId))
+        return checkNotNull(issuer.mint(scope))
+    }
+
+    /**
+     * The namespace of a profile: the rows of that profile live under it.
+     */
+    private fun namespace(profileId: String): String = "$profileId/$OWNER"
+
+    /** A row of the app's own notes table. */
+    private fun note(
+        id: String,
+        userId: String,
+    ): NoteEntity =
+        NoteEntity(
+            id = id,
+            userId = userId,
+            title = "a note",
+            bodyMarkdown = null,
+            bodyHtml = null,
+            parentNoteId = null,
+            createdAt = 1L,
+            updatedAt = 1L,
+            deletedAt = null,
+            archivedAt = null,
+        )
+
+    /** A profile of the account, in the app's own shape. */
+    private fun profile(id: String): Profile =
+        Profile(
+            id = ProfileId(id),
+            name = id,
+            emoji = "",
+            colorIdx = 0,
+            isDefault = false,
+            createdAt = Instant.fromEpochMilliseconds(0),
+            updatedAt = Instant.fromEpochMilliseconds(0),
+        )
+
+    /**
+     * The identity of the device, with a profile that can be switched under it.
+     *
+     * The production identity derives the scoped id from the session and the active
+     * profile; the shared fake follows the session alone, which would make every
+     * profile look like the same namespace. This one follows the profile, because the
+     * profile is what a delete of a pulled document is bound to.
+     */
+    private class SwitchableCurrentUser(
+        private val owner: UserId,
+        scope: CoroutineScope,
+        profiles: FakeProfileRepository,
+    ) : ProfileAwareCurrentUser(
+            currentUser = CurrentUser(FakeAuthRepository(Session.Anonymous(owner)), scope),
+            profileRepository = profiles,
+            scope = scope,
+        ) {
+        private val scoped = MutableStateFlow(owner)
+
+        override val scopedUserId: StateFlow<UserId> = scoped.asStateFlow()
+
+        /** The profile this device works in, from now on. */
+        fun workIn(profileId: ProfileId) {
+            scoped.value = scopedUserIdFor(profileId, owner)
+        }
+    }
+
+    private companion object {
+        /** The row the deletes of these tests take away. */
+        const val NOTE_ID: String = "note-1"
+
+        /** A row of another scope, which no delete of this scope may touch. */
+        const val OTHER_NOTE_ID: String = "note-2"
+    }
+}

@@ -69,9 +69,12 @@ composition root puts the answers and the library together — once.
    changes under a running cycle ends that cycle instead of being adopted by it. The
    application answers honestly every time it is asked, and the guarantee it owns is
    that every write of the cycle carries the scope the cycle was started with: the
-   write path never resolves the active profile for itself. The lease is the other half
-   of the capture: it is minted once, by the cursor store, together with the cursor,
-   and it is never re-minted.
+   write path never resolves the active profile for itself. The delete is bound to the
+   scope of the event as well, and it is refused rather than redirected when it would
+   land in another namespace: the repositories resolve the owner of a row themselves,
+   and the owner they resolve is the profile the device works in *now*. The lease is
+   the other half of the capture: it is minted once, by the cursor store, together with
+   the cursor, and it is never re-minted.
 4. **The applier is the application's own document registry.** `AppSyncEventApplier` knows
    the app's document types, refuses what this build cannot read, and writes through the
    app's own `SyncDocumentWriter` behind the narrow `PulledDocumentSink` port. The
@@ -143,6 +146,22 @@ composition root puts the answers and the library together — once.
   hands the scope and the lease to the applier as arguments. The two answers were kept
   apart on purpose: sharing one would have meant the legacy runtime's context leaking
   into the library's port.
+- **Why is the delete of a pulled document bound to the scope of the event?** Because
+  the lease and the namespace of a delete are two different questions, and only one of
+  them is the lease's. The lease says that the incarnation of the scope is still the
+  live one; it says nothing about which namespace the delete lands in. The repositories
+  resolve the owner of a row themselves, and the owner they resolve is the profile the
+  device works in *now* - so a cycle that kept running while the user moved to the
+  other profile would delete in a namespace the event is not about, with a live lease
+  in its hand. The ordinary documents are saved by the repositories' own guard: they
+  delete with the current user id in the where clause and refuse a delete that matched
+  no row. A **profile** document has no such guard - a profile is deleted by its id,
+  and the content of the profile goes with it - so the binding has to be a property of
+  the write path. So the delete carries the scope of the event, the write path compares
+  the namespace that scope names with the namespace it writes into, and a delete that
+  would land somewhere else is refused: nothing is deleted, the outcome is a
+  `RetryableFailure`, and the event is offered again in the cycle of the scope it
+  belongs to.
 - **Why is the applier behind a narrow port instead of taking the writer?** The writer
   knows about seven repositories. A test of the applier should not have to build seven of
   them to find out what the applier decided, and the port says exactly what the applier

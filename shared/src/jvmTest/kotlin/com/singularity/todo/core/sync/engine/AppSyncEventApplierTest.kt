@@ -315,6 +315,7 @@ class AppSyncEventApplierTest {
         override suspend fun delete(
             type: DocType,
             documentId: String,
+            scope: AppSyncScope,
         ): Result<Unit> {
             deletes += type to documentId
             return failure?.let { Result.failure(it) } ?: Result.success(Unit)
@@ -350,6 +351,7 @@ class AppSyncEventApplierTest {
         override suspend fun delete(
             type: DocType,
             documentId: String,
+            scope: AppSyncScope,
         ): Result<Unit> {
             db.noteDao().deleteForUser(NOTE_ID, OWNER)
             return failure?.let { Result.failure(it) } ?: Result.success(Unit)

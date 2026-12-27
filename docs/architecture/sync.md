@@ -1033,6 +1033,20 @@ Four things about them are worth knowing before reading the code:
   cycle was started with: the write path never resolves the active profile for
   itself. The lease is the other half of the capture: it is minted once by the cursor
   store, together with the cursor, and it is never re-minted.
+- **A delete is bound to the scope of its event.** The lease and the namespace of a
+  delete are two different questions: the lease says that the incarnation of the scope
+  is still live, and it says nothing about *which* namespace a delete lands in. The
+  repositories resolve the owner of a row themselves, and the owner they resolve is
+  the profile the device works in *now*. The ordinary documents are saved by their own
+  guard - the repositories delete with the current user id in the where clause and
+  refuse a delete that matched no row - but a **profile** document has none: a profile
+  is deleted by its id, and the content of the profile goes with it. So the delete of a
+  pulled document carries the scope of the event, the write path compares the namespace
+  that scope names with the namespace it writes into, and a delete that would land in
+  another one is refused: nothing is deleted, the outcome is a `RetryableFailure`, and
+  the event is offered again in the cycle of the scope it belongs to. The legacy
+  runtime's own delete path is untouched by this: it reads its scope from the coroutine
+  context it installs and has none to hand over.
 - **The lease check and the write are one transaction.** The applier opens one Room write
   transaction, verifies the lease inside it, and writes through the app's own
   `SyncDocumentWriter` — whose nested unit of work joins the transaction that is already
