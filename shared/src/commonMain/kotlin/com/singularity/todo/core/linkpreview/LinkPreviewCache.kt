@@ -218,37 +218,9 @@ class LinkPreviewCache(
                 }
         val dropped = entries.sortedBy { it.second }.take((entries.size - MAX_ENTRIES).coerceAtLeast(0))
         dropped.forEach { (key, _) -> prefs.remove(codec.entryKey(key)) }
-        evictOldestDismissals(prefs)
+        evictOldestDismissals(prefs, codec)
         return dropped.map { it.first }
     }
-
-    /** Drops dismissal records past the bound; see [evictOldest]. */
-    private fun evictOldestDismissals(prefs: MutablePreferences) {
-        val hidden = prefs.asMap().keys.filter { codec.isHiddenKey(it) }
-        if (hidden.size <= MAX_ENTRIES) return
-        // There is no timestamp on a dismissal; the key order is the only order there is,
-        // and this bound is loose enough that it does not matter which end goes.
-        hidden
-            .sortedBy { it.name }
-            .take(hidden.size - MAX_ENTRIES)
-            .forEach { prefs.remove(it) }
-    }
-
-    /**
-     * [preview] with each field cut to a size the card can hold.
-     *
-     * A page is untrusted input, and a title is not bounded by the standard: a page may
-     * state a description of a megabyte, and storing it would put a megabyte in the
-     * settings file for a card that shows two lines. The limits are generous relative to
-     * what the card renders, so trimming is invisible in ordinary use.
-     */
-    private fun LinkPreview.clamped(): LinkPreview =
-        copy(
-            title = title.take(MAX_TITLE_CHARS),
-            siteName = siteName?.take(MAX_SITE_CHARS),
-            description = description?.take(MAX_DESCRIPTION_CHARS),
-            imageUrl = imageUrl?.take(MAX_URL_CHARS),
-        )
 
     /**
      * Stores the image bytes for [key] and returns the local path.
@@ -300,7 +272,7 @@ class LinkPreviewCache(
     suspend fun hide(key: String) {
         dataStore.edit { prefs ->
             prefs[codec.hiddenKey(key)] = HIDDEN
-            evictOldestDismissals(prefs)
+            evictOldestDismissals(prefs, codec)
         }
     }
 
@@ -337,3 +309,26 @@ class LinkPreviewCache(
         private const val HIDDEN = "1"
     }
 }
+
+/** Drops dismissal records past the cache bound. */
+private fun evictOldestDismissals(
+    prefs: MutablePreferences,
+    codec: PreviewRecordCodec,
+) {
+    val hidden = prefs.asMap().keys.filter { codec.isHiddenKey(it) }
+    if (hidden.size <= LinkPreviewCache.MAX_ENTRIES) return
+    // Dismissals have no timestamp, so key order determines which ones go.
+    hidden
+        .sortedBy { it.name }
+        .take(hidden.size - LinkPreviewCache.MAX_ENTRIES)
+        .forEach { prefs.remove(it) }
+}
+
+/** A copy with fields limited to the size the card can hold. */
+private fun LinkPreview.clamped(): LinkPreview =
+    copy(
+        title = title.take(LinkPreviewCache.MAX_TITLE_CHARS),
+        siteName = siteName?.take(LinkPreviewCache.MAX_SITE_CHARS),
+        description = description?.take(LinkPreviewCache.MAX_DESCRIPTION_CHARS),
+        imageUrl = imageUrl?.take(LinkPreviewCache.MAX_URL_CHARS),
+    )
