@@ -94,31 +94,42 @@ class PageFetcher(client: HttpClient, private val addresses: HostAddressResolver
     /**
      * Why [url] may not be fetched, or null when it may.
      *
-     * The scheme is checked first, because that is a property of the text; the host
-     * is then checked against what it resolves to. A literal is judged as it stands
-     * and a name is judged by every address it has — a name answering with one
-     * public and one loopback address is refused, because the connection may land
-     * on either.
+     * The order is the point: everything that can be decided from the **text** of the
+     * address is decided first, and only an address that has survived all of it is
+     * resolved. A name is judged by every address it has — a name answering with one
+     * public and one loopback address is refused, because the connection may land on
+     * either — and a literal is judged as it stands.
+     *
+     * So an address that cannot be previewed at all — a scheme nobody fetches, a host
+     * nobody named, credentials nobody wants sent — costs no DNS lookup. That is not
+     * only tidiness: a lookup is a request to somebody else's name server, and an
+     * address the app was never going to fetch is no reason to make one.
      *
      * A reason rather than a throw: the caller has one place that turns a refusal
      * into the exception, so there is one place to read what a refusal means.
      */
     private suspend fun refusalReason(url: String): String? {
-        val scheme = url.substringBefore("://", "").lowercase()
+        // The address is read by Ktor, which is the only parser here: the shape of a
+        // URL — scheme, authority, host, user info, IPv6 brackets — is Ktor's job, and
+        // a second parser would be a second answer to the same question.
+        val parsed = PreviewUrls.parse(url) ?: return "The address is not one a preview can read"
+        val scheme = parsed.protocolOrNull?.name?.lowercase() ?: return "The address is not one a preview can read"
         // Credentials in an address are somebody's login. A preview has no use for them,
         // and this app holds a token for its own backend — none of that belongs at a
         // stranger's site. Ktor does not turn them into an `Authorization` header today,
         // but "the client happens not to" is not a reason to pass them along.
-        val carriesCredentials = url.substringAfter("://").substringBefore('/').contains('@')
-        val host = PreviewUrls.host(url)
-        val resolved = if (host.isBlank() || PublicAddresses.isLiteral(host)) emptyList() else addresses.resolve(host)
-        return when {
-            scheme != "http" && scheme != "https" -> "Only http and https addresses are previewed"
-            carriesCredentials -> "The address carries credentials"
-            host.isBlank() -> "The address names no host"
-            !PublicAddresses.isFetchable(host, resolved) -> "The address is not a public one"
-            else -> null
-        }
+        val carriesCredentials = PreviewUrls.carriesCredentials(url)
+        // An IPv6 literal comes back with its brackets; the address check wants the
+        // address, not the URL spelling of it.
+        val host = parsed.host.orEmpty().removeSurrounding("[", "]")
+        if (scheme != "http" && scheme != "https") return "Only http and https addresses are previewed"
+        if (!PreviewUrls.namesHost(url)) return "The address names no host"
+        if (host.isBlank()) return "The address names no host"
+        if (carriesCredentials) return "The address carries credentials"
+        // The last step, and the only one that leaves the process: a name is looked up
+        // only now, when the address is otherwise eligible.
+        val resolved = if (PublicAddresses.isLiteral(host)) emptyList() else addresses.resolve(host)
+        return if (!PublicAddresses.isFetchable(host, resolved)) "The address is not a public one" else null
     }
 
     /** The `Location` of a redirect response, or null when the response is not one. */

@@ -138,10 +138,54 @@ object PreviewUrls {
      * Requiring the `//` in the input means a string without an authority is refused
      * rather than parsed into someone else's idea of one.
      */
-    private fun parse(url: String): Url? =
+    internal fun parse(url: String): Url? =
         runCatching {
             Url(url).takeIf { url.contains("://") }
         }.getOrNull()
+
+    /**
+     * Whether [url] carries credentials.
+     *
+     * Ktor's own answer is the user and the password it parsed out of the authority —
+     * the shape of the answer, not a guess about it. The raw mark is checked as well:
+     * an address may carry the mark of credentials and no credential (`https://@host/`),
+     * and an address that *looks* like it carries credentials is refused rather than
+     * guessed about — the same fail-closed answer the fetch takes for the credentials
+     * themselves.
+     */
+    internal fun carriesCredentials(url: String): Boolean {
+        val parsed = parse(url) ?: return false
+        if (!parsed.user.isNullOrEmpty() || !parsed.password.isNullOrEmpty()) return true
+        return authority(url).contains('@')
+    }
+
+    /** The authority of [url] as it is written — the part between `//` and the path. */
+    internal fun authority(url: String): String {
+        val afterScheme = url.substringAfter("://", "")
+        val withoutPath = afterScheme.substringBefore('/')
+        val withoutQuery = withoutPath.substringBefore('?')
+        return withoutQuery.substringBefore('#')
+    }
+
+    /**
+     * Whether [url] names a host **as it is written**.
+     *
+     * Ktor fills a default host in for an address whose authority names none:
+     * `https://` and `http://:8080/x` are both read by Ktor as the host
+     * `localhost`, and a lookup of that name is a question about an address nobody
+     * wrote. So the question is asked of the **text** — the authority, without its
+     * credentials and without its port — and an authority that names no host is
+     * refused before anything is looked up.
+     *
+     * The port is what follows the last colon, and the brackets of an IPv6 literal
+     * are not a port: `[::1]:8443` names the host `::1`.
+     */
+    internal fun namesHost(url: String): Boolean {
+        val authority = authority(url)
+        if (authority.isEmpty()) return false
+        val host = authority.substringAfterLast('@').substringBeforeLast(':')
+        return host.isNotEmpty()
+    }
 
     /**
      * Removes `.` and `..` from the path of [url], leaving the rest of it alone.
