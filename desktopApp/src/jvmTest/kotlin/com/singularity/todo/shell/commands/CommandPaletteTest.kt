@@ -210,6 +210,62 @@ class CommandPaletteTest {
             assertNotNull(completed, "the shortcut did not complete the task")
         }
 
+    @Test
+    @DisplayName("the screen under the palette does not answer the click")
+    fun the_screen_under_the_palette_does_not_answer_the_click() =
+        runDesktopAppTest(clock = TEST_CLOCK, overrides = testTimeZoneModule()) { koin ->
+            val taskId = seedTask(koin)
+            tapTab("Today")
+            val checkbox = awaitTag(TestTags.taskCheckbox(TASK_TITLE))
+
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE)
+
+            // The click is a real mouse event, and it lands on the screen that
+            // is under the palette: the checkbox sits to the left of the
+            // palette's own panel, so the click reaches the screen and not the
+            // palette. The palette is an overlay: the screen underneath it is
+            // not a target while it is open, and a click that completed a task
+            // behind the palette would be a click the person never aimed at
+            // that task.
+            checkbox.performClick()
+            waitForIdle()
+
+            assertNull(
+                koin.get<TaskRepository>().get(taskId)?.completedAt,
+                "the screen under the palette answered the click: the palette is an " +
+                    "overlay, and the screen under it is not a target while it is open",
+            )
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+        }
+
+    @Test
+    @DisplayName("a click on a row of the palette runs the command")
+    fun a_click_on_a_row_runs_the_command() =
+        runDesktopAppTest {
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE)
+
+            awaitTag(TestTags.commandPaletteRow("task.create")).performClick()
+
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+        }
+
+    @Test
+    @DisplayName("a click on the screen under the palette closes the palette")
+    fun a_click_outside_the_palette_closes_it() =
+        runDesktopAppTest {
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE)
+
+            // The menu button is in the top bar, above the palette's panel:
+            // the click lands on the scrim, and the scrim closes the palette.
+            awaitTag(TestTags.NAV_MENU_BUTTON).performClick()
+
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+        }
+
     private suspend fun DesktopComposeUiTest.seedTask(koin: Koin) =
         requireNotNull(
             tasks(koin)
