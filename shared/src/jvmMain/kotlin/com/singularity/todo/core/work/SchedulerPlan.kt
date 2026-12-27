@@ -57,6 +57,18 @@ internal class SchedulerPlan(private val clock: Clock, private val zone: TimeZon
     private val armedTags = mutableMapOf<String, String?>()
 
     /**
+     * The moment each job was disarmed, if it was.
+     *
+     * The disarm is what a cancellation does, and the *count* of the cancellations is
+     * what tells a registration that was armed *before* the cancellation from one that
+     * was armed after it. The tag above answers that question for a chain — a chain that
+     * is not the current one does not run — but an immediate run is not a chain: it is
+     * never replaced. What says that an immediate run is stale is the count it was
+     * armed with, and that count travels in its payload.
+     */
+    private val cancelEpochs = mutableMapOf<String, Long>()
+
+    /**
      * The tag of an on-demand registration.
      *
      * An on-demand run is not a chain: it is one registration that runs the job once
@@ -159,10 +171,32 @@ internal class SchedulerPlan(private val clock: Clock, private val zone: TimeZon
      * forgetting the job. A forgotten job is one this process never named — its chain
      * is armed and it continues. A disarmed job is one the user cancelled, and the
      * successor that the running worker is about to arm must not come back.
+     *
+     * The cancellation is also *counted*, so that an immediate run can tell whether it
+     * was armed before the cancellation or after it. The count is what the registration
+     * of an immediate run carries: a run that was armed when the count was *n* and a
+     * count that is *n+1* means the user cancelled in between, and that run is work the
+     * user cancelled. A run that was armed after the cancellation carries the new count
+     * and is a new request — the explicit request of the port's `runNow`.
+     *
+     * A count and not a moment: two commands in the same millisecond are two commands,
+     * and a clock cannot tell them apart.
      */
     fun disarm(jobId: String) {
-        synchronized(armedTags) { armedTags[jobId] = null }
+        synchronized(armedTags) {
+            armedTags[jobId] = null
+            cancelEpochs[jobId] = (cancelEpochs[jobId] ?: 0L) + 1L
+        }
     }
+
+    /**
+     * How often the job was cancelled in this process.
+     *
+     * The number is what the registration of an immediate run carries, so that the run
+     * can be placed on the right side of the cancellation: a count that is *larger* than
+     * the one the run was armed with means the cancellation came after it.
+     */
+    fun cancelEpoch(jobId: String): Long = synchronized(armedTags) { cancelEpochs[jobId] ?: 0L }
 
     /**
      * Whether [tag] is still the job's schedule.

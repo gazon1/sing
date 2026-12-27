@@ -21,6 +21,7 @@ import dev.brewkits.kmpworkmanager.jvm.durable.DurableJvmBackend
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineName
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
@@ -127,15 +128,37 @@ import kotlin.time.Clock
  * between the check and the arming. One lock over the check *and* the arming closes
  * that window.
  *
- * The lock is also what makes a cancellation final. The backend does not stop a running
- * work item, so the generation that is running when the user cancels stays alive until
- * it finishes — and it is that generation that arms the successor. A cancelled job is
- * therefore *disarmed*: the successor finds that the job is armed with nothing, and
- * arms nothing. The chain does not come back, and it does not come back because of a
- * check that could race, but because the check and the arming are one indivisible
- * step.
+ * The lock is also what makes a cancellation final. The backend does not *confirm* the
+ * cancellation of a running work item — it answers `WORK_ITEM_CURRENTLY_EXECUTING` —
+ * so the adapter does not leave the running work to that answer: the worker registers
+ * the coroutine it runs in, and a cancellation of the job cancels the coroutines that
+ * are registered for it. What the work item ends as is the adapter's own doing too: a
+ * cancelled work item is a success, not a failure, so it is neither retried nor
+ * replayed.
+ *
+ * A cancelled job is *disarmed* as well, so the generation that is running finds that
+ * the job is armed with nothing: it does not arm a successor, and — the same check —
+ * it does not do the work either.
+ *
+ * ## The check that comes before the work
+ *
+ * A generation that was replaced must not only fail to arm a successor; it must not do
+ * the work either. The side effect of a replaced schedule — a sync pushed to the server
+ * under a schedule the user has already changed — is the thing a replacement is meant to
+ * prevent, and a check that only guards the *next* generation leaves it in place.
+ *
+ * So the worker asks the adapter before it does anything: the same check that decides
+ * whether a chain may arm its successor decides whether it may run, and the two answers
+ * are one answer — the registration is the current chain of its job, or it is not. The
+ * check, the arming of the successor and the registration of the running worker all
+ * happen under the lock, so a cancellation cannot slip between the check and the work:
+ * it either finds the worker registered and cancels it, or it disarms the job and the
+ * worker never starts.
+ *
+ * An immediate run is not a chain and is not fenced by the generation: it runs once,
+ * arms nothing, and is governed by the cancellation alone.
  */
-@Suppress("TooManyFunctions") // 21 functions: one per decision the adapter makes about the armed chain
+@Suppress("TooManyFunctions") // 33 functions: one per decision the adapter makes about the armed chain
 class KmpWorkManagerBackgroundWorkScheduler(
     private val catalog: BackgroundJobCatalog,
     private val database: RoomDatabase,
@@ -198,6 +221,22 @@ class KmpWorkManagerBackgroundWorkScheduler(
 
     /** The names, the deadlines and the armed state of the schedules. */
     private val plan = SchedulerPlan(clock = clock, zone = zone)
+
+    /**
+     * The coroutines of the workers that are running right now, per job.
+     *
+     * The backend does not *confirm* the cancellation of a running work item — it
+     * answers `WORK_ITEM_CURRENTLY_EXECUTING` — so the adapter does not leave the
+     * running work to that answer: the worker registers its coroutine here before it
+     * does the work, and a cancellation of the job cancels the coroutines that are
+     * registered for it.
+     *
+     * The map is read and written under [chainLock] only. That is what makes the two
+     * races decidable: a worker that registered before the cancellation is cancelled by
+     * it, and a worker that registers after it finds the job disarmed and does not run
+     * at all.
+     */
+    private val runningWorkers = mutableMapOf<String, MutableSet<RunningWorker>>()
 
     override fun schedule(
         jobId: String,
@@ -452,10 +491,27 @@ class KmpWorkManagerBackgroundWorkScheduler(
                     return@withLock
                 }
                 plan.rememberTag(jobId, tag)
+                // The generation that is running right now is stopped: the work it is
+                // doing belongs to the schedule the user has just replaced, and the side
+                // effect of a replaced schedule is the thing a replacement exists to
+                // prevent. The backend does not confirm the cancellation of a running
+                // work item — it answers `WORK_ITEM_CURRENTLY_EXECUTING` — so the
+                // adapter stops it here.
+                cancelRunningWorkers(jobId, generation)
                 // The chain this one replaces is cancelled *after* the new chain is armed:
                 // a crash in between leaves a stale chain behind, which the next start
                 // cancels — the other order would leave the job with no schedule at all.
-                cancelStaleChains(jobId, rows, generation)
+                //
+                // The registrations are asked for again, because the generation that was
+                // running when the replacement arrived may have armed its own successor
+                // in the meantime — and that successor belongs to the chain that is
+                // replaced, so it has to go with it. The rows of the first query cannot
+                // know about it: it was armed after that query.
+                when (val after = queryRegistrations(jobId)) {
+                    is RegistrationQuery.Rows -> cancelStaleChains(jobId, after.rows, generation)
+                    is RegistrationQuery.Failed -> reportQueryFailure(jobId, after)
+                    is RegistrationQuery.Unavailable -> Unit
+                }
             }
         }
     }
@@ -569,9 +625,21 @@ class KmpWorkManagerBackgroundWorkScheduler(
     private suspend fun cancelJob(jobId: String) =
         chainLock.withLock {
             // The job is disarmed whatever the backend says. A cancelled job must not
-            // arm a successor, and the successor is armed by the worker that may be
-            // running right now — the one registration the backend refuses to cancel.
+            // arm a successor, and it must not do the work either: the successor is
+            // armed by the worker that may be running right now, and that worker does
+            // the work before it arms anything.
             plan.disarm(jobId)
+            // The backend does not *confirm* the cancellation of a running work item —
+            // it answers `WORK_ITEM_CURRENTLY_EXECUTING` — so the adapter does not leave
+            // the running work to that answer: the coroutines of the workers that are
+            // running right now are cancelled, and the cancellation reaches the work
+            // itself.
+            //
+            // The workers are registered under this same lock, so there is no window
+            // between the check and the arming of the work: a worker that registered
+            // before this call is cancelled by it, and a worker that registers after it
+            // finds the job disarmed and does not run at all.
+            cancelRunningWorkers(jobId)
             val runtime = runtime() ?: return@withLock
             when (val result = runtime.operations.cancelByWorkerKey(jobId)) {
                 is BackendResult.Success -> {
@@ -580,9 +648,11 @@ class KmpWorkManagerBackgroundWorkScheduler(
 
                 is BackendResult.Rejected -> {
                     if (result.reason == RejectionReason.WORK_ITEM_CURRENTLY_EXECUTING) {
-                        // The work is running; the backend does not stop it, and the job
-                        // is disarmed anyway, so the chain does not come back.
-                        logger.w { "$jobId: a registration of it is running; the cancellation did not stop it" }
+                        // The work is running; the backend does not stop it. The adapter
+                        // has stopped it — the coroutine of the worker was cancelled
+                        // above — and the job is disarmed anyway, so the chain does not
+                        // come back.
+                        logger.w { "$jobId: a registration of it was running; the work was cancelled by the adapter" }
                     } else {
                         logger.e { "$jobId: the scheduler refused the cancellation: ${result.reason}" }
                         crashReporter.report(
@@ -627,6 +697,11 @@ class KmpWorkManagerBackgroundWorkScheduler(
                 generation = 0,
                 parentDue = null,
                 policy = ExistingPolicy.QUEUE_ONE_FOLLOW_UP,
+                // The immediate run carries the count of the cancellations of the job it
+                // was armed at: a cancellation that comes after this point reaches it,
+                // and a cancellation that came before it does not — an explicit request
+                // that follows a cancellation is a new request and runs.
+                payloadGeneration = plan.cancelEpoch(jobId),
             )
         }
 
@@ -647,6 +722,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
         generation: Long,
         parentDue: Long?,
         policy: ExistingPolicy,
+        payloadGeneration: Long = generation,
     ): Boolean {
         // No backend means no registration. The reason was already reported when the
         // backend refused to start, so this is not a second report of the same fact.
@@ -660,7 +736,11 @@ class KmpWorkManagerBackgroundWorkScheduler(
                 workerKey = jobId,
                 inputJson =
                     JobSchedulePayloadCodec.encode(
-                        JobSchedulePayload(schedule = schedule, boundaryEpochMillis = due, generation = generation),
+                        JobSchedulePayload(
+                            schedule = schedule,
+                            boundaryEpochMillis = due,
+                            generation = payloadGeneration,
+                        ),
                     ),
                 // No network constraint: the backend refuses one, and the job's own failure
                 // is what a missing network looks like.
@@ -701,26 +781,175 @@ class KmpWorkManagerBackgroundWorkScheduler(
     }
 
     /**
-     * Arms the successor of the generation that just fired.
+     * The verdict on the registration the worker is about to run, taken before the work.
      *
-     * Called by the worker *before* the work runs, so the schedule survives a crash and a
-     * terminal failure. A generation whose schedule is no longer the job's current one does
-     * not arm anything: the schedule was replaced while the job ran, and the old chain must
-     * not come back.
+     * The worker asks here for two reasons. The first is the side effect: a registration
+     * that was replaced must not push anything to the server under a schedule the user has
+     * already changed — and the check that decides whether a chain may arm its successor
+     * is the same check, so the two answers cannot drift apart. The second is the
+     * cancellation: the worker is registered as running under the same lock, so a
+     * cancellation either finds the worker here and cancels it, or it disarms the job and
+     * the worker never starts.
+     *
+     * An immediate run is not a chain: it is not fenced by the generation, and it arms
+     * nothing. It is registered as running all the same — a cancellation reaches it like
+     * it reaches any other work.
+     */
+    private suspend fun beginExecution(
+        jobId: String,
+        payload: JobSchedulePayload,
+        worker: Job,
+    ): ExecutionVerdict =
+        chainLock.withLock {
+            if (payload.schedule is JobSchedule.OnDemand) {
+                // An immediate run is not a chain: it is never replaced by a schedule, and
+                // it carries no generation of its own. What says that it is stale is the
+                // count of the cancellations of the job: a count that is larger than the one
+                // the run was armed with means the user cancelled in between, and this run
+                // is work the user cancelled.
+                if (plan.cancelEpoch(jobId) > payload.generation) {
+                    logger.d { "$jobId: the immediate run was armed before the cancellation; it does not run" }
+                    return@withLock ExecutionVerdict.Replaced
+                }
+                // An immediate run is no chain: it carries no chain generation, so a
+                // replacement does not stop it — only a cancellation does.
+                registerRunning(jobId, worker, chainGeneration = null)
+                return@withLock ExecutionVerdict.Current
+            }
+            when (val fence = fence(jobId, payload)) {
+                is ExecutionVerdict.Replaced -> return@withLock fence
+                is ExecutionVerdict.Unknown -> return@withLock fence
+                ExecutionVerdict.Current -> Unit
+            }
+            // The chain is the current one: it arms its successor before the work runs, and
+            // the work runs.
+            armSuccessorLocked(jobId, payload)
+            registerRunning(jobId, worker, payload.generation)
+            ExecutionVerdict.Current
+        }
+
+    /**
+     * The worker is done: the registration of [worker] is dropped.
+     *
+     * The worker calls this from its `finally`, in a context that cannot be cancelled —
+     * a cancelled worker must still give its registration back, or the job would keep a
+     * coroutine that is already dead.
+     */
+    private suspend fun endExecution(
+        jobId: String,
+        worker: Job,
+    ) {
+        chainLock.withLock { unregisterRunning(jobId, worker) }
+    }
+
+    /** Registers the coroutine of a worker that is about to do the work. */
+    private fun registerRunning(
+        jobId: String,
+        worker: Job,
+        chainGeneration: Long?,
+    ) {
+        runningWorkers.getOrPut(jobId) { mutableSetOf() }.add(RunningWorker(worker, chainGeneration))
+    }
+
+    /** Drops the registration of a worker that is done. */
+    private fun unregisterRunning(
+        jobId: String,
+        worker: Job,
+    ) {
+        val workers = runningWorkers[jobId] ?: return
+        workers.removeAll { it.job == worker }
+        if (workers.isEmpty()) runningWorkers.remove(jobId)
+    }
+
+    /**
+     * Stops the workers of [jobId] that are running right now.
+     *
+     * The backend does not *confirm* the cancellation of a running work item — it
+     * answers `WORK_ITEM_CURRENTLY_EXECUTING` — so the adapter does not leave the
+     * running work to that answer: the worker runs the job in a coroutine of its own, and
+     * cancelling that coroutine is what reaches the work. The job's own `run` sees the
+     * cancellation and stops.
+     *
+     * [generation] narrows the stop to the workers of the chains that are older than it:
+     * a replacement stops the generation it replaces, and an immediate run — which is no
+     * chain and carries no generation — is never stopped by a replacement.
+     */
+    private fun cancelRunningWorkers(
+        jobId: String,
+        generation: Long? = null,
+    ) {
+        runningWorkers[jobId]
+            ?.filter { generation == null || (it.chainGeneration != null && it.chainGeneration < generation) }
+            ?.forEach { worker ->
+                worker.job.cancel(WorkCancelledByApplication(jobId))
+            }
+    }
+
+    /**
+     * Whether the registration of the job is the current one — the whole of the fence.
      *
      * The check has two halves, and both of them are needed. The first is this process's own
      * memory of the schedule: a job the user cancelled, or a schedule this process replaced,
-     * is remembered here and the successor of the old chain is refused. The second is the
-     * durable one: the chain may only continue itself while it is still the newest chain of
-     * its job. A process that died between arming a new chain and cancelling the old one
-     * comes back with no memory of either — and the old chain, which is still armed, must
-     * not come back either. The generation in the registration's own id is what answers
-     * that, and it answers it the same way in every process.
+     * is remembered here and the old chain is refused. The second is the durable one: a
+     * chain may only continue itself while it is still the newest chain of its job. A
+     * process that died between arming a new chain and cancelling the old one comes back
+     * with no memory of either — and the old chain, which is still armed, must not run
+     * either. The generation in the registration's own id is what answers that, and it
+     * answers it the same way in every process.
      *
-     * A cancelled job arms nothing either — and that is the case the backend cannot do for
-     * us: it refuses to cancel a running work item, so the running generation is still
-     * there when it finishes, and it is this call that would put the chain back. The
-     * disarm is what stops it.
+     * A backend that cannot be asked is not a backend that has nothing: the answer is
+     * [ExecutionVerdict.Unknown], and the work waits for an answer that comes.
+     */
+    private suspend fun fence(
+        jobId: String,
+        payload: JobSchedulePayload,
+    ): ExecutionVerdict {
+        val tag = plan.tagOf(payload.schedule)
+        if (!plan.isCurrentTag(jobId, tag)) {
+            logger.d { "$jobId: the schedule changed while the job waited; the old chain does not run" }
+            return ExecutionVerdict.Replaced
+        }
+        val generation = payload.generation
+        if (generation < FIRST_GENERATION) {
+            // A registration that carries no generation cannot prove that its chain is the
+            // current one, and a chain that cannot prove it may neither continue itself nor
+            // do the work.
+            logger.d { "$jobId: the registration carries no generation; the chain does not run" }
+            return ExecutionVerdict.Replaced
+        }
+        val runtime = runtime() ?: return ExecutionVerdict.Unknown("the backend is not available")
+        return when (val query = allRegistrations(runtime, jobId)) {
+            is RegistrationQuery.Failed -> {
+                reportQueryFailure(jobId, query)
+                ExecutionVerdict.Unknown(query.reason)
+            }
+
+            is RegistrationQuery.Unavailable -> {
+                logger.e { "$jobId: the registrations are unknown (${query.reason}); the chain does not run" }
+                ExecutionVerdict.Unknown(query.reason)
+            }
+
+            is RegistrationQuery.Rows -> {
+                val current = currentGeneration(jobId, query.rows)
+                if (generation < current) {
+                    logger.d {
+                        "$jobId: the chain of generation $generation was replaced by generation $current; it does not run"
+                    }
+                    ExecutionVerdict.Replaced
+                } else {
+                    ExecutionVerdict.Current
+                }
+            }
+        }
+    }
+
+    /**
+     * Arms the successor of the generation that just fired.
+     *
+     * The successor is armed *before* the work runs, so the schedule survives a crash and
+     * a terminal failure. A generation whose schedule is no longer the job's current one
+     * does not arm anything: the schedule was replaced while the job ran, and the old
+     * chain must not come back.
      *
      * The check and the arming happen under [chainLock], and the worker runs on the
      * backend's own coroutine: without the lock, a replacement that arrived between the
@@ -730,43 +959,29 @@ class KmpWorkManagerBackgroundWorkScheduler(
         jobId: String,
         payload: JobSchedulePayload,
     ) = chainLock.withLock {
-        val boundary = payload.boundaryEpochMillis ?: return@withLock
-        val tag = plan.tagOf(payload.schedule)
-        if (!plan.isCurrentTag(jobId, tag)) {
-            logger.d { "$jobId: the schedule changed while the job ran; the old chain does not re-arm" }
-            return@withLock
-        }
-        val generation = payload.generation
-        if (generation < FIRST_GENERATION) {
-            // A registration that carries no generation cannot prove that its chain is the
-            // current one, and a chain that cannot prove it may not continue itself.
-            logger.d { "$jobId: the registration carries no generation; the chain does not re-arm" }
-            return@withLock
-        }
-        val runtime = runtime() ?: return@withLock
-        when (val query = allRegistrations(runtime, jobId)) {
-            is RegistrationQuery.Failed -> {
-                reportQueryFailure(jobId, query)
-                return@withLock
-            }
+        if (fence(jobId, payload) !is ExecutionVerdict.Current) return@withLock
+        armSuccessorLocked(jobId, payload)
+    }
 
-            is RegistrationQuery.Unavailable -> {
-                logger.e { "$jobId: the registrations are unknown (${query.reason}); the chain does not re-arm" }
-                return@withLock
-            }
-
-            is RegistrationQuery.Rows -> {
-                val current = currentGeneration(jobId, query.rows)
-                if (generation < current) {
-                    logger.d {
-                        "$jobId: the chain of generation $generation was replaced by generation $current; it does not re-arm"
-                    }
-                    return@withLock
-                }
-            }
-        }
-        val due = plan.nextDue(payload.schedule, boundary, plan.nowMillis()) ?: return@withLock
-        arm(jobId, payload.schedule, due, generation, parentDue = boundary, policy = ExistingPolicy.KEEP)
+    /**
+     * Arms the successor of a generation that is known to be the current one.
+     *
+     * The caller holds [chainLock] and has already asked the fence.
+     */
+    private suspend fun armSuccessorLocked(
+        jobId: String,
+        payload: JobSchedulePayload,
+    ): Boolean {
+        val boundary = payload.boundaryEpochMillis ?: return false
+        val due = plan.nextDue(payload.schedule, boundary, plan.nowMillis()) ?: return false
+        return arm(
+            jobId,
+            payload.schedule,
+            due,
+            payload.generation,
+            parentDue = boundary,
+            policy = ExistingPolicy.KEEP,
+        )
     }
 
     /**
@@ -946,7 +1161,11 @@ class KmpWorkManagerBackgroundWorkScheduler(
                         workerFactory =
                             CatalogWorkerFactory(
                                 catalog = catalog,
-                                armSuccessor = { id, payload -> armSuccessor(id, payload) },
+                                gate =
+                                    WorkerGate(
+                                        begin = { jobId, payload, worker -> beginExecution(jobId, payload, worker) },
+                                        end = { jobId, worker -> endExecution(jobId, worker) },
+                                    ),
                                 crashReporter = crashReporter,
                                 logger = logger,
                             ),
@@ -1015,6 +1234,17 @@ class KmpWorkManagerBackgroundWorkScheduler(
         }
     }
 }
+
+/**
+ * A worker that is running right now: the coroutine it runs in and the generation it
+ * belongs to.
+ *
+ * The generation is what tells a replacement from a cancellation apart. A replacement
+ * stops the generations that are older than the one it arms; a cancellation stops every
+ * generation of the job, and an immediate run — which is no chain and carries no chain
+ * generation — is stopped by a cancellation but not by a replacement.
+ */
+private class RunningWorker(val job: Job, val chainGeneration: Long?)
 
 /**
  * The library's clock is a [java.time.Clock]; the application owns a [kotlin.time.Clock].

@@ -85,7 +85,10 @@ up running the same job. So a failed query arms nothing, cancels nothing and rep
 `background_job.query_failed`; the schedule is left exactly as it was. The same holds
 for the arming itself: a registration that was refused is reported
 (`background_job.arm_failed`) and the chain it was to replace stays armed — a failed
-replacement is not a replacement.
+replacement is not a replacement. The same answer governs the *work*: a registration whose
+current chain the backend cannot name does not do the work either, and is retried so that
+the question is asked again with a backend that answers. A registration that may be stale
+is not run on the chance that it is not.
 
 **One chain at a time, even under a race.** Every path that changes the armed chain —
 the `schedule` command, the `cancel` command, the immediate run, and the successor the
@@ -93,11 +96,28 @@ worker arms before it does the work — runs under one lock. The worker runs on 
 backend's own coroutine, not on the command processor's, so a sequential processor alone
 would not be enough: the old worker could check the current tag and the replacement could
 arrive in between the check and the arming. The lock covers the check *and* the
-arming.
+arming — and the check that decides whether the *work* may run, and the registration of
+the running worker, so that a cancellation cannot slip between the check and the work:
+it either finds the worker registered and cancels it, or it disarms the job and the
+worker never starts.
 
 **A replaced chain cannot come back.** The tag a job is armed with is remembered per
 process, and the successor of a generation is armed only under the tag that is still
 current. A generation whose schedule was replaced while the job ran arms nothing.
+
+**A replaced chain does not do the work either.** The successor was not the only thing a
+stale generation could do: the *work* is the side effect of a schedule the user has
+already changed, and that is what a replacement exists to prevent. So the worker asks the
+adapter before it does anything, and the answer is the same check that decides whether the
+chain may arm its successor — the registration is the current chain of its job, or it is
+not. A registration that was replaced, or whose chain the backend cannot name, ends
+without doing the work: a replaced one as a success, an unknown one as a retry.
+
+An immediate run is not a chain and is not fenced by the generation: it runs once, arms
+nothing, and is governed by the cancellation alone. What says that an immediate run is
+stale is the *count* of the cancellations of the job it was armed at — a count that is
+larger than the one it carries means the user cancelled in between, and the run is work
+the user cancelled.
 
 **A replacement survives a crash.** Replacing a schedule is two operations — arming the
 new chain and cancelling the old one — and the backend has no transaction that spans
@@ -115,18 +135,26 @@ start cancels; the opposite order would leave the job with no schedule at all. A
 registration that carries no generation — an immediate run, or a registration of a build
 that predates the generation — is never a chain and arms nothing.
 
-**A cancelled job arms nothing either.** The backend does not stop a running work item,
-so the generation that is running when the user cancels stays alive until it finishes —
-and it is that generation that arms the successor. A cancellation therefore *disarms*
-the job: the successor finds the job armed with nothing and arms nothing. A cancelled
-chain does not come back, and it does not come back because of a check that could race,
-but because the check and the arming are one indivisible step.
+**A cancelled job arms nothing either.** A cancellation *disarms* the job: the successor
+of the generation that is running finds the job armed with nothing and arms nothing. A
+cancelled chain does not come back, and it does not come back because of a check that
+could race, but because the check and the arming are one indivisible step.
+
+**A cancelled job stops the work that is running.** The backend does not stop a running
+work item — it answers `WORK_ITEM_CURRENTLY_EXECUTING` — so the adapter does not leave
+the running work to that answer: the worker registers the coroutine it runs in, and a
+cancellation of the job cancels the coroutines registered for it. The cancellation reaches
+the work itself, so a job that was cancelled does not go on doing network calls and
+writes. What the work item ends as is the adapter's own doing too: a cancelled work item
+is a success and not a failure, so it is neither retried nor replayed, and the
+cancellation is not reported as a crash. A replacement stops the generation it replaces
+the same way: the work of a schedule the user has already changed does not go on.
 
 What the adapter deliberately does **not** do: it does not treat a refused cancellation
 of a *running* registration as a failed cancellation. The backend says so explicitly
-(`WORK_ITEM_CURRENTLY_EXECUTING`), and the job is disarmed anyway, so the running
-generation cannot restore the chain. Every other refusal or failure *is* reported
-(`background_job.cancel_failed`).
+(`WORK_ITEM_CURRENTLY_EXECUTING`), and the adapter has stopped that work itself; the job
+is disarmed anyway, so the running generation cannot restore the chain. Every other
+refusal or failure *is* reported (`background_job.cancel_failed`).
 
 ## The push and the periodic schedule are one job
 
@@ -173,7 +201,9 @@ scheduler's own close needs it — the lease is released *in* it.
   each generation arms its successor *before* it does the work, so a crash, a terminal
   failure or a restart of the application leaves the schedule armed. The schedule lives
   in the application's own Room database, so it survives a restart of the application —
-  which the delay loop that used to drive the desktop's periodic sync never did.
+  which the delay loop that used to drive the desktop's periodic sync never did. A
+  generation that is not the current one does not do the work either: the fence is taken
+  before the work, and not only before the next generation.
 - **Network eligibility** is a platform concern. Android asks WorkManager for a
   connected network. The desktop backend has no operating system behind it and refuses
   a network constraint outright, so the desktop does not claim the network is up: a job
