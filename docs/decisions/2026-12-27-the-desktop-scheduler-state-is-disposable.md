@@ -151,6 +151,28 @@ disposable, because it was never persisted.
    to replace stays armed. A decision made on an unknown state is how two chains
    end up running the same job, so no decision is made on one.
 
+9. **Which chain is current is durable, and it is in the id.** Replacing a schedule
+   is two operations — arming the new chain and cancelling the old one — and the
+   backend has no transaction that spans them. A process that dies between them
+   leaves *both* chains armed, and the process that comes back remembers neither:
+   the tag the adapter remembers per process is gone with the process, so the stale
+   chain looks current and arms its own successor again. The chains are therefore
+   told apart by a **generation**, which is part of the registration's own id —
+   `bg-<jobId>@<tag>@<generation>@<parentDue>` — and therefore in the backend's own
+   tables. The current chain of a job is the chain with the highest generation among
+   its registrations, and a chain that is not the current one may not arm a
+   successor, whatever any process remembers about the schedule.
+
+   The id is the only durable primitive the library exposes: its query answers with
+   ids and states and carries no payload, no tags and no key-value store, so a
+   generation that is not in the id is not durable. The order of the two operations
+   is the other half of it: the new chain is armed **first** and the old one is
+   cancelled **afterwards**, so a crash in between leaves a stale chain that the next
+   start cancels, rather than a job with no schedule at all. A registration that
+   carries no generation — an immediate run, or a registration of a build that
+   predates the generation — is never a chain and arms nothing; the old state is
+   disposable, and this is where that decision is paid off.
+
 ## The state-by-state disposition
 
 The audit asks for every category of scheduler state to have an explicit disposition.
@@ -162,7 +184,7 @@ published backend of v4.2.1.
 | State category | In the old implementation | In the new backend | Disposition |
 |---|---|---|---|
 | Pending / enqueued work | A live coroutine in `scheduled: MutableMap<String, Job>` — process memory, gone with the process | A row in `kmp_scheduler_task` (`status = ENQUEUED`) and its state in `kmp_work_meta` | **Nothing to migrate** — there was no durable copy. The new build arms its own rows from the catalogue at start-up |
-| Stable work ids | The job id was the map key; a registration had no id of its own | `work_id` = `bg-<jobId>@<tag>@<parentDue>`, the primary key of the task row; a successor's id is fixed by the due of the generation that armed it | **No identity to preserve.** The ids are derived, not inherited; a retry keeps the same id and moves `attempt` instead |
+| Stable work ids | The job id was the map key; a registration had no id of its own | `work_id` = `bg-<jobId>@<tag>@<generation>@<parentDue>`, the primary key of the task row; the generation tells the chains of a job apart, and a successor's id is fixed by the due of the generation that armed it | **No identity to preserve.** The ids are derived, not inherited; a retry keeps the same id and moves `attempt` instead |
 | Due times, recurrence anchors, triggers | `delay(interval)` inside the loop; a wall-clock boundary recomputed after each run — nothing stored | `due_at_ms` in the task row, the trigger and the boundary in `payload_json`, the phase in the id | **Nothing to migrate.** The old anchor had no stored origin, so it could not be carried over; the new one re-derives its boundary from the clock at start-up |
 | Attempts, retry metadata, terminal states | None. A throw killed the loop, an outcome was logged and reported; there was no attempt counter, no back-off and no terminal marker | `kmp_work_meta.attempt` / `last_error` / `terminal`, the `kmp_work_execution` rows, and the adapter's `Constraints(maxRetries = 3, backoffDelayMs = 30 s)` — four attempts in total | **Nothing to migrate; the semantics are new.** The old scheduler had no retry budget, so no budget can be weakened by the cutover |
 | Claimed / running work, lease, owner | `inFlight: MutableSet<String>` — ids in memory, released when the coroutine ended | `kmp_scheduler_task.status` / `claim_owner` / `lease_expires_at_ms`, and `kmp_scheduler_owner` for the database's single owner | **Nothing to migrate.** A run in flight at the cutover died with the process; there is no lease to inherit. A claimed row is recovered by letting its lease expire (fencing), never by replaying a side effect |

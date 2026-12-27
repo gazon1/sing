@@ -200,6 +200,40 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         }
 
     @Test
+    fun aJobThatIsCancelledWhileItRunsDoesNotArmASuccessor() =
+        runBlocking {
+            // The backend does not stop a running work item, so a cancellation that
+            // arrives while the work runs cannot be carried out by the backend. The
+            // chain is therefore disarmed in the process instead — and the run that is
+            // already on its way must not leave a successor behind: a cancelled job that
+            // comes back is a job the user cancelled and that keeps running.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val catalog = TestCatalog(listOf(job), blockedJob = job.id)
+            val scheduler = scheduler(catalog, fixture.database(), newScope())
+
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+
+            clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+            assertTrue(awaitLatch(catalog.entered), "the work was never claimed")
+
+            // The user cancels while the work is running.
+            scheduler.cancel(job.id)
+            scheduler.awaitIdle()
+
+            catalog.release.countDown()
+            withTimeout(RUN_TIMEOUT) { job.finished.await() }
+
+            // The chain did not continue itself: the registration that fired is the only
+            // one of the chain — there is no successor behind it.
+            val registrations = scheduler.registrationsOf(job.id)
+            val chain = registrations.map { it.id }.filter { it.startsWith("bg-sync-push@p3600000@1@") }
+            assertEquals(1, chain.size, "the cancelled chain came back: $chain")
+            assertEquals("bg-sync-push@p3600000@1@first", chain.single())
+        }
+
+    @Test
     fun aDifferentScheduleReplacesTheOldChain() =
         runBlocking {
             // A job runs on one schedule, not on two. The old chain is cancelled when a
@@ -429,10 +463,222 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
 
             val ids = scheduler.registrationsOf(job.id).map { it.id }.toSet()
             assertEquals(
-                setOf("bg-sync-push@p3600000@first", "bg-sync-push@d3:0@first"),
+                setOf("bg-sync-push@p3600000@1@first", "bg-sync-push@d3:0@2@first"),
                 ids,
                 "the old chain came back",
             )
+        }
+
+    @Test
+    fun aChainThatWasReplacedBeforeTheOldOneWasCancelledDoesNotSurviveTheRestart() =
+        runBlocking {
+            // The window a crash leaves behind: the new chain is armed, the old one is
+            // still armed, and the process that knows about the replacement is gone.
+            // After the restart exactly one chain may continue — the newer one — and the
+            // stale one must not run at its own deadline any more.
+            val fixture = newFixture(onDisk = true)
+            val database = fixture.database()
+            val scope = newScope()
+            val job = TestJob("sync-push")
+            val probe = TestJob("probe")
+            val catalog = TestCatalog(listOf(job, probe))
+
+            val first = scheduler(catalog, database, scope)
+            first.schedule(job.id, JobSchedule.Periodic(HOUR))
+            first.awaitIdle()
+            // The crash: the new chain is armed and the old one is not cancelled.
+            first.armChainWithoutCancelling(job.id, JobSchedule.Daily(3, 0))
+            first.awaitIdle()
+
+            val armed = first.registrationsOf(job.id)
+            assertEquals(2, armed.size, "the crash window was not reproduced: $armed")
+            assertTrue(
+                armed.all { it.state.kind == TaskState.Kind.ENQUEUED },
+                "the crash window was not reproduced: $armed",
+            )
+
+            // The process dies here: nothing is cancelled and nothing is remembered.
+            first.close()
+            database.close()
+
+            // The application starts again over the same file.
+            val reopened = fixture.reopen()
+            val second = scheduler(catalog, reopened, scope)
+
+            // The first command opens the backend, and opening the backend is what runs
+            // the recovery: the chains that a newer chain has replaced are cancelled
+            // there — whether or not the application asks for a schedule of that job.
+            // The schedule of the *probe* opens it here on purpose: a job whose
+            // schedule the application asks for again would have its stale chain
+            // cancelled by that request instead, and the recovery would go untested.
+            second.schedule(probe.id, JobSchedule.Daily(1, 30))
+            second.awaitIdle()
+
+            val afterRestart = second.registrationsOf(job.id)
+            assertEquals(2, afterRestart.size, "the registrations changed: $afterRestart")
+            val stale = afterRestart.first { it.id.contains("@p3600000@") }
+            val current = afterRestart.first { it.id.contains("@d3:0@") }
+            assertEquals(
+                TaskState.Kind.CANCELLED,
+                stale.state.kind,
+                "the stale chain was not cancelled: $afterRestart",
+            )
+            assertEquals(
+                TaskState.Kind.ENQUEUED,
+                current.state.kind,
+                "the current chain was cancelled: $afterRestart",
+            )
+
+            // The probe is due after the stale chain's deadline and before the current
+            // chain's one, so its running is the proof that the engine polled past the
+            // stale deadline without picking the stale chain up.
+            clock.setNow(Instant.parse("2026-03-01T01:30:00Z"))
+            withTimeout(RUN_TIMEOUT) { probe.finished.await() }
+            assertFalse(job.finished.isCompleted, "the stale chain ran")
+        }
+
+    @Test
+    fun aChainThatWasReplacedDoesNotArmASuccessorOfItsOwn() =
+        runBlocking {
+            // The generation is the durable veto. The chain that was replaced may not arm
+            // its successor, even though this process still remembers the schedule the
+            // chain was armed with: the worker of the old chain runs after the
+            // replacement and tries.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val catalog = TestCatalog(listOf(job), blockedJob = job.id)
+            val scheduler = scheduler(catalog, fixture.database(), newScope())
+
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+            // The same crash window, inside this process: the new chain is armed and the
+            // old one is not cancelled — and this process still remembers the old tag.
+            scheduler.armChainWithoutCancelling(job.id, JobSchedule.Daily(3, 0))
+            scheduler.awaitIdle()
+
+            clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+            assertTrue(awaitLatch(catalog.entered), "the work was never claimed")
+            catalog.release.countDown()
+            withTimeout(RUN_TIMEOUT) { job.finished.await() }
+
+            // The old chain did not arm a successor of its own: the successor of the
+            // generation that fired would be a third registration.
+            val ids = scheduler.registrationsOf(job.id).map { it.id }.toSet()
+            assertEquals(
+                setOf("bg-sync-push@p3600000@1@first", "bg-sync-push@d3:0@2@first"),
+                ids,
+                "the replaced chain armed a successor",
+            )
+        }
+
+    @Test
+    fun theCurrentChainArmsItsSuccessor() =
+        runBlocking {
+            // The other half of the veto: the chain that *is* the current one continues
+            // itself, so the generation does not stop the schedule — it stops the stale
+            // one.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+            val armed = scheduler.registrationsOf(job.id).single()
+
+            // The worker of the chain arms its successor before it does the work.
+            val boundary = clock.now().toEpochMilliseconds() + HOUR.inWholeMilliseconds
+            scheduler.armSuccessor(
+                job.id,
+                JobSchedulePayload(JobSchedule.Periodic(HOUR), boundary, 1),
+            )
+
+            val ids = scheduler.registrationsOf(job.id).map { it.id }.toSet()
+            assertEquals(2, ids.size, "the chain did not continue itself: $ids")
+            assertTrue(
+                ids.any { it.startsWith("bg-sync-push@p3600000@1@") && it != armed.id },
+                "the chain did not continue itself: $ids",
+            )
+        }
+
+    @Test
+    fun theSameScheduleIsArmedOnce() =
+        runBlocking {
+            // A repeated call must not stack a second chain, and it must not move the
+            // deadline of the chain that is armed.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+            val armed = scheduler.registrationsOf(job.id).single()
+
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+
+            val after = scheduler.registrationsOf(job.id)
+            assertEquals(1, after.size, "the schedule was armed twice: $after")
+            assertEquals(armed.id, after.single().id, "the armed registration changed")
+        }
+
+    @Test
+    fun aQueryThatFailsIsNotAnEmptyListOfRegistrations() =
+        runBlocking {
+            // "Nothing is registered" and "the backend could not say" are two different
+            // answers, and only one of them is an answer. A query that fails arms nothing
+            // and cancels nothing — and says so.
+            val fixture = newFixture()
+            val database = fixture.database()
+            val job = TestJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), database, newScope())
+
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+
+            // The database the registrations live in is gone: the query cannot be
+            // answered any more.
+            database.close()
+
+            scheduler.schedule(job.id, JobSchedule.Daily(3, 0))
+            scheduler.awaitIdle()
+
+            assertTrue(
+                reported.any { it.second == "background_job.query_failed" },
+                "the failed query was not reported: $reported",
+            )
+        }
+
+    @Test
+    fun aSchedulerThatWasRefusedTheOwnershipTriesAgainWhenTheLeaseIsFree() =
+        runBlocking {
+            // A backend that is not there *yet* is not a backend that is never there: the
+            // next command tries again, and the schedule is armed once the lease is free.
+            val fixture = newFixture()
+            val database = fixture.database()
+            val scope = newScope()
+            val job = TestJob("sync-push")
+            val catalog = TestCatalog(listOf(job))
+
+            val owner = scheduler(catalog, database, scope)
+            owner.schedule(job.id, JobSchedule.Periodic(HOUR))
+            owner.awaitIdle()
+
+            val intruder = scheduler(catalog, database, scope)
+            intruder.schedule(job.id, JobSchedule.Periodic(HOUR))
+            intruder.awaitIdle()
+            assertTrue(
+                reported.any { it.second == "background_job.backend_unavailable" },
+                "the refused ownership was not reported: $reported",
+            )
+
+            // The owner gives the lease back on the way out.
+            owner.close()
+
+            intruder.schedule(job.id, JobSchedule.Periodic(HOUR))
+            intruder.awaitIdle()
+
+            val registrations = intruder.registrationsOf(job.id)
+            assertEquals(1, registrations.size, "the schedule was not armed after the retry: $registrations")
         }
 
     @AfterEach

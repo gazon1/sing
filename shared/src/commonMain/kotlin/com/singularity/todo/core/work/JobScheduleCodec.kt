@@ -103,35 +103,60 @@ data class JobSchedulePayload(
     val schedule: JobSchedule,
     /** The epoch millis of the boundary this registration fires on, if it has one. */
     val boundaryEpochMillis: Long? = null,
+    /**
+     * The generation of the chain this registration belongs to.
+     *
+     * A chain is a sequence of one-shot registrations that keep one schedule alive. Every
+     * replacement of a schedule starts a **new** chain, and the generation is what tells
+     * the chains apart — durably, in the registration's own id, so that a process which
+     * died halfway through a replacement can still tell which chain is the current one.
+     *
+     * The generation is not decoration: it is what stops a chain that was replaced from
+     * arming its own successor after the fact. A chain may only arm a successor while it
+     * is still the newest chain of its job.
+     *
+     * Zero is the generation of a registration that carries none: an immediate run, and any
+     * payload written before the generation was part of the grammar. Such a registration is
+     * never a chain, and it never arms anything.
+     */
+    val generation: Long = 0,
 )
 
 /**
  * Encodes a [JobSchedulePayload] into the string the registration carries.
  *
- * The grammar is [JobScheduleCodec]'s, followed by `|` and the boundary. The separator is
- * read from the *end* of the string, because the schedule part contains `:` and the
- * boundary may not be there at all — a periodic registration has no boundary.
+ * The grammar is [JobScheduleCodec]'s, followed by `|`, the boundary and `|`, the
+ * generation. The schedule part contains `:` and never a `|`, so the string splits into at
+ * most three parts.
+ *
+ * A payload written before the generation was part of the grammar has two parts and decodes
+ * to the generation zero — a registration that is not a chain and arms nothing. That is the
+ * safe reading of an old payload: the chain it belonged to was replaced, and a chain that
+ * cannot prove it is the current one may not continue itself.
  */
 object JobSchedulePayloadCodec {
     private const val SEPARATOR = '|'
 
+    /** The number of parts a payload has: the schedule, the boundary and the generation. */
+    private const val PARTS = 3
+
     fun encode(payload: JobSchedulePayload): String =
         JobScheduleCodec.encode(payload.schedule) +
             SEPARATOR +
-            payload.boundaryEpochMillis?.toString().orEmpty()
+            payload.boundaryEpochMillis?.toString().orEmpty() +
+            SEPARATOR +
+            payload.generation.toString()
 
     /**
      * Decodes a payload. Never throws: an unreadable payload is an [JobSchedule.OnDemand]
      * with no boundary, which runs the job once and arms nothing.
      */
     fun decode(encoded: String): JobSchedulePayload {
-        val separator = encoded.lastIndexOf(SEPARATOR)
-        if (separator < 0) {
-            return JobSchedulePayload(JobScheduleCodec.decode(encoded), null)
-        }
+        val parts = encoded.split(SEPARATOR, limit = PARTS)
         return JobSchedulePayload(
-            schedule = JobScheduleCodec.decode(encoded.substring(0, separator)),
-            boundaryEpochMillis = encoded.substring(separator + 1).toLongOrNull(),
+            schedule = JobScheduleCodec.decode(parts[0]),
+            boundaryEpochMillis = parts.getOrNull(1)?.toLongOrNull(),
+            generation = parts.getOrNull(2)?.toLongOrNull() ?: 0,
         )
     }
 }

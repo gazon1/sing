@@ -15,6 +15,7 @@ import dev.brewkits.kmpworkmanager.background.domain.ExistingPolicy
 import dev.brewkits.kmpworkmanager.background.domain.QueriedTask
 import dev.brewkits.kmpworkmanager.background.domain.TaskState
 import dev.brewkits.kmpworkmanager.background.domain.TaskTrigger
+import dev.brewkits.kmpworkmanager.background.domain.kind
 import dev.brewkits.kmpworkmanager.jvm.durable.DurableBackendConfig
 import dev.brewkits.kmpworkmanager.jvm.durable.DurableJvmBackend
 import kotlinx.coroutines.CompletableDeferred
@@ -59,11 +60,25 @@ import kotlin.time.Clock
  * ## How a schedule survives a retry
  *
  * The id of a registration names the generation it belongs to: `bg-<job>@<schedule>@<due of
- * the generation that armed it>`. The successor of a generation is therefore always the same
- * registration, whatever the attempt count is — a retry arms the same successor under the
- * same id, and the *keep* policy leaves the armed timer alone instead of adding a second
- * one. The id of the generation that armed it is fixed in its payload, which is what makes
- * the successor's id stable across attempts.
+ * the chain that armed it>@<due of the registration that armed it>`. The successor of a
+ * generation is therefore always the same registration, whatever the attempt count is — a
+ * retry arms the same successor under the same id, and the *keep* policy leaves the armed
+ * timer alone instead of adding a second one. The id of the registration that armed it is
+ * fixed in its payload, which is what makes the successor's id stable across attempts.
+ *
+ * ## How a replacement survives a crash
+ *
+ * Replacing a schedule is two operations: arming the new chain and cancelling the old one.
+ * They cannot be one atomic operation — the backend has no transaction that spans them —
+ * and a process that dies between them leaves *both* chains armed. The adapter must not
+ * answer that state with a guess, so the chains are told apart by a **generation** that is
+ * part of the registration's own id: the current chain of a job is the chain with the
+ * highest generation, and a chain that is not the current one may not arm a successor —
+ * whatever any process remembers about the schedule.
+ *
+ * The order is the other half of it: the new chain is armed **first** and the old one is
+ * cancelled afterwards. A crash in between leaves a stale chain behind, which the next
+ * start cancels — the opposite order would leave the job with no schedule at all.
  *
  * ## What the port's methods mean here
  *
@@ -98,6 +113,9 @@ import kotlin.time.Clock
  * - *what the current schedule of a job is* — the tag the job is armed with. It is
  *   remembered per process, because only this process can know that a schedule call
  *   replaced the schedule a running job was armed with.
+ * - *which chain of a job is the current one* — the generation, which is durable. The tag
+ *   above is a per-process veto; the generation is the answer that survives a restart, and
+ *   it is the one a successor is checked against.
  *
  * ## One chain at a time, even under a race
  *
@@ -276,6 +294,48 @@ class KmpWorkManagerBackgroundWorkScheduler(
     }
 
     /**
+     * Arms a new chain of [jobId] and leaves the chain it replaces armed.
+     *
+     * This is the window a crash leaves behind: the new chain is armed, the old one is
+     * still there, and the process that knows about the replacement is gone. There is no
+     * other way to make a process die in the middle of a replacement, so this seam is how a
+     * test brings that state about — against the real backend, in the real database.
+     *
+     * It deliberately does not remember the new schedule: a process that comes back after
+     * a crash remembers nothing, and that is exactly the state the recovery has to survive.
+     */
+    internal suspend fun armChainWithoutCancelling(
+        jobId: String,
+        schedule: JobSchedule,
+    ): Boolean =
+        chainLock.withLock {
+            val rows =
+                when (val query = queryRegistrations(jobId)) {
+                    is RegistrationQuery.Rows -> {
+                        query.rows
+                    }
+
+                    is RegistrationQuery.Failed -> {
+                        reportQueryFailure(jobId, query)
+                        return@withLock false
+                    }
+
+                    is RegistrationQuery.Unavailable -> {
+                        return@withLock false
+                    }
+                }
+            val generation = currentGeneration(jobId, rows) + 1
+            arm(
+                jobId,
+                schedule,
+                plan.firstDue(schedule),
+                generation,
+                parentDue = null,
+                policy = ExistingPolicy.KEEP,
+            )
+        }
+
+    /**
      * The commands the port's methods queue.
      *
      * A sealed hierarchy rather than a lambda per method: the processor is the only place
@@ -332,11 +392,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
         replace: Boolean,
     ) = chainLock.withLock {
         val tag = plan.tagOf(schedule)
-        // A replacement asks about *this* schedule — the chain it replaces is the
-        // one that carries another tag. A re-arm asks about the job as a whole:
-        // the chain is armed or it is not, whatever schedule it carries, and a
-        // second chain of the same job is never what the caller wanted.
-        when (val query = registrations(jobId, if (replace) tag else null)) {
+        when (val query = queryRegistrations(jobId)) {
             is RegistrationQuery.Failed -> {
                 reportQueryFailure(jobId, query)
                 return@withLock
@@ -348,73 +404,164 @@ class KmpWorkManagerBackgroundWorkScheduler(
             }
 
             is RegistrationQuery.Rows -> {
-                if (query.rows.isNotEmpty()) {
-                    logger.d { "$jobId: the schedule is armed already; keeping it" }
-                    if (replace) plan.rememberTag(jobId, tag)
+                val rows = query.rows
+                // The current chain of the job is the one with the highest generation —
+                // durably, in the ids the backend answers with, not in the memory of this
+                // process. A chain that a newer one replaced is stale even if this process
+                // never heard of the replacement.
+                val current = currentGeneration(jobId, rows)
+                val live = liveChain(jobId, rows, current)
+
+                // A stale chain is not allowed to stay armed, whatever this process
+                // remembers about it. This is what a crash between the arming of a new
+                // chain and the cancellation of the old one leaves behind.
+                cancelStaleChains(jobId, rows, current)
+
+                if (replace) {
+                    // The schedule is armed already: the deadline it carries is kept, so a
+                    // repeated call does not move it.
+                    if (live.any { plan.tagOfRegistration(jobId, it.id) == tag }) {
+                        logger.d { "$jobId: the schedule is armed already; keeping it" }
+                        plan.rememberTag(jobId, tag)
+                        return@withLock
+                    }
+                } else if (live.isNotEmpty()) {
+                    // A re-arm asks about the job as a whole: the chain is armed or it is
+                    // not, whatever schedule it carries, and a second chain of the same
+                    // job is never what the caller wanted.
+                    logger.d { "$jobId: the chain is armed already; keeping it" }
                     return@withLock
                 }
+
+                // A new chain. Its generation is one above the newest one the job ever
+                // had, so the chain this one replaces is stale the moment it is armed.
+                val generation = current + 1
+                val armed =
+                    arm(
+                        jobId,
+                        schedule,
+                        plan.firstDue(schedule),
+                        generation,
+                        parentDue = null,
+                        policy = ExistingPolicy.KEEP,
+                    )
+                if (!armed) {
+                    // The arming failed, so the schedule was not replaced: the chain that is
+                    // armed stays armed, and the failure is reported. A replacement that
+                    // failed halfway is not a replacement.
+                    return@withLock
+                }
+                plan.rememberTag(jobId, tag)
+                // The chain this one replaces is cancelled *after* the new chain is armed:
+                // a crash in between leaves a stale chain behind, which the next start
+                // cancels — the other order would leave the job with no schedule at all.
+                cancelStaleChains(jobId, rows, generation)
             }
         }
-        val id = plan.registrationId(jobId, tag, parentDue = null)
-        val armed =
-            arm(
-                jobId,
-                schedule,
-                plan.firstDue(schedule),
-                parentDue = null,
-                policy = ExistingPolicy.KEEP,
-            )
-        if (!armed) {
-            // The arming failed, so the schedule was not replaced: the chain that is
-            // armed stays armed, and the failure is reported. A replacement that
-            // failed halfway is not a replacement.
-            return@withLock
-        }
-        plan.rememberTag(jobId, tag)
-        if (!replace) return@withLock
-        cancelReplacedChain(jobId, tag, id)
     }
 
     /**
-     * Cancels the chain that [tag] replaced.
+     * Cancels the chains of [jobId] that are not the current one.
      *
-     * The registrations that are cancelled are the ones of the *other* chain: the
-     * registration that was just armed, and the immediate run, are kept. An immediate run
-     * is not a chain — it is one registration that runs the job once — so a schedule that
-     * arrives after it must not throw it away.
+     * A registration is stale when its chain is older than [currentGeneration] — or when it
+     * carries no generation at all, which is a registration of a build that predates the
+     * generation and can therefore not prove that it is the current chain.
+     *
+     * The registrations that are kept are the ones of the current chain and the immediate
+     * run. An immediate run is not a chain — it is one registration that runs the job once —
+     * so a schedule that arrives after it must not throw it away.
      *
      * A cancellation that the backend refuses is reported rather than swallowed: a
      * replacement that could not cancel what it replaced is not a completed replacement.
      *
      * A registration that is *running* is the one exception: the backend does not stop a
      * running work item, and it says so. That is not a failed replacement — the running
-     * generation cannot arm a successor any more, because the tag it would arm under is
-     * no longer the job's schedule and the check and the arming happen under one lock.
+     * generation cannot arm a successor any more, because its generation is no longer the
+     * newest one of the job, and that answer does not depend on the memory of any process.
      */
-    private suspend fun cancelReplacedChain(
+    private suspend fun cancelStaleChains(
         jobId: String,
-        tag: String,
-        armedId: String,
+        rows: List<QueriedTask>,
+        currentGeneration: Long,
     ) {
-        when (val query = registrations(jobId)) {
-            is RegistrationQuery.Failed -> {
-                reportQueryFailure(jobId, query)
-                return
-            }
+        rows
+            .asSequence()
+            .filter { isArmed(it) }
+            .filter { isChainRegistration(jobId, it.id) }
+            .filter { row ->
+                val generation = plan.generationOfRegistration(jobId, row.id)
+                generation == null || generation < currentGeneration
+            }.forEach { row -> cancelRow(row.id) }
+    }
 
-            is RegistrationQuery.Unavailable -> {
-                logger.e {
-                    "$jobId: the registrations are unknown (${query.reason}); the replaced chain was left alone"
+    /**
+     * The generation of the current chain of [jobId].
+     *
+     * The current chain is the one with the highest generation among the registrations the
+     * job ever had — armed, finished or cancelled. The answer comes out of the ids the
+     * backend answers with, so it is the same answer in every process, and a process that
+     * died halfway through a replacement still knows which chain is current.
+     */
+    private fun currentGeneration(
+        jobId: String,
+        rows: List<QueriedTask>,
+    ): Long = rows.mapNotNull { plan.generationOfRegistration(jobId, it.id) }.maxOrNull() ?: 0L
+
+    /**
+     * The registrations of the current chain that are still armed.
+     *
+     * A registration that is running counts as armed: the chain it belongs to is live, and
+     * the successor it is about to arm is part of it.
+     */
+    private fun liveChain(
+        jobId: String,
+        rows: List<QueriedTask>,
+        generation: Long,
+    ): List<QueriedTask> =
+        rows
+            .filter { isArmed(it) }
+            .filter { isChainRegistration(jobId, it.id) }
+            .filter { plan.generationOfRegistration(jobId, it.id) == generation }
+
+    /** Whether the registration is armed: waiting to run, or running right now. */
+    private fun isArmed(row: QueriedTask): Boolean =
+        row.state.kind == TaskState.Kind.ENQUEUED || row.state.kind == TaskState.Kind.RUNNING
+
+    /**
+     * Whether the registration belongs to a chain, as opposed to being an immediate run.
+     *
+     * An immediate run is not a chain: it is one registration that runs the job once and is
+     * gone. It is never replaced by a schedule and never cancelled by one.
+     */
+    private fun isChainRegistration(
+        jobId: String,
+        id: String,
+    ): Boolean = plan.tagOfRegistration(jobId, id) != plan.onDemandTag
+
+    /**
+     * Cancels the chains that a newer chain of the same job has replaced.
+     *
+     * This is the recovery of a process that died between arming a new chain and cancelling
+     * the old one: the two chains are both armed, and only the newer one may continue. The
+     * recovery runs when the backend is opened — once per process — so that it does not
+     * depend on the application asking for a schedule: a job whose schedule nobody asks
+     * for any more must not keep a stale chain running either.
+     */
+    private suspend fun recoverStaleChains(runtime: BackendRuntime) {
+        catalog.all().forEach { job ->
+            when (val query = allRegistrations(runtime, job.id)) {
+                is RegistrationQuery.Rows -> {
+                    val current = currentGeneration(job.id, query.rows)
+                    cancelStaleChains(job.id, query.rows, current)
                 }
-                return
-            }
 
-            is RegistrationQuery.Rows -> {
-                query.rows
-                    .filter { it.id != armedId }
-                    .filter { plan.tagOfRegistration(jobId, it.id) != tag }
-                    .filter { plan.tagOfRegistration(jobId, it.id) != plan.onDemandTag }
-                    .forEach { row -> cancelRow(row.id) }
+                is RegistrationQuery.Failed -> {
+                    reportQueryFailure(job.id, query)
+                }
+
+                is RegistrationQuery.Unavailable -> {
+                    Unit
+                }
             }
         }
     }
@@ -477,6 +624,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
                 jobId,
                 JobSchedule.OnDemand,
                 plan.nowMillis(),
+                generation = 0,
                 parentDue = null,
                 policy = ExistingPolicy.QUEUE_ONE_FOLLOW_UP,
             )
@@ -496,6 +644,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
         jobId: String,
         schedule: JobSchedule,
         due: Long,
+        generation: Long,
         parentDue: Long?,
         policy: ExistingPolicy,
     ): Boolean {
@@ -503,13 +652,16 @@ class KmpWorkManagerBackgroundWorkScheduler(
         // backend refused to start, so this is not a second report of the same fact.
         val runtime = runtime() ?: return false
         val tag = plan.tagOf(schedule)
-        val id = plan.registrationId(jobId, tag, parentDue)
+        val id = plan.registrationId(jobId, tag, generation, parentDue)
         val request =
             BackendTaskRequest(
                 id = id,
                 trigger = TaskTrigger.Exact(due),
                 workerKey = jobId,
-                inputJson = JobSchedulePayloadCodec.encode(JobSchedulePayload(schedule, due)),
+                inputJson =
+                    JobSchedulePayloadCodec.encode(
+                        JobSchedulePayload(schedule = schedule, boundaryEpochMillis = due, generation = generation),
+                    ),
                 // No network constraint: the backend refuses one, and the job's own failure
                 // is what a missing network looks like.
                 constraints = Constraints(backoffDelayMs = RETRY_DELAY_MS, maxRetries = MAX_ATTEMPTS - 1),
@@ -556,6 +708,15 @@ class KmpWorkManagerBackgroundWorkScheduler(
      * not arm anything: the schedule was replaced while the job ran, and the old chain must
      * not come back.
      *
+     * The check has two halves, and both of them are needed. The first is this process's own
+     * memory of the schedule: a job the user cancelled, or a schedule this process replaced,
+     * is remembered here and the successor of the old chain is refused. The second is the
+     * durable one: the chain may only continue itself while it is still the newest chain of
+     * its job. A process that died between arming a new chain and cancelling the old one
+     * comes back with no memory of either — and the old chain, which is still armed, must
+     * not come back either. The generation in the registration's own id is what answers
+     * that, and it answers it the same way in every process.
+     *
      * A cancelled job arms nothing either — and that is the case the backend cannot do for
      * us: it refuses to cancel a running work item, so the running generation is still
      * there when it finishes, and it is this call that would put the chain back. The
@@ -575,30 +736,71 @@ class KmpWorkManagerBackgroundWorkScheduler(
             logger.d { "$jobId: the schedule changed while the job ran; the old chain does not re-arm" }
             return@withLock
         }
+        val generation = payload.generation
+        if (generation < FIRST_GENERATION) {
+            // A registration that carries no generation cannot prove that its chain is the
+            // current one, and a chain that cannot prove it may not continue itself.
+            logger.d { "$jobId: the registration carries no generation; the chain does not re-arm" }
+            return@withLock
+        }
+        val runtime = runtime() ?: return@withLock
+        when (val query = allRegistrations(runtime, jobId)) {
+            is RegistrationQuery.Failed -> {
+                reportQueryFailure(jobId, query)
+                return@withLock
+            }
+
+            is RegistrationQuery.Unavailable -> {
+                logger.e { "$jobId: the registrations are unknown (${query.reason}); the chain does not re-arm" }
+                return@withLock
+            }
+
+            is RegistrationQuery.Rows -> {
+                val current = currentGeneration(jobId, query.rows)
+                if (generation < current) {
+                    logger.d {
+                        "$jobId: the chain of generation $generation was replaced by generation $current; it does not re-arm"
+                    }
+                    return@withLock
+                }
+            }
+        }
         val due = plan.nextDue(payload.schedule, boundary, plan.nowMillis()) ?: return@withLock
-        arm(jobId, payload.schedule, due, parentDue = boundary, policy = ExistingPolicy.KEEP)
+        arm(jobId, payload.schedule, due, generation, parentDue = boundary, policy = ExistingPolicy.KEEP)
     }
 
     /**
-     * The registrations the backend holds for [jobId], optionally only the ones of one
-     * schedule tag.
+     * Every registration the backend holds for [jobId].
      *
      * The answer is a sealed result rather than a list, because "nothing is registered" and
      * "the backend could not say" are two different states and only one of them is an
      * answer. A caller that cannot tell them apart replaces a chain that is still armed.
      */
-    private suspend fun registrations(
-        jobId: String,
-        tag: String? = null,
-    ): RegistrationQuery {
+    private suspend fun queryRegistrations(jobId: String): RegistrationQuery {
         val runtime = runtime() ?: return RegistrationQuery.Unavailable("the backend is not available")
+        return allRegistrations(runtime, jobId)
+    }
+
+    /**
+     * Every registration the backend holds for [jobId], in every state.
+     *
+     * The states are not filtered: a registration that ran, that was cancelled or that
+     * failed is still part of the answer, because the *generation* of a chain is the highest
+     * generation the job ever had — and that is only visible in the registrations that are
+     * already over. A chain that was replaced and whose cancellation never happened is
+     * found this way, which is the whole point of the generation.
+     *
+     * The answer is a sealed result rather than a list, because "nothing is registered" and
+     * "the backend could not say" are two different states and only one of them is an
+     * answer. A caller that cannot tell them apart replaces a chain that is still armed.
+     */
+    private suspend fun allRegistrations(
+        runtime: BackendRuntime,
+        jobId: String,
+    ): RegistrationQuery {
         val query =
             BackendTaskQuery(
                 workerKeys = setOf(jobId),
-                tags = tag?.let { setOf(it) }.orEmpty(),
-                // A registration that is running is armed too: the chain it belongs to is
-                // live, and the successor it is about to arm is part of it.
-                states = setOf(TaskState.Kind.ENQUEUED, TaskState.Kind.RUNNING),
             )
         return when (val result = runtime.operations.queryTasks(query)) {
             is BackendResult.Success -> {
@@ -760,6 +962,10 @@ class KmpWorkManagerBackgroundWorkScheduler(
                     },
                 )
             runtimeOrNull = created
+            // The chains that a newer chain has replaced are cancelled when the backend is
+            // opened: a process that died between arming a new chain and cancelling the old
+            // one leaves both of them armed, and only the newer one may continue.
+            created?.let { recoverStaleChains(it) }
             created
         }
     }
@@ -823,6 +1029,15 @@ private class JavaClockAdapter(private val clock: Clock) : java.time.Clock() {
 
     override fun instant(): java.time.Instant = java.time.Instant.ofEpochMilli(clock.now().toEpochMilliseconds())
 }
+
+/**
+ * The generation of the first chain of a job.
+ *
+ * The generations count upwards from one, so that a registration which carries no
+ * generation at all — an immediate run, or a registration of a build that predates the
+ * generation — is never mistaken for a chain.
+ */
+private const val FIRST_GENERATION: Long = 1
 
 /**
  * The library's log levels, on the application's own logger.

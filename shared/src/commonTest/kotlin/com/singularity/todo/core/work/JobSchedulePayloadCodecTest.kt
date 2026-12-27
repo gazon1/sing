@@ -60,4 +60,38 @@ class JobSchedulePayloadCodecTest {
         assertEquals(JobSchedule.Daily(3, 30), decoded.schedule)
         assertNull(decoded.boundaryEpochMillis)
     }
+
+    @Test
+    fun theGenerationSurvivesTheRoundTrip() {
+        // The generation is what tells the chains of a job apart, and it travels with the
+        // payload: the worker has to know which chain it belongs to when it arms the
+        // successor.
+        val payload = JobSchedulePayload(JobSchedule.Periodic(Duration.parse("15m")), 1_700_000_000_000, 7)
+        val decoded = JobSchedulePayloadCodec.decode(JobSchedulePayloadCodec.encode(payload))
+        assertEquals(JobSchedule.Periodic(Duration.parse("15m")), decoded.schedule)
+        assertEquals(1_700_000_000_000, decoded.boundaryEpochMillis)
+        assertEquals(7, decoded.generation)
+    }
+
+    @Test
+    fun aPayloadWithoutAGenerationDecodesToTheGenerationZero() {
+        // A payload written before the generation was part of the grammar. Zero is the
+        // generation of a registration that is not a chain: it arms nothing.
+        val decoded = JobSchedulePayloadCodec.decode("daily:3:30|1700000000000")
+        assertEquals(JobSchedule.Daily(3, 30), decoded.schedule)
+        assertEquals(1_700_000_000_000, decoded.boundaryEpochMillis)
+        assertEquals(0, decoded.generation)
+    }
+
+    @Test
+    fun anOnDemandPayloadHasNoGeneration() {
+        // The immediate run is not a chain: it never continues itself.
+        val decoded =
+            JobSchedulePayloadCodec.decode(
+                JobSchedulePayloadCodec.encode(JobSchedulePayload(JobSchedule.OnDemand)),
+            )
+        assertEquals(JobSchedule.OnDemand, decoded.schedule)
+        assertNull(decoded.boundaryEpochMillis)
+        assertEquals(0, decoded.generation)
+    }
 }

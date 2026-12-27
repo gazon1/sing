@@ -29,6 +29,21 @@ import kotlin.time.Clock
  *
  * The armed schedule itself is *not* kept here: it is in the backend's tables, and it is the
  * backend's state, not this process's.
+ *
+ * ## The generation is the part that survives the process
+ *
+ * A *chain* is the sequence of one-shot registrations that keeps one schedule alive. Every
+ * replacement of a schedule starts a new chain, and the chains are told apart by a
+ * generation number that is part of the registration's own id — the one piece of durable,
+ * queryable state the adapter owns.
+ *
+ * The generation is what makes a replacement crash-safe. The adapter remembers the current
+ * schedule tag in memory, and that memory dies with the process: a process that died between
+ * arming the new chain and cancelling the old one would come back with no memory of either,
+ * and the old chain would look current. The generation does not die: it is in the id of every
+ * registration of the chain, and the backend's own query answers with the ids. The chain
+ * that is current is the one with the highest generation, and a chain that is not the
+ * current one may not arm a successor — whatever any process remembers.
  */
 internal class SchedulerPlan(private val clock: Clock, private val zone: TimeZone) {
     /**
@@ -51,23 +66,28 @@ internal class SchedulerPlan(private val clock: Clock, private val zone: TimeZon
     val onDemandTag: String = ON_DEMAND_TAG
 
     /**
-     * The id of a registration: the job, the schedule and the generation that armed it.
+     * The id of a registration: the job, the schedule, the generation of the chain and the
+     * generation that armed it.
      *
-     * The generation is the due of the registration that armed this one, and the first
-     * generation of a chain has none.
+     * The *chain* generation is what tells the chains of a job apart; the *parent* is the due
+     * of the registration that armed this one, and the first registration of a chain has
+     * none. The parent is what makes the id of a successor stable across the attempts of its
+     * parent: a retry arms the same successor under the same id, and the *keep* policy
+     * leaves the armed timer alone instead of adding a second one.
      */
     fun registrationId(
         jobId: String,
         tag: String,
+        generation: Long,
         parentDue: Long?,
-    ): String = "$PREFIX$jobId@$tag@${parentDue?.toString() ?: FIRST_GENERATION}"
+    ): String = "$PREFIX$jobId@$tag@$generation@${parentDue?.toString() ?: FIRST_GENERATION}"
 
     /**
      * The schedule tag the registration [id] carries, or null if it is not one of ours.
      *
-     * The id is `bg-<jobId>@<tag>@<generation>`. The tag is read from the end,
-     * because a job id may itself contain the separator: the generation is the last
-     * segment and the tag is the one before it, whatever the job id looks like.
+     * The id is `bg-<jobId>@<tag>@<generation>@<parent>`. The prefix of the job is removed
+     * first, so a job id may itself contain the separator: what is left is the tag, the
+     * generation and the parent, and the tag is the first of them.
      *
      * The backend's query answers with ids and states only — it does not carry the
      * tags — so the tag of a registration the backend holds is recovered from its id.
@@ -77,12 +97,42 @@ internal class SchedulerPlan(private val clock: Clock, private val zone: TimeZon
     fun tagOfRegistration(
         jobId: String,
         id: String,
-    ): String? {
+    ): String? = segmentsOf(jobId, id)?.getOrNull(0)
+
+    /**
+     * The generation of the chain the registration [id] belongs to.
+     *
+     * Null when the id carries none — an id written before the generation was part of the
+     * grammar. Such a registration is never the current chain: it cannot prove that it is,
+     * and a chain that cannot prove it may not continue itself.
+     */
+    fun generationOfRegistration(
+        jobId: String,
+        id: String,
+    ): Long? =
+        segmentsOf(jobId, id)
+            // The id of a build that predates the generation has one part less, and its
+            // last part is the due of the registration that armed it — a number that must
+            // not be read as a generation.
+            ?.takeIf { it.size >= GENERATION_PARTS }
+            ?.getOrNull(1)
+            ?.toLongOrNull()
+
+    /**
+     * The parts of a registration id: the tag, the generation and the parent.
+     *
+     * The prefix of the job is removed first, so the parts are the adapter's own and a job
+     * id that contains the separator does not shift them.
+     */
+    private fun segmentsOf(
+        jobId: String,
+        id: String,
+    ): List<String>? {
         val prefix = "$PREFIX$jobId@"
         if (!id.startsWith(prefix)) return null
         val segments = id.removePrefix(prefix).split('@')
         if (segments.size < 2) return null
-        return segments[segments.size - 2]
+        return segments
     }
 
     /** The tag of a schedule: what identifies it across registrations. */
@@ -203,5 +253,8 @@ internal class SchedulerPlan(private val clock: Clock, private val zone: TimeZon
 
         /** What the first generation of a chain is identified by. */
         const val FIRST_GENERATION = "first"
+
+        /** How many parts the id of a registration has: the tag, the generation and the parent. */
+        const val GENERATION_PARTS = 3
     }
 }

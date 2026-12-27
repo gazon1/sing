@@ -99,6 +99,22 @@ arming.
 process, and the successor of a generation is armed only under the tag that is still
 current. A generation whose schedule was replaced while the job ran arms nothing.
 
+**A replacement survives a crash.** Replacing a schedule is two operations — arming the
+new chain and cancelling the old one — and the backend has no transaction that spans
+them. A process that dies in between leaves *both* chains armed, and the process that
+comes back remembers neither: the tag above is process memory, and it is gone. The
+adapter therefore tells the chains apart by a **generation**, which is part of the
+registration's own id (`bg-<job>@<tag>@<generation>@<parentDue>`) and therefore in the
+backend's own tables. The current chain of a job is the one with the highest generation
+among its registrations, and a chain that is not the current one may not arm a
+successor — whatever any process remembers about the schedule.
+
+The order is the other half of it: the new chain is armed **first** and the old one is
+cancelled **afterwards**. A crash in between leaves a stale chain behind, which the next
+start cancels; the opposite order would leave the job with no schedule at all. A
+registration that carries no generation — an immediate run, or a registration of a build
+that predates the generation — is never a chain and arms nothing.
+
 **A cancelled job arms nothing either.** The backend does not stop a running work item,
 so the generation that is running when the user cancels stays alive until it finishes —
 and it is that generation that arms the successor. A cancellation therefore *disarms*
