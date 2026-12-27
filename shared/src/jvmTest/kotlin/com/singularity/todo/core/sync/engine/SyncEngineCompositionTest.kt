@@ -165,14 +165,30 @@ class SyncEngineCompositionTest {
      * window a coroutine-based version of this test cannot enter: virtual time is
      * single-threaded, so the race would simply not happen.
      *
-     * One round of four callers is a window too small to trust: the builders are
-     * quick, and a quick builder loses the race more often than it wins it. So the
-     * race is played many times - a fresh composition per round, every round a fresh
-     * set of callers released together by the barrier - and the verdict is per round:
-     * a round that handed out two facades handed out two engines.
+     * ## What this test is, and what it is not
+     *
+     * It is a **stress check**, not a deterministic proof, and it says so here
+     * rather than only in the name of the test. The barrier releases the callers
+     * together; it cannot force them into the critical section of the lazy at the
+     * same instant, because between the release and the entry there is a scheduler
+     * that decides how long each of them waits. A round in which the four callers
+     * really did enter together is a round the test cannot ask for - it can only
+     * hope for, and repeat often enough to make a broken lazy unlikely to hide.
+     *
+     * So the proof this test carries is the observable one: over many rounds, every
+     * caller of one composition is answered with the *same* facade, and the engine
+     * behind that facade numbers its cycles the way one engine numbers them. A lazy
+     * that was not safe would hand two callers two facades in at least one of the
+     * rounds, and two facades mean two engines over one outbox.
+     *
+     * The test also has to end. A worker that is still waiting at the barrier when
+     * the test is over would keep a thread of the test JVM alive, and a worker that
+     * died inside the round would break the barrier and leave the others waiting -
+     * so the failures of the workers are collected and reported, and every worker is
+     * interrupted and joined whether the round passed or not.
      */
     @Test
-    fun `callers that arrive at once get one facade and one engine`() =
+    fun `callers that arrive at once are answered with one facade and one engine`() =
         runTest {
             db.profileDao().upsert(profileRow(PROFILE))
             val diagnostics = RecordingDiagnostics()
@@ -182,19 +198,40 @@ class SyncEngineCompositionTest {
             val barrier = CyclicBarrier(threads)
             val compositions = List(rounds) { composition() }
             val facades = List(rounds) { ConcurrentLinkedQueue<SingSyncFacade>() }
+            val failures = ConcurrentLinkedQueue<Throwable>()
 
             val workers =
                 (0 until threads).map {
                     Thread {
-                        repeat(rounds) { round ->
-                            barrier.await()
-                            facades[round] += compositions[round].facade()
+                        try {
+                            repeat(rounds) { round ->
+                                barrier.await()
+                                facades[round] += compositions[round].facade()
+                            }
+                        } catch (failure: Throwable) {
+                            failures += failure
                         }
                     }.apply { isDaemon = true }
                 }
-            workers.forEach { it.start() }
-            workers.forEach { it.join(30_000) }
+            try {
+                workers.forEach { it.start() }
+                workers.forEach { it.join(JOIN_TIMEOUT_MILLIS) }
+            } finally {
+                // Nobody may outlive the test: a worker that is still waiting at the
+                // barrier would keep a thread of this JVM alive, and the assertion
+                // below would read its absence as a missing facade.
+                workers.forEach { it.interrupt() }
+                workers.forEach { it.join(JOIN_TIMEOUT_MILLIS) }
+            }
 
+            assertTrue(
+                workers.none { it.isAlive },
+                "a worker thread outlived the test; the round never finished",
+            )
+            assertTrue(
+                failures.isEmpty(),
+                "a worker failed inside the round: " + failures.joinToString(),
+            )
             assertEquals(
                 threads * rounds,
                 facades.sumOf { it.size },
@@ -205,7 +242,7 @@ class SyncEngineCompositionTest {
                 assertEquals(
                     1,
                     round.distinct().size,
-                    "a composition handed out ${round.distinct().size} facades to callers " +
+                    "a composition handed out " + round.distinct().size + " facades to callers " +
                         "that arrived together. Each of them holds an engine of its own, and " +
                         "two engines over one outbox are two runtimes.",
                 )
@@ -414,11 +451,15 @@ class SyncEngineCompositionTest {
         override suspend fun delete(
             type: DocType,
             documentId: String,
+            scope: AppSyncScope,
         ): Result<Unit> = Result.success(Unit)
     }
 
     private companion object {
         /** The token the session source hands over. */
         const val TOKEN: String = "token-1"
+
+        /** How long a worker of the parallel round may take before it is given up on. */
+        const val JOIN_TIMEOUT_MILLIS: Long = 30_000
     }
 }
