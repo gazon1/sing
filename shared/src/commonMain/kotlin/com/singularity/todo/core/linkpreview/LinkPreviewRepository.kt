@@ -12,9 +12,13 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.coroutineContext
+
+private const val MAX_CONCURRENT_PREVIEW_REFRESHES = 4
 
 /**
  * What the screen reads: the preview state of one address, and the way to dismiss it.
@@ -36,8 +40,8 @@ interface LinkPreviewRepository {
      * Produces the preview of [url], fetching the page when the cache has nothing
      * recent.
      *
-     * Safe to call on every opening: a fresh entry is returned without a request, and
-     * a failure keeps whatever the cache already held rather than blanking it.
+     * Safe to call on every opening: a fresh page is read from the cache, and a cover
+     * still pending can resume. A failure keeps whatever the cache already held.
      */
     suspend fun refresh(url: String): LinkPreviewState
 
@@ -94,14 +98,7 @@ class LinkPreviewRepositoryImpl(
 
     override suspend fun refresh(url: String): LinkPreviewState {
         val key = PreviewUrls.keyOf(url)
-        // Turned off, dismissed, or fresh: three reasons to answer without a request.
-        // Read in this order because it is the order of cheapness.
-        if (!linkPreviewsEnabled.first()) return LinkPreviewState.None
-        if (cache.observeHidden(key).first()) return LinkPreviewState.Hidden
-        if (cache.isFresh(key)) {
-            return withContext(dispatcher) { cache.ready(key) } ?: LinkPreviewState.Loading
-        }
-        return fetchOnce(url, key)
+        return suppressedState(key) ?: fetchOnce(url, key)
     }
 
     /**
@@ -139,18 +136,13 @@ class LinkPreviewRepositoryImpl(
         try {
             val state =
                 withContext(dispatcher) {
-                    runCatchingCancellable { fetchAndStore(url, key) }
+                    runCatchingCancellable { refreshAsOwner(url, key) }
                         .getOrElse {
                             cache.ready(key) ?: LinkPreviewState.Unavailable
                         }
                 }
             // A toggle or dismissal can arrive during a refresh of an existing card.
-            val settled =
-                when {
-                    !linkPreviewsEnabled.first() -> LinkPreviewState.None
-                    cache.observeHidden(key).first() -> LinkPreviewState.Hidden
-                    else -> state
-                }
+            val settled = suppressedState(key) ?: state
             flight.complete(settled)
             return settled
         } finally {
@@ -176,9 +168,30 @@ class LinkPreviewRepositoryImpl(
 
     /** Guards [inFlight], which more than one coroutine reads and writes. */
     private val mutex = Mutex()
+    private val refreshPermits = Semaphore(MAX_CONCURRENT_PREVIEW_REFRESHES)
 
     override suspend fun hide(url: String) {
         cache.hide(PreviewUrls.keyOf(url))
+    }
+
+    private suspend fun suppressedState(key: String): LinkPreviewState? =
+        when {
+            !linkPreviewsEnabled.first() -> LinkPreviewState.None
+            cache.observeHidden(key).first() -> LinkPreviewState.Hidden
+            else -> null
+        }
+
+    private suspend fun refreshAsOwner(
+        url: String,
+        key: String,
+    ): LinkPreviewState {
+        if (cache.isFresh(key) && cache.pendingImageUrl(key) == null) {
+            return cache.ready(key) ?: LinkPreviewState.Loading
+        }
+        // Only the elected owner waits for a permit. Its page and cover share that permit.
+        return refreshPermits.withPermit {
+            suppressedState(key) ?: fetchAndStore(url, key)
+        }
     }
 
     /**
@@ -191,6 +204,17 @@ class LinkPreviewRepositoryImpl(
         url: String,
         key: String,
     ): LinkPreviewState {
+        val fetched = if (cache.isFresh(key)) null else fetchPage(url)
+        val image = if (fetched == null) cache.pendingImageUrl(key) else fetched.imageUrl
+        if (image != null && suppressedState(key) == null) {
+            coroutineContext.ensureActive()
+            runCatchingCancellable { storeImage(key, image) }
+                .onFailure { cache.discardPendingImage(key) }
+        }
+        return cache.ready(key) ?: fetched?.let(LinkPreviewState::Ready) ?: LinkPreviewState.Loading
+    }
+
+    private suspend fun fetchPage(url: String): LinkPreview {
         val page = source.fetch(url, LinkPreviewCache.MAX_PAGE_BYTES, FetchKind.Html)
         val metadata = PageMetadataParser.parse(page.bytes.decodeToString(), page.finalUrl)
         val preview =
@@ -203,8 +227,7 @@ class LinkPreviewRepositoryImpl(
                 fetchedAt = clock.now().toEpochMilliseconds(),
             )
         cache.put(preview)
-        metadata.imageUrl?.let { image -> runCatchingCancellable { storeImage(key, image) } }
-        return cache.ready(key) ?: LinkPreviewState.Ready(preview)
+        return preview
     }
 
     /**
@@ -219,6 +242,7 @@ class LinkPreviewRepositoryImpl(
         imageUrl: String,
     ) {
         val image = source.fetch(imageUrl, LinkPreviewCache.MAX_IMAGE_BYTES, FetchKind.Image)
+        coroutineContext.ensureActive()
         cache.putImage(key, image.bytes)
     }
 }

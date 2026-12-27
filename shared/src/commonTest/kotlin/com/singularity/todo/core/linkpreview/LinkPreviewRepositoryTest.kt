@@ -9,14 +9,17 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
+import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
@@ -32,13 +35,14 @@ import kotlin.test.assertTrue
  */
 @Tag("fast")
 class LinkPreviewRepositoryTest {
-    private class MemoryPreferences : DataStore<Preferences> {
+    private class MemoryPreferences(private val afterCommit: suspend () -> Unit = {}) : DataStore<Preferences> {
         private val state = MutableStateFlow(emptyPreferences())
         override val data = state
 
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
             val next = transform(state.value)
             state.value = next
+            afterCommit()
             return next
         }
     }
@@ -127,6 +131,45 @@ class LinkPreviewRepositoryTest {
         }
 
     @Test
+    fun `a refresh for the same key cannot replace metadata while its first cover is in flight`() =
+        runTest {
+            val firstImage = "https://example.com/cover.png"
+            val nextImage = "https://example.com/next.png"
+            val pages = mutableMapOf(url to html)
+            val firstBytes = byteArrayOf(1)
+            val nextBytes = byteArrayOf(2)
+            val source = FakeSource(pages, mapOf(firstImage to firstBytes, nextImage to nextBytes))
+            val firstGate = CompletableDeferred<Unit>().also { source.holds[firstImage] = it }
+            val nextGate = CompletableDeferred<Unit>().also { source.holds[nextImage] = it }
+            val files = MapFileSystem()
+            val repo = repository(source, cache = LinkPreviewCache(MemoryPreferences(), files, "/previews", clock))
+            val first = async { repo.refresh(url) }
+            runCurrent()
+
+            clock.advance(kotlin.time.Duration.parse("7h"))
+            pages[url] = html.replace("The page title", "Updated title").replace(firstImage, nextImage)
+            val waiter = async { repo.refresh("$url#same-address") }
+            runCurrent()
+            assertEquals(listOf(url, firstImage), source.requested)
+            assertEquals("The page title", (repo.observe(url).first() as LinkPreviewState.Ready).preview.title)
+
+            firstGate.complete(Unit)
+            val firstReady = first.await() as LinkPreviewState.Ready
+            assertEquals(firstReady, waiter.await())
+            assertContentEquals(firstBytes, files.readBytes(assertNotNull(firstReady.image).path))
+
+            val next = async { repo.refresh(url) }
+            runCurrent()
+            val beforeNextCover = repo.observe(url).first() as LinkPreviewState.Ready
+            assertEquals("Updated title", beforeNextCover.preview.title)
+            assertNull(beforeNextCover.image)
+            nextGate.complete(Unit)
+            val nextReady = next.await() as LinkPreviewState.Ready
+            assertContentEquals(nextBytes, files.readBytes(assertNotNull(nextReady.image).path))
+            assertEquals(listOf(url, firstImage, url, nextImage), source.requested)
+        }
+
+    @Test
     fun `metadata appears before the image arrives through the guarded source`() =
         runTest {
             val imageUrl = "https://example.com/cover.png"
@@ -156,12 +199,70 @@ class LinkPreviewRepositoryTest {
         }
 
     @Test
+    fun `reopening after cancellation retries the cover once without fetching the page again`() =
+        runTest {
+            val imageUrl = "https://example.com/cover.png"
+            val source = FakeSource(mapOf(url to html), mapOf(imageUrl to byteArrayOf(1)))
+            val gate = CompletableDeferred<Unit>().also { source.holds[imageUrl] = it }
+            val repo = repository(source)
+            val removed = async { repo.refresh(url) }
+            runCurrent()
+            assertEquals(listOf(url, imageUrl), source.requested)
+            val metadata = repo.observe(url).first() as LinkPreviewState.Ready
+            assertNull(metadata.image)
+            removed.cancelAndJoin()
+
+            val restored = async { repo.refresh("$url#restored") }
+            val second = async { repo.refresh(url) }
+            runCurrent()
+            assertEquals(listOf(url, imageUrl, imageUrl), source.requested)
+            gate.complete(Unit)
+
+            val ready = restored.await() as LinkPreviewState.Ready
+            assertEquals(metadata.preview, ready.preview)
+            assertNotNull(ready.image)
+            assertEquals(ready, second.await())
+            assertEquals(ready, repo.refresh(url))
+            assertEquals(listOf(url, imageUrl, imageUrl), source.requested)
+        }
+
+    @Test
+    fun `cancellation during the metadata commit leaves the cover available for a later refresh`() =
+        runTest {
+            val imageUrl = "https://example.com/cover.png"
+            val committed = CompletableDeferred<Unit>()
+            val reply = CompletableDeferred<Unit>()
+            val preferences =
+                MemoryPreferences {
+                    committed.complete(Unit)
+                    reply.await()
+                }
+            val cache = LinkPreviewCache(preferences, MapFileSystem(), "/previews", clock)
+            val source = FakeSource(mapOf(url to html), mapOf(imageUrl to byteArrayOf(1)))
+            val repo = repository(source, cache = cache)
+            val removed = async { repo.refresh(url) }
+            committed.await()
+            removed.cancel()
+            reply.complete(Unit)
+            removed.join()
+            assertEquals(listOf(url), source.requested)
+
+            val ready = repo.refresh(url) as LinkPreviewState.Ready
+            assertEquals("The page title", ready.preview.title)
+            assertNotNull(ready.image)
+            assertEquals(listOf(url, imageUrl), source.requested)
+        }
+
+    @Test
     fun `a failed image does not cost the preview`() =
         runTest {
             val source = FakeSource(mapOf(url to html))
-            val state = repository(source).refresh(url)
+            val repo = repository(source)
+            val state = repo.refresh(url)
             assertTrue(state is LinkPreviewState.Ready, "a card without a picture is still a card")
             assertNull(state.image)
+            assertEquals(state, repo.refresh(url))
+            assertEquals(listOf(url, "https://example.com/cover.png"), source.requested)
         }
 
     @Test
@@ -352,6 +453,121 @@ class LinkPreviewRepositoryTest {
             // not be handed back as something to put on screen.
             assertEquals(LinkPreviewState.None, inFlight.await())
             assertEquals(LinkPreviewState.None, repo.observe(url).first())
+            assertEquals(listOf(url), source.requested)
+        }
+
+    @Test
+    fun `a fifth address waits until a running page and its cover finish`() =
+        runTest {
+            val addresses = (1..5).map { "$url/$it" }
+            val cover = "https://example.com/cover.png"
+            val pages = addresses.associateWith { "<title>A page</title>" } + (addresses.first() to html)
+            val source = FakeSource(pages, mapOf(cover to byteArrayOf(1)))
+            val gates = (addresses.take(4) + cover).associateWith { CompletableDeferred<Unit>() }
+            source.holds.putAll(gates)
+            val repo = repository(source)
+            val refreshes = addresses.map { address -> async { repo.refresh(address) } }
+            runCurrent()
+            assertEquals(addresses.take(4), source.requested)
+
+            gates.getValue(addresses.first()).complete(Unit)
+            runCurrent()
+            assertEquals(addresses.take(4) + cover, source.requested)
+            assertNull((repo.observe(addresses.first()).first() as LinkPreviewState.Ready).image)
+
+            gates.getValue(cover).complete(Unit)
+            runCurrent()
+            assertEquals(addresses.take(4) + cover + addresses.last(), source.requested)
+            assertNotNull((refreshes.first().await() as LinkPreviewState.Ready).image)
+            assertTrue(refreshes.last().await() is LinkPreviewState.Ready)
+            gates.values.forEach { it.complete(Unit) }
+            refreshes.forEach { assertTrue(it.await() is LinkPreviewState.Ready) }
+        }
+
+    @Test
+    fun `a failed page frees its permit for a live waiter and skips cancelled queued work`() =
+        runTest {
+            val occupied = (1..4).map { "$url/$it" }
+            val abandoned = "$url/abandoned"
+            val shared = "$url/shared"
+            val spelling = "$shared#same-key"
+            val source = FakeSource((occupied.drop(1) + spelling).associateWith { "<title>A page</title>" })
+            val gates = occupied.associateWith { CompletableDeferred<Unit>() }
+            source.holds.putAll(gates)
+            val repo = repository(source)
+            val running = occupied.map { address -> async { repo.refresh(address) } }
+            runCurrent()
+            val cancelled = async { repo.refresh(abandoned) }
+            val owner = async { repo.refresh(shared) }
+            runCurrent()
+            val waiter = async { repo.refresh(spelling) }
+            runCurrent()
+            cancelled.cancelAndJoin()
+            owner.cancelAndJoin()
+            runCurrent()
+            assertEquals(occupied, source.requested)
+
+            gates.getValue(occupied.first()).complete(Unit)
+            assertEquals(LinkPreviewState.Unavailable, running.first().await())
+            assertTrue(waiter.await() is LinkPreviewState.Ready)
+            assertEquals(occupied + spelling, source.requested)
+            gates.values.forEach { it.complete(Unit) }
+            running.drop(1).forEach { assertTrue(it.await() is LinkPreviewState.Ready) }
+        }
+
+    @Test
+    fun `a slot changing its address leaves the permit queue and its replacement can fetch`() =
+        runTest {
+            val occupied = (1..4).map { "$url/$it" }
+            val obsolete = "$url/obsolete"
+            val next = "$url/next"
+            val source = FakeSource((occupied + next).associateWith { "<title>A page</title>" })
+            val gates = occupied.associateWith { CompletableDeferred<Unit>() }
+            source.holds.putAll(gates)
+            val repo = repository(source)
+            val running = occupied.map { address -> async { repo.refresh(address) } }
+            val urls = MutableStateFlow<String?>(obsolete)
+            val slot = LinkPreviewSlot(repo, backgroundScope, urls) { urls.value }
+            slot.refresh(obsolete)
+            runCurrent()
+            assertEquals(occupied, source.requested)
+
+            urls.value = next
+            runCurrent()
+            gates.getValue(occupied.first()).complete(Unit)
+            running.first().await()
+            runCurrent()
+            assertEquals(occupied, source.requested)
+
+            slot.refresh(next)
+            runCurrent()
+            assertEquals(occupied + next, source.requested)
+            assertEquals(next, (slot.state.value as LinkPreviewState.Ready).preview.url)
+            gates.values.forEach { it.complete(Unit) }
+            running.forEach { it.await() }
+        }
+
+    @Test
+    fun `when a slot leaves a live slot for the same normalized address receives the preview`() =
+        runTest {
+            val spelling = "$url#same-key"
+            val source = FakeSource(mapOf(url to "<title>First</title>", spelling to "<title>Shared page</title>"))
+            source.holds[url] = CompletableDeferred()
+            val repo = repository(source)
+            val firstUrl = MutableStateFlow<String?>(url)
+            val first = LinkPreviewSlot(repo, backgroundScope, firstUrl) { firstUrl.value }
+            val second = LinkPreviewSlot(repo, backgroundScope, flowOf(spelling)) { spelling }
+            first.refresh(url)
+            runCurrent()
+            second.refresh(spelling)
+            runCurrent()
+            assertEquals(listOf(url), source.requested)
+
+            firstUrl.value = null
+            runCurrent()
+            assertEquals(listOf(url, spelling), source.requested)
+            assertEquals("Shared page", (second.state.value as LinkPreviewState.Ready).preview.title)
+            assertEquals(LinkPreviewState.None, first.state.value)
         }
 
     @Test

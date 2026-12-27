@@ -1,13 +1,18 @@
 package com.singularity.todo.core.linkpreview
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 /**
@@ -41,9 +46,9 @@ import kotlinx.coroutines.launch
  *
  * ## Who owns the work
  *
- * [scope] owns everything here: the collection and the fetch. When that scope is
- * closed, both stop — no orphaned collection and no orphaned request are left
- * running.
+ * [scope] owns the collection and the current refresh. A source change cancels
+ * this slot's refresh if its normalized address is obsolete. Other callers can
+ * keep the same address alive through the repository.
  *
  * @param previews the repository, which owns the cache and the guarded fetch.
  * @param scope the scope that owns the collection and the fetch.
@@ -58,7 +63,10 @@ class LinkPreviewSlot(
     urls: Flow<String?>,
     private val currentUrl: () -> String?,
 ) {
+    private data class Refresh(val key: String, val job: Job)
+
     private val _state = MutableStateFlow<LinkPreviewState>(LinkPreviewState.None)
+    private val activeRefresh = MutableStateFlow<Refresh?>(null)
 
     /** What the screen shows for the address being observed. */
     val state: StateFlow<LinkPreviewState> = _state.asStateFlow()
@@ -74,9 +82,12 @@ class LinkPreviewSlot(
         scope.launch {
             urls
                 .distinctUntilChanged()
-                .flatMapLatest { url -> previews.observe(url) }
-                .collect { state ->
-                    _state.value = state
+                .onEach { cancelObsoleteRefresh() }
+                .flatMapLatest { url ->
+                    val key = url?.let(PreviewUrls::keyOf)
+                    previews.observe(url).map { key to it }
+                }.collect { (key, state) ->
+                    if (isCurrent(key)) _state.value = state
                 }
         }
 
@@ -85,16 +96,37 @@ class LinkPreviewSlot(
      * while the page was in flight.
      */
     fun refresh(url: String) {
-        scope.launch {
-            val refreshed = previews.refresh(url)
-            // The text may have named another address while the page was in flight. The
-            // card describes *the address being observed*, so a late answer for an
-            // address the text no longer names must not replace what the collector is
-            // showing.
-            if (currentUrl() == url) {
-                _state.value = refreshed
+        val key = PreviewUrls.keyOf(url)
+        val job =
+            scope.launch(start = CoroutineStart.LAZY) {
+                if (!isCurrent(key)) return@launch
+                val refreshed = previews.refresh(url)
+                ensureActive()
+                if (isCurrent(key) && activeRefresh.value?.job === coroutineContext[Job]) {
+                    _state.value = refreshed
+                }
+            }
+        val request = Refresh(key, job)
+        while (true) {
+            val previous = activeRefresh.value
+            if (previous?.key == key || !isCurrent(key)) {
+                job.cancel()
+                return
+            }
+            if (activeRefresh.compareAndSet(previous, request)) {
+                previous?.job?.cancel()
+                job.invokeOnCompletion { activeRefresh.compareAndSet(request, null) }
+                job.start()
+                return
             }
         }
+    }
+
+    private fun isCurrent(key: String?): Boolean = currentUrl()?.let(PreviewUrls::keyOf) == key
+
+    private fun cancelObsoleteRefresh() {
+        val request = activeRefresh.value ?: return
+        if (!isCurrent(request.key) && activeRefresh.compareAndSet(request, null)) request.job.cancel()
     }
 
     /**
