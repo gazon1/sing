@@ -24,8 +24,33 @@ import kotlin.time.Duration
  * ## One caveat, stated rather than hidden
  *
  * [enqueuePush] and [enqueuePeriodic] address the same underlying job, so [cancelPush]
- * cancels the periodic schedule too. They are not independent resources on Desktop, and
- * pretending otherwise would hide a real coupling.
+ * cancels the periodic schedule too, and [cancelPeriodic] cancels a pending push too.
+ * They are not independent resources on Desktop, and pretending otherwise would hide a
+ * real coupling.
+ *
+ * ### Who calls what, and why the coupling is tolerated
+ *
+ * There are exactly two production callers on this side:
+ *
+ * - `SyncAuthBridge` reacts to the session: signed in is [enqueuePush], and signed out,
+ *   anonymous or *loading* is [cancelPush].
+ * - `SyncRunner` reacts to the scope and to the auto-sync settings: [enqueuePeriodic] when
+ *   the scope is active and auto-sync is on, [cancelPeriodic] when it is not.
+ *
+ * Every [cancelPush] therefore happens in a state in which there is nothing to sync — the
+ * session is not signed in — and in which the periodic sync must not run either. The
+ * periodic schedule is re-armed when the session becomes active again, because the scope
+ * the runner watches is derived from that same session.
+ *
+ * The reverse direction is the same trade: [cancelPeriodic] — which fires when the scope
+ * goes away or when the user turns auto-sync off — also drops a pending immediate push.
+ * With auto-sync off, the user asked for no background sync, so a pending push is dropped
+ * with it; the next local change enqueues a new one.
+ *
+ * The remedy, when the coupling has to go, is a second catalogue entry with its own worker
+ * id (and the matching unique-work name on Android): one job for the immediate push and
+ * one for the polling. That is a change to the *worker identity*, which is a decision of
+ * the cutover and not something this adapter may take on its own.
  *
  * ## What Desktop gets now
  *
