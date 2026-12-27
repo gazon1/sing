@@ -278,6 +278,19 @@ fun DesktopComposeUiTest.clickTagFirst(tag: String) {
 @OptIn(ExperimentalTestApi::class)
 fun DesktopComposeUiTest.clickSheetClose() = clickTagFirst(TestTags.EDITOR_SHEET_CLOSE)
 
+/**
+ * Clicks the scrim of the command palette — the dimmed area around the panel.
+ *
+ * The palette is a box that covers the screen, and the scrim is the part of it
+ * that takes the clicks that land outside the panel: a click there closes the
+ * palette, the same way Escape does, and the focus goes back the same way too.
+ */
+@OptIn(ExperimentalTestApi::class)
+fun DesktopComposeUiTest.clickPaletteScrim() {
+    val palette = awaitAnyDisplayed(TestTags.COMMAND_PALETTE)
+    palette.performTouchInput { click(Offset(width / 2f, height - 8f)) }
+}
+
 /** [clickTagScrolled] for a node that only has to be *present*, not pressed. */
 @OptIn(ExperimentalTestApi::class)
 fun DesktopComposeUiTest.scrollToTag(tag: String) {

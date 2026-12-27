@@ -13,10 +13,14 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
+import com.singularity.todo.core.ui.focus.restorableFocus
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.textfields.digitsOnlyTransformation
 import com.singularity.todo.feature.tasks.presentation.theme.TaskSpacing
@@ -37,6 +41,11 @@ fun TaskEditorEstimateSheet(
     val presets = listOf(5, 15, 30, 60, 120)
     val customState = rememberTextFieldState()
     val customText = customState.text.toString()
+    // The field is a target the focus can go back to: the palette gives the
+    // focus back to the field it was opened from, and this field is one of
+    // them — the requester is the field's own, so the focus goes back to the
+    // field and not to a node that only looks like it.
+    val focusRequester = remember { FocusRequester() }
 
     Column(
         modifier =
@@ -77,6 +86,8 @@ fun TaskEditorEstimateSheet(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    .focusRequester(focusRequester)
+                    .restorableFocus(focusRequester)
                     .keyboardOwnedByTextEntry(),
         )
 

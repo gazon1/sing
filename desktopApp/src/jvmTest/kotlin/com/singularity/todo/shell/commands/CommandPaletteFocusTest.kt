@@ -17,8 +17,13 @@ import com.singularity.todo.test.helpers.assertTagNotFocused
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.awaitTagGone
 import com.singularity.todo.test.helpers.clickContentDescription
+import com.singularity.todo.test.helpers.clickPaletteScrim
+import com.singularity.todo.test.helpers.clickSheetClose
+import com.singularity.todo.test.helpers.clickTag
+import com.singularity.todo.test.helpers.clickTagScrolled
 import com.singularity.todo.test.helpers.pressShortcut
 import com.singularity.todo.test.helpers.runDesktopAppTest
+import com.singularity.todo.test.helpers.scrollToTag
 import com.singularity.todo.test.helpers.tapTab
 import com.singularity.todo.test.helpers.tapTaskTitle
 import com.singularity.todo.test.helpers.tasks
@@ -210,6 +215,68 @@ class CommandPaletteFocusTest {
             assertTagNotFocused(TestTags.TASK_EDITOR_TITLE_INPUT)
         }
 
+    @Test
+    @DisplayName("the focus goes back to the field the palette was opened from")
+    fun the_focus_goes_back_to_the_field_the_palette_was_opened_from() =
+        runDesktopAppTest(clock = TEST_CLOCK, overrides = testTimeZoneModule()) { koin ->
+            openTheTaskWithTheSubtaskFieldFocused(koin)
+
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE_SEARCH)
+            assertTagFocused(TestTags.COMMAND_PALETTE_SEARCH)
+
+            pressShortcut(Key.Escape)
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+
+            // The field the person was in is the field the focus goes back to —
+            // whichever field it was. A palette that gave the focus back to the
+            // shell's menu button because the field was not the title would
+            // make the palette's answer depend on which field it was opened
+            // from.
+            assertTagFocused(TestTags.SUBTASK_ADD_INPUT)
+        }
+
+    @Test
+    @DisplayName("the focus goes back to the field when the palette is closed by the scrim")
+    fun the_focus_goes_back_to_the_field_when_the_palette_is_closed_by_the_scrim() =
+        runDesktopAppTest(clock = TEST_CLOCK, overrides = testTimeZoneModule()) { koin ->
+            openTheTaskWithTheSubtaskFieldFocused(koin)
+
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE_SEARCH)
+
+            // The scrim is the part of the palette that takes the clicks that
+            // land outside the panel: a click there closes the palette, the
+            // same way Escape does, and the focus goes back the same way too.
+            clickPaletteScrim()
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+
+            assertTagFocused(TestTags.SUBTASK_ADD_INPUT)
+        }
+
+    @Test
+    @DisplayName("the focus goes to the shell's own control when the field is gone")
+    fun the_focus_goes_to_the_shells_own_control_when_the_field_is_gone() =
+        runDesktopAppTest(clock = TEST_CLOCK, overrides = testTimeZoneModule()) { koin ->
+            openTheTaskWithTheProjectSheetFieldFocused(koin)
+
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE_SEARCH)
+
+            // The sheet goes away while the palette is up: the field the
+            // palette was opened from is not on the screen any more.
+            clickSheetClose()
+            awaitTagGone(TestTags.PROJECT_PICKER_SEARCH)
+
+            pressShortcut(Key.Escape)
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+
+            // A field that is gone cannot take the focus back: the focus goes
+            // to the shell's own control, the same as it does when the control
+            // was gone before the palette was opened.
+            assertTagFocused(TestTags.NAV_MENU_BUTTON)
+        }
+
     /**
      * Opens the task and leaves the focus on its title.
      *
@@ -226,6 +293,51 @@ class CommandPaletteFocusTest {
         assertTagFocused(TestTags.TASK_EDITOR_TITLE_INPUT)
 
         return taskId
+    }
+
+    /**
+     * Opens the task and leaves the focus in the field that writes a subtask.
+     *
+     * The field is a field like any other: it owns the keyboard, and the
+     * palette is allowed to open over it. It is not the title, and it is not
+     * the description — the two fields the palette already knew about.
+     */
+    private suspend fun DesktopComposeUiTest.openTheTaskWithTheSubtaskFieldFocused(koin: Koin) {
+        tasks(koin).given(due = TODAY, title = TASK_TITLE)
+        tapTab("Today")
+        awaitTag(TestTags.taskItem(TASK_TITLE)).performClick()
+        awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+
+        // The subtasks are a closed section until a tap opens it, and the row
+        // that writes a new subtask is inside it.
+        clickTagScrolled(TestTags.SUBTASKS_SECTION)
+        awaitTag(TestTags.SUBTASK_ADD_INPUT)
+        scrollToTag(TestTags.SUBTASK_ADD_INPUT)
+        clickTag(TestTags.SUBTASK_ADD_INPUT)
+        assertTagFocused(TestTags.SUBTASK_ADD_INPUT)
+    }
+
+    /**
+     * Opens the task and leaves the focus in the field the project sheet
+     * searches with.
+     *
+     * The sheet is a field too: it owns the keyboard, and the palette is
+     * allowed to open over it. The sheet is composed in a window of its own,
+     * which is why the palette cannot be closed while the sheet is up — the
+     * window that holds the focus is the sheet's. So the sheet is where the
+     * palette's answer is read: the field is gone, and the focus goes to the
+     * shell's own control.
+     */
+    private suspend fun DesktopComposeUiTest.openTheTaskWithTheProjectSheetFieldFocused(koin: Koin) {
+        tasks(koin).given(due = TODAY, title = TASK_TITLE)
+        tapTab("Today")
+        awaitTag(TestTags.taskItem(TASK_TITLE)).performClick()
+        awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+
+        clickTagScrolled(TestTags.TASK_EDITOR_PROJECT_ROW)
+        awaitTag(TestTags.PROJECT_PICKER_SEARCH)
+        clickTag(TestTags.PROJECT_PICKER_SEARCH)
+        assertTagFocused(TestTags.PROJECT_PICKER_SEARCH)
     }
 
     private companion object {
