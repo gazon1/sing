@@ -31,8 +31,24 @@ import kotlin.time.Clock
  * backend's state, not this process's.
  */
 internal class SchedulerPlan(private val clock: Clock, private val zone: TimeZone) {
-    /** The schedule tag every job is currently armed with, so a stale chain cannot re-arm. */
-    private val armedTags = mutableMapOf<String, String>()
+    /**
+     * The schedule tag every job is currently armed with, so a stale chain cannot re-arm.
+     *
+     * A **null** value is a job that is armed with nothing: it was cancelled. The
+     * difference between an absent entry and a null entry is the difference between a
+     * job this process never named and a job this process disarmed, and the two are not
+     * the same answer to "may the successor arm itself".
+     */
+    private val armedTags = mutableMapOf<String, String?>()
+
+    /**
+     * The tag of an on-demand registration.
+     *
+     * An on-demand run is not a chain: it is one registration that runs the job once
+     * and is gone. It is therefore never part of a replacement — a schedule that
+     * replaces another schedule leaves a pending immediate run alone.
+     */
+    val onDemandTag: String = ON_DEMAND_TAG
 
     /**
      * The id of a registration: the job, the schedule and the generation that armed it.
@@ -45,6 +61,29 @@ internal class SchedulerPlan(private val clock: Clock, private val zone: TimeZon
         tag: String,
         parentDue: Long?,
     ): String = "$PREFIX$jobId@$tag@${parentDue?.toString() ?: FIRST_GENERATION}"
+
+    /**
+     * The schedule tag the registration [id] carries, or null if it is not one of ours.
+     *
+     * The id is `bg-<jobId>@<tag>@<generation>`. The tag is read from the end,
+     * because a job id may itself contain the separator: the generation is the last
+     * segment and the tag is the one before it, whatever the job id looks like.
+     *
+     * The backend's query answers with ids and states only — it does not carry the
+     * tags — so the tag of a registration the backend holds is recovered from its id.
+     * That is what lets a replacement cancel the chain it replaces and leave the
+     * registrations it does not own alone.
+     */
+    fun tagOfRegistration(
+        jobId: String,
+        id: String,
+    ): String? {
+        val prefix = "$PREFIX$jobId@"
+        if (!id.startsWith(prefix)) return null
+        val segments = id.removePrefix(prefix).split('@')
+        if (segments.size < 2) return null
+        return segments[segments.size - 2]
+    }
 
     /** The tag of a schedule: what identifies it across registrations. */
     fun tagOf(schedule: JobSchedule): String =
@@ -63,22 +102,37 @@ internal class SchedulerPlan(private val clock: Clock, private val zone: TimeZon
         synchronized(armedTags) { armedTags[jobId] = tag }
     }
 
-    /** Forgets the schedule of a job: it is not armed any more. */
-    fun forgetTag(jobId: String) {
-        synchronized(armedTags) { armedTags.remove(jobId) }
+    /**
+     * Disarms a job: it is armed with nothing, so no chain of it may arm itself.
+     *
+     * This is what a cancellation does, and it is deliberately not the same as
+     * forgetting the job. A forgotten job is one this process never named — its chain
+     * is armed and it continues. A disarmed job is one the user cancelled, and the
+     * successor that the running worker is about to arm must not come back.
+     */
+    fun disarm(jobId: String) {
+        synchronized(armedTags) { armedTags[jobId] = null }
     }
 
     /**
      * Whether [tag] is still the job's schedule.
      *
-     * A job whose schedule was replaced while it ran must not re-arm the old chain. A job
-     * that is not in the map is a job that no schedule call has named since the process
-     * started — its chain is armed, and it continues.
+     * A job whose schedule was replaced while it ran must not re-arm the old chain, and a
+     * job that was cancelled must not re-arm at all. A job that is not in the map is a job
+     * that no schedule call has named since the process started — its chain is armed, and
+     * it continues.
      */
     fun isCurrentTag(
         jobId: String,
         tag: String,
-    ): Boolean = synchronized(armedTags) { armedTags[jobId]?.let { it == tag } ?: true }
+    ): Boolean =
+        synchronized(armedTags) {
+            if (!armedTags.containsKey(jobId)) {
+                true
+            } else {
+                armedTags[jobId] == tag
+            }
+        }
 
     /**
      * The first firing of [schedule].
