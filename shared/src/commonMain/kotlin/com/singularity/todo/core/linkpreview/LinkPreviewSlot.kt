@@ -1,7 +1,6 @@
 package com.singularity.todo.core.linkpreview
 
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
@@ -13,7 +12,10 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The preview of the address a piece of text names, kept alive by whoever shows it.
@@ -66,7 +68,11 @@ class LinkPreviewSlot(
     private data class Refresh(val key: String, val job: Job)
 
     private val _state = MutableStateFlow<LinkPreviewState>(LinkPreviewState.None)
-    private val activeRefresh = MutableStateFlow<Refresh?>(null)
+
+    // Slot owners can run on different threads. Keep the validity check and the
+    // publication together so an obsolete result cannot overwrite a newer card.
+    private val slotState = Mutex()
+    private var activeRefresh: Refresh? = null
 
     /** What the screen shows for the address being observed. */
     val state: StateFlow<LinkPreviewState> = _state.asStateFlow()
@@ -87,7 +93,9 @@ class LinkPreviewSlot(
                     val key = url?.let(PreviewUrls::keyOf)
                     previews.observe(url).map { key to it }
                 }.collect { (key, state) ->
-                    if (isCurrent(key)) _state.value = state
+                    slotState.withLock {
+                        if (isCurrent(key)) _state.value = state
+                    }
                 }
         }
 
@@ -97,37 +105,36 @@ class LinkPreviewSlot(
      */
     fun refresh(url: String) {
         val key = PreviewUrls.keyOf(url)
-        val job =
-            scope.launch(start = CoroutineStart.LAZY) {
-                if (!isCurrent(key)) return@launch
-                val refreshed = previews.refresh(url)
-                ensureActive()
-                if (isCurrent(key) && activeRefresh.value?.job === coroutineContext[Job]) {
-                    _state.value = refreshed
-                }
-            }
-        val request = Refresh(key, job)
-        while (true) {
-            val previous = activeRefresh.value
-            if (previous?.key == key || !isCurrent(key)) {
-                job.cancel()
-                return
-            }
-            if (activeRefresh.compareAndSet(previous, request)) {
+        scope.launch {
+            val job = coroutineContext.job
+            slotState.withLock {
+                val previous = activeRefresh
+                if (!isCurrent(key) || (previous?.key == key && previous.job.isActive)) return@launch
+                activeRefresh = Refresh(key, job)
                 previous?.job?.cancel()
-                job.invokeOnCompletion { activeRefresh.compareAndSet(request, null) }
-                job.start()
-                return
+            }
+            ensureActive()
+            val refreshed = previews.refresh(url)
+            slotState.withLock {
+                ensureActive()
+                if (activeRefresh?.job === job) {
+                    if (isCurrent(key)) _state.value = refreshed
+                    activeRefresh = null
+                }
             }
         }
     }
 
     private fun isCurrent(key: String?): Boolean = currentUrl()?.let(PreviewUrls::keyOf) == key
 
-    private fun cancelObsoleteRefresh() {
-        val request = activeRefresh.value ?: return
-        if (!isCurrent(request.key) && activeRefresh.compareAndSet(request, null)) request.job.cancel()
-    }
+    private suspend fun cancelObsoleteRefresh() =
+        slotState.withLock {
+            val request = activeRefresh ?: return@withLock
+            if (!isCurrent(request.key)) {
+                activeRefresh = null
+                request.job.cancel()
+            }
+        }
 
     /**
      * Dismisses the preview that is on screen.
