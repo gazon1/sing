@@ -75,7 +75,10 @@ val LocalFocusRestoreRegistry = androidx.compose.runtime.compositionLocalOf<Focu
  */
 @Composable
 fun Modifier.restorableFocus(): Modifier {
-    val registry = LocalFocusRestoreRegistry.current ?: return this
+    // The registry is what the overload below registers the target with; the
+    // value itself is not needed here. The modifier is a no-op where there
+    // is no registry, and that is the whole answer this function gives.
+    if (LocalFocusRestoreRegistry.current == null) return this
     val requester = remember { FocusRequester() }
     return this
         .focusRequester(requester)

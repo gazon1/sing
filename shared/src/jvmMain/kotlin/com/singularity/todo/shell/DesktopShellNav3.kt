@@ -730,5 +730,4 @@ fun handleDesktopQuit(shortcut: CommandShortcut): Boolean {
     if (!shortcut.isPlainCtrl) return false
     if (shortcut.key != "Q") return false
     exitProcess(0)
-    return true
 }
