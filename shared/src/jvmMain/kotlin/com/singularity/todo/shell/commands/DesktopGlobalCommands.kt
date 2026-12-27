@@ -18,6 +18,17 @@ import singularity_todo.shared.generated.resources.command_search
 import singularity_todo.shared.generated.resources.command_settings
 
 /**
+ * The shortcut that opens the palette.
+ *
+ * It is written once and read in two places: the command that opens the
+ * palette, and the shell's answer to a shortcut that arrives while a field
+ * owns the keyboard. The second reading is the exception — a chord that opens
+ * an overlay takes no keystroke away from the person typing — and a second
+ * spelling of the chord would be a second chance for the two to disagree.
+ */
+internal val PaletteShortcut = CommandShortcut(key = "P", ctrl = true, shift = true)
+
+/**
  * The commands of the app itself.
  *
  * They are the commands that are true wherever the person is: open the
@@ -55,7 +66,7 @@ internal fun desktopGlobalCommands(
                         id = CommandId("palette.open"),
                         title = paletteTitle,
                         keywords = listOf("commands", "palette", "команды", "палитра").toImmutableList(),
-                        shortcut = CommandShortcut(key = "P", ctrl = true, shift = true),
+                        shortcut = PaletteShortcut,
                     ),
                 action = onOpenPalette,
             ),

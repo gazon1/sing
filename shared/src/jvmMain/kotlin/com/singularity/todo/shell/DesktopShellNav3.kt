@@ -37,9 +37,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,9 +54,11 @@ import com.singularity.todo.core.ui.components.FabFootprint
 import com.singularity.todo.core.ui.components.LocalFabBottomSpace
 import com.singularity.todo.core.ui.components.LocalScreenBackControlHolder
 import com.singularity.todo.core.ui.components.ScreenBackControlHolder
+import com.singularity.todo.core.ui.focus.FocusOverlayHolder
 import com.singularity.todo.core.ui.focus.FocusRestoreRegistry
 import com.singularity.todo.core.ui.focus.FocusRestoreTarget
 import com.singularity.todo.core.ui.focus.KeyboardOwnerHolder
+import com.singularity.todo.core.ui.focus.LocalFocusOverlayHolder
 import com.singularity.todo.core.ui.focus.LocalFocusRestoreRegistry
 import com.singularity.todo.core.ui.focus.LocalKeyboardOwnerHolder
 import com.singularity.todo.core.ui.menu.ComposeTopMenuBar
@@ -81,6 +83,7 @@ import com.singularity.todo.feature.projects.presentation.nav.ProjectsOpener
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeIntent
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeViewModel
 import com.singularity.todo.shell.commands.CommandPaletteOverlay
+import com.singularity.todo.shell.commands.PaletteShortcut
 import com.singularity.todo.shell.commands.desktopGlobalCommands
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -199,14 +202,22 @@ fun DesktopShellNav3Root(
     // task in a list has moved the pointer and not the focus, and a key
     // event in a tree with nothing focused goes nowhere.
     val shortcutDispatch = LocalDesktopShortcutDispatch.current
-    val focusManager = LocalFocusManager.current
 
     // The palette is an overlay over the screen that was on top, not a place
     // the app navigates to. The control the focus came from is remembered when
     // the palette opens, so it can be given back when the palette closes.
     var paletteOpen by remember { mutableStateOf(false) }
     var restoreTarget by remember { mutableStateOf<FocusRestoreTarget?>(null) }
-    var restoreRequest by remember { mutableStateOf(0) }
+    var restorePending by remember { mutableStateOf(false) }
+    // The overlay that borrows the focus while the palette is up. The screens
+    // under it ask whether it is: a field that is blurred by the overlay is a
+    // field the person is still in, one layer down.
+    val focusOverlay = remember { FocusOverlayHolder() }
+    // The fallback the palette gives the focus to when the control it came
+    // from is gone: the shell's own menu button. It is on every screen, in
+    // the same place, and always focusable — a fallback that depended on what
+    // the screen under the palette happens to draw would not be a fallback.
+    val fallbackFocus = remember { FocusRequester() }
 
     val openPalette =
         remember {
@@ -218,15 +229,25 @@ fun DesktopShellNav3Root(
     val closePalette =
         remember {
             { restore: Boolean ->
-                paletteOpen = false
                 if (restore) {
-                    restoreRequest += 1
+                    // The focus is given back *before* the palette leaves the
+                    // composition. A palette that is removed first takes the
+                    // focus with it, and the control under it never gets it
+                    // back: the person is left with no focus at all.
+                    restorePending = true
+                } else {
+                    // A command that navigates leaves the focus to the
+                    // destination's own policy.
+                    paletteOpen = false
                 }
             }
         }
 
     val globalCommands = desktopGlobalCommands(navigator, onOpenPalette = openPalette)
     SideEffect { commandScope.publishGlobal(globalCommands) }
+
+    // The overlay is up exactly while the palette is.
+    SideEffect { focusOverlay.active = paletteOpen }
 
     // The window's shortcuts, answered by the shell. The handler is installed
     // on every recomposition because it reads the state of the moment: the
@@ -243,18 +264,23 @@ fun DesktopShellNav3Root(
     }
 
     // The focus goes back to the control the person came from, when that
-    // control is still there. When it is not, the fallback is the screen's
-    // own: the focus enters the content, which is where it was before.
-    LaunchedEffect(restoreRequest) {
-        if (restoreRequest > 0) {
-            val target = restoreTarget
-            if (target != null && focusRegistry.isAttached(target)) {
-                target.requester.requestFocus()
-            } else {
-                focusManager.moveFocus(FocusDirection.Enter)
-            }
-            restoreTarget = null
+    // control is still there. When it is not, it goes to the shell's own menu
+    // button — a focus that lands nowhere is not a hand-back.
+    //
+    // The request is made while the palette is still on screen, so the focus
+    // has an owner to move: the palette's search field gives it up, and the
+    // control under it takes it.
+    LaunchedEffect(restorePending) {
+        if (!restorePending) return@LaunchedEffect
+        restorePending = false
+        val target = restoreTarget
+        if (target != null && focusRegistry.isAttached(target)) {
+            target.requester.requestFocus()
+        } else {
+            fallbackFocus.requestFocus()
         }
+        restoreTarget = null
+        paletteOpen = false
     }
 
     // Window menu bar entries
@@ -496,7 +522,12 @@ fun DesktopShellNav3Root(
                             // lives in the bottom bar and the arrow in the top one.
                             IconButton(
                                 onClick = { scope.launch { drawerState.open() } },
-                                modifier = Modifier.testTag(TestTags.NAV_MENU_BUTTON),
+                                modifier =
+                                    Modifier
+                                        .testTag(TestTags.NAV_MENU_BUTTON)
+                                        // The focus the palette gives back when
+                                        // the control it came from is gone.
+                                        .focusRequester(fallbackFocus),
                             ) {
                                 Icon(Icons.Default.Menu, contentDescription = MENU_BUTTON_TITLE)
                             }
@@ -552,6 +583,7 @@ fun DesktopShellNav3Root(
                         LocalCommandScope provides commandScope,
                         LocalKeyboardOwnerHolder provides keyboardOwner,
                         LocalFocusRestoreRegistry provides focusRegistry,
+                        LocalFocusOverlayHolder provides focusOverlay,
                     ) {
                         NavDisplay(
                             entries = navDisplayEntries,
@@ -593,6 +625,15 @@ fun DesktopShellNav3Root(
  * The keyboard belongs to the palette while it is open, and to a text field
  * while the caret is in it. In both cases the key is not the app's to take,
  * and the key goes on to whatever is under it.
+ *
+ * The palette's own shortcut is the one exception. It is a chord that opens an
+ * overlay over the screen: it takes no keystroke away from the person typing,
+ * and the palette is where a person goes precisely when they do not know the
+ * shortcut they need — a palette that could not be opened from the field they
+ * were typing in would be a palette for the moments when nothing is typed.
+ * The other shortcuts keep standing down: they navigate away from the field,
+ * and a shortcut that fires while the person is typing takes the keystroke
+ * away.
  */
 private fun shellRunsShortcut(
     shortcut: CommandShortcut,
@@ -600,7 +641,8 @@ private fun shellRunsShortcut(
     keyboardOwner: KeyboardOwnerHolder,
     dispatcher: CommandDispatcher,
 ): Boolean {
-    if (paletteOpen || keyboardOwner.hasOwner) return false
+    if (paletteOpen) return false
+    if (keyboardOwner.hasOwner && shortcut != PaletteShortcut) return false
     return dispatcher.executeShortcut(shortcut)
 }
 

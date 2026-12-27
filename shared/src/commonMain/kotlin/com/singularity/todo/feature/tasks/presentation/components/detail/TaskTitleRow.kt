@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.celebration.Celebration
+import com.singularity.todo.core.ui.focus.LocalFocusOverlayHolder
 import com.singularity.todo.core.ui.focus.RequestPrimaryInputFocus
 import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.focus.restorableFocus
@@ -159,6 +160,10 @@ private fun TitleFieldRow(
     // state, and this decides only how it is drawn.
     var editing by remember(alwaysEditable, taskId) { mutableStateOf(alwaysEditable) }
     val focusRequester = remember { FocusRequester() }
+    // The overlay that may be borrowing the focus — the command palette. It is
+    // read when the focus is lost, not when the row is drawn, so the row does
+    // not have to be recomposed to hear that the overlay came or went.
+    val focusOverlay = LocalFocusOverlayHolder.current
     // Focus follows a *tap*, not the field's existence — except where the caller asks
     // for it outright ([autoFocus]), which is the capture case: there the keyboard is
     // the point of opening the screen, and a tap to get it is a tap between the person
@@ -217,7 +222,13 @@ private fun TitleFieldRow(
                 onFocusLost = {
                     if (hasHeldFocus) {
                         hasHeldFocus = false
-                        editing = alwaysEditable
+                        // The focus went to an overlay, not to another control:
+                        // the person is still in this field, one layer down, and
+                        // the field stays a field. The overlay gives the focus
+                        // back when it closes.
+                        if (focusOverlay?.active != true) {
+                            editing = alwaysEditable
+                        }
                     }
                 },
                 onFocusGained = { hasHeldFocus = true },
