@@ -24,7 +24,7 @@ API and select the existing policy fixtures by their manifest.
 
 The Pkl source modules, generated AppConfig API and production validation remain
 consumer-owned. Updating the pinned revision runs the plugin's TestKit suite and
-the application configuration gates. A worktree of the parent application commit
+the application configuration gates. A worktree at the pre-migration revision
 can exercise the earlier included implementation until the migration merges.
 
 ## Links

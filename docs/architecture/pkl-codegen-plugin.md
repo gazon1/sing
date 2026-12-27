@@ -35,6 +35,10 @@ Supply the public production values listed in the allowlist for the
 production check. The check requires the development channels to be empty.
 The environment fingerprint and runtime dependency checks are exercised in CI.
 
-For a rollback before the migration merges, use a worktree of the parent
-Singularity Todo commit. It builds the previous implementation from
-`build-logic/pkl` with the same application inputs and generated API.
+For a rollback before the migration merges, create a worktree at the
+pre-migration revision. It builds `build-logic/pkl` with the same application
+inputs and generated API.
+
+```sh
+git worktree add --detach ../sing-pkl-rollback 9304dc03dace8253de90a623b989bd0bcabc3341
+```

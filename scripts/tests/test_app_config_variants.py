@@ -38,10 +38,6 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 SHARED_BUILD = ROOT / "shared" / "build.gradle.kts"
-PLUGIN = (
-    ROOT / "build-logic" / "pkl" / "src" / "main" / "kotlin" / "com" / "singularity"
-    / "todo" / "pkl" / "PklCodegenPlugin.kt"
-)
 ANDROID_BUILD = ROOT / "androidApp" / "build.gradle.kts"
 DEBUG_MANIFEST = ROOT / "androidApp" / "src" / "debug" / "AndroidManifest.xml"
 RELEASE_MANIFEST = ROOT / "androidApp" / "src" / "release" / "AndroidManifest.xml"
@@ -78,12 +74,12 @@ class TheGeneratedConfigurationTest(unittest.TestCase):
 
     def setUp(self):
         self.text = SHARED_BUILD.read_text(encoding="utf-8")
-        self.plugin = PLUGIN.read_text(encoding="utf-8")
 
     def test_the_generated_configuration_is_registered_on_the_common_source_set(self):
-        block = _block(self.text, "pklCodegen {")
-
-        self.assertIsNotNone(block, "the build declares no pklCodegen block")
+        codegens = _block(self.text, "pklCodegens {")
+        self.assertIsNotNone(codegens, "the build declares no pklCodegens container")
+        block = _block(codegens or "", 'register("AppConfig") {')
+        self.assertIsNotNone(block, "the build declares no AppConfig codegen")
         self.assertIn(
             'sourceSets.add("commonMain")',
             block,
@@ -104,12 +100,6 @@ class TheGeneratedConfigurationTest(unittest.TestCase):
         own in the same build script, and that one is a different contract.
         """
 
-        self.assertEqual(
-            len(re.findall(r"kotlin\.srcDir\(", self.plugin)),
-            2,
-            "the plugin does not register the generated types and the generated values "
-            "- the generated tree is registered twice, or not at all",
-        )
         self.assertEqual(
             re.findall(r"kotlin\.srcDir\([^)]*(?:appConfig|app-config|pkl|generated[\"')])", self.text),
             [],
