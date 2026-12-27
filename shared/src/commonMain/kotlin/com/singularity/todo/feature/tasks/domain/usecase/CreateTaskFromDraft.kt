@@ -6,22 +6,31 @@ import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.error.Either
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.error.toMessage
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.platform.todayAt
+import com.singularity.todo.core.reminders.ReminderOffset
 import com.singularity.todo.feature.checklist.ChecklistItem
 import com.singularity.todo.feature.checklist.ChecklistItemId
 import com.singularity.todo.feature.checklist.domain.port.ChecklistRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.domain.model.ProjectId
+import com.singularity.todo.feature.reminders.Reminder
+import com.singularity.todo.feature.reminders.ReminderId
+import com.singularity.todo.feature.reminders.ReminderType
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tasks.domain.TaskDomain
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesPlanner
 import com.singularity.todo.feature.tasks.domain.model.CreateTaskInput
+import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskKind
+import com.singularity.todo.feature.tasks.domain.model.TaskSchedulingDeps
 import com.singularity.todo.feature.tasks.domain.model.TaskSeriesId
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.tasks.domain.state.DueDateOption
 import com.singularity.todo.feature.tasks.domain.state.TaskDraft
+import com.singularity.todo.feature.tasks.domain.util.ReminderRefusals
+import com.singularity.todo.feature.tasks.domain.util.dueInstant
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.plus
@@ -69,7 +78,15 @@ fun interface CreateTaskFromDraft {
 class CreateTaskFromDraftUseCase(
     private val repo: TaskRepository,
     private val clock: Clock,
-    private val timeZone: com.singularity.todo.core.platform.TimeZoneProvider,
+    /**
+     * The owners of the task's schedule: the zone its dates are read in, and the
+     * four owners a reminder is written through.
+     *
+     * The same bundle the task detail writes its reminders through, so a reminder
+     * created from a draft is written by the same owners as a reminder set on a
+     * task that already exists.
+     */
+    private val scheduling: TaskSchedulingDeps,
     private val currentUser: ProfileAwareCurrentUser,
     private val checklistRepository: ChecklistRepository,
     private val attachmentRepository: AttachmentRepository,
@@ -85,7 +102,7 @@ class CreateTaskFromDraftUseCase(
         // The zone is required, not defaulted: "Today" has to mean the user's
         // today, and a default here would be the host's, which is what made this
         // non-deterministic between machines even with a fixed clock.
-        val today: LocalDate = todayAt(clock, timeZone.current())
+        val today: LocalDate = todayAt(clock, scheduling.timeZoneProvider.current())
 
         // The primary date keeps its relative form until this moment: a draft
         // restored the next morning still says "today", not "yesterday". The extra
@@ -172,17 +189,11 @@ class CreateTaskFromDraftUseCase(
                         ),
                     )
                 } else {
-                    repo.createSeries(tasks).fold(
-                        onSuccess = { created ->
-                            // The checklist and the attachments belong to the work,
-                            // not to one of its occurrences: every occurrence gets
-                            // its own copy, and the copies are independent from then on.
-                            created.forEachIndexed { index, task ->
-                                persistAttachmentsAndChecklist(draft, task.id, keepDraftIds = index == 0)
-                            }
-                            Either.Right(created.first().id)
-                        },
-                        onFailure = { e -> Either.Left(persistenceFailure(e)) },
+                    createTasksWithReminders(
+                        draft = draft,
+                        tasks = tasks,
+                        userId = userId,
+                        now = now,
                     )
                 }
             }
@@ -202,7 +213,7 @@ class CreateTaskFromDraftUseCase(
         date: LocalDate,
         rule: com.singularity.todo.feature.tasks.domain.model.RecurrenceSpec,
         draft: TaskDraft,
-        userId: com.singularity.todo.core.ids.UserId,
+        userId: UserId,
         now: kotlin.time.Instant,
         materializer: MaterializeRecurringSeriesUseCase,
     ): Either<AppError, TaskId> {
@@ -217,6 +228,29 @@ class CreateTaskFromDraftUseCase(
                     userId = userId,
                 ).copy(seriesId = seriesId)
 
+        // The reminder the draft asked for, planned before anything is written:
+        // a draft that asks for a reminder the host cannot honour is refused
+        // before the task exists, not after.
+        //
+        // The reminder is planned for the occurrence this save creates. The
+        // occurrences the rule materialises later are rows of their own, and a
+        // row carries a reminder only when one is set on it — the same rule the
+        // task detail follows.
+        val planned = planReminders(listOf(current), draft.reminderOffset, userId, now)
+        val reminders =
+            when (planned) {
+                is Either.Left -> return Either.Left(planned.error)
+                is Either.Right -> planned.value
+            }
+        // The alarm is armed before the rows are written — see
+        // [createTasksWithReminders] for why the order is this one.
+        val armed = armReminders(reminders)
+        if (armed.isFailure) {
+            return Either.Left(
+                persistenceFailure(armed.exceptionOrNull() ?: IllegalStateException("the reminder could not be armed")),
+            )
+        }
+
         // The failure has to leave the block rather than be turned into a value
         // inside it: catching it here would return normally and let the
         // transaction commit the row the window fill was supposed to join.
@@ -224,13 +258,250 @@ class CreateTaskFromDraftUseCase(
             unitOfWork.write {
                 repo.createSeries(listOf(current)).getOrThrow()
                 persistAttachmentsAndChecklist(draft, current.id, keepDraftIds = true)
+                reminders.forEach { scheduling.reminderRepo.upsert(it).getOrThrow() }
                 materializer(template = current, rule = rule, anchor = date).getOrThrow()
                 current.id
             }
         }.fold(
             onSuccess = { Either.Right(it) },
-            onFailure = { Either.Left(persistenceFailure(it)) },
+            onFailure = {
+                // The rows did not land, so the alarms that were armed for them
+                // have to go: an alarm for a task that does not exist fires into
+                // nothing.
+                disarmReminders(reminders)
+                Either.Left(persistenceFailure(it))
+            },
         )
+    }
+
+    /**
+     * Writes the tasks the draft produced, together with the reminder it asked for.
+     *
+     * ## The alarm is armed before the rows are written
+     *
+     * The task detail writes the row first and arms the alarm second, because
+     * there the task is already there and only the reminder is at stake. Here the
+     * task is *not* there yet: the whole save is one write, and it is the write
+     * that can fail. So the order is reversed, and the alarm goes first:
+     *
+     * - an alarm that cannot be armed leaves nothing behind — no task, no row, no
+     *   alarm — and the save is refused;
+     * - a write that fails leaves the alarm behind, and it is dropped right away,
+     *   so the failure leaves nothing either.
+     *
+     * Either way the save is all-or-nothing: a failed save does not leave a task
+     * without the reminder the person asked for, and it does not leave a task that
+     * a second save would duplicate.
+     *
+     * The alarm is armed for a row that does not exist yet for the few milliseconds
+     * the write takes. A delivery that fires in that window finds no row and shows
+     * nothing — the same thing an alarm for a deleted task does.
+     */
+    private suspend fun createTasksWithReminders(
+        draft: TaskDraft,
+        tasks: List<Task>,
+        userId: UserId,
+        now: kotlin.time.Instant,
+    ): Either<AppError, TaskId> {
+        val planned = planReminders(tasks, draft.reminderOffset, userId, now)
+        val reminders =
+            when (planned) {
+                is Either.Left -> return Either.Left(planned.error)
+                is Either.Right -> planned.value
+            }
+        val armed = armReminders(reminders)
+        if (armed.isFailure) {
+            return Either.Left(
+                persistenceFailure(
+                    armed.exceptionOrNull() ?: IllegalStateException("the reminder could not be armed"),
+                ),
+            )
+        }
+
+        val written =
+            runCatchingCancellable {
+                unitOfWork.write {
+                    val created = repo.createSeries(tasks).getOrThrow()
+                    // The checklist and the attachments belong to the work,
+                    // not to one of its occurrences: every occurrence gets
+                    // its own copy, and the copies are independent from then on.
+                    created.forEachIndexed { index, task ->
+                        persistAttachmentsAndChecklist(draft, task.id, keepDraftIds = index == 0)
+                    }
+                    // The reminder rows land with the tasks: a task without its
+                    // reminder is not what the person asked for, and a reminder
+                    // without its task is a row nobody can explain.
+                    reminders.forEach { scheduling.reminderRepo.upsert(it).getOrThrow() }
+                    created
+                }
+            }
+        return written.fold(
+            onSuccess = { Either.Right(it.first().id) },
+            onFailure = {
+                disarmReminders(reminders)
+                Either.Left(persistenceFailure(it))
+            },
+        )
+    }
+
+    /**
+     * The reminders the draft asked for — planned, but neither written nor armed.
+     *
+     * A plan is refused rather than quietly reduced: a draft that asks for a
+     * reminder the host cannot arm, or one that counts back from a moment that
+     * has already passed, is refused with the reason, and the save says so.
+     *
+     * The gates are the same ones the task detail applies, and they are read in
+     * the same order: the delivery half first, because the scheduler's capability
+     * is the conjunction of the two, and a host whose notifications are off must
+     * not be told that it cannot schedule reminders.
+     */
+    private fun planReminders(
+        tasks: List<Task>,
+        offset: ReminderOffset?,
+        userId: UserId,
+        now: kotlin.time.Instant,
+    ): Either<AppError, List<Reminder>> {
+        // `AT_DUE` is the sheet's "no reminder" choice, not an offset: a draft
+        // that carries it carries no reminder.
+        if (offset == null || offset == ReminderOffset.AT_DUE) {
+            return Either.Right(emptyList())
+        }
+        val refusal = reminderRefusal(tasks)
+        if (refusal != null) {
+            return Either.Left(refusal)
+        }
+        return remindersFor(tasks, offset, userId, now)
+    }
+
+    /**
+     * The reason the plan cannot be made, or null when it can.
+     *
+     * The gates are the ones the task detail applies, and they are read in the
+     * same order: the delivery half first, because the scheduler's capability is
+     * the conjunction of the two, and a host whose notifications are off must not
+     * be told that it cannot schedule reminders.
+     *
+     * A reminder counts back from the due moment, and a task without a date has
+     * no such moment: created anyway, it would fire at once. A task without a
+     * date simply carries no reminder — but a draft that asked for one and got a
+     * task that cannot carry it is refused.
+     */
+    private fun reminderRefusal(tasks: List<Task>): AppError.Validation? {
+        if (!scheduling.notifier.isSupported) {
+            return AppError.Validation(
+                message = ReminderRefusals.NOTIFICATIONS_OFF,
+                code = NOTIFICATIONS_OFF_CODE,
+            )
+        }
+        if (!scheduling.reminderScheduler.isSupported) {
+            return AppError.Validation(
+                message = ReminderRefusals.UNSUPPORTED,
+                code = UNSUPPORTED_CODE,
+            )
+        }
+        val dated = tasks.filter { it.dueDate != null }
+        if (dated.isEmpty()) {
+            return AppError.Validation(
+                message = ReminderRefusals.MISSING_DUE_DATE,
+                code = MISSING_DUE_DATE_CODE,
+            )
+        }
+        return null
+    }
+
+    /**
+     * The rows the plan writes — one per task that has a moment to count back
+     * from.
+     *
+     * A stored row whose fire moment has already passed is never armed by either
+     * platform scheduler, so persisting it would render a live reminder that
+     * cannot notify. The refusal happens before any write, the way the task
+     * detail refuses it.
+     */
+    private fun remindersFor(
+        tasks: List<Task>,
+        offset: ReminderOffset,
+        userId: UserId,
+        now: kotlin.time.Instant,
+    ): Either<AppError, List<Reminder>> {
+        val zone = scheduling.timeZoneProvider.current()
+        val nowMs = now.toEpochMilliseconds()
+        val reminders =
+            tasks.filter { it.dueDate != null }.map { task ->
+                val fireAt =
+                    dueInstant(
+                        dueDate = task.dueDate,
+                        dueTime = task.dueTime,
+                        offset = offset,
+                        zone = zone,
+                        nowEpochMs = nowMs,
+                    )
+                if (fireAt <= nowMs) {
+                    return Either.Left(
+                        AppError.Validation(
+                            message = ReminderRefusals.PAST_DUE,
+                            code = PAST_DUE_CODE,
+                        ),
+                    )
+                }
+                Reminder(
+                    id = ReminderId.generate(),
+                    taskId = task.id,
+                    userId = userId,
+                    type = ReminderType.Gentle,
+                    offsetMinutes = -offset.minutes,
+                    fireAt = fireAt,
+                    recurringPattern = null,
+                    viewId = null,
+                )
+            }
+        return Either.Right(reminders)
+    }
+
+    /**
+     * Arms the alarms for [reminders], and drops the ones already armed when one
+     * of them cannot be armed.
+     *
+     * The lock is the reminder lock every other owner takes: a reminder written
+     * here is a reminder changed like any other, and it must not race the task
+     * detail's own reminder writes.
+     */
+    private suspend fun armReminders(reminders: List<Reminder>): Result<Unit> =
+        scheduling.reminderMutationCoordinator.mutate {
+            val armed = mutableListOf<Reminder>()
+            runCatchingCancellable {
+                reminders.forEach { reminder ->
+                    scheduling.reminderScheduler.schedule(reminder)
+                    armed += reminder
+                }
+            }.fold(
+                onSuccess = { Result.success(Unit) },
+                onFailure = { failure ->
+                    // The alarms that were armed before the refusal are dropped:
+                    // half a reminder is not a reminder.
+                    armed.forEach { reminder ->
+                        scheduling.reminderScheduler.cancel(reminder.id, reminder.userId)
+                    }
+                    Result.failure(failure)
+                },
+            )
+        }
+
+    /**
+     * Drops the alarms of [reminders].
+     *
+     * A cancellation that cannot be confirmed is not a failure here: the row is
+     * gone with the failed write, and an alarm that fires finds no row and shows
+     * nothing. The port's own outcome says whether the alarm may still be armed,
+     * and the delivery is the one that has to cope with it.
+     */
+    private suspend fun disarmReminders(reminders: List<Reminder>) {
+        reminders.forEach { reminder ->
+            runCatchingCancellable {
+                scheduling.reminderScheduler.cancel(reminder.id, reminder.userId)
+            }
+        }
     }
 
     /**
@@ -326,4 +597,22 @@ class CreateTaskFromDraftUseCase(
             code = "task.draft.persist_failed",
             cause = e,
         )
+
+    private companion object {
+        /**
+         * The codes the refusals are named by.
+         *
+         * The words are shared with the task detail — [ReminderRefusals] — because
+         * it refuses the same four ways and the person should read the same
+         * sentences in both. The codes are the create path's own: they say which
+         * door refused, and they are what a caller reads to tell the four apart.
+         */
+        const val NOTIFICATIONS_OFF_CODE = "task.reminder.notifications_off"
+
+        const val UNSUPPORTED_CODE = "task.reminder.unsupported"
+
+        const val MISSING_DUE_DATE_CODE = "task.reminder.no_due_date"
+
+        const val PAST_DUE_CODE = "task.reminder.past_due"
+    }
 }

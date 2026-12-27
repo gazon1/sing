@@ -165,14 +165,18 @@ fun tasksModule(): org.koin.core.module.Module =
         // that seam with nothing to substitute.
         factory<CreateTaskFromDraft> {
             CreateTaskFromDraftUseCase(
-                get(),
-                get(),
-                get(),
-                get(),
-                get(),
-                get(),
-                get(),
-                get(),
+                repo = get(),
+                clock = get(),
+                // The owners of the task's schedule — the same bundle the task
+                // detail writes its reminders through, so a reminder created from
+                // a draft is written by the same owners as a reminder set on a
+                // task that already exists.
+                scheduling = get(),
+                currentUser = get(),
+                checklistRepository = get(),
+                attachmentRepository = get(),
+                unitOfWork = get(),
+                materialize = get(),
             )
         }
         factory { UpdateTaskUseCase(get(), get()) }
@@ -208,6 +212,24 @@ fun tasksModule(): org.koin.core.module.Module =
         // cannot let the debounce write it first — and a debounce it cannot reach
         // is the only way to say that.
         single { TaskContextDeps(clock = get()) }
+
+        // The owners of a task's schedule: the zone its dates are read in, and the
+        // four owners a reminder is written through.
+        //
+        // One binding, so the task detail and the task create write their
+        // reminders through the same owners — and through the same lock, which is
+        // what makes a reminder written by one of them serial with a reminder
+        // written by the other.
+        single {
+            TaskSchedulingDeps(
+                reminderRepo = get(),
+                reminderScheduler = get(),
+                reminderMutationCoordinator = get(),
+                reminderCleanup = get(),
+                timeZoneProvider = get(),
+                notifier = get(),
+            )
+        }
 
         // The rule of opening a task: it brings its closed project back with it.
         factory { TaskReopenUseCase(get(), get(), get()) }
@@ -262,14 +284,7 @@ fun tasksModule(): org.koin.core.module.Module =
                                 tagsRepo = get(),
                             ),
                         scheduling =
-                            TaskSchedulingDeps(
-                                reminderRepo = get(),
-                                reminderScheduler = get(),
-                                reminderMutationCoordinator = get(),
-                                reminderCleanup = get(),
-                                timeZoneProvider = get(),
-                                notifier = get(),
-                            ),
+                            get(),
                         collaboration =
                             TaskCollaborationDeps(
                                 notesRepo = get(),

@@ -23,7 +23,7 @@ import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
-import com.singularity.todo.test.fakes.TEST_TZ
+import com.singularity.todo.test.fakes.fakeTaskSchedulingDeps
 import com.singularity.todo.test.helpers.VmScope
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
@@ -93,7 +93,7 @@ class TaskCreateTagScopeTest {
                             CreateTaskFromDraftUseCase(
                                 fakeTaskRepo,
                                 FakeClock(taskNow),
-                                TEST_TZ,
+                                fakeTaskSchedulingDeps(),
                                 fakeCurrentUser,
                                 fakeChecklistRepository,
                                 fakeAttachmentRepository,

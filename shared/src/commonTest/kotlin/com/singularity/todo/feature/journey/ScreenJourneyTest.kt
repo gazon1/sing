@@ -39,6 +39,7 @@ import com.singularity.todo.test.fakes.FakeSettingsRepository
 import com.singularity.todo.test.fakes.FakeTaskMutationsUseCase
 import com.singularity.todo.test.fakes.FakeUnitOfWork
 import com.singularity.todo.test.fakes.TEST_TZ
+import com.singularity.todo.test.fakes.fakeTaskSchedulingDeps
 import com.singularity.todo.test.helpers.VmScope
 import com.singularity.todo.test.helpers.awaitState
 import com.singularity.todo.test.helpers.testVm
@@ -587,7 +588,7 @@ private class JourneyScreens(private val scope: TestScope) {
                                 CreateTaskFromDraftUseCase(
                                     fakes.taskRepo,
                                     clock,
-                                    TEST_TZ,
+                                    fakeTaskSchedulingDeps(),
                                     fakes.currentUser,
                                     fakes.checklistRepo,
                                     fakes.attachmentsRepo,

@@ -1,5 +1,7 @@
 package com.singularity.todo.feature.tasks.presentation.screen
 
+import com.singularity.todo.core.reminders.ReminderOffset
+import com.singularity.todo.core.reminders.ReminderOffsetState
 import com.singularity.todo.core.text.FieldOwnedText
 import com.singularity.todo.core.ui.DraftUiState
 import com.singularity.todo.feature.projects.domain.model.Project
@@ -50,6 +52,7 @@ class TaskCreateEditorProjectionTest {
                 attachments = listOf(DraftAttachment(url = "https://x.test", title = "X")),
                 isPinned = true,
                 estimateMinutes = 45,
+                reminderOffset = ReminderOffset.FIFTEEN_MIN,
             )
         val state = DraftUiState(draft = draft)
 
@@ -71,6 +74,11 @@ class TaskCreateEditorProjectionTest {
         assertEquals("https://x.test", model.attachments.single().url)
         assertTrue(model.isPinned)
         assertEquals(45, model.estimateMinutes)
+        assertEquals(
+            ReminderOffsetState.Known(ReminderOffset.FIFTEEN_MIN),
+            model.reminderState,
+            "the draft's reminder is the offset the editor shows",
+        )
     }
 
     @Test
@@ -129,5 +137,27 @@ class TaskCreateEditorProjectionTest {
         )
         assertTrue(TaskEditorSheet.Priority in sheets)
         assertFalse(callbacks.bottomBar != null)
+    }
+
+    @Test
+    fun `the reminder row forwards the offset the sheet chose and asks for the sheet`() {
+        val intents = mutableListOf<TaskCreateIntent>()
+        val sheets = mutableListOf<TaskEditorSheet>()
+
+        val callbacks =
+            taskCreateEditorCallbacks(
+                onIntent = { intents += it },
+                onBack = {},
+                onShowSheet = { sheets += it },
+                searchInternalLinks = { emptyList() },
+            )
+
+        callbacks.reminder?.onSet?.invoke(ReminderOffset.ONE_HOUR)
+        callbacks.reminder?.onClear?.invoke()
+        callbacks.reminder?.onClick?.invoke()
+
+        assertTrue(intents.any { it == TaskCreateIntent.SetReminder(ReminderOffset.ONE_HOUR) })
+        assertTrue(intents.any { it == TaskCreateIntent.ClearReminder })
+        assertTrue(TaskEditorSheet.Reminder in sheets)
     }
 }

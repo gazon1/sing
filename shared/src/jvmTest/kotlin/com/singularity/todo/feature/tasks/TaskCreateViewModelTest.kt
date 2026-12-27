@@ -27,7 +27,7 @@ import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
-import com.singularity.todo.test.fakes.TEST_TZ
+import com.singularity.todo.test.fakes.fakeTaskSchedulingDeps
 import io.qameta.allure.Epic
 import io.qameta.allure.Feature
 import kotlinx.coroutines.CoroutineScope
@@ -101,7 +101,7 @@ class TaskCreateViewModelTest {
                     CreateTaskFromDraftUseCase(
                         fakeTaskRepo,
                         FakeClock(taskNow),
-                        TEST_TZ,
+                        fakeTaskSchedulingDeps(),
                         fakeCurrentUser,
                         fakeChecklistRepository,
                         fakeAttachmentRepository,

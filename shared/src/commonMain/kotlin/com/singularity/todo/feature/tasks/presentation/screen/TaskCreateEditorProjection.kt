@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.tasks.presentation.screen
 
+import com.singularity.todo.core.reminders.ReminderOffsetState
 import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.core.ui.DraftUiState
 import com.singularity.todo.core.ui.rich.LinkKind
@@ -19,6 +20,7 @@ import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
 import com.singularity.todo.feature.tasks.presentation.components.detail.AttachmentsCallbacks
 import com.singularity.todo.feature.tasks.presentation.components.detail.ChecklistCallbacks
 import com.singularity.todo.feature.tasks.presentation.components.detail.DateRowCallbacks
+import com.singularity.todo.feature.tasks.presentation.components.detail.ReminderRowCallbacks
 import com.singularity.todo.feature.tasks.presentation.components.detail.RowCallbacks
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEditorCallbacks
 import com.singularity.todo.feature.tasks.presentation.components.detail.TaskEditorModel
@@ -38,6 +40,14 @@ internal fun taskCreateEditorModel(
     state: DraftUiState<TaskDraft>,
     selectedProject: Project?,
     now: Instant,
+    /**
+     * Whether a notification can be shown right now.
+     *
+     * The same fact the task detail reads: a reminder is a promise of a
+     * notification, and where none can appear the promise cannot be kept. The
+     * reminder sheet says so before the person picks an offset.
+     */
+    notificationsEnabled: Boolean = true,
 ): TaskEditorModel {
     val draft = state.draft
     val checklistItems = draft.checklist.toChecklistItems()
@@ -60,7 +70,14 @@ internal fun taskCreateEditorModel(
         checklist = checklistItems.toImmutableList(),
         attachments = attachmentItems.toImmutableList(),
         recurrence = draft.recurrence,
+        // The draft's reminder is the offset the person picked; it becomes the
+        // task's reminder when the draft is saved.
+        reminderState =
+            draft.reminderOffset
+                ?.let { ReminderOffsetState.Known(it) }
+                ?: ReminderOffsetState.None,
         isPinned = draft.isPinned,
+        notificationsEnabled = notificationsEnabled,
         estimateMinutes = draft.estimateMinutes,
         blockedBy = persistentSetOf(),
         relatedTasks = persistentListOf(),
@@ -122,6 +139,14 @@ internal fun taskCreateEditorCallbacks(
                 onChange = { onIntent(TaskCreateIntent.SetRecurrence(it)) },
                 onClick = { onShowSheet(TaskEditorSheet.Recurrence) },
                 onClear = { onIntent(TaskCreateIntent.SetRecurrence(null)) },
+            ),
+        // The reminder is a fact of the draft, and the sheet is the surface that
+        // edits it — the same one the task detail opens.
+        reminder =
+            ReminderRowCallbacks(
+                onSet = { offset -> onIntent(TaskCreateIntent.SetReminder(offset)) },
+                onClear = { onIntent(TaskCreateIntent.ClearReminder) },
+                onClick = { onShowSheet(TaskEditorSheet.Reminder) },
             ),
         pin = ToggleCallbacks(onToggle = { onIntent(TaskCreateIntent.PinToggled) }),
         estimate =
