@@ -710,6 +710,11 @@
          and the two ways out of the screen that failed to open it. -->
 
     <string name="attachment_share">Share</string>
+    <string name="share_action">Share</string>
+    <string name="share_handed_over">Shared</string>
+    <string name="share_copied_to_clipboard">Copied to the clipboard</string>
+    <string name="share_unsupported">Sharing is not available on this device</string>
+    <string name="share_failed">Could not share: %1$s</string>
 
     <string name="attachment_open_again">Open again</string>
 

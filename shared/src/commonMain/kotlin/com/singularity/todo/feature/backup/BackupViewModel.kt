@@ -10,6 +10,7 @@ import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileSharePort
 import com.singularity.todo.core.files.FileSourceFactory
+import com.singularity.todo.core.files.ShareOutcome
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.observability.reportingScope
@@ -400,6 +401,30 @@ class BackupViewModel(
             tryEmit(BackupUiEvent.ShowSnackbar("Backup handed over"))
         } else {
             emit(Error("No app on this device can take the backup"))
+        }
+    }
+
+    /**
+     * Reports what the platform did with the settings snapshot it was asked to share.
+     *
+     * The share itself happens outside the ViewModel — the settings entry point owns
+     * the port — so the outcome comes back here to be shown. It is not discarded: a
+     * share that was refused is something the person who asked for it has to be told
+     * about, exactly like a refused file share is.
+     */
+    fun reportShareOutcome(outcome: ShareOutcome) {
+        when (outcome) {
+            ShareOutcome.Shared, ShareOutcome.CopiedToClipboard -> {
+                tryEmit(BackupUiEvent.ShowSnackbar("Settings handed over"))
+            }
+
+            ShareOutcome.Unsupported -> {
+                tryEmit(BackupUiEvent.ShowSnackbar("Sharing is not available on this device"))
+            }
+
+            is ShareOutcome.Failed -> {
+                tryEmit(BackupUiEvent.ShowSnackbar("Could not share the settings: ${outcome.reason}"))
+            }
         }
     }
 

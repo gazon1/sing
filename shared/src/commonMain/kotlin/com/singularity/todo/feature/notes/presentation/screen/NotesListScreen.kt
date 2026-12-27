@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -81,6 +82,7 @@ import com.singularity.todo.core.ui.components.EmptyState
 import com.singularity.todo.core.ui.components.StatefulContent
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.platformVerticalScrollbar
+import com.singularity.todo.core.ui.components.shareOutcomeMessage
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.rememberAppResourceEnvironment
@@ -132,6 +134,7 @@ import singularity_todo.shared.generated.resources.notes_title
 import singularity_todo.shared.generated.resources.notes_title_asc
 import singularity_todo.shared.generated.resources.notes_title_desc
 import singularity_todo.shared.generated.resources.notes_undo
+import singularity_todo.shared.generated.resources.share_action
 
 // ─── Screen ─────────────────────────────────────────────────────────────────
 
@@ -183,6 +186,18 @@ fun NotesListScreen(
 
             is NotesUiEvent.Error -> {
                 scope.launch { snackbarHostState.showSnackbar(event.message, duration = SnackbarDuration.Short) }
+            }
+
+            is NotesUiEvent.ShareFinished -> {
+                // The outcome is reported as it is: the platform took the text, and the
+                // words say that much — not that a receiving app delivered it, which
+                // this process cannot know.
+                scope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = shareOutcomeMessage(environment, event.outcome),
+                        duration = SnackbarDuration.Short,
+                    )
+                }
             }
 
             else -> {
@@ -238,6 +253,10 @@ fun NotesScreenContent(
     val listState = (state as? NotesUiState.Content)?.list
     val isSelectionMode = listState?.isSelectionMode == true
     val selectedCount = listState?.selectedIds?.size ?: 0
+    // A share is a share of *one* note: with two notes selected there is no single
+    // text to hand over, and an action that quietly picked one of them would be a
+    // lie about what was shared.
+    val sharedNoteId = listState?.selectedIds?.singleOrNull()
 
     Scaffold(
         modifier = modifier,
@@ -258,6 +277,17 @@ fun NotesScreenContent(
                             }
                         },
                         actions = {
+                            if (sharedNoteId != null) {
+                                IconButton(
+                                    onClick = { actions.onShare(sharedNoteId) },
+                                    modifier = Modifier.testTag(TestTags.NOTES_SHARE_BUTTON),
+                                ) {
+                                    Icon(
+                                        Icons.Filled.Share,
+                                        contentDescription = stringResource(Res.string.share_action),
+                                    )
+                                }
+                            }
                             IconButton(
                                 onClick = { actions.onDeleteSelected() },
                                 modifier = Modifier.testTag(TestTags.NOTES_DELETE_SELECTED_BUTTON),

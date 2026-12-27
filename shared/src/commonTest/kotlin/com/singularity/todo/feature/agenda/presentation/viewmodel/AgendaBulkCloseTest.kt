@@ -134,6 +134,9 @@ class AgendaBulkCloseTest {
                         projectsRepository =
                             com.singularity.todo.test.fakes
                                 .FakeProjectsRepository(),
+                        sharePort =
+                            com.singularity.todo.test.fakes
+                                .FakeSharePort(),
                     ),
                 definition = AgendaPresets.Inbox,
                 scope = scope,

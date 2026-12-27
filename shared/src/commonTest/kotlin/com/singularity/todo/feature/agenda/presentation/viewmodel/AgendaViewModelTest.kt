@@ -139,9 +139,11 @@ class AgendaViewModelTest {
     private fun task(
         id: String,
         title: String,
+        description: String? = null,
     ) = Task(
         id = TaskId(id),
         title = title,
+        description = description,
         createdAt = Clock.System.now(),
         updatedAt = Clock.System.now(),
         userId = UserId("test-user"),
@@ -168,6 +170,9 @@ class AgendaViewModelTest {
         greetingSettings: GreetingSettingsRepository = fakeSettings.greeting,
         taskRepo: FakeTaskRepository = fakeRepo,
         groupingSettings: FakeDateGroupingSettingsRepository = FakeDateGroupingSettingsRepository(),
+        sharePort: com.singularity.todo.core.files.SharePort =
+            com.singularity.todo.test.fakes
+                .FakeSharePort(),
     ) = AgendaDeps(
         taskRepo = taskRepo,
         clock = clock,
@@ -191,6 +196,7 @@ class AgendaViewModelTest {
         greetingSettings = greetingSettings,
         dateGrouping = groupingSettings,
         projectsRepository = fakeProjectsRepo,
+        sharePort = sharePort,
     )
 
     /**
@@ -251,6 +257,72 @@ class AgendaViewModelTest {
             // would spin forever before it could show its empty state.
             val state = assertIs<AgendaUiState.Loaded>(vm.stateFlow.value)
             assertEquals(emptyList(), state.sections.flatMap { it.tasks })
+        }
+
+    /**
+     * The share must carry the task's own text — title *and* description.
+     *
+     * The desktop context menu used to hand the row's title to the platform twice:
+     * once as the subject and once as the body, so the description never left the
+     * device. The row is a projection; the task is the entity, and the entity is what
+     * is shared.
+     */
+    @Test
+    fun `sharing a task hands its title and its description to the platform`() =
+        runTest {
+            val sharePort =
+                com.singularity.todo.test.fakes
+                    .FakeSharePort()
+            fakeRepo.seed(task("t1", "Buy milk", description = "Semi-skimmed, two litres"))
+            val vm =
+                createVmIn { scope ->
+                    AgendaViewModel(
+                        deps = agendaDeps(sharePort = sharePort),
+                        definition = AgendaPresets.Inbox,
+                        scope = scope,
+                    )
+                }
+            runCurrent()
+
+            vm.onIntent(AgendaIntent.TaskShareClicked(TaskId("t1")))
+            runCurrent()
+
+            val shared = assertNotNull(sharePort.lastShare, "the share never reached the platform")
+            assertEquals("Buy milk", shared.first, "the subject is not the task's title")
+            assertTrue(
+                shared.second.contains("Semi-skimmed, two litres"),
+                "the description was dropped: ${shared.second}",
+            )
+        }
+
+    @Test
+    fun `the outcome of a share comes back as an event the screen can say something about`() =
+        runTest {
+            val sharePort =
+                com.singularity.todo.test.fakes.FakeSharePort(
+                    outcome = com.singularity.todo.core.files.ShareOutcome.CopiedToClipboard,
+                )
+            fakeRepo.seed(task("t1", "Buy milk"))
+            val vm =
+                createVmIn { scope ->
+                    AgendaViewModel(
+                        deps = agendaDeps(sharePort = sharePort),
+                        definition = AgendaPresets.Inbox,
+                        scope = scope,
+                    )
+                }
+            val events = mutableListOf<AgendaUiEvent>()
+            val collector = launch { vm.events.collect { events += it } }
+            runCurrent()
+
+            vm.onIntent(AgendaIntent.TaskShareClicked(TaskId("t1")))
+            runCurrent()
+
+            val finished =
+                events.filterIsInstance<AgendaUiEvent.ShareFinished>().singleOrNull()
+                    ?: error("the outcome of the share never came back: $events")
+            assertEquals(com.singularity.todo.core.files.ShareOutcome.CopiedToClipboard, finished.outcome)
+            collector.cancel()
         }
 
     /**

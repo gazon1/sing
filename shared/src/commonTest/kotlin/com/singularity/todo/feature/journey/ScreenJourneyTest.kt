@@ -651,6 +651,9 @@ private class JourneyScreens(private val scope: TestScope) {
             greetingSettings = settings.greeting,
             dateGrouping = FakeDateGroupingSettingsRepository(),
             projectsRepository = fakes.projectsRepo,
+            sharePort =
+                com.singularity.todo.test.fakes
+                    .FakeSharePort(),
         )
 }
 

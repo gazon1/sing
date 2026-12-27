@@ -76,7 +76,11 @@ fun BackupSettingsEntry(onBack: () -> Unit) {
         onSaveToFile = { id -> backupVm.onIntent(BackupIntent.SaveToFile(id)) },
         onExportSettings = { backupVm.onIntent(BackupIntent.ExportSettingsSnapshot) },
         onSelectSettingsFile = pickSettings,
-        onShareSettingsJson = { json -> sharePort.shareText("Singularity settings", json) },
+        onShareSettingsJson = { json ->
+            // The outcome is reported, not dropped: a share the platform refused is
+            // something the person who asked for it has to be told about.
+            backupVm.reportShareOutcome(sharePort.shareText("Singularity settings", json))
+        },
         onImportSettings = { json -> backupVm.onIntent(BackupIntent.ImportSettingsSnapshot(json)) },
         onLoadRemoteBackups = { backupVm.onIntent(BackupIntent.LoadRemoteBackups) },
         onRestoreFromCloud = { ref, password, keepExisting ->

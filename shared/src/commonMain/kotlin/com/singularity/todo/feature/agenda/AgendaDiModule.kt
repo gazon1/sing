@@ -78,6 +78,7 @@ fun agendaModule(): Module =
                         greetingSettings = get<GreetingSettingsRepository>(),
                         dateGrouping = get(),
                         projectsRepository = get(),
+                        sharePort = get(),
                     ),
                 definition = definition,
                 crashReporter = get(),

@@ -14,7 +14,7 @@ import com.singularity.todo.feature.tasks.presentation.model.TaskUi
  * `testTagsAsResourceId` flag set at the app root — so the flag is re-asserted
  * here, the same way the shell's own bottom sheet does it.
  *
- * The menu's *content* is Android's: the sheet has no "share" row, and opening a
+ * The menu's *content* is Android's: the sheet has its own rows, and opening a
  * task is a row of its own. The intents it dispatches are the same ones the
  * Desktop menu dispatches.
  *
@@ -28,6 +28,7 @@ fun androidAgendaContextMenuHost(): AgendaContextMenuHost =
             onToggleComplete = { onIntent(AgendaIntent.TaskCheckClicked(taskUi.id)) },
             onTogglePin = { onIntent(AgendaIntent.TaskPinClicked(taskUi.id)) },
             onArchive = { onIntent(AgendaIntent.TaskDeleteClicked(taskUi.id)) },
+            onShare = { onIntent(AgendaIntent.TaskShareClicked(taskUi.id)) },
             onDismiss = onDismiss,
             modifier = Modifier.semantics { testTagsAsResourceId = true },
         )

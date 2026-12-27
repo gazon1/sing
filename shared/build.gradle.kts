@@ -2203,6 +2203,13 @@ afterEvaluate {
             // failed to fill, and the size the provider reports for a document that
             // is there.
             "com/singularity/todo/core/files/AndroidFileSystemSafTest.class",
+            // The phone's share. `AndroidSharePort` lives in androidMain and the
+            // JVM lane cannot reach it, so the phone's own share handoff - the
+            // chooser, the MIME type, the subject - has no other witness. The
+            // class was written and this list did not name it, so
+            // `:shared:testAndroidHostTest` reported "No tests found for given
+            // includes" for it and passed (#4087).
+            "com/singularity/todo/core/files/AndroidSharePortTest.class",
             // The E2E build starts after the spotlight tour (#2819). The module lives
             // in androidMain, so the JVM lane cannot reach it.
             "com/singularity/todo/test/stubs/TestOnboardingModuleTest.class",

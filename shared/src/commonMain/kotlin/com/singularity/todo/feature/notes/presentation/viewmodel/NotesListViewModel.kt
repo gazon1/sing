@@ -4,6 +4,7 @@ import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.coroutines.ReloadTrigger
 import com.singularity.todo.core.coroutines.reloadOn
 import com.singularity.todo.core.error.toMessage
+import com.singularity.todo.core.files.SharePort
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.observability.reportingScope
@@ -19,10 +20,12 @@ import com.singularity.todo.feature.notes.NoteSortOrder
 import com.singularity.todo.feature.notes.NotesListState
 import com.singularity.todo.feature.notes.NotesUiEvent
 import com.singularity.todo.feature.notes.NotesUiState
+import com.singularity.todo.feature.notes.domain.logic.NoteShareText
 import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.notes.presentation.NotesIntent
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
@@ -55,6 +58,14 @@ import kotlinx.datetime.plus
 @Suppress("TooManyFunctions") // 17 functions: undo path adds 4 internal helpers
 class NotesListViewModel(
     private val repo: NotesRepository,
+    /**
+     * The platform's share.
+     *
+     * A platform action, so it is a port and not a use case: there is no domain
+     * decision to make, and the notes list only hands the text over and reports
+     * what came back.
+     */
+    private val sharePort: SharePort,
     // `todayFlow` requires both now (#91). Defaulted rather than required: daily
     // notes are grouped by the host's day and no test in this tree asserts that
     // grouping, so a required parameter would be a signature change with no failing
@@ -106,6 +117,8 @@ class NotesListViewModel(
          * leaves the device, and the state that carries them is the user's.
          */
         private const val OBSERVE_FAILED = "notes.observe_failed"
+
+        private const val SHARE_FAILED = "notes.share_failed"
     }
 
     // [filterFlow] and [sortOrderFlow] are inputs to the collector below, not public
@@ -323,7 +336,40 @@ class NotesListViewModel(
             is NotesIntent.UndoDelete -> {
                 scope.launch { handleUndoDeleteTapped() }
             }
+
+            is NotesIntent.Share -> {
+                scope.launch { shareNote(intent.id) }
+            }
         }
+    }
+
+    /**
+     * Hands the note's own text to the platform's share.
+     *
+     * The text is read from the note, not from the row on the screen: the row carries
+     * a title and little else, and a share built from it would leave the body behind
+     * — the very text the user wrote.
+     *
+     * What came back is reported as it is. The app knows the platform took the text;
+     * it does not know that any receiving app ever delivered it, so it does not say so.
+     */
+    private suspend fun shareNote(id: NoteId) {
+        val note =
+            try {
+                repo.get(id)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                crashReporter.report(failure, SHARE_FAILED)
+                emit(NotesUiEvent.Error("Could not share the note"))
+                return
+            }
+        if (note == null) {
+            emit(NotesUiEvent.Error("The note is no longer there"))
+            return
+        }
+        val outcome = sharePort.shareText(note.title, NoteShareText.of(note))
+        emit(NotesUiEvent.ShareFinished(outcome))
     }
 
     // ─── Filter / Sort ───────────────────────────────────────────────────────

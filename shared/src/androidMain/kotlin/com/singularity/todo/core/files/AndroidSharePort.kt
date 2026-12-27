@@ -17,7 +17,7 @@ class AndroidSharePort(private val context: Context) : SharePort {
     override fun shareText(
         title: String,
         text: String,
-    ): Boolean {
+    ): ShareOutcome {
         val send =
             Intent(Intent.ACTION_SEND).apply {
                 type = "text/plain"
@@ -30,12 +30,20 @@ class AndroidSharePort(private val context: Context) : SharePort {
         chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return try {
             context.startActivity(chooser)
-            true
+            // The system took the handoff. Whether any app ever delivers the text
+            // is not something this process can know, and the message the user
+            // sees says so.
+            ShareOutcome.Shared
         } catch (_: ActivityNotFoundException) {
             // No app claims text/plain — on a stock device this is near-impossible, but a
             // stripped AOSP image or work profile can get here. Reporting false lets the
             // caller show a message instead of crashing.
-            false
+            ShareOutcome.Unsupported
+        } catch (failure: SecurityException) {
+            // The chooser was refused by the platform — a locked-down profile, a
+            // missing permission, a policy that forbids handing text out. The caller
+            // is told what happened rather than left with a share that did nothing.
+            ShareOutcome.Failed(failure.message ?: "The system refused the share")
         }
     }
 }

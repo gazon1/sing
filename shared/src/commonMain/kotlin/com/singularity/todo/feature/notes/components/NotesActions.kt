@@ -28,6 +28,9 @@ value class NotesActions(private val dispatch: (NotesIntent) -> Unit) {
 
     fun onUnarchive(id: NoteId) = dispatch(NotesIntent.Unarchive(id))
 
+    /** Hands the note's own text to the platform's share. */
+    fun onShare(id: NoteId) = dispatch(NotesIntent.Share(id))
+
     // ── List control ──────────────────────────────────────────────────────────
 
     fun onSetFilter(filter: NoteFilter) = dispatch(NotesIntent.SetFilter(filter))

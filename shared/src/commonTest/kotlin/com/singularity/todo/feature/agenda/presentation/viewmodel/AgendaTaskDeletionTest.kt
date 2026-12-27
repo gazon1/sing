@@ -94,6 +94,9 @@ class AgendaTaskDeletionTest {
         greetingSettings = settings.greeting,
         dateGrouping = FakeDateGroupingSettingsRepository(),
         projectsRepository = projects,
+        sharePort =
+            com.singularity.todo.test.fakes
+                .FakeSharePort(),
     )
 
     private fun task(id: String) =

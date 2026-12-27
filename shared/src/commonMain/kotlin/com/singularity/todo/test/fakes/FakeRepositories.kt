@@ -55,6 +55,8 @@ import com.singularity.todo.core.files.FileSharePort
 import com.singularity.todo.core.files.FileSource
 import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.core.files.OpenOutcome
+import com.singularity.todo.core.files.ShareOutcome
+import com.singularity.todo.core.files.SharePort
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.log.LogBundleExporter
 import com.singularity.todo.core.notifications.NotificationsSettingsRepository
@@ -4358,6 +4360,35 @@ class FakeFileSharePort : FileSharePort {
         filePath: String,
         mimeType: String,
     ): Boolean = true
+}
+
+/**
+ * [SharePort] double that records what it was asked to share.
+ *
+ * Reports [ShareOutcome.Shared] so that a screen wired to the port takes the success
+ * branch rather than the failure one — a fake that reported a failure would put every
+ * test that shares onto the branch that is being tested nowhere.
+ *
+ * [lastShare] lets a test assert the port was reached at all — the "this code is wired"
+ * assertion, which is the one this repository keeps needing — and to check that the
+ * text handed over carries the whole note, not only the title the list row shows.
+ */
+class FakeSharePort(private val outcome: ShareOutcome = ShareOutcome.Shared) : SharePort {
+    /** The last text this port was asked to share, as `title` and `text`. */
+    var lastShare: Pair<String, String>? = null
+        private set
+
+    /** Every share attempt, in order. */
+    val shares: MutableList<Pair<String, String>> = mutableListOf()
+
+    override fun shareText(
+        title: String,
+        text: String,
+    ): ShareOutcome {
+        lastShare = title to text
+        shares += title to text
+        return outcome
+    }
 }
 
 /**
