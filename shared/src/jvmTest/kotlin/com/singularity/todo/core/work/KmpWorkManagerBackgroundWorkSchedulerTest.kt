@@ -12,10 +12,12 @@ import dev.brewkits.kmpworkmanager.background.domain.kind
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -1028,15 +1030,12 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         override suspend fun run(): JobOutcome {
             runs.incrementAndGet()
             started.complete(Unit)
-            try {
-                awaitCancellation()
-            } finally {
-                // The work stopped: the signal is the cancellation itself, and the
-                // cancellation is not caught at all — it travels out of the work on its
-                // own, and the rule that bans a swallowed cancellation is satisfied by
-                // there being no catch to swallow it.
-                stopped.complete(Unit)
-            }
+            // The work stops when the coroutine is cancelled, and the signal of that is
+            // the completion of the coroutine: the cancellation is not caught at all —
+            // it travels out of the work on its own, and the rule that bans a swallowed
+            // cancellation is satisfied by there being no catch to swallow it.
+            currentCoroutineContext()[Job]?.invokeOnCompletion { stopped.complete(Unit) }
+            awaitCancellation()
         }
     }
 
