@@ -36,6 +36,7 @@ import com.singularity.todo.feature.tasks.domain.usecase.StartRecurringSeriesUse
 import com.singularity.todo.feature.tasks.domain.usecase.TaskReopenUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.UpdateTaskSeriesUseCase
 import com.singularity.todo.feature.tasks.domain.usecase.UpdateTaskUseCase
+import com.singularity.todo.feature.tasks.domain.util.ReminderRefusals
 import com.singularity.todo.test.fakes.FakeAttachmentRepository
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeChecklistRepository
@@ -80,15 +81,14 @@ internal val NOON_THIRTY = kotlinx.datetime.LocalTime(12, 30)
 internal val TWELVE_FIFTEEN = kotlinx.datetime.LocalTime(12, 15)
 internal val TWELVE_SIXTEEN = kotlinx.datetime.LocalTime(12, 16)
 
-/** Must match the private `PAST_DUE_MESSAGE` in `TaskRemindersSlot`. */
-internal const val PAST_DUE_ERROR = "That reminder time is already in the past"
+/** The refusal the slot shows — the shared wording, named once. */
+internal const val PAST_DUE_ERROR = ReminderRefusals.PAST_DUE
 
-/** Must match the private `UNSUPPORTED_MESSAGE` in `TaskRemindersSlot`. */
-internal const val UNSUPPORTED_ERROR =
-    "Reminders are not available on this desktop (requires a systemd user session and notification support)."
+/** The refusal the slot shows — the shared wording, named once. */
+internal const val UNSUPPORTED_ERROR = ReminderRefusals.UNSUPPORTED
 
-/** Must match the private `NOTIFICATIONS_OFF_MESSAGE` in `TaskRemindersSlot`. */
-internal const val NOTIFICATIONS_OFF_ERROR = "A reminder needs notifications to be on"
+/** The refusal the slot shows — the shared wording, named once. */
+internal const val NOTIFICATIONS_OFF_ERROR = ReminderRefusals.NOTIFICATIONS_OFF
 
 /**
  * Builds the reminders slot under test.
