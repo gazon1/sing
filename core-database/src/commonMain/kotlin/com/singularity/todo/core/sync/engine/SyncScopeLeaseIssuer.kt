@@ -46,9 +46,12 @@ class SyncScopeLeaseIssuer(private val stateDao: SyncStateDao) {
      * the lease: a lease that compares unequal to the live token is stale, and the
      * caller has to reject the mutation without changing any state.
      *
-     * A scope of the same account other than the leased one — the account scope of a
-     * push cycle that carries both — shares the owner incarnation and nothing else, so
-     * only the owner token is asked about.
+     * A lease speaks for the scope it was minted for and for nothing else. The account
+     * scope of the same owner is the one other scope it speaks for: it shares the owner
+     * incarnation and has no profile incarnation of its own, so only the owner token is
+     * asked about. Another profile of the same owner is a different incarnation, and the
+     * lease says nothing about it — the profile exists or it does not, and neither fact
+     * makes this lease valid for it.
      */
     suspend fun isLive(
         scope: SyncScope,
@@ -58,13 +61,15 @@ class SyncScopeLeaseIssuer(private val stateDao: SyncStateDao) {
         if (ours == null || ours.scope.ownerId != scope.ownerId) return false
         val ownerToken = stateDao.ownerIncarnation(scope.ownerId)?.token ?: return false
         if (ownerToken != ours.ownerToken) return false
-        return if (scope.profileId == ours.scope.profileId) {
-            // The same profile: its incarnation is part of the lease, so it is asked about.
-            profileTokenOf(scope) == ours.profileToken
-        } else {
-            // Another scope of the same account: only the owner incarnation is shared.
-            scope.profileId.isEmpty() || scope.profileId == DEFAULT_PROFILE_ID ||
-                stateDao.profileRowExists(scope.profileId)
+        return when {
+            // The scope the lease was minted for: its incarnation is part of the lease.
+            scope == ours.scope -> profileTokenOf(scope) == ours.profileToken
+
+            // The account scope of the same owner: the owner incarnation is all it shares.
+            scope.profileId.isEmpty() -> true
+
+            // Another profile of the same owner: the lease knows nothing about it.
+            else -> false
         }
     }
 
@@ -79,6 +84,10 @@ class SyncScopeLeaseIssuer(private val stateDao: SyncStateDao) {
         lease: SyncScopeLease,
     ): RoomSyncScopeLease? {
         val ours = lease as? RoomSyncScopeLease ?: return null
+        // The lease belongs to the scope it was minted for. A cycle that hands another
+        // scope to a method of this port is not asking whether that scope is live — it
+        // is asking the adapter to write under a lease that never spoke for it.
+        if (ours.scope != scope) return null
         return if (isLive(scope, ours)) ours else null
     }
 

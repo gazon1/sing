@@ -3,6 +3,7 @@ package com.singularity.todo.core.sync.engine
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.sync.SyncStateEntity
+import io.github.gazon1.syncengine.contract.CursorCheckpoint
 import io.github.gazon1.syncengine.contract.SyncCursor
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
@@ -122,5 +123,38 @@ class RoomSyncCursorStoreTest {
             // The position the next pull starts from is the one the last safe commit
             // reached, so the events after it are applied again rather than skipped.
             assertEquals(17L, db.syncStateDao().get(OWNER, PROFILE)?.lastLsn)
+        }
+
+    @Test
+    fun `a checkpoint of another profile cannot move that cursor`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            db.profileDao().upsert(profileRow(OTHER_PROFILE))
+            val lease = leases.mint(engineScope())
+            assertNotNull(lease)
+            // The checkpoint names the other profile and carries the lease of this one:
+            // the lease says nothing about that profile, so the cursor is not its to move.
+            val checkpoint =
+                CursorCheckpoint(
+                    scope = engineScope(profileId = OTHER_PROFILE),
+                    cursor = null,
+                    lease = lease,
+                )
+
+            cursors.commit(checkpoint, SyncCursor("17"))
+
+            assertNull(db.syncStateDao().get(OWNER, OTHER_PROFILE))
+        }
+
+    @Test
+    fun `a commit moves the cursor of the account scope`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val checkpoint = cursors.capture(accountScope())
+            assertNotNull(checkpoint)
+
+            cursors.commit(checkpoint, SyncCursor("17"))
+
+            assertEquals(17L, db.syncStateDao().get(OWNER, "")?.lastLsn)
         }
 }

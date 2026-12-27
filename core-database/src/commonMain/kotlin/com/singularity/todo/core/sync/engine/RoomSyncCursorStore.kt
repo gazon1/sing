@@ -66,7 +66,11 @@ class RoomSyncCursorStore(private val database: AppDatabase, private val leases:
     ) {
         val lsn = nextCursor.value.toLongOrNull() ?: return
         database.withWriteTransaction {
-            if (!leases.isLive(checkpoint.scope, checkpoint.lease)) return@withWriteTransaction
+            // The checkpoint carries the lease of the scope it belongs to, and only that
+            // scope may be moved by it: a lease of another profile of the same owner says
+            // nothing about this one, so the cursor of a foreign profile is not moved by
+            // it — and no row is created for a scope the lease never spoke for.
+            if (leases.requireLive(checkpoint.scope, checkpoint.lease) == null) return@withWriteTransaction
             // The row is created when the scope has none: a scope that has never been
             // pulled still has to be able to say how far it has been pulled.
             stateDao.insertIfAbsent(

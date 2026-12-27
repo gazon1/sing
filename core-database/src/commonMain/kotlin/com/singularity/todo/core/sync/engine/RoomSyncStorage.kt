@@ -249,8 +249,15 @@ class RoomSyncStorage(
         database.withWriteTransaction {
             val ours = leases.requireLive(scope, lease) ?: return@withWriteTransaction
             for ((patchId, recordScope) in recordScopes) {
-                if (!leases.isLive(recordScope, ours)) continue
-                outboxDao.release(listOf(patchId), recordScope.ownerId, ours.claimToken)
+                // The record has to belong to this cycle's scope: a claim of another
+                // profile of the same owner is not this cycle's to give back, and the
+                // mapping that names it cannot widen the cycle's own scope.
+                if (!isScopeOfCycle(scope, recordScope)) continue
+                // The scope's incarnation has to be live as well: a claim of a scope
+                // that is gone is not given back to anybody.
+                if (leases.isLive(recordScope, ours)) {
+                    outboxDao.release(listOf(patchId), recordScope.ownerId, ours.claimToken)
+                }
             }
         }
     }

@@ -59,6 +59,11 @@ document's confirmed state belong?" — be answered by data the database already
    The lease is therefore not derivable from the scope: a lease built only from the scope would
    compare equal for a profile that was deleted and recreated, which is the one case the lease
    exists to catch.
+   A lease speaks for the scope it was minted for and for nothing else. The account scope of the
+   same owner is the one other scope it covers — it shares the owner incarnation and has no profile
+   incarnation of its own. Another profile of the same owner is a different incarnation: the lease
+   carries no token for it, so the fact that its row exists says nothing about whether this lease is
+   valid for it, and `requireLive` refuses a scope the lease was not minted for.
 3. **The lease is verified inside the write transaction.**
    Every mutation checks the lease in the same Room transaction as the write it guards. A check
    outside the transaction leaves a window in which the profile is deleted and the write lands
@@ -150,6 +155,9 @@ and a write are three statements, and the window between them is where a delayed
 - A cycle of a profile writes only into that profile's scope and into the account scope of its
   owner. The mapping of the document types and the scope of a record cannot widen that: a scope of
   another profile, or of another owner, is refused before anything is written.
+- The lease of a cycle of a profile does not open the other profiles of its owner: a claim, a
+  settlement, a shelving, a release and a cursor commit all name the scope they act on, and a lease
+  minted for another scope is refused before the transaction writes anything.
 
 ## Links
 

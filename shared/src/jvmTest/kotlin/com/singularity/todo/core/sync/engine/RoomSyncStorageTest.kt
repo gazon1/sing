@@ -553,6 +553,108 @@ class RoomSyncStorageTest {
             assertEquals(2, rows.single().attempts)
         }
 
+    @Test
+    fun `a lease of one profile claims nothing of another profile of the same owner`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            db.profileDao().upsert(profileRow(OTHER_PROFILE))
+            val other = engineScope(profileId = OTHER_PROFILE)
+            storage.enqueueWithShadow(
+                engineOutbox(other, enginePatch("patch-other")),
+                engineShadow(other, inFlightPatchId = "patch-other"),
+            )
+            val lease = leases.mint(engineScope())
+            assertNotNull(lease)
+
+            val claimed =
+                storage.claimOutbox(
+                    scope = other,
+                    limit = 10,
+                    nowEpochMillis = 0,
+                    includeSameOwnerAccountScope = true,
+                    lease = lease,
+                )
+
+            assertTrue(claimed.isEmpty())
+            // The other profile's row is still on the queue and nobody holds it.
+            assertNotNull(db.syncOutboxDao().getByPatchId("patch-other"))
+            assertNull(db.syncOutboxDao().getByPatchId("patch-other")?.claimToken)
+        }
+
+    @Test
+    fun `a lease of one profile settles nothing of another profile of the same owner`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            db.profileDao().upsert(profileRow(OTHER_PROFILE))
+            val other = engineScope(profileId = OTHER_PROFILE)
+            storage.enqueueWithShadow(
+                engineOutbox(other, enginePatch("patch-other")),
+                engineShadow(other, inFlightPatchId = "patch-other"),
+            )
+            val lease = leases.mint(engineScope())
+            assertNotNull(lease)
+
+            storage.settlePushOutcomes(
+                scope = other,
+                outcomes = listOf(PushOutcome.Accepted("patch-other", serverVersion = 7)),
+                expectedInFlightMarkers = mapOf("patch-other" to SyncInFlightMarker("patch-other")),
+                recordScopes = mapOf("patch-other" to other),
+                lease = lease,
+            )
+
+            // The queued patch of the other profile is untouched: no promotion, no
+            // confirmed state, and the marker is still the one it was queued with.
+            assertNotNull(db.syncOutboxDao().getByPatchId("patch-other"))
+            assertEquals("patch-other", storage.loadShadow(other, "task", "doc-1")?.inFlightPatchId)
+            assertNull(storage.loadShadow(other, "task", "doc-1")?.confirmedVersion)
+        }
+
+    @Test
+    fun `a lease of one profile shelves nothing into another profile of the same owner`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            db.profileDao().upsert(profileRow(OTHER_PROFILE))
+            val other = engineScope(profileId = OTHER_PROFILE)
+            val lease = leases.mint(engineScope())
+            assertNotNull(lease)
+
+            val shelved =
+                storage.shelve(
+                    scope = other,
+                    record = inboundDeadLetter(other, "doc-other-profile"),
+                    lease = lease,
+                )
+
+            assertFalse(shelved)
+            assertEquals(0, db.syncDeadLetterDao().countForOwner(OWNER))
+        }
+
+    @Test
+    fun `the release does not give back the claim of another profile of the same owner`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            db.profileDao().upsert(profileRow(OTHER_PROFILE))
+            val other = engineScope(profileId = OTHER_PROFILE)
+            storage.enqueueWithShadow(
+                engineOutbox(other, enginePatch("patch-other")),
+                engineShadow(other, inFlightPatchId = "patch-other"),
+            )
+            val lease = leases.mint(engineScope())
+            assertNotNull(lease)
+            // The claim carries the very token of this cycle's lease: the release below
+            // would clear it if the mapping were allowed to name the other profile.
+            db.syncOutboxDao().claim(listOf("patch-other"), OWNER, lease.claimToken)
+            assertNotNull(db.syncOutboxDao().getByPatchId("patch-other")?.claimToken)
+
+            storage.releaseClaims(
+                scope = engineScope(),
+                recordScopes = mapOf("patch-other" to other),
+                lease = lease,
+            )
+
+            assertNotNull(db.syncOutboxDao().getByPatchId("patch-other")?.claimToken)
+        }
+
     /** An inbound dead letter: an event this device could not read. */
     private fun inboundDeadLetter(
         scope: SyncScope,
