@@ -189,7 +189,7 @@ private fun TitleFieldRow(
     // than being handed a callback, because the command that makes the
     // request runs outside the row's composition.
     LaunchedEffect(titleEditRequest?.requests) {
-        if ((titleEditRequest?.requests ?: 0) > 0) {
+        if (titleEditRequest?.take() == true) {
             editing = true
             focusRequested = true
         }

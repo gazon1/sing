@@ -26,9 +26,28 @@ class TitleEditRequest {
     var requests: Int by mutableIntStateOf(0)
         private set
 
+    // How many of the requests have been acted upon. The request is owned by
+    // the screen, and the row that watches it may leave and come back: a row
+    // that came back would find the counter at one and open the field again
+    // without anybody asking. The count of what was acted upon travels with
+    // the request, so a request is spent once and only once.
+    private var spent: Int = 0
+
     /** Asks the title to become a field. */
     fun request() {
         requests++
+    }
+
+    /**
+     * Whether a request has arrived that nobody has acted on yet.
+     *
+     * The request is spent by the act: asking is the same as acting, so the
+     * second row that watches the same request finds nothing to do.
+     */
+    fun take(): Boolean {
+        if (requests <= spent) return false
+        spent = requests
+        return true
     }
 }
 
