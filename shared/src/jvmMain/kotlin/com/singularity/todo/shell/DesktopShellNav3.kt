@@ -28,6 +28,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -261,6 +262,14 @@ fun DesktopShellNav3Root(
                 dispatcher = dispatcher,
             )
         }
+    }
+
+    // The handler is taken back when the shell leaves the composition. A
+    // handler that outlived its shell would answer the window's keys with
+    // the state of a screen that is no longer there — and the window would
+    // keep a shell that is not there any more.
+    DisposableEffect(shortcutDispatch) {
+        onDispose { shortcutDispatch?.install { false } }
     }
 
     // The focus goes back to the control the person came from, when that
