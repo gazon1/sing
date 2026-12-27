@@ -113,6 +113,8 @@ composition root puts the answers and the library together — once.
    engine, so a second engine over one outbox would mint the same ids and two cycles
    would look like one. The lazy build is safe under a parallel first call, so callers
    that arrive together are answered with one engine and one facade, not with one each.
+   The ownership is per composition: two compositions hold two engines, and there is
+   no global engine the app could reach around the composition root.
 9. **The cutover is not done here.** The production entry point still runs the app's own
    runtime, because #3752 — the pre-cutover parity gate — has not passed. The
    composition therefore exists, is tested, and is not yet in the production graph; the

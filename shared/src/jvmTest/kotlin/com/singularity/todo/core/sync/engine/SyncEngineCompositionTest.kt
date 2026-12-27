@@ -25,6 +25,7 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
+import kotlin.test.assertNotSame
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Clock
@@ -247,6 +248,36 @@ class SyncEngineCompositionTest {
             // one word for "not completed", and the reason it did not complete is
             // in the diagnostics, not in the outcome.
             assertEquals(SingSyncOutcome.Coalesced, outcome)
+        }
+
+    /**
+     * Two compositions, and nothing shared between them.
+     *
+     * The composition owns its engine and its facade, and the ownership is per
+     * composition: a composition that reached for an engine that somebody else built
+     * would be running on a runtime it does not own, and a global engine would make
+     * every composition of the app one runtime again - the thing this stack exists to
+     * undo. The cycle ids say it plainly: the ids come from a counter the engine owns,
+     * so an engine shared between the two compositions would number the second cycle
+     * "cycle-2", and an engine shared with the whole app would carry on counting
+     * where another composition left off.
+     */
+    @Test
+    fun `two compositions keep their own facade and their own engine`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val firstDiagnostics = RecordingDiagnostics()
+            val secondDiagnostics = RecordingDiagnostics()
+            val first = composition(diagnostics = firstDiagnostics)
+            val second = composition(diagnostics = secondDiagnostics)
+
+            assertNotSame(first.facade(), second.facade())
+
+            first.facade().syncOnce()
+            second.facade().syncOnce()
+
+            assertEquals(listOf("cycle-1"), firstDiagnostics.cycleIds)
+            assertEquals(listOf("cycle-1"), secondDiagnostics.cycleIds)
         }
 
     // ── the fixtures ──────────────────────────────────────────────────────────

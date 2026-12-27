@@ -1063,7 +1063,9 @@ engine, one facade and one coordinator, built lazily and kept for its lifetime: 
 engine's cycle ids are unique within one engine, so a second engine over one outbox
 would mint the same ids and two cycles would look like one. The lazy build is safe
 under a parallel first call, so callers that arrive together are answered with one
-engine and one facade.
+engine and one facade. The ownership is per composition: two compositions hold two
+engines, and there is no global engine the app could reach around the composition
+root.
 
 The composition is **not in the production graph yet**: the production entry point still
 runs the app's own runtime, because the pre-cutover parity gate (#3752) has not passed.
