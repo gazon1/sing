@@ -48,6 +48,18 @@ import io.github.gazon1.syncengine.contract.SyncScopeProvider as EngineScopeProv
  * have to agree about the lease, and two instances of either would be two answers to
  * the question "which incarnation is this".
  *
+ * The engine and the facade are built once for the same reason, and for one more:
+ * the engine's cycle ids are unique within one engine, so a second engine would mint
+ * the same ids and the diagnostics of two cycles would look like one.
+ *
+ * ## The engine is behind the facade
+ *
+ * The composition hands out one thing: [SingSyncFacade]. The engine itself is a
+ * private detail of this class, because the engine is a published artifact whose
+ * vocabulary the app does not own — a caller that could reach it would learn that
+ * vocabulary and would carry it into the app's own API. The facade is the app's
+ * face of the engine, and it answers in the app's words.
+ *
  * The constructor names one seam per collaborator, which is why it has more
  * parameters than the usual eight: a composition root is the one place where every
  * collaborator has to be named, and the names are what tell a reader which of the
@@ -196,12 +208,13 @@ class SyncEngineComposition(
     }
 
     /**
-     * The one engine of this composition.
-     */
-    fun engine(): SyncEngine = composedEngine
-
-    /**
      * The one facade of this composition.
+     *
+     * The only door out of this class: the engine behind it stays private, so the
+     * published library's types never become part of the app's own API. Two calls
+     * answer the same facade, and therefore the same engine and the same
+     * coordinator — which is what makes the engine's own coalescing the answer to a
+     * second request rather than a second runtime.
      */
     fun facade(): SingSyncFacade = composedFacade
 

@@ -32,6 +32,10 @@ import kotlin.test.assertEquals
  * - **a feature reaches the engine package through the facade.** Feature code may
  *   name `SingSyncFacade` and the outcome it answers with, and nothing else of that
  *   package.
+ * - **the engine is never published.** No production file hands the library's engine
+ *   out as the result of a function: the engine is a detail of the composition root
+ *   and the facade is the app's face of it. A published engine is a second door into
+ *   the published library's vocabulary.
  *
  * ## What this does not cover
  *
@@ -132,6 +136,51 @@ class SyncEngineLibraryStaysBehindTheFacadeTest {
         assertEquals(emptyList(), featureFilesReachingPastTheFacade(listOf(allowed)))
     }
 
+    @Test
+    fun `no production file publishes the engine`() {
+        val offenders =
+            productionFiles()
+                .filter { it.code.contains(LIBRARY_ENGINE_PACKAGE) }
+                .filter { file -> ENGINE_RETURNING_FUNCTION.containsMatchIn(file.code) }
+                .map { it.path }
+
+        assertEquals(
+            emptyList(),
+            offenders,
+            "these production files publish the library's engine: ${offenders.joinToString()}. " +
+                "The engine is a detail of the composition root; the facade is the app's " +
+                "face of it, and a published engine is a second door into a library the " +
+                "app does not own.",
+        )
+    }
+
+    @Test
+    fun `the rule catches a file that publishes the engine`() {
+        // Positive control: a rule that has never fired is indistinguishable from a
+        // rule that is not looking.
+        val offender =
+            SourceFile(
+                path = "core/sync/engine/Sneaky.kt",
+                code =
+                    """
+                    package com.singularity.todo.core.sync.engine
+
+                    import io.github.gazon1.syncengine.engine.SyncEngine
+
+                    class Sneaky {
+                        fun engine(): SyncEngine = TODO()
+                    }
+                    """.trimIndent(),
+            )
+
+        val caught =
+            listOf(offender)
+                .filter { it.code.contains(LIBRARY_ENGINE_PACKAGE) }
+                .filter { file -> ENGINE_RETURNING_FUNCTION.containsMatchIn(file.code) }
+
+        assertEquals(1, caught.size, "the rule must still catch a file that publishes the engine")
+    }
+
     /** The files that name the library and are not in the engine package. */
     private fun namesTheLibraryOutsideTheEnginePackage(files: List<SourceFile>): List<String> =
         files
@@ -199,5 +248,8 @@ class SyncEngineLibraryStaysBehindTheFacadeTest {
 
         /** A line comment. */
         val LINE_COMMENT: Regex = Regex("""//[^\n]*""")
+
+        /** A function that hands the library's engine out. */
+        val ENGINE_RETURNING_FUNCTION: Regex = Regex("""fun\s+\w+\s*\([^)]*\)\s*:\s*SyncEngine\b""")
     }
 }

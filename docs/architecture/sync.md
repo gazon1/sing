@@ -1056,7 +1056,12 @@ The facade is the other half of the composition: `SingSyncFacade` is the only th
 feature code may talk to, and it answers in the app's words — whether a cycle found a
 scope, was absorbed by a running cycle, or ran, and the summaries the app already
 speaks. The library's types stop at the facade, so a feature screen never learns the
-vocabulary of a published artifact the app does not own.
+vocabulary of a published artifact the app does not own. The composition publishes the
+facade and nothing else — the engine behind it is a private detail of the composition
+root, so the library cannot be reached around the facade. One composition holds one
+engine, one facade and one coordinator, built lazily and kept for its lifetime: the
+engine's cycle ids are unique within one engine, so a second engine over one outbox
+would mint the same ids and two cycles would look like one.
 
 The composition is **not in the production graph yet**: the production entry point still
 runs the app's own runtime, because the pre-cutover parity gate (#3752) has not passed.

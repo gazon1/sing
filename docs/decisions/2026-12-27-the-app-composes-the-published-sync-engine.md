@@ -105,7 +105,13 @@ composition root puts the answers and the library together — once.
 8. **The facade is the app's face.** `SingSyncFacade` is the only thing feature code may
    talk to, and it answers in the app's words: `SingSyncOutcome` says whether a cycle
    found a scope, was absorbed by a running cycle, or ran — and the summaries the app
-   already speaks. The library's types stop at the facade.
+   already speaks. The library's types stop at the facade. The composition publishes the
+   facade and nothing else: the engine is a private detail of the composition root, so
+   the published library's vocabulary cannot be reached around the facade. One
+   composition holds one engine, one facade and one coordinator, built lazily and kept
+   for the lifetime of the composition — the engine's cycle ids are unique within one
+   engine, so a second engine over one outbox would mint the same ids and two cycles
+   would look like one.
 9. **The cutover is not done here.** The production entry point still runs the app's own
    runtime, because #3752 — the pre-cutover parity gate — has not passed. The
    composition therefore exists, is tested, and is not yet in the production graph; the

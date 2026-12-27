@@ -5,7 +5,13 @@ import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.sync.DeviceIdProvider
 import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.sync.SyncScopeProvider
+import io.github.gazon1.syncengine.contract.SyncDiagnosticEvent
+import io.github.gazon1.syncengine.contract.SyncDiagnosticOutcome
+import io.github.gazon1.syncengine.contract.SyncDiagnosticStage
+import io.github.gazon1.syncengine.contract.SyncDiagnostics
 import io.github.gazon1.syncengine.contract.SyncScopeLease
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -69,8 +75,9 @@ class SyncEngineCompositionTest {
     fun `a cycle of the composed engine speaks the app's own wire`() =
         runTest {
             db.profileDao().upsert(profileRow(PROFILE))
+            val sessions = FakeSessionSource()
 
-            val outcome = composition().facade().syncOnce()
+            val outcome = composition(sessions = sessions).facade().syncOnce()
 
             val ran = assertIs<SingSyncOutcome.Ran>(outcome)
             assertEquals(0, ran.pull?.received)
@@ -82,6 +89,12 @@ class SyncEngineCompositionTest {
             assertEquals("sync_events_since", pull.function)
             assertEquals(TOKEN, pull.accessToken)
             assertEquals("0", pull.params["p_since_lsn"]!!.toString().trim('"'))
+
+            // The credentials belong to the lease of the cycle's own scope: the
+            // session was captured for that lease and for nothing else.
+            val lease = assertIs<RoomSyncScopeLease>(sessions.leases.single())
+            assertEquals(engineScope(), lease.scope)
+            assertTrue(lease.ownerToken.isNotBlank())
         }
 
     @Test
@@ -94,15 +107,49 @@ class SyncEngineCompositionTest {
         }
 
     @Test
-    fun `the composition builds one engine and one facade`() {
-        val composed = composition()
+    fun `the composition builds one engine and one facade`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            val diagnostics = RecordingDiagnostics()
+            val composed = composition(diagnostics = diagnostics)
 
-        // Two engines over one outbox are two runtimes, and the engine's cycle ids
-        // are unique within one engine - so a second engine would mint the same ids
-        // and the diagnostics of two cycles would look like one.
-        assertSame(composed.engine(), composed.engine())
-        assertSame(composed.facade(), composed.facade())
-    }
+            // One facade: two callers of the composition ask the same engine for a
+            // cycle, and the engine's own coalescing is what answers them.
+            assertSame(composed.facade(), composed.facade())
+
+            // One engine: the cycle ids come from a counter the engine owns, so a
+            // second engine over one outbox would start at cycle-1 again and the
+            // diagnostics of two cycles would look like one.
+            composed.facade().syncOnce()
+            composed.facade().syncOnce()
+
+            assertEquals(listOf("cycle-1", "cycle-2"), diagnostics.cycleIds)
+        }
+
+    @Test
+    fun `two requests at once are coalesced into the running cycle`() =
+        runTest {
+            db.profileDao().upsert(profileRow(PROFILE))
+            // The request of the first cycle is held inside the server call, so the
+            // second request is guaranteed to arrive while that cycle runs.
+            val gate = CompletableDeferred<Unit>()
+            rpc.gate = gate
+            val composed = composition()
+
+            val first = async { composed.facade().syncOnce() }
+            rpc.arrived.await()
+            val second = async { composed.facade().syncOnce() }
+            testScheduler.advanceUntilIdle()
+            gate.complete(Unit)
+
+            val outcomes = listOf(first.await(), second.await())
+
+            // The library's own rule: a request that arrives while a cycle runs is
+            // conflated into it, not queued as a second runtime. One of the two
+            // callers is told that its request was absorbed.
+            assertEquals(1, outcomes.count { it is SingSyncOutcome.Coalesced })
+            assertEquals(1, outcomes.count { it is SingSyncOutcome.Ran })
+        }
 
     @Test
     fun `a profile that changes under the cycle ends it before anything is sent`() =
@@ -139,16 +186,19 @@ class SyncEngineCompositionTest {
     private fun composition(
         scope: AppSyncScope? = AppSyncScope(OWNER, PROFILE),
         scopes: SyncScopeProvider = FixedScopeProvider(scope),
+        sessions: SyncSessionSource = FakeSessionSource(),
+        diagnostics: SyncDiagnostics = RecordingDiagnostics(),
     ): SyncEngineComposition =
         SyncEngineComposition(
             database = db,
             leases = issuer,
             scopes = scopes,
             documents = sink,
-            sessions = FakeSessionSource(),
+            sessions = sessions,
             rpc = rpc,
             deviceIdProvider = FakeDeviceId(),
             clock = Clock.System,
+            diagnostics = diagnostics,
         )
 
     /** The app's scope provider, publishing one scope. */
@@ -178,7 +228,13 @@ class SyncEngineCompositionTest {
 
     /** The session of every lease: this account, this token. */
     private class FakeSessionSource : SyncSessionSource {
-        override suspend fun capture(lease: SyncScopeLease): SyncSession = SyncSession(OWNER, TOKEN)
+        /** The leases the transport asked the session of. */
+        val leases = mutableListOf<SyncScopeLease>()
+
+        override suspend fun capture(lease: SyncScopeLease): SyncSession {
+            leases += lease
+            return SyncSession(OWNER, TOKEN)
+        }
     }
 
     /** The identity this install pushes under. */
@@ -197,18 +253,47 @@ class SyncEngineCompositionTest {
 
         val calls = mutableListOf<Call>()
 
+        /** The gate a request waits for, when the test wants to hold a cycle. */
+        var gate: CompletableDeferred<Unit>? = null
+
+        /** The signal that a request has arrived. */
+        val arrived = CompletableDeferred<Unit>()
+
         override suspend fun call(
             function: String,
             params: JsonObject,
             accessToken: String,
         ): String {
             calls += Call(function, params, accessToken)
+            arrived.complete(Unit)
+            gate?.await()
             return when (function) {
                 "sync_events_since" -> """{"events":[],"nextLsn":0,"hasMore":false}"""
                 "sync_batch_apply" -> """{"results":[]}"""
                 else -> error("the fake has no answer for $function")
             }
         }
+    }
+
+    /**
+     * The diagnostics of the composition, recorded.
+     *
+     * The cycle id is the engine's own, and it is unique within one engine: it is
+     * the evidence that the composition holds one engine and not two.
+     */
+    private class RecordingDiagnostics : SyncDiagnostics {
+        val events = mutableListOf<SyncDiagnosticEvent>()
+
+        override fun record(event: SyncDiagnosticEvent) {
+            events += event
+        }
+
+        /** The ids of the cycles that started, in order. */
+        val cycleIds: List<String>
+            get() =
+                events
+                    .filter { it.stage == SyncDiagnosticStage.CYCLE && it.outcome == SyncDiagnosticOutcome.STARTED }
+                    .mapNotNull { it.cycleId }
     }
 
     /**
