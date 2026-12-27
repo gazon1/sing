@@ -93,8 +93,21 @@ class LinkPreviewSlot(
                     val key = url?.let(PreviewUrls::keyOf)
                     previews.observe(url).map { key to it }
                 }.collect { (key, state) ->
-                    slotState.withLock {
-                        if (isCurrent(key)) _state.value = state
+                    val shown =
+                        slotState.withLock {
+                            if (isCurrent(key)) {
+                                _state.value = state
+                                true
+                            } else {
+                                false
+                            }
+                        }
+                    // A preview that is on screen is a preview that was used, and the
+                    // cache evicts by use. The mark is written where the card is
+                    // published — not where it is observed — so an observer that
+                    // shows nothing keeps nothing alive.
+                    if (shown && state is LinkPreviewState.Ready) {
+                        previews.markUsed(state.preview.url)
                     }
                 }
         }

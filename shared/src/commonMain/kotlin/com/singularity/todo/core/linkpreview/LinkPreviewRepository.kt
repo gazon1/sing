@@ -1,5 +1,6 @@
 package com.singularity.todo.core.linkpreview
 
+import co.touchlab.kermit.Logger
 import com.singularity.todo.core.error.runCatchingCancellable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -47,6 +48,15 @@ interface LinkPreviewRepository {
 
     /** Dismisses the preview of [url] until the user asks for it again. */
     suspend fun hide(url: String)
+
+    /**
+     * Records that the preview of [url] was shown.
+     *
+     * The cache evicts by use, so a use has to be recorded somewhere — and it has to
+     * be recorded where a preview is *shown*, not where it is observed: an observer
+     * that never shows anything would keep every entry alive.
+     */
+    suspend fun markUsed(url: String)
 }
 
 /**
@@ -79,6 +89,16 @@ class LinkPreviewRepositoryImpl(
     private val clock: kotlin.time.Clock,
     private val dispatcher: CoroutineDispatcher,
 ) : LinkPreviewRepository {
+    private val log: Logger = Logger.withTag("LinkPreviewRepository")
+
+    /**
+     * Whether the store and the files have been brought into agreement yet.
+     *
+     * The work is done once: it is a sweep of the whole store, and a sweep on every
+     * opening would cost more than the cache is worth.
+     */
+    private var reconciled = false
+
     override fun observe(url: String?): Flow<LinkPreviewState> {
         if (url == null) return flowOf(LinkPreviewState.None)
         val key = PreviewUrls.keyOf(url)
@@ -98,7 +118,35 @@ class LinkPreviewRepositoryImpl(
 
     override suspend fun refresh(url: String): LinkPreviewState {
         val key = PreviewUrls.keyOf(url)
-        return suppressedState(key) ?: fetchOnce(url, key)
+        val state = suppressedState(key) ?: fetchOnce(url, key)
+        // The files are brought back into agreement with the store *after* the
+        // answer, not before it: a store that is slow to answer must not hold up
+        // the card the user is waiting for, and the sweep is work nobody is
+        // waiting for.
+        reconcileOnce()
+        return state
+    }
+
+    /**
+     * Brings the stored entries and the files on disk back into agreement, once.
+     *
+     * A picture can be written and never published, and a picture can be published
+     * and never deleted — both leave a file nobody points at. The sweep that removes
+     * them runs when the cache is first used, and the age sweep that forgets entries
+     * nobody has come back to runs with it.
+     */
+    private suspend fun reconcileOnce() {
+        val needed =
+            mutex.withLock {
+                val first = !reconciled
+                reconciled = true
+                first
+            }
+        if (!needed) return
+        runCatchingCancellable { cache.reconcile() }
+            .onFailure { failure ->
+                log.w(failure) { "The preview cache could not be brought into agreement with the files on disk" }
+            }
     }
 
     /**
@@ -172,6 +220,10 @@ class LinkPreviewRepositoryImpl(
 
     override suspend fun hide(url: String) {
         cache.hide(PreviewUrls.keyOf(url))
+    }
+
+    override suspend fun markUsed(url: String) {
+        cache.markUsed(PreviewUrls.keyOf(url))
     }
 
     private suspend fun suppressedState(key: String): LinkPreviewState? =

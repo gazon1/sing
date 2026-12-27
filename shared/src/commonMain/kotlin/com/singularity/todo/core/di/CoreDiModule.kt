@@ -482,8 +482,7 @@ fun coreModule(): org.koin.core.module.Module =
         single {
             LinkPreviewCache(
                 dataStore = get(),
-                fileSystem = get(),
-                imageDir = get(PreviewImageDirQualifier),
+                images = get(),
                 clock = get(),
             )
         }

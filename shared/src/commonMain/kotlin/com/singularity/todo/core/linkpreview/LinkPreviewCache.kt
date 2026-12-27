@@ -4,9 +4,9 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.MutablePreferences
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import co.touchlab.kermit.Logger
 import com.singularity.todo.core.datastore.catchDataStoreIoError
 import com.singularity.todo.core.error.runCatchingCancellable
-import com.singularity.todo.core.files.FileSystem
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -21,6 +21,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.ByteString
 import okio.ByteString.Companion.encodeUtf8
+import kotlin.random.Random
 
 /**
  * The preview cache: one entry per address, and one image per entry that has one.
@@ -34,60 +35,87 @@ import okio.ByteString.Companion.encodeUtf8
  *
  * ## What is stored, and what is not
  *
- * The four fields the card renders, plus when they were read. **No HTML**: the page body
- * is parsed and dropped, and what survives is what the page said about itself. An image
- * is the one thing kept as bytes, on disk, because it is the thing that is not
- * re-derivable from the rest of the entry. Every field is cut to what the card can hold
- * before it is written — a page is untrusted input, and its own ideas about how long a
- * description may be are not this store's problem. The stored form itself is
- * [PreviewRecordCodec]'s business, not this class's.
+ * The four fields the card renders, plus when they were read and when they were last
+ * used. **No HTML**: the page body is parsed and dropped, and what survives is what
+ * the page said about itself. An image is the one thing kept as bytes, on disk,
+ * because it is the thing that is not re-derivable from the rest of the entry. Every
+ * field is cut to what the card can hold before it is written — a page is untrusted
+ * input, and its own ideas about how long a description may be are not this store's
+ * problem. The stored form itself is [PreviewRecordCodec]'s business, not this
+ * class's.
  *
- * ## Expiry
+ * ## Three policies, and they are not the same policy
  *
- * An entry older than [REFRESH_AFTER_MILLIS] is stale but is still shown while it is
- * refreshed, so a page that is briefly unreachable does not blank a card that was
- * working. The refresh happens at most once per [REFRESH_AFTER_MILLIS] per address,
- * which is what keeps navigation from re-fetching: opening the same task twice in a
- * minute reads the cache twice and fetches once.
+ * - **Freshness** ([REFRESH_AFTER_MILLIS]): how long an entry may be shown without
+ *   being fetched again. A stale entry is still shown while it is refreshed, so a
+ *   page that is briefly unreachable does not blank a card that was working.
+ * - **Retention** ([MAX_RETENTION_MILLIS]): how long an entry nobody has used may
+ *   stay. An entry past this age is dropped, whether or not the cache is full.
+ * - **Count** ([MAX_ENTRIES]): how many entries the cache holds. Past this many, the
+ *   least recently used go first.
  *
- * ## The image belongs to the address the page named
+ * The six-hour freshness threshold is not a retention age: an entry older than six
+ * hours is refreshed, not deleted, and stays until retention or the count bound says
+ * otherwise.
  *
- * A refresh may name a different picture. The old file is deleted when that happens, so
- * a card cannot show yesterday's picture beside today's title.
+ * ## The picture belongs to the entry that names it
+ *
+ * The metadata of an entry names the **file** its picture lives in, and that file is
+ * named by an id that never changes: a new picture is a new file, and the old one is
+ * deleted only after the metadata has stopped pointing at it. So a card cannot show
+ * yesterday's picture beside today's title, and a reader never sees a file change
+ * under it.
+ *
+ * ## The disk budget
+ *
+ * The count bound alone is not a disk budget: five hundred entries of half a
+ * megabyte each are a quarter of a gigabyte. So the images have their own bound
+ * ([MAX_IMAGE_TOTAL_BYTES]), and when it is passed the oldest pictures go first —
+ * leaving their text behind, because a card with a title and no picture is a working
+ * card.
  *
  * ## Dismissal belongs to the address
  *
- * Hiding a preview hides *that address*, not that task. The card is a property of "task
- * with this link in its title", and the same link in another task is the same thing the
- * user already dismissed. It is also why dismissing writes nothing to the task: the
- * title keeps its address, and the address remains tappable — the requirement that a
- * hidden preview must not change the text is structural here, because nothing here can
- * reach a task row.
+ * Hiding a preview hides *that address*, not that task. The card is a property of
+ * "task with this link in its title", and the same link in another task is the same
+ * thing the user already dismissed. It is also why dismissing writes nothing to the
+ * task: the title keeps its address, and the address remains tappable — the
+ * requirement that a hidden preview must not change the text is structural here,
+ * because nothing here can reach a task row.
  *
  * @param dataStore the settings store. A preview is a few hundred bytes of text and
  *   belongs there rather than in a table of its own: a table would need a migration, a
  *   profile question and a sync decision for data that is derived and disposable.
- * @param fileSystem where an image is kept.
- * @param imageDir the directory images are written into, resolved by the graph.
+ * @param images where the pictures are kept. The cache owns the policy; the storage
+ *   owns the bytes.
  * @param clock the injected clock, so expiry is testable.
+ * @param newImageId names a new picture file. Ids are immutable, so two pictures
+ *   never share one name and a published file is never overwritten.
+ * @param maxImageBytes how many bytes the pictures may take together. The default is
+ *   the budget the app runs with; a test may set another one.
  */
 class LinkPreviewCache(
     private val dataStore: DataStore<Preferences>,
-    private val fileSystem: FileSystem,
-    private val imageDir: String,
+    private val images: PreviewImageStorage,
     private val clock: kotlin.time.Clock,
+    private val newImageId: () -> String = { randomImageId() },
+    private val maxImageBytes: Long = MAX_IMAGE_TOTAL_BYTES,
 ) {
     /**
      * What storing a preview displaced.
      *
      * @property evicted how many entries the bound dropped. The files that belonged to
-     *   them were deleted by [put] itself — the count is for the caller's own bookkeeping
-     *   and for a test to assert against.
+     *   them were deleted by [put] itself — the count is for the caller's own
+     *   bookkeeping and for a test to assert against.
      */
     data class PutOutcome(val evicted: Int)
 
+    /** One stored entry, with the key it is stored under. */
+    private data class Entry(val key: String, val record: PreviewRecord)
+
     private val codec = PreviewRecordCodec()
     private val filesAndEntries = Mutex()
+    private val log: Logger = Logger.withTag("LinkPreviewCache")
 
     // A cover interrupted after metadata was published can resume within the freshness window.
     private val pendingImages = mutableMapOf<String, PendingImage>()
@@ -98,7 +126,7 @@ class LinkPreviewCache(
     fun observe(key: String): Flow<LinkPreview?> =
         dataStore.data
             .catchDataStoreIoError()
-            .map { prefs -> prefs[codec.entryKey(key)]?.let(codec::decode) }
+            .map { prefs -> prefs[codec.entryKey(key)]?.let(codec::decode)?.toPreview() }
 
     /** Whether [key]'s preview was dismissed. */
     fun observeHidden(key: String): Flow<Boolean> =
@@ -109,6 +137,13 @@ class LinkPreviewCache(
     /** Whether there is a stored entry at all, stale or fresh. */
     suspend fun cached(key: String): LinkPreview? = observe(key).first()
 
+    /** The stored record for [key], or null when there is none. */
+    private suspend fun recordOf(key: String): PreviewRecord? =
+        dataStore.data
+            .catchDataStoreIoError()
+            .first()[codec.entryKey(key)]
+            ?.let(codec::decode)
+
     /** Re-read when the metadata changes or its image write finishes. */
     internal fun observeReady(key: String): Flow<LinkPreviewState.Ready?> =
         combine(observe(key).distinctUntilChanged(), imageVersions.map { it[key] }.distinctUntilChanged()) { _, _ ->
@@ -117,13 +152,12 @@ class LinkPreviewCache(
 
     internal suspend fun ready(key: String): LinkPreviewState.Ready? =
         filesAndEntries.withLock {
-            cached(key)?.let { preview ->
+            recordOf(key)?.let { record ->
                 LinkPreviewState.Ready(
-                    preview,
-                    preview.imageUrl
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { imagePathOrNull(key) }
-                        ?.let { LocalPreviewImage(it, imageVersions.value[key] ?: 0L) },
+                    record.toPreview(),
+                    record.imageId
+                        ?.takeIf { images.exists(it) }
+                        ?.let { LocalPreviewImage(images.pathOf(it), imageVersions.value[key] ?: 0L) },
                 )
             }
         }
@@ -142,7 +176,7 @@ class LinkPreviewCache(
 
     /** Whether the entry for [key] was read recently enough to leave alone. */
     suspend fun isFresh(key: String): Boolean {
-        val entry = cached(key) ?: return false
+        val entry = recordOf(key) ?: return false
         return clock.now().toEpochMilliseconds() - entry.fetchedAt < REFRESH_AFTER_MILLIS
     }
 
@@ -153,8 +187,12 @@ class LinkPreviewCache(
      * entry this write replaced, when the new entry names a different one, and the
      * pictures of whatever the bound pushed out. Deleting them is this method's job
      * because it is the only one that knows *which* entries are gone — a caller told
-     * "these addresses went" would have to remember to turn an address back into a key,
-     * and the first version of this got that wrong and leaked every evicted file.
+     * "these addresses went" would have to remember to turn an address back into a
+     * key, and the first version of this got that wrong and leaked every evicted file.
+     *
+     * The metadata is written first and the files are deleted after: a file nobody
+     * points at any more is an orphan, and an orphan is a thing the reconciler can
+     * clean up, while a file deleted too early is a picture a live entry still shows.
      */
     suspend fun put(preview: LinkPreview): PutOutcome =
         filesAndEntries.withLock {
@@ -168,70 +206,59 @@ class LinkPreviewCache(
         }
 
     private suspend fun writeEntry(preview: LinkPreview): PutOutcome {
-        var evictedKeys = emptyList<String>()
-        var pendingImage: PendingImage? = null
         val key = PreviewUrls.keyOf(preview.url)
         val entry = preview.clamped()
+        val now = clock.now().toEpochMilliseconds()
+        val evicted = mutableListOf<PreviewRecord>()
+        val orphaned = mutableListOf<String>()
+        var pendingImage: PendingImage? = null
         dataStore.edit { prefs ->
             val previous = prefs[codec.entryKey(key)]?.let(codec::decode)
-            // If the old file cannot be removed, keep the new text and leave the
-            // image absent so that file cannot be read for the replacement entry.
-            val current =
-                if (previous?.imageUrl == preview.imageUrl || deleteImage(key)) {
-                    entry
-                } else {
-                    entry.copy(imageUrl = null)
-                }
-            prefs[codec.entryKey(key)] = codec.encode(current)
-            pendingImage = preview.imageUrl?.takeUnless { current.imageUrl.isNullOrBlank() }?.pendingImage()
-            evictedKeys = evictOldest(prefs)
+            // The same picture keeps its file; a different one does not, because the
+            // old file belongs to the picture the page used to name.
+            //
+            // The comparison is against the address as it was fetched, not as it is
+            // stored: the stored address is cut to what the card can hold, so two
+            // long addresses that share that cut are indistinguishable once stored —
+            // and a change beyond the cut still replaces the picture.
+            val samePicture = previous != null && previous.imageUrl == preview.imageUrl
+            val record =
+                PreviewRecord(
+                    url = entry.url,
+                    siteName = entry.siteName,
+                    title = entry.title,
+                    description = entry.description,
+                    imageUrl = entry.imageUrl,
+                    fetchedAt = entry.fetchedAt,
+                    imageId = if (samePicture) previous.imageId else null,
+                    // The clock may have gone backwards; a stamp in the future is
+                    // re-based by the sweep rather than trusted.
+                    lastAccessedAt = maxOf(previous?.lastAccessedAt ?: now, now),
+                )
+            prefs[codec.entryKey(key)] = codec.encode(record)
+            if (!samePicture) previous?.imageId?.let { orphaned += it }
+            pendingImage = preview.imageUrl?.takeUnless { it.isBlank() }?.pendingImage()
+            evicted += sweep(prefs, now)
         }
         val image = pendingImage
         if (image == null) pendingImages.remove(key) else pendingImages[key] = image
-        val evicted = evictedKeys.toSet()
-        pendingImages.keys.removeAll(evicted)
-        imageVersions.value -= evicted
-        for (evictedKey in evictedKeys) deleteImage(evictedKey)
-        return PutOutcome(evicted = evictedKeys.size)
-    }
-
-    /** True when no old file remains. An already absent file counts as removed. */
-    private suspend fun deleteImage(key: String): Boolean =
-        runCatchingCancellable {
-            val path = imagePath(key)
-            fileSystem.delete(path) || !fileSystem.exists(path)
-        }.getOrDefault(false)
-
-    /**
-     * Drops the oldest records once there are more than [MAX_ENTRIES].
-     *
-     * A bound rather than an expiry alone: a preview is only re-read when a task names
-     * the address, so an entry nothing points at would otherwise sit in the store
-     * forever. The dismissed records are bounded the same way — a flag is small, but a
-     * person who dismissed many previews over a year would still carry every one.
-     *
-     * @return the **keys** of the entries removed, so the caller can delete their
-     *   images. Keys, not addresses: the caller deletes a file by key, and a list of
-     *   addresses would have to be converted back — which is exactly the mistake that
-     *   leaked every evicted file.
-     */
-    private fun evictOldest(prefs: MutablePreferences): List<String> {
-        val entries =
-            prefs
-                .asMap()
-                .filterKeys { codec.isEntryKey(it) }
-                .mapNotNull { (key, value) ->
-                    val decoded = (value as? String)?.let(codec::decode) ?: return@mapNotNull null
-                    codec.urlKeyOf(key) to decoded.fetchedAt
-                }
-        val dropped = entries.sortedBy { it.second }.take((entries.size - MAX_ENTRIES).coerceAtLeast(0))
-        dropped.forEach { (key, _) -> prefs.remove(codec.entryKey(key)) }
-        evictOldestDismissals(prefs, codec)
-        return dropped.map { it.first }
+        val dropped = evicted.toSet()
+        pendingImages.keys.removeAll(dropped.map { PreviewUrls.keyOf(it.url) }.toSet())
+        imageVersions.value -= dropped.map { PreviewUrls.keyOf(it.url) }.toSet()
+        // The metadata is written; the files nobody points at any more can go.
+        evicted.forEach { it.imageId?.let { id -> deleteImage(id) } }
+        orphaned.forEach { deleteImage(it) }
+        return PutOutcome(evicted = evicted.size)
     }
 
     /**
      * Publishes a complete image only while [key] still expects [expectedImageUrl].
+     *
+     * The order is the contract: the file is written whole first, the metadata is
+     * pointed at it second, and the file it replaces is deleted third. A write that
+     * finds the entry gone publishes nothing and deletes what it wrote, so an
+     * eviction that lands while a picture is in flight leaves neither an orphan nor
+     * a picture a live entry lost.
      */
     internal suspend fun putImage(
         key: String,
@@ -241,46 +268,42 @@ class LinkPreviewCache(
         filesAndEntries.withLock {
             val caller = currentCoroutineContext()
             caller.ensureActive()
-            if (pendingImages[key] != expectedImageUrl.pendingImage() ||
-                cached(key)?.imageUrl != expectedImageUrl.take(MAX_URL_CHARS)
-            ) {
+            val expected = expectedImageUrl.take(MAX_URL_CHARS)
+            if (pendingImages[key] != expectedImageUrl.pendingImage()) return@withLock null
+            val record = recordOf(key) ?: return@withLock null
+            if (record.imageUrl != expected) return@withLock null
+            val imageId = newImageId()
+            if (!images.write(imageId, bytes)) return@withLock null
+            var published = false
+            var replaced: String? = null
+            dataStore.edit { prefs ->
+                val current = prefs[codec.entryKey(key)]?.let(codec::decode)
+                if (current != null && current.imageUrl == expected) {
+                    replaced = current.imageId
+                    prefs[codec.entryKey(key)] = codec.encode(current.copy(imageId = imageId))
+                    published = true
+                }
+            }
+            if (!published) {
+                // The entry is gone or names another picture: these bytes belong to
+                // nobody, and a file nobody owns is an orphan.
+                deleteImage(imageId)
                 return@withLock null
             }
-            fileSystem.ensureDir(imageDir)
-            caller.ensureActive()
-            val path = imagePath(key)
-            val temporary = "$path.tmp"
-            try {
-                fileSystem.writeBytes(temporary, bytes)
-                caller.ensureActive()
-                withContext(NonCancellable) {
-                    fileSystem.move(temporary, path)
-                    pendingImages.remove(key)
-                    latestImageVersion += 1
-                    imageVersions.value += key to latestImageVersion
-                }
-            } finally {
-                withContext(NonCancellable) { runCatchingCancellable { fileSystem.delete(temporary) } }
-            }
-            caller.ensureActive()
-            path
+            pendingImages.remove(key)
+            latestImageVersion += 1
+            imageVersions.value += key to latestImageVersion
+            // The old picture goes only now that the metadata points elsewhere.
+            replaced?.takeIf { it != imageId }?.let { deleteImage(it) }
+            enforceImageBudget()
+            images.pathOf(imageId)
         }
 
     /** The local image for [key], or null when none was stored. */
     suspend fun imagePathOrNull(key: String): String? =
-        runCatchingCancellable {
-            val path = imagePath(key)
-            if (fileSystem.exists(path)) path else null
-        }.getOrNull()
-
-    /**
-     * Where [key]'s image would be.
-     *
-     * Pure and stable, so a reader that only wants to *try* loading an image does not pay
-     * for an existence check on every emission — the image loader reports a missing file
-     * as a failed load, which is the same answer.
-     */
-    fun imagePath(key: String): String = "$imageDir/${codec.fileName(key)}.img"
+        filesAndEntries.withLock {
+            recordOf(key)?.imageId?.takeIf { images.exists(it) }?.let { images.pathOf(it) }
+        }
 
     /**
      * Records that the user dismissed [key]'s preview.
@@ -297,12 +320,209 @@ class LinkPreviewCache(
         }
     }
 
+    /**
+     * Records that the entry for [key] was used.
+     *
+     * This is the signal the eviction order is built on, so it is written where a
+     * preview is *shown* — not where it is observed. An observer that never shows
+     * anything would keep every entry alive, and a card that is on screen would keep
+     * itself alive; only a use does.
+     *
+     * The write is coalesced: a preview that is looked at again a minute later has
+     * not become more used than it was, and the store is not written for every
+     * recomposition that shows it again.
+     */
+    suspend fun markUsed(key: String) {
+        val now = clock.now().toEpochMilliseconds()
+        filesAndEntries.withLock {
+            val record = recordOf(key) ?: return@withLock
+            if (now - effectiveLastUsed(record.lastAccessedAt, now) < ACCESS_COALESCE_MILLIS) return@withLock
+            dataStore.edit { prefs ->
+                val current = prefs[codec.entryKey(key)]?.let(codec::decode) ?: return@edit
+                prefs[codec.entryKey(key)] = codec.encode(current.copy(lastAccessedAt = now))
+            }
+        }
+    }
+
+    /**
+     * Brings the files and the metadata back into agreement.
+     *
+     * A picture can be written and then never published — the process died between
+     * the two — and a picture can be published and then not deleted, because the
+     * process died between those. Both leave a file that nobody points at any more.
+     * This finds those files and removes them, and leaves the files a live entry
+     * points at alone.
+     *
+     * It also runs the age sweep, because a store that has been closed for a month
+     * has entries nobody will ever come back to.
+     */
+    suspend fun reconcile() {
+        filesAndEntries.withLock {
+            val now = clock.now().toEpochMilliseconds()
+            val referenced = allRecords().mapNotNull { it.record.imageId }.toSet()
+            images.list().filterNot { it.id in referenced }.forEach { deleteImage(it.id) }
+            val evicted = mutableListOf<PreviewRecord>()
+            dataStore.edit { prefs -> evicted += sweep(prefs, now) }
+            evicted.forEach { it.imageId?.let { id -> deleteImage(id) } }
+            // The budget is enforced here too: a cache that was closed while it was
+            // over budget stays over budget until something is written, and the
+            // startup sweep is the point where that is noticed.
+            enforceImageBudget()
+        }
+    }
+
+    /**
+     * Drops the entries the bounds say must go.
+     *
+     * Two bounds, in this order: the entries nobody has used for longer than the
+     * retention age go first, and the count bound takes what is left over, oldest
+     * use first. The order of the two matters only for which entries survive a
+     * cache that is over both bounds, and it is the same order every time: the
+     * abandoned ones are the abandoned ones whatever else is in the cache.
+     *
+     * @return the records that were removed, so their pictures can be deleted.
+     */
+    private fun sweep(
+        prefs: MutablePreferences,
+        now: Long,
+    ): List<PreviewRecord> {
+        val entries = entriesOf(prefs)
+        val abandoned = entries.filter { now - effectiveLastUsed(it.record.lastAccessedAt, now) > MAX_RETENTION_MILLIS }
+        abandoned.forEach { prefs.remove(codec.entryKey(it.key)) }
+        val remaining = entries.filterNot { it in abandoned }
+        val excess = remaining.size - MAX_ENTRIES
+        val dropped = if (excess > 0) remaining.sortedWith(lastUsedOrder(now)).take(excess) else emptyList()
+        dropped.forEach { prefs.remove(codec.entryKey(it.key)) }
+        // A stamp from a clock that has since gone backwards says nothing about when
+        // the entry was used, and an entry that says nothing must not be kept for
+        // ever. Re-basing it to now lets it age like any other entry.
+        entries
+            .filterNot { it in abandoned || it in dropped }
+            .filter { it.record.lastAccessedAt > now }
+            .forEach { prefs[codec.entryKey(it.key)] = codec.encode(it.record.copy(lastAccessedAt = now)) }
+        return (abandoned + dropped).map { it.record }
+    }
+
+    /**
+     * Keeps the pictures inside the disk budget.
+     *
+     * The pictures are counted by what they are, not by what they belong to: only
+     * the files a live entry points at are the cache's bytes. The oldest go first —
+     * the entry that has not been used for longest loses its picture — and the text
+     * stays, because a card with a title and no picture is a working card.
+     */
+    private suspend fun enforceImageBudget() {
+        val now = clock.now().toEpochMilliseconds()
+        val owners = allRecords().mapNotNull { entry -> entry.record.imageId?.let { it to entry } }.toMap()
+        val files = images.list().filter { it.id in owners }
+        var total = files.sumOf { it.sizeBytes }
+        if (total <= maxImageBytes) return
+        val oldestFirst =
+            files.sortedWith(
+                compareBy(
+                    { effectiveLastUsed(owners.getValue(it.id).record.lastAccessedAt, now) },
+                    { it.id },
+                ),
+            )
+        for (victim in oldestFirst) {
+            if (total <= maxImageBytes) break
+            val owner = owners.getValue(victim.id)
+            // The metadata gives up the picture first, so a reader never sees a
+            // picture that is on its way out, and a failed delete leaves an orphan
+            // rather than a file a live entry points at.
+            dataStore.edit { prefs ->
+                val current = prefs[codec.entryKey(owner.key)]?.let(codec::decode) ?: return@edit
+                prefs[codec.entryKey(owner.key)] = codec.encode(current.copy(imageId = null))
+            }
+            deleteImage(victim.id)
+            latestImageVersion += 1
+            imageVersions.value += owner.key to latestImageVersion
+            total -= victim.sizeBytes
+        }
+    }
+
+    /** Every entry in the store, with the key it is stored under. */
+    private suspend fun allRecords(): List<Entry> =
+        dataStore.data
+            .catchDataStoreIoError()
+            .first()
+            .let { entriesOf(it) }
+
+    /** Every entry in [prefs], with the key it is stored under. */
+    private fun entriesOf(prefs: Preferences): List<Entry> =
+        prefs
+            .asMap()
+            .filterKeys { codec.isEntryKey(it) }
+            .mapNotNull { (key, value) ->
+                val raw = value as? String ?: return@mapNotNull null
+                val record = codec.decode(raw) ?: return@mapNotNull null
+                Entry(codec.urlKeyOf(key), record)
+            }
+
+    /**
+     * Deletes a picture that nobody points at any more.
+     *
+     * Best effort, and the failure is written down rather than dropped: a file that
+     * could not be deleted stays on disk as an orphan, and the next sweep will try
+     * again. What it must never do is fail the write that made it an orphan — the
+     * metadata is already correct, and a picture nobody points at is not a broken
+     * cache.
+     */
+    private suspend fun deleteImage(imageId: String) {
+        runCatchingCancellable { images.delete(imageId) }
+            .onFailure { failure ->
+                log.w(failure) { "A preview image could not be deleted; it stays until the next sweep" }
+            }
+    }
+
+    /**
+     * The order entries are evicted in: least recently used first.
+     *
+     * The tie is broken by the key, so two entries used at the same moment leave in
+     * the same order every time — a cache that evicts in a different order each run
+     * is a cache nobody can test.
+     */
+    private fun lastUsedOrder(now: Long): Comparator<Entry> =
+        compareBy<Entry> { effectiveLastUsed(it.record.lastAccessedAt, now) }
+            .thenBy { it.key }
+
+    /**
+     * When the entry was last used, as far as the clock can be trusted.
+     *
+     * A stamp from the future — the clock has gone backwards since it was written —
+     * is read as "now", because a future stamp is not evidence of recent use, and an
+     * entry that claims to have been used later than the clock believes must not be
+     * kept for ever on that claim.
+     */
+    private fun effectiveLastUsed(
+        stamp: Long,
+        now: Long,
+    ): Long = minOf(stamp, now)
+
     companion object {
         /** How long an entry is trusted before it is refreshed in the background. */
         const val REFRESH_AFTER_MILLIS: Long = 6 * 60 * 60 * 1000L
 
+        /**
+         * How long an entry nobody has used may stay.
+         *
+         * A month, and a policy of its own: the six-hour threshold above says when
+         * to fetch a page again, and this says when to forget one. A preview nobody
+         * has opened in a month is not something anybody is going to open.
+         */
+        const val MAX_RETENTION_MILLIS: Long = 30 * 24 * 60 * 60 * 1000L
+
         /** How many bytes of image a preview accepts. A card is a few hundred px wide. */
         const val MAX_IMAGE_BYTES: Int = 512 * 1024
+
+        /**
+         * How many bytes the cached pictures may take together.
+         *
+         * The count bound and the per-picture bound do not make a disk bound between
+         * them: five hundred pictures of half a megabyte are a quarter of a gigabyte.
+         * So the pictures have a budget of their own, and the oldest go first.
+         */
+        const val MAX_IMAGE_TOTAL_BYTES: Long = 64L * 1024 * 1024
 
         /** How many bytes of HTML are read before parsing metadata out of it. */
         const val MAX_PAGE_BYTES: Int = 512 * 1024
@@ -314,6 +534,15 @@ class LinkPreviewCache(
          * meant to hold a table cannot grow into one.
          */
         const val MAX_ENTRIES: Int = 500
+
+        /**
+         * How long a use counts for.
+         *
+         * A preview looked at again a minute later has not become more used than it
+         * was, so the stamp is not written again straight away: the store is not
+         * written for every recomposition that shows the card.
+         */
+        const val ACCESS_COALESCE_MILLIS: Long = 5 * 60 * 1000L
 
         /** A title the card renders in two lines; anything more is not shown anyway. */
         const val MAX_TITLE_CHARS: Int = 300
@@ -363,3 +592,10 @@ private fun LinkPreview.clamped(): LinkPreview =
         description = description?.take(LinkPreviewCache.MAX_DESCRIPTION_CHARS),
         imageUrl = imageUrl?.take(LinkPreviewCache.MAX_URL_CHARS),
     )
+
+/** A name for a picture file that no other picture shares. */
+private fun randomImageId(): String {
+    val stamp = Random.nextLong().toULong().toString(16)
+    val counter = Random.nextInt().toUInt().toString(16)
+    return "$stamp-$counter"
+}

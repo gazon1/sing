@@ -23,7 +23,7 @@ import com.singularity.todo.feature.search.domain.port.InternalLinkRepository
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeNotesRepository
-import com.singularity.todo.test.fakes.MapFileSystem
+import com.singularity.todo.test.fakes.FakePreviewImageStorage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -233,7 +233,7 @@ class NotePreviewTest {
         val clock = FakeClock()
         return LinkPreviewRepositoryImpl(
             source = source,
-            cache = LinkPreviewCache(MemoryPreferences(), MapFileSystem(), "/previews", clock),
+            cache = LinkPreviewCache(MemoryPreferences(), FakePreviewImageStorage(), clock),
             linkPreviewsEnabled = enabled,
             clock = clock,
             dispatcher = Dispatchers.Unconfined,

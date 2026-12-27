@@ -24,6 +24,7 @@ class TaskLinkPreviewSlotTest {
     private class FakePreviews : LinkPreviewRepository {
         val refreshed = mutableListOf<String>()
         val hidden = mutableListOf<String>()
+        val used = mutableListOf<String>()
         val holds = mutableMapOf<String, CompletableDeferred<Unit>>()
         private val states = mutableMapOf<String, MutableStateFlow<LinkPreviewState>>()
 
@@ -44,6 +45,10 @@ class TaskLinkPreviewSlotTest {
         override suspend fun hide(url: String) {
             hidden += url
             state(url).value = LinkPreviewState.Hidden
+        }
+
+        override suspend fun markUsed(url: String) {
+            used += url
         }
     }
 
@@ -197,6 +202,8 @@ class TaskLinkPreviewSlotTest {
                     }
 
                     override suspend fun hide(url: String) = Unit
+
+                    override suspend fun markUsed(url: String) = Unit
                 }
             val draft = draft(original)
             val slot = TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft.state)
