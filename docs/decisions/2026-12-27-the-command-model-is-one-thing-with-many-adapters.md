@@ -69,7 +69,7 @@ limited to what the two adapters need.** Seven files:
 | `CommandId` | the stable identity — a dotted path, not a display string |
 | `CommandShortcut` | the shortcut as a token, with its modifiers and the name a person reads |
 | `AppCommand` | id, title, keywords, optional shortcut — the half that does not change with the screen |
-| `CommandAction` | availability (a question), the action (a closure), and whether the command navigates |
+| `CommandAction` | availability (a question), the action (a closure), whether the command navigates, and whether it takes the focus for itself |
 | `CommandScope` | who published what: the holder, the local, and the publishing composable |
 | `CommandDispatcher` | the one path a command runs through |
 | `CommandSearch` | the palette's ranking rules |
@@ -123,6 +123,17 @@ focus for its search field, and hands the focus back when it closes: to the
 captured control while it is still there, and to the shell's own menu button
 when it is not. A command that navigates hands nothing back — the destination's
 own policy (#3922) decides where the focus goes there.
+
+**A command that opens a field takes the focus for itself.** Some commands do
+not navigate and do not stay either: they open a field to type into. The task
+detail's title is text until it is tapped, and `task.title.edit` is the
+keyboard's way of the same tap — the title becomes a field and the caret goes
+into it. The focus there belongs to the command, so `CommandAction` carries a
+`takesFocus` flag, and the palette hands nothing back when it is set: a
+hand-back would move the focus to the control the palette was opened from and
+take the caret straight out of the field the command had just opened. The
+command runs first and the palette closes afterwards, because a palette that
+closed first would take the field's focus with it.
 
 Three details of that hand-back are decisions rather than implementation:
 
@@ -206,12 +217,14 @@ the focus back when it closes. The shell says that an overlay is up
 # Consequences
 
 - The Desktop shell publishes four app commands and the task detail screen
-  publishes six task commands. The full table, with the conflict audit, is in
+  publishes seven task commands. The full table, with the conflict audit, is in
   `docs/architecture/desktop-commands.md`.
 - A command that navigates and a command that stays are told apart, because
   the palette restores the focus differently for them: a command that stays
   gives the focus back to the control the palette was opened from, and a
   command that navigates leaves the focus to the destination's own policy.
+- A command that opens a field is told apart from both: it takes the focus for
+  itself, and the palette gives it nothing back.
 - The focus the palette takes and gives back is owned by the shell
   (`FocusRestoreRegistry`), and it integrates with the primary-input policy
   (#3922) rather than replacing it: the palette asks for the focus of its own

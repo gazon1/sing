@@ -19,11 +19,14 @@ Status: **accepted**
 
 ## Stage 2 — the publishers
 
-- [x] `shared/feature/tasks/presentation/commands/TaskCommands.kt` — the six task
+- [x] `shared/feature/tasks/presentation/commands/TaskCommands.kt` — the seven task
       commands, each delegating to the coordinator intents or the editor sheets
 - [x] The title and the description say that they own the keyboard while they
       hold the focus
 - [x] The rich-text editor surface says the same
+- [x] `task.title.edit` — the keyboard's way of the tap that turns the title
+      into a field; the request is a counter the title row watches, because the
+      command runs outside the row's composition
 
 ## Stage 3 — the Desktop adapters
 
@@ -73,6 +76,8 @@ Status: **accepted**
 - [x] The shortcut and the palette reach the same screen
 - [x] `desktopApp/jvmTest/test/helpers/DesktopWindowShortcuts.kt` — the harness
       is the window in a test: it holds the seam and asks it before the tree
+- [x] `desktopApp/jvmTest/shell/commands/TaskTitleEditCommandTest.kt` — the
+      shortcut opens the title, and the palette opens it and keeps the caret
 
 ## Stage 7 — the documents
 

@@ -244,3 +244,35 @@ still pass.
 - **Given** the app on Android
 - **When** a screen that publishes commands is composed
 - **Then** nothing about the screen's behaviour changes
+
+---
+
+### Requirement: REQ-CMD-010
+
+A command that opens a field to type into **SHALL** take the focus for itself,
+and the palette **SHALL NOT** hand the focus back to the control it was opened
+from when such a command runs. The command **SHALL** run before the palette
+closes.
+
+**Rationale:** the caret belongs to the field the command opened. A hand-back
+would move the focus to the control the palette was opened from and take the
+caret out of it, and a palette that closed first would take the field's focus
+with it. A command that does not open a field keeps the hand-back: the focus
+there belongs to the screen the command was asked from.
+
+**Test coverage:** a Desktop test that runs the command that edits the title
+from the palette and asserts that the title field holds the focus afterwards.
+
+#### Scenario: A command that opens a field keeps the caret in it
+
+- **Given** the palette is open over a task
+- **When** the command that edits the title is run
+- **Then** the title is a field
+- **And** that field holds the focus
+
+#### Scenario: The keyboard's way of the same thing
+
+- **Given** a task is on screen and nothing is being typed into
+- **When** the shortcut for editing the title is pressed
+- **Then** the title is a field
+- **And** that field holds the focus

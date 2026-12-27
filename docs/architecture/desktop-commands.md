@@ -16,6 +16,7 @@ The decision behind the model is
 | `search.open` | Search | `Ctrl+F` | the shell | yes |
 | `settings.open` | Settings | `Ctrl+,` | the shell | yes |
 | `task.toggleComplete` | Complete task / Reopen task | `Ctrl+Enter` | the task detail screen | no |
+| `task.title.edit` | Edit title | `Ctrl+E` | the task detail screen | no |
 | `task.schedule.today` | Schedule for today | `Ctrl+1` | the task detail screen | no |
 | `task.schedule.tomorrow` | Schedule for tomorrow | `Ctrl+2` | the task detail screen | no |
 | `task.schedule.open` | Open the date picker | `Ctrl+D` | the task detail screen | no |
@@ -25,6 +26,10 @@ The decision behind the model is
 The titles are localized; the ids are not. An id names the command for as long as
 the command exists, and it is what a test and a palette row name the same thing
 by.
+
+`task.title.edit` is the one command that **takes the focus for itself**: it
+turns the title of the task on screen into a field and puts the caret in it, so
+the focus belongs to the command and not to the screen it was asked from.
 
 **One key is not a command.** `Ctrl+Q` leaves the app, and it does so through
 the window rather than through the app — so it has no command id, no palette
@@ -126,6 +131,11 @@ menu; they are bound because the task workflows need a key for the priority and
 the date picker, and the alternatives — `Ctrl+Alt+P`, `Ctrl+Alt+D` — are
 harder to remember than the key they replace.
 
+`Ctrl+E` is not reserved by any of them. It is the key for editing the title
+of the task on screen, and it is the only key the app binds that is not in the
+window menu: the menu lists the destinations, not the operations on the task
+that is on screen.
+
 ### Nothing is bound twice
 
 The command scope is: the app's commands, then the screen on top's commands. A
@@ -163,6 +173,21 @@ decision:
 A command that navigates hands nothing back: the destination's own focus
 policy (#3922) decides where the focus goes, and a palette that forced the
 focus back to a control of the old screen would take it from the new one.
+
+### A command that takes the focus for itself
+
+Some commands open a field to type into, and the focus there belongs to the
+command and not to the screen. `task.title.edit` is one: it turns the title of
+the task on screen into a field and puts the caret in it.
+
+Such a command says so — `CommandAction.takesFocus` — and the palette honours
+it by handing nothing back. The hand-back would move the focus to the control
+the palette was opened from, and that would take the caret straight out of the
+field the command had just opened.
+
+The order matters too: the command runs *before* the palette lets go of the
+focus, and the palette is closed afterwards without a hand-back. A palette
+that closed first would take the field's focus with it.
 
 ### A field that is blurred by the overlay stays a field
 

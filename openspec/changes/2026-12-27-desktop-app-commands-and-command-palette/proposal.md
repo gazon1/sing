@@ -62,6 +62,11 @@ mean two identities, two execution paths and two copies of the answer to
 - **Multi-selection.** The commands act on the task the detail screen shows.
   A list that offers several tasks at once needs a selection model this change
   does not have.
+- **Opening a task from a list.** The commands act on the task the detail
+  screen shows, and the detail screen is where the keyboard reaches a task's
+  title. A list has no single subject to act on, and it has no focus model to
+  say which row is *the* one — so the list is not a place where a task is
+  opened by a key. The search is the route to a task that is not on screen.
 - **Quick Add.** The palette's "New task" command opens the existing full
   create flow, which is the flow the menu item opens too.
 - **Menus as adapters.** The window menu may read the same command table in the
