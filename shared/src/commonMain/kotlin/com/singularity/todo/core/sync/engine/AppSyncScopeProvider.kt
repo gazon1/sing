@@ -21,15 +21,20 @@ import io.github.gazon1.syncengine.contract.SyncScopeProvider as EngineScopeProv
  *
  * ## Why the scope is asked for and not held
  *
- * The engine asks twice per cycle — once before the cycle and once inside it — and
- * compares the two answers itself. A cycle whose scope changed under it is skipped
- * rather than finished against the wrong profile, and that comparison is the engine's
- * own: the application only has to answer honestly about the scope that is current
- * *now*.
+ * The engine asks which scope it may work on at the start of a cycle, and a cycle
+ * without a scope is skipped rather than finished against nothing. The answer is the
+ * application's — the signed-in account and the profile this device works in — and
+ * the application only has to answer honestly about the scope that is current *now*.
+ *
+ * The answer is the scope the whole cycle works on. The application must not
+ * re-resolve the active profile halfway through a cycle, and it must not: a cycle
+ * that started against one profile and finished against another would write one
+ * profile's work into another.
  *
  * The lease is the other half of the capture, and it is captured once: the cursor store
  * mints it together with the cursor at the start of the pull, and every write of the
- * cycle carries that one lease. The scope may be re-read; the lease may not be re-minted.
+ * cycle carries that one lease. The scope may be read again for the next cycle; the
+ * lease of a cycle may not be re-minted.
  */
 class AppSyncScopeProvider(private val scopes: SyncScopeProvider) : EngineScopeProvider {
     override suspend fun currentScope(): SyncScope? =

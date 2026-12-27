@@ -63,10 +63,11 @@ composition root puts the answers and the library together — once.
    incarnation is this".
 3. **The scope is the application's own.** `AppSyncScopeProvider` translates the scope
    the app's sync path already publishes — the signed-in account and the active profile
-   — into the engine's `SyncScope`. The engine asks twice per cycle and compares the two
-   answers itself; the application only has to answer honestly about the scope that is
-   current *now*. The lease is the other half of the capture and it is captured once, by
-   the cursor store, and it is never re-minted.
+   — into the engine's `SyncScope`. The engine asks for it once, at the start of a
+   cycle, and skips a cycle that has no scope, so the answer is the scope the whole
+   cycle works on and the application does not re-resolve the active profile halfway
+   through it. The lease is the other half of the capture: it is minted once, by the
+   cursor store, together with the cursor, and it is never re-minted.
 4. **The applier is the application's own document registry.** `AppSyncEventApplier` knows
    the app's document types, refuses what this build cannot read, and writes through the
    app's own `SyncDocumentWriter` behind the narrow `PulledDocumentSink` port. The

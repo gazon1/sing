@@ -1025,11 +1025,11 @@ the application's vocabulary:
 
 Four things about them are worth knowing before reading the code:
 
-- **The scope is asked for, the lease is captured.** The engine asks the scope twice per
-  cycle and compares the answers itself; a cycle whose scope changed under it is skipped
-  rather than finished against the wrong profile. The lease is the other half of the
-  capture, it is minted once by the cursor store together with the cursor, and it is
-  never re-minted.
+- **The scope is asked for, the lease is captured.** The engine asks the scope once, at
+  the start of a cycle, and skips a cycle that has no scope; the answer is therefore the
+  scope the whole cycle works on, and the application does not re-resolve the active
+  profile halfway through it. The lease is the other half of the capture: it is minted
+  once by the cursor store, together with the cursor, and it is never re-minted.
 - **The lease check and the write are one transaction.** The applier opens one Room write
   transaction, verifies the lease inside it, and writes through the app's own
   `SyncDocumentWriter` — whose nested unit of work joins the transaction that is already
