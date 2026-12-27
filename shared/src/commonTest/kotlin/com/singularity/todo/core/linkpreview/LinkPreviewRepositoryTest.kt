@@ -10,6 +10,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
@@ -18,6 +19,8 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
@@ -44,6 +47,7 @@ class LinkPreviewRepositoryTest {
     private class FakeSource(
         private val pages: Map<String, String> = emptyMap(),
         private val images: Map<String, ByteArray> = emptyMap(),
+        private val finalUrls: Map<String, String> = emptyMap(),
     ) : PageSource {
         val requested = mutableListOf<String>()
         var failWith: PreviewFetchException? = null
@@ -63,7 +67,7 @@ class LinkPreviewRepositoryTest {
             kind: FetchKind,
         ): FetchedPage {
             requested += url
-            if (kind == FetchKind.Html) holds[url]?.await()
+            holds[url]?.await()
             failWith?.let { throw it }
             val bytes =
                 when (kind) {
@@ -72,7 +76,7 @@ class LinkPreviewRepositoryTest {
                 }
             if (bytes == null) throw PreviewFetchException("no ${kind.name.lowercase()} at $url")
             return FetchedPage(
-                finalUrl = url,
+                finalUrl = finalUrls[url] ?: url,
                 bytes = bytes,
                 contentType = if (kind == FetchKind.Html) "text/html" else "image/png",
             )
@@ -123,12 +127,32 @@ class LinkPreviewRepositoryTest {
         }
 
     @Test
-    fun `the image is fetched through the guarded source, not handed to an image loader`() =
+    fun `metadata appears before the image arrives through the guarded source`() =
         runTest {
             val imageUrl = "https://example.com/cover.png"
             val source = FakeSource(mapOf(url to html), mapOf(imageUrl to byteArrayOf(1, 2, 3)))
-            repository(source).refresh(url)
-            assertTrue(imageUrl in source.requested)
+            val gate = CompletableDeferred<Unit>().also { source.holds[imageUrl] = it }
+            val cache = LinkPreviewCache(MemoryPreferences(), MapFileSystem(), "/previews", clock)
+            val repo = repository(source, cache = cache)
+            val readyWithImage =
+                async {
+                    repo
+                        .observe(url)
+                        .filterIsInstance<LinkPreviewState.Ready>()
+                        .first { it.image != null }
+                }
+            val refresh = async { repo.refresh(url) }
+            runCurrent()
+
+            val before = repo.observe(url).first() as LinkPreviewState.Ready
+            assertEquals("The page title", before.preview.title)
+            assertNull(before.image)
+            assertEquals(listOf(url, imageUrl), source.requested)
+
+            gate.complete(Unit)
+            val after = readyWithImage.await()
+            assertEquals(cache.imagePath(PreviewUrls.keyOf(url)), assertNotNull(after.image).path)
+            assertEquals(after, refresh.await())
         }
 
     @Test
@@ -137,6 +161,34 @@ class LinkPreviewRepositoryTest {
             val source = FakeSource(mapOf(url to html))
             val state = repository(source).refresh(url)
             assertTrue(state is LinkPreviewState.Ready, "a card without a picture is still a card")
+            assertNull(state.image)
+        }
+
+    @Test
+    fun `the image uses the redirected document base and the entry keeps the requested address`() =
+        runTest {
+            val image = "https://redirect.example.com/served/images/cover.png"
+            val source =
+                FakeSource(
+                    pages =
+                        mapOf(
+                            url to
+                                """
+                                <base href="images/"><link rel="canonical" href="https://canonical.example.com/post">
+                                <title>The page</title><meta name="twitter:image:src" content="cover.png">
+                                """.trimIndent(),
+                        ),
+                    images = mapOf(image to byteArrayOf(1)),
+                    finalUrls = mapOf(url to "https://redirect.example.com/served/index.html"),
+                )
+            val repo = repository(source)
+            val state = repo.refresh(url) as LinkPreviewState.Ready
+
+            assertEquals(listOf(url, image), source.requested)
+            assertEquals(url, state.preview.url)
+            assertEquals(image, state.preview.imageUrl)
+            assertNotNull(state.image)
+            assertEquals(state, repo.observe(url).first())
         }
 
     @Test

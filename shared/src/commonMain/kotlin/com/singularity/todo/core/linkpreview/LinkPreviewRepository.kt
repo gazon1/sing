@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -80,12 +81,12 @@ class LinkPreviewRepositoryImpl(
         return combine(
             linkPreviewsEnabled,
             cache.observeHidden(key),
-            cache.observe(key),
+            cache.observeReady(key).flowOn(dispatcher),
         ) { on, hidden, preview ->
             when {
                 !on -> LinkPreviewState.None
                 hidden -> LinkPreviewState.Hidden
-                preview != null -> LinkPreviewState.Ready(preview)
+                preview != null -> preview
                 else -> LinkPreviewState.Loading
             }
         }.distinctUntilChanged()
@@ -98,7 +99,7 @@ class LinkPreviewRepositoryImpl(
         if (!linkPreviewsEnabled.first()) return LinkPreviewState.None
         if (cache.observeHidden(key).first()) return LinkPreviewState.Hidden
         if (cache.isFresh(key)) {
-            return cache.cached(key)?.let(LinkPreviewState::Ready) ?: LinkPreviewState.Loading
+            return withContext(dispatcher) { cache.ready(key) } ?: LinkPreviewState.Loading
         }
         return fetchOnce(url, key)
     }
@@ -140,15 +141,16 @@ class LinkPreviewRepositoryImpl(
                 withContext(dispatcher) {
                     runCatchingCancellable { fetchAndStore(url, key) }
                         .getOrElse {
-                            cache.cached(key)?.let(LinkPreviewState::Ready) ?: LinkPreviewState.Unavailable
+                            cache.ready(key) ?: LinkPreviewState.Unavailable
                         }
                 }
-            // The setting can be turned off while the page is in flight. The fetch itself
-            // is left to finish — cancelling it would need a job handle per caller and
-            // would buy nothing — but its answer must not put a card on the screen after
-            // the user asked for none. Checked here, where the answer is *returned*,
-            // rather than only before the request where it was *started*.
-            val settled = if (linkPreviewsEnabled.first()) state else LinkPreviewState.None
+            // A toggle or dismissal can arrive during a refresh of an existing card.
+            val settled =
+                when {
+                    !linkPreviewsEnabled.first() -> LinkPreviewState.None
+                    cache.observeHidden(key).first() -> LinkPreviewState.Hidden
+                    else -> state
+                }
             flight.complete(settled)
             return settled
         } finally {
@@ -202,7 +204,7 @@ class LinkPreviewRepositoryImpl(
             )
         cache.put(preview)
         metadata.imageUrl?.let { image -> runCatchingCancellable { storeImage(key, image) } }
-        return LinkPreviewState.Ready(preview)
+        return cache.ready(key) ?: LinkPreviewState.Ready(preview)
     }
 
     /**

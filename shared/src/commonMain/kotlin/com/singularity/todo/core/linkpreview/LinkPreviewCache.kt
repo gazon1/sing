@@ -8,8 +8,13 @@ import com.singularity.todo.core.datastore.catchDataStoreIoError
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileSystem
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The preview cache: one entry per address, and one image per entry that has one.
@@ -76,6 +81,9 @@ class LinkPreviewCache(
     data class PutOutcome(val evicted: Int)
 
     private val codec = PreviewRecordCodec()
+    private val filesAndEntries = Mutex()
+    private val imageVersions = MutableStateFlow(emptyMap<String, Long>())
+    private var latestImageVersion = 0L
 
     /** The cached entry for [key], or null when there is none. Never fetches. */
     fun observe(key: String): Flow<LinkPreview?> =
@@ -91,6 +99,25 @@ class LinkPreviewCache(
 
     /** Whether there is a stored entry at all, stale or fresh. */
     suspend fun cached(key: String): LinkPreview? = observe(key).first()
+
+    /** Re-read when the metadata changes or its image write finishes. */
+    internal fun observeReady(key: String): Flow<LinkPreviewState.Ready?> =
+        combine(observe(key).distinctUntilChanged(), imageVersions.map { it[key] }.distinctUntilChanged()) { _, _ ->
+            ready(key)
+        }.distinctUntilChanged()
+
+    internal suspend fun ready(key: String): LinkPreviewState.Ready? =
+        filesAndEntries.withLock {
+            cached(key)?.let { preview ->
+                LinkPreviewState.Ready(
+                    preview,
+                    preview.imageUrl
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { imagePathOrNull(key) }
+                        ?.let { LocalPreviewImage(it, imageVersions.value[key] ?: 0L) },
+                )
+            }
+        }
 
     /** Whether the entry for [key] was read recently enough to leave alone. */
     suspend fun isFresh(key: String): Boolean {
@@ -108,25 +135,35 @@ class LinkPreviewCache(
      * "these addresses went" would have to remember to turn an address back into a key,
      * and the first version of this got that wrong and leaked every evicted file.
      */
-    suspend fun put(preview: LinkPreview): PutOutcome {
-        var evictedKeys = emptyList<String>()
-        var replacedImage = false
-        val key = PreviewUrls.keyOf(preview.url)
-        dataStore.edit { prefs ->
-            val previous = prefs[codec.entryKey(key)]?.let(codec::decode)
-            prefs[codec.entryKey(key)] = codec.encode(preview.clamped())
-            replacedImage = previous != null && previous.imageUrl != preview.imageUrl
-            evictedKeys = evictOldest(prefs)
+    suspend fun put(preview: LinkPreview): PutOutcome =
+        filesAndEntries.withLock {
+            var evictedKeys = emptyList<String>()
+            val key = PreviewUrls.keyOf(preview.url)
+            val entry = preview.clamped()
+            dataStore.edit { prefs ->
+                val previous = prefs[codec.entryKey(key)]?.let(codec::decode)
+                // If the old file cannot be removed, keep the new text and leave the
+                // image absent so that file cannot be read for the replacement entry.
+                val current =
+                    if (previous?.imageUrl == preview.imageUrl || deleteImage(key)) {
+                        entry
+                    } else {
+                        entry.copy(imageUrl = null)
+                    }
+                prefs[codec.entryKey(key)] = codec.encode(current)
+                evictedKeys = evictOldest(prefs)
+            }
+            for (evictedKey in evictedKeys) deleteImage(evictedKey)
+            imageVersions.value -= evictedKeys.toSet()
+            PutOutcome(evicted = evictedKeys.size)
         }
-        if (replacedImage) deleteImage(key)
-        for (evictedKey in evictedKeys) deleteImage(evictedKey)
-        return PutOutcome(evicted = evictedKeys.size)
-    }
 
-    /** Deletes [key]'s image. A missing file and a failed delete are both fine. */
-    private suspend fun deleteImage(key: String) {
-        runCatchingCancellable { fileSystem.delete(imagePath(key)) }
-    }
+    /** True when no old file remains. An already absent file counts as removed. */
+    private suspend fun deleteImage(key: String): Boolean =
+        runCatchingCancellable {
+            val path = imagePath(key)
+            fileSystem.delete(path) || !fileSystem.exists(path)
+        }.getOrDefault(false)
 
     /**
      * Drops the oldest records once there are more than [MAX_ENTRIES].
@@ -194,13 +231,17 @@ class LinkPreviewCache(
     suspend fun putImage(
         key: String,
         bytes: ByteArray,
-    ): String =
-        runCatchingCancellable {
+    ): String? =
+        filesAndEntries.withLock {
+            // The download may have finished after another entry evicted its owner.
+            if (cached(key)?.imageUrl.isNullOrBlank()) return@withLock null
             fileSystem.ensureDir(imageDir)
             val path = imagePath(key)
             fileSystem.writeBytes(path, bytes)
+            latestImageVersion += 1
+            imageVersions.value += key to latestImageVersion
             path
-        }.getOrThrow()
+        }
 
     /** The local image for [key], or null when none was stored. */
     suspend fun imagePathOrNull(key: String): String? =

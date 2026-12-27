@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
+import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.MapFileSystem
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,7 +42,7 @@ class LinkPreviewCacheTest {
 
     private fun cache(
         store: DataStore<Preferences> = MemoryPreferences(),
-        files: MapFileSystem = MapFileSystem(),
+        files: FileSystem = MapFileSystem(),
     ) = LinkPreviewCache(store, files, "/previews", clock)
 
     private fun preview(
@@ -108,9 +109,18 @@ class LinkPreviewCacheTest {
     fun `an image is stored under the address and read back`() =
         runTest {
             val cache = cache()
-            val path = cache.putImage("https://example.com/a", byteArrayOf(9, 9))
+            val url = "https://example.com/a"
+            assertNull(cache.putImage(url, byteArrayOf(9, 9)))
+            cache.put(preview(url).copy(imageUrl = "https://example.com/cover.png"))
+            val path = assertNotNull(cache.putImage(url, byteArrayOf(9, 9)))
             assertTrue(path.startsWith("/previews/"))
             assertEquals(path, cache.imagePathOrNull("https://example.com/a"))
+
+            val first = assertNotNull(cache.ready(url)?.image)
+            assertEquals(path, cache.putImage(url, byteArrayOf(8, 8)))
+            val replaced = assertNotNull(cache.ready(url)?.image)
+            assertEquals(first.path, replaced.path)
+            assertEquals(first.version + 1, replaced.version)
         }
 
     @Test
@@ -194,6 +204,44 @@ class LinkPreviewCacheTest {
         }
 
     @Test
+    fun `distinct long image addresses cannot share a file through the stored prefix`() =
+        runTest {
+            val cache = cache()
+            val prefix = "https://example.com/" + "x".repeat(LinkPreviewCache.MAX_URL_CHARS)
+            val entry = preview("https://example.com/a").copy(imageUrl = "$prefix/one.png")
+            cache.put(entry)
+            assertNotNull(cache.putImage(entry.url, byteArrayOf(1)))
+
+            cache.put(entry.copy(imageUrl = "$prefix/two.png"))
+
+            assertNull(cache.ready(entry.url)?.image)
+        }
+
+    @Test
+    fun `an undeletable old image does not suppress new text or appear beside it`() =
+        runTest {
+            val files = MapFileSystem()
+            val cache =
+                cache(
+                    files =
+                        object : FileSystem by files {
+                            override suspend fun delete(path: String): Boolean = false
+                        },
+                )
+            val entry = preview("https://example.com/a").copy(imageUrl = "https://example.com/one.png")
+            cache.put(entry)
+            assertNotNull(cache.putImage(entry.url, byteArrayOf(1)))
+            assertNotNull(cache.ready(entry.url)?.image)
+
+            cache.put(entry.copy(title = "New title", imageUrl = "https://example.com/two.png"))
+
+            val ready = assertNotNull(cache.ready(entry.url))
+            assertEquals("New title", ready.preview.title)
+            assertNull(ready.image)
+            assertTrue(files.exists(cache.imagePath(entry.url)))
+        }
+
+    @Test
     fun `dismissals are bounded like entries`() =
         runTest {
             val cache = cache()
@@ -215,7 +263,9 @@ class LinkPreviewCacheTest {
             repeat(LinkPreviewCache.MAX_ENTRIES) { index ->
                 cache.put(preview("HTTPS://Example.COM/$index", at = index.toLong()))
             }
-            val oldest = PreviewUrls.keyOf("HTTPS://Example.COM/0")
+            val oldestUrl = "HTTPS://Example.COM/0"
+            cache.put(preview(oldestUrl).copy(imageUrl = "https://example.com/cover.png"))
+            val oldest = PreviewUrls.keyOf(oldestUrl)
             cache.putImage(oldest, byteArrayOf(1))
             assertTrue(cache.imagePathOrNull(oldest) != null)
             // The precondition: the file is on disk before the eviction, so the check
@@ -250,7 +300,9 @@ class LinkPreviewCacheTest {
             repeat(LinkPreviewCache.MAX_ENTRIES - 1) { index ->
                 cache.put(preview("https://example.com/$index", at = index.toLong() + 1))
             }
-            val oldest = PreviewUrls.keyOf("https://example.com/0")
+            val oldestUrl = "https://example.com/0"
+            cache.put(preview(oldestUrl, at = 1L).copy(imageUrl = "https://example.com/oldest.png"))
+            val oldest = PreviewUrls.keyOf(oldestUrl)
             cache.putImage(oldest, byteArrayOf(2))
             // The preconditions: both pictures are on disk before the eviction, so the
             // checks below prove a deletion and a survival rather than a file that was
