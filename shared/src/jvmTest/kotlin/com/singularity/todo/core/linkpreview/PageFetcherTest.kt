@@ -166,6 +166,52 @@ class PageFetcherTest {
             }
         }
 
+    /**
+     * A body of exactly the limit is read.
+     *
+     * The limit is the most bytes a preview reads, so a body of exactly that many is
+     * within it — and the check reads one byte more than the limit to tell "at the
+     * limit" from "over it", so this case is the one that proves the extra byte is
+     * not counted against a body that fits.
+     */
+    @Test
+    fun `a body exactly at the limit is read`() =
+        runTest {
+            val engine =
+                MockEngine {
+                    respond(
+                        content = "x".repeat(1024),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "text/html"),
+                    )
+                }
+            val page = fetcher(engine).fetch("https://example.com/a", 1024, FetchKind.Html)
+            assertEquals(1024, page.bytes.size)
+        }
+
+    /**
+     * A body one byte over the limit is refused.
+     *
+     * The boundary, one byte above the limit: a body that fits is read, and a body
+     * that does not is refused — not read and cut, which is what a limit that was
+     * "about" the right size would do.
+     */
+    @Test
+    fun `a body one byte over the limit is refused`() =
+        runTest {
+            val engine =
+                MockEngine {
+                    respond(
+                        content = "x".repeat(1025),
+                        status = HttpStatusCode.OK,
+                        headers = headersOf(HttpHeaders.ContentType, "text/html"),
+                    )
+                }
+            assertFailsWith<PreviewFetchException> {
+                fetcher(engine).fetch("https://example.com/a", 1024, FetchKind.Html)
+            }
+        }
+
     @Test
     fun `a response that is not html is refused`() =
         runTest {
