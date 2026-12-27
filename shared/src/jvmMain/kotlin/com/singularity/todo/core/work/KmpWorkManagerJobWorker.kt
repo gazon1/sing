@@ -91,38 +91,25 @@ internal class KmpWorkManagerJobWorker(
         input: String?,
         env: WorkerEnvironment,
     ): WorkerResult {
-        val payload = JobSchedulePayloadCodec.decode(input.orEmpty())
+        val payload =
+            when (val decoded = JobSchedulePayloadCodec.decode(input.orEmpty())) {
+                is DecodedJobSchedulePayload.Valid -> {
+                    decoded.payload
+                }
+
+                is DecodedJobSchedulePayload.Invalid -> {
+                    return unreadablePayload(decoded.reason)
+                }
+            }
         // The coroutine of the work: a child of the library's coroutine, so that the
         // library's cancellation reaches the work, and a coroutine of its own, so that
         // the application's cancellation reaches the work without killing the claim.
         val worker = Job(currentCoroutineContext()[Job])
         try {
-            when (val verdict = gate.begin(job.id, payload, worker)) {
-                ExecutionVerdict.Replaced -> {
-                    // The registration is not the current one any more: the schedule was
-                    // replaced or the job was cancelled while the worker waited. There is
-                    // nothing left to do for it, and doing the work would be the side
-                    // effect the replacement exists to prevent.
-                    logger.d { "${job.id}: the registration was replaced; the work was not done" }
-                    return WorkerResult.Success("${job.id}: the registration was replaced; the work was not done")
-                }
-
-                is ExecutionVerdict.Unknown -> {
-                    // The adapter cannot say which chain is current, so the work does not
-                    // run: it might be a replaced one. The registration is retried, and the
-                    // question is asked again with a backend that answers.
-                    logger.w { "${job.id}: the current chain is unknown (${verdict.reason}); the work is not done yet" }
-                    return WorkerResult.Retry(
-                        reason = verdict.reason,
-                        delayMs = RETRY_DELAY_MS,
-                        attemptCap = MAX_ATTEMPTS,
-                    )
-                }
-
-                ExecutionVerdict.Current -> {
-                    logger.d { "${job.id}: the registration is the current chain; the work runs" }
-                }
-            }
+            // The gate has the last word before the work: a registration that may not
+            // run does not run, and the work item ends as the gate says it ends.
+            val refusal = refuse(job.id, payload, worker)
+            if (refusal != null) return refusal
             val outcome = runTheWork(worker)
             log(outcome)
             return outcome.toWorkerResult()
@@ -141,6 +128,95 @@ internal class KmpWorkManagerJobWorker(
                 gate.end(job.id, worker)
             }
         }
+    }
+
+    /**
+     * The answer of the gate, or null when the work may run.
+     *
+     * The three refusals are the three states a registration can be in when it wakes
+     * up: it was replaced, the adapter cannot say which chain is current, or its chain
+     * could not arm its successor. None of them does the work.
+     */
+    private suspend fun refuse(
+        jobId: String,
+        payload: JobSchedulePayload,
+        worker: Job,
+    ): WorkerResult? =
+        when (val verdict = gate.begin(jobId, payload, worker)) {
+            ExecutionVerdict.Replaced -> {
+                // The registration is not the current one any more: the schedule was
+                // replaced or the job was cancelled while the worker waited. There is
+                // nothing left to do for it, and doing the work would be the side
+                // effect the replacement exists to prevent.
+                logger.d { "$jobId: the registration was replaced; the work was not done" }
+                WorkerResult.Success("$jobId: the registration was replaced; the work was not done")
+            }
+
+            is ExecutionVerdict.Unknown -> {
+                // The adapter cannot say which chain is current, so the work does not
+                // run: it might be a replaced one. The registration is retried, and the
+                // question is asked again with a backend that answers.
+                logger.w { "$jobId: the current chain is unknown (${verdict.reason}); the work is not done yet" }
+                WorkerResult.Retry(
+                    reason = verdict.reason,
+                    delayMs = RETRY_DELAY_MS,
+                    attemptCap = MAX_ATTEMPTS,
+                )
+            }
+
+            is ExecutionVerdict.ArmFailed -> {
+                armFailure(jobId, verdict)
+            }
+
+            ExecutionVerdict.Current -> {
+                logger.d { "$jobId: the registration is the current chain; the work runs" }
+                null
+            }
+        }
+
+    /**
+     * The answer of a chain that could not arm its successor.
+     *
+     * The chain is the current one, but its successor could not be armed. The work does
+     * not run: the successor is armed before the work, and a work that runs without a
+     * successor ends the schedule silently.
+     *
+     * A failure that may pass is retried — the attempt arms the same successor under the
+     * same id, so the retry does not add a second one. A refusal that will not pass is
+     * terminal: the registration ends, and the chain is over.
+     */
+    private fun armFailure(
+        jobId: String,
+        verdict: ExecutionVerdict.ArmFailed,
+    ): WorkerResult =
+        if (verdict.permanent) {
+            logger.e { "$jobId: the successor of the chain was not armed (${verdict.reason}); the chain ends here" }
+            WorkerResult.Failure("the successor of the chain was not armed: ${verdict.reason}")
+        } else {
+            logger.w { "$jobId: the successor of the chain was not armed (${verdict.reason}); the work waits" }
+            WorkerResult.Retry(
+                reason = verdict.reason,
+                delayMs = RETRY_DELAY_MS,
+                attemptCap = MAX_ATTEMPTS,
+            )
+        }
+
+    /**
+     * The answer of a registration whose payload cannot be read.
+     *
+     * The registration carries something this scheduler cannot read. It is persisted
+     * state, so it may be damaged: the work does not run — it would run outside the
+     * schedule it was armed for — and the successor is not armed, because a chain that
+     * cannot be read cannot continue itself. The damage is reported rather than hidden
+     * in a log.
+     */
+    private fun unreadablePayload(reason: String): WorkerResult {
+        logger.e { "${job.id}: the payload of the registration is not readable ($reason)" }
+        crashReporter.report(
+            IllegalStateException("The payload of the registration of '${job.id}' is not readable: $reason"),
+            "background_job.payload_invalid",
+        )
+        return WorkerResult.Failure("the payload of the registration is not readable: $reason")
     }
 
     /**

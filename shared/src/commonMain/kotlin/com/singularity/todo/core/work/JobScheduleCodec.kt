@@ -11,69 +11,116 @@ package com.singularity.todo.core.work
  * second copy of the grammar would be a second answer to "what does this string mean".
  * So the codec lives here, and the platforms carry its output.
  *
- * ## Deliberately hand-rolled and total
+ * ## Deliberately hand-rolled
  *
  * WorkManager input data is primitive types only, and the desktop backend's payload is a
  * plain string; a JSON envelope would be a dependency and a parser for four integers.
- * An unrecognised string decodes to [JobSchedule.OnDemand] rather than throwing, because
- * a decode failure inside a worker is a crash loop with no route out.
+ *
+ * ## Two readings, because there are two sources
+ *
+ * The Android adapter reads a string the scheduler wrote in the same process, and it
+ * reads it leniently: an unreadable string must not take the worker down, because a
+ * crash inside a worker is a crash loop with no route out.
+ *
+ * The desktop reads *persisted* state — a payload that was written days ago, by a build
+ * that may have been a different one — and there damage has to be visible. A schedule
+ * that was read wrongly is a schedule that runs at a time nobody asked for, so the
+ * desktop reads it strictly and treats what it cannot read as what it is: damage.
  */
 object JobScheduleCodec {
     fun encode(schedule: JobSchedule): String =
         when (schedule) {
             JobSchedule.OnDemand -> {
-                "ondemand"
+                ON_DEMAND
             }
 
             is JobSchedule.Periodic -> {
-                "periodic:${schedule.interval.inWholeMilliseconds}"
+                "$PERIODIC:${schedule.interval.inWholeMilliseconds}"
             }
 
             is JobSchedule.Daily -> {
-                "daily:${schedule.atHour}:${schedule.atMinute}"
+                "$DAILY:${schedule.atHour}:${schedule.atMinute}"
             }
 
             is JobSchedule.Weekly -> {
-                "weekly:${schedule.dayOfWeek.ordinal}:${schedule.atHour}:${schedule.atMinute}"
+                "$WEEKLY:${schedule.dayOfWeek.ordinal}:${schedule.atHour}:${schedule.atMinute}"
             }
         }
 
-    fun decode(encoded: String): JobSchedule {
+    /**
+     * Decodes a schedule, or null when [encoded] is not a schedule this codec wrote.
+     *
+     * The null is the point of it: a schedule that cannot be read must be *visible*,
+     * because a schedule that was read wrongly is a schedule that runs at a time nobody
+     * asked for. A wall-clock schedule whose hour is out of range, for instance, has no
+     * next occurrence at all — read leniently it would fire again and again, right now.
+     *
+     * So the reading is strict: the tokens are the ones this codec writes, the numbers
+     * are numbers, and the hours and minutes are hours and minutes.
+     */
+    fun decodeOrNull(encoded: String): JobSchedule? {
         val parts = encoded.split(':')
         return when (parts.firstOrNull()) {
-            "daily" -> {
-                parts.getOrNull(1)?.toIntOrNull()?.let { hour ->
-                    JobSchedule.Daily(hour, parts.getOrNull(2)?.toIntOrNull() ?: 0)
-                } ?: JobSchedule.OnDemand
-            }
-
-            "weekly" -> {
-                val ordinal = parts.getOrNull(1)?.toIntOrNull()
-                val hour = parts.getOrNull(2)?.toIntOrNull()
-                val minute = parts.getOrNull(3)?.toIntOrNull()
-                val day =
-                    kotlinx.datetime.DayOfWeek.entries
-                        .getOrNull(ordinal ?: -1)
-                if (day != null && hour != null && minute != null) {
-                    JobSchedule.Weekly(day, hour, minute)
-                } else {
-                    JobSchedule.OnDemand
-                }
-            }
-
-            "periodic" -> {
-                parts
-                    .getOrNull(1)
-                    ?.toLongOrNull()
-                    ?.let { JobSchedule.Periodic(kotlin.time.Duration.parse("${it}ms")) }
-                    ?: JobSchedule.OnDemand
-            }
-
-            else -> {
-                JobSchedule.OnDemand
-            }
+            ON_DEMAND -> JobSchedule.OnDemand
+            DAILY -> daily(parts)
+            WEEKLY -> weekly(parts)
+            PERIODIC -> periodic(parts)
+            else -> null
         }
     }
+
+    /** The schedule of a day, or null when the numbers are not an hour and a minute. */
+    private fun daily(parts: List<String>): JobSchedule? {
+        val hour = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in HOURS } ?: return null
+        val minute = parts.getOrNull(2)?.toIntOrNull()?.takeIf { it in MINUTES } ?: return null
+        return JobSchedule.Daily(hour, minute)
+    }
+
+    /** The schedule of a week, or null when the numbers are not a day, an hour and a minute. */
+    private fun weekly(parts: List<String>): JobSchedule? {
+        val day =
+            parts.getOrNull(1)?.toIntOrNull()?.let {
+                kotlinx.datetime.DayOfWeek.entries
+                    .getOrNull(it)
+            } ?: return null
+        val hour = parts.getOrNull(2)?.toIntOrNull()?.takeIf { it in HOURS } ?: return null
+        val minute = parts.getOrNull(3)?.toIntOrNull()?.takeIf { it in MINUTES } ?: return null
+        return JobSchedule.Weekly(day, hour, minute)
+    }
+
+    /** The schedule of an interval, or null when the interval is not a positive number. */
+    private fun periodic(parts: List<String>): JobSchedule? {
+        val millis = parts.getOrNull(1)?.toLongOrNull()
+        return if (millis != null && millis > 0L) {
+            JobSchedule.Periodic(kotlin.time.Duration.parse("${millis}ms"))
+        } else {
+            null
+        }
+    }
+
+    /**
+     * Decodes a schedule, and reads anything unreadable as an [JobSchedule.OnDemand].
+     *
+     * The lenient reading is the one the Android adapter uses: there the string comes
+     * from the scheduler that wrote it, in the same process, and an unreadable string
+     * must not take the worker down — a crash inside a worker is a crash loop with no
+     * route out of it.
+     *
+     * The desktop reads *persisted* state, where damage has to be visible, and reads it
+     * with [decodeOrNull] instead.
+     */
+    fun decode(encoded: String): JobSchedule = decodeOrNull(encoded) ?: JobSchedule.OnDemand
+
+    private const val ON_DEMAND = "ondemand"
+    private const val PERIODIC = "periodic"
+    private const val DAILY = "daily"
+    private const val WEEKLY = "weekly"
+
+    /** The hours of a wall-clock schedule. */
+    private val HOURS = 0..23
+
+    /** The minutes of a wall-clock schedule. */
+    private val MINUTES = 0..59
 }
 
 /**
@@ -148,15 +195,85 @@ object JobSchedulePayloadCodec {
             payload.generation.toString()
 
     /**
-     * Decodes a payload. Never throws: an unreadable payload is an [JobSchedule.OnDemand]
-     * with no boundary, which runs the job once and arms nothing.
+     * Decodes a payload, or says why it cannot be decoded.
+     *
+     * Never throws, and never guesses: a payload that cannot be read is [Invalid], and
+     * the caller decides what to do with a registration it cannot understand. The old
+     * reading — an unreadable payload is an on-demand run without a boundary — is not
+     * safe for persisted state, because a damaged registration would then run the job
+     * outside the schedule it was armed for and would arm nothing to replace it: the
+     * work would happen, and the schedule would be gone.
+     *
+     * A payload that *is* readable is [Valid], and it says what it is: a schedule, the
+     * boundary it fires on and the generation of the chain it belongs to.
      */
-    fun decode(encoded: String): JobSchedulePayload {
+    fun decode(encoded: String): DecodedJobSchedulePayload {
         val parts = encoded.split(SEPARATOR, limit = PARTS)
-        return JobSchedulePayload(
-            schedule = JobScheduleCodec.decode(parts[0]),
-            boundaryEpochMillis = parts.getOrNull(1)?.toLongOrNull(),
-            generation = parts.getOrNull(2)?.toLongOrNull() ?: 0,
-        )
+        val schedule =
+            JobScheduleCodec.decodeOrNull(parts[0])
+                ?: return DecodedJobSchedulePayload.Invalid("the schedule '${parts[0]}' is not one of ours")
+        val rawBoundary = parts.getOrNull(1)
+        val boundary = rawBoundary?.takeIf { it.isNotEmpty() }?.toLongOrNull()
+        val rawGeneration = parts.getOrNull(2)
+        val generation = rawGeneration?.toLongOrNull()?.takeIf { it >= 0L }
+        val problem = problemOf(schedule, rawBoundary, boundary, rawGeneration, generation)
+        return if (problem == null) {
+            DecodedJobSchedulePayload.Valid(
+                JobSchedulePayload(
+                    schedule = schedule,
+                    boundaryEpochMillis = boundary,
+                    generation = generation ?: 0L,
+                ),
+            )
+        } else {
+            DecodedJobSchedulePayload.Invalid(problem)
+        }
     }
+
+    /**
+     * The reason the payload cannot be read, or null when it can.
+     *
+     * The reasons are told apart, because they are different kinds of damage: a number
+     * that is not a number is a damaged payload, and a chain registration without a
+     * boundary is a registration that cannot continue itself.
+     */
+    private fun problemOf(
+        schedule: JobSchedule,
+        rawBoundary: String?,
+        boundary: Long?,
+        rawGeneration: String?,
+        generation: Long?,
+    ): String? =
+        when {
+            rawBoundary != null && rawBoundary.isNotEmpty() && boundary == null -> {
+                "the boundary '$rawBoundary' is not a number"
+            }
+
+            rawGeneration != null && generation == null -> {
+                "the generation '$rawGeneration' is not a generation"
+            }
+
+            schedule !is JobSchedule.OnDemand && boundary == null -> {
+                "the registration of a '$schedule' carries no boundary"
+            }
+
+            else -> {
+                null
+            }
+        }
+}
+
+/**
+ * What a payload of a registration decodes to — or why it does not decode.
+ *
+ * The two cases are the two states a persisted string can be in, and the caller has to
+ * treat them differently: [Valid] is a registration the worker understands, and
+ * [Invalid] is one it must not run.
+ */
+sealed interface DecodedJobSchedulePayload {
+    /** The payload was read. */
+    data class Valid(val payload: JobSchedulePayload) : DecodedJobSchedulePayload
+
+    /** The payload was damaged or is not one this codec wrote. */
+    data class Invalid(val reason: String) : DecodedJobSchedulePayload
 }

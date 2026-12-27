@@ -5,7 +5,7 @@ import kotlinx.coroutines.Job
 /**
  * The answer the adapter gives the worker that asks whether it may do the work.
  *
- * ## Why there are three answers and not two
+ * ## Why there are four answers and not two
  *
  * A registration is a promise that *this* generation of *this* schedule may do the work.
  * The promise can be broken while the worker waits: the schedule may be replaced, or the
@@ -14,7 +14,7 @@ import kotlinx.coroutines.Job
  * not know: the backend may be unreachable, and "the backend could not say" is not
  * "nothing is registered".
  *
- * So the three answers are the three states:
+ * So the answers are the states:
  *
  * - [Current] — the registration is the current chain of its job: the work may run, and
  *   the chain may arm its successor.
@@ -24,6 +24,10 @@ import kotlinx.coroutines.Job
  * - [Unknown] — the adapter cannot say which chain is current: the work must not run
  *   either, because it might be a replaced one, and the registration is retried so that
  *   the question is asked again with a backend that answers.
+ * - [ArmFailed] — the chain is the current one, but its successor could not be armed:
+ *   the work must not run either, because a work that runs without a successor ends the
+ *   schedule silently. A failure that may pass is retried; a refusal that will not pass
+ *   is terminal, and the schedule is reported as lost.
  */
 internal sealed interface ExecutionVerdict {
     /** The registration is the current one: the work may run. */
@@ -34,6 +38,20 @@ internal sealed interface ExecutionVerdict {
 
     /** The adapter cannot tell which chain is current: the work must not run yet. */
     data class Unknown(val reason: String) : ExecutionVerdict
+
+    /**
+     * The successor of the chain could not be armed.
+     *
+     * The work does not run: the successor is armed *before* the work, so that a crash
+     * or a terminal failure does not end the schedule — and a work that runs without a
+     * successor ends the schedule anyway, only silently.
+     *
+     * [permanent] tells the two failures apart: a backend that is busy or a storage that
+     * is momentarily unavailable is worth another attempt, while a request the backend
+     * refuses is not — retrying it would spend the user's battery to arrive at the same
+     * answer.
+     */
+    data class ArmFailed(val reason: String, val permanent: Boolean) : ExecutionVerdict
 }
 
 /**

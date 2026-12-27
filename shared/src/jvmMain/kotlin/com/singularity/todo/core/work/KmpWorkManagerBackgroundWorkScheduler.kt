@@ -91,7 +91,8 @@ import kotlin.time.Clock
  * - [cancel] cancels every registration of the job, pending and running.
  * - [runNow] enqueues an immediate execution under its own registration, so the periodic
  *   schedule of the same job is untouched. Two immediate requests collapse into one: the
- *   library keeps exactly one follow-up per registration.
+ *   request that arrives while the work is running is satisfied by that work, exactly as
+ *   the port promises.
  *
  * ## The network is not a constraint here
  *
@@ -158,7 +159,7 @@ import kotlin.time.Clock
  * An immediate run is not a chain and is not fenced by the generation: it runs once,
  * arms nothing, and is governed by the cancellation alone.
  */
-@Suppress("TooManyFunctions") // 33 functions: one per decision the adapter makes about the armed chain
+@Suppress("TooManyFunctions") // 29 functions: one per decision the adapter makes about the armed chain
 class KmpWorkManagerBackgroundWorkScheduler(
     private val catalog: BackgroundJobCatalog,
     private val database: RoomDatabase,
@@ -221,6 +222,19 @@ class KmpWorkManagerBackgroundWorkScheduler(
 
     /** The names, the deadlines and the armed state of the schedules. */
     private val plan = SchedulerPlan(clock = clock, zone = zone)
+
+    /**
+     * The answers the backend is made to give about an arming.
+     *
+     * The published backend cannot be told to fail an arming: `DurableJvmBackend` does
+     * not expose the engine's hooks, and the deadline the adapter computes is always in
+     * the future, so the backend never refuses it. The seam is therefore the only way to
+     * bring about the state the fix is about — a backend that answers an arming with a
+     * failure — and it answers the registrations a test names, one at a time.
+     *
+     * Everything else in such a test is the real backend, in the real database.
+     */
+    internal val armAnswers = ArmAnswers()
 
     /**
      * The coroutines of the workers that are running right now, per job.
@@ -355,7 +369,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
                     }
 
                     is RegistrationQuery.Failed -> {
-                        reportQueryFailure(jobId, query)
+                        reportQueryFailure(logger, crashReporter, jobId, query)
                         return@withLock false
                     }
 
@@ -363,7 +377,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
                         return@withLock false
                     }
                 }
-            val generation = currentGeneration(jobId, rows) + 1
+            val generation = currentGeneration(plan, jobId, rows) + 1
             arm(
                 jobId,
                 schedule,
@@ -371,7 +385,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
                 generation,
                 parentDue = null,
                 policy = ExistingPolicy.KEEP,
-            )
+            ) is ArmOutcome.Armed
         }
 
     /**
@@ -433,7 +447,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
         val tag = plan.tagOf(schedule)
         when (val query = queryRegistrations(jobId)) {
             is RegistrationQuery.Failed -> {
-                reportQueryFailure(jobId, query)
+                reportQueryFailure(logger, crashReporter, jobId, query)
                 return@withLock
             }
 
@@ -448,8 +462,8 @@ class KmpWorkManagerBackgroundWorkScheduler(
                 // durably, in the ids the backend answers with, not in the memory of this
                 // process. A chain that a newer one replaced is stale even if this process
                 // never heard of the replacement.
-                val current = currentGeneration(jobId, rows)
-                val live = liveChain(jobId, rows, current)
+                val current = currentGeneration(plan, jobId, rows)
+                val live = liveChain(plan, jobId, rows, current)
 
                 // A stale chain is not allowed to stay armed, whatever this process
                 // remembers about it. This is what a crash between the arming of a new
@@ -484,7 +498,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
                         parentDue = null,
                         policy = ExistingPolicy.KEEP,
                     )
-                if (!armed) {
+                if (armed !is ArmOutcome.Armed) {
                     // The arming failed, so the schedule was not replaced: the chain that is
                     // armed stays armed, and the failure is reported. A replacement that
                     // failed halfway is not a replacement.
@@ -509,7 +523,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
                 // know about it: it was armed after that query.
                 when (val after = queryRegistrations(jobId)) {
                     is RegistrationQuery.Rows -> cancelStaleChains(jobId, after.rows, generation)
-                    is RegistrationQuery.Failed -> reportQueryFailure(jobId, after)
+                    is RegistrationQuery.Failed -> reportQueryFailure(logger, crashReporter, jobId, after)
                     is RegistrationQuery.Unavailable -> Unit
                 }
             }
@@ -543,56 +557,12 @@ class KmpWorkManagerBackgroundWorkScheduler(
         rows
             .asSequence()
             .filter { isArmed(it) }
-            .filter { isChainRegistration(jobId, it.id) }
+            .filter { isChainRegistration(plan, jobId, it.id) }
             .filter { row ->
                 val generation = plan.generationOfRegistration(jobId, row.id)
                 generation == null || generation < currentGeneration
             }.forEach { row -> cancelRow(row.id) }
     }
-
-    /**
-     * The generation of the current chain of [jobId].
-     *
-     * The current chain is the one with the highest generation among the registrations the
-     * job ever had — armed, finished or cancelled. The answer comes out of the ids the
-     * backend answers with, so it is the same answer in every process, and a process that
-     * died halfway through a replacement still knows which chain is current.
-     */
-    private fun currentGeneration(
-        jobId: String,
-        rows: List<QueriedTask>,
-    ): Long = rows.mapNotNull { plan.generationOfRegistration(jobId, it.id) }.maxOrNull() ?: 0L
-
-    /**
-     * The registrations of the current chain that are still armed.
-     *
-     * A registration that is running counts as armed: the chain it belongs to is live, and
-     * the successor it is about to arm is part of it.
-     */
-    private fun liveChain(
-        jobId: String,
-        rows: List<QueriedTask>,
-        generation: Long,
-    ): List<QueriedTask> =
-        rows
-            .filter { isArmed(it) }
-            .filter { isChainRegistration(jobId, it.id) }
-            .filter { plan.generationOfRegistration(jobId, it.id) == generation }
-
-    /** Whether the registration is armed: waiting to run, or running right now. */
-    private fun isArmed(row: QueriedTask): Boolean =
-        row.state.kind == TaskState.Kind.ENQUEUED || row.state.kind == TaskState.Kind.RUNNING
-
-    /**
-     * Whether the registration belongs to a chain, as opposed to being an immediate run.
-     *
-     * An immediate run is not a chain: it is one registration that runs the job once and is
-     * gone. It is never replaced by a schedule and never cancelled by one.
-     */
-    private fun isChainRegistration(
-        jobId: String,
-        id: String,
-    ): Boolean = plan.tagOfRegistration(jobId, id) != plan.onDemandTag
 
     /**
      * Cancels the chains that a newer chain of the same job has replaced.
@@ -607,12 +577,12 @@ class KmpWorkManagerBackgroundWorkScheduler(
         catalog.all().forEach { job ->
             when (val query = allRegistrations(runtime, job.id)) {
                 is RegistrationQuery.Rows -> {
-                    val current = currentGeneration(job.id, query.rows)
+                    val current = currentGeneration(plan, job.id, query.rows)
                     cancelStaleChains(job.id, query.rows, current)
                 }
 
                 is RegistrationQuery.Failed -> {
-                    reportQueryFailure(job.id, query)
+                    reportQueryFailure(logger, crashReporter, job.id, query)
                 }
 
                 is RegistrationQuery.Unavailable -> {
@@ -684,9 +654,16 @@ class KmpWorkManagerBackgroundWorkScheduler(
      *
      * The immediate run is a registration of its own, so the periodic chain of the same job
      * keeps its own timer. The *one follow-up* policy is what keeps two immediate requests
-     * from becoming two executions: a request that arrives while the work is running is
-     * retained as the single follow-up, and a request that arrives while it is still pending
-     * is coalesced into it.
+     * from becoming two executions — but the *keep* policy is the one that keeps the
+     * promise of the port: a request that arrives while the work is running is satisfied
+     * by that work, and a request that arrives while it is still pending is coalesced
+     * into it. The keep policy is what the port promises, and the library's follow-up
+     * policy is not: it keeps a second execution for a request that came while the first
+     * one was running, which is a second run the caller did not ask for.
+     *
+     * The registration of an immediate run always carries the same id, so the requests
+     * of a job are one registration: the work of the job runs once, however many times
+     * the caller asked for it while it was running.
      */
     private suspend fun runJobNow(jobId: String) =
         chainLock.withLock {
@@ -696,7 +673,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
                 plan.nowMillis(),
                 generation = 0,
                 parentDue = null,
-                policy = ExistingPolicy.QUEUE_ONE_FOLLOW_UP,
+                policy = ExistingPolicy.KEEP,
                 // The immediate run carries the count of the cancellations of the job it
                 // was armed at: a cancellation that comes after this point reaches it,
                 // and a cancellation that came before it does not — an explicit request
@@ -711,9 +688,11 @@ class KmpWorkManagerBackgroundWorkScheduler(
      * [parentDue] names the generation that armed this one and is part of the registration's
      * id: it is what makes the id of a successor stable across the attempts of its parent.
      *
-     * Whether the registration happened: a caller that replaces a schedule has to know it,
-     * because a registration that did not happen is not a replacement and must not be
-     * followed by the cancellation of the chain that is still armed.
+     * What came of it: a caller that replaces a schedule has to know it, because a
+     * registration that did not happen is not a replacement and must not be followed by the
+     * cancellation of the chain that is still armed. A caller that arms a *successor*
+     * has to know it too, because the work of the generation that fired may only run
+     * after its successor is armed — otherwise the chain ends with the work, silently.
      */
     private suspend fun arm(
         jobId: String,
@@ -723,61 +702,58 @@ class KmpWorkManagerBackgroundWorkScheduler(
         parentDue: Long?,
         policy: ExistingPolicy,
         payloadGeneration: Long = generation,
-    ): Boolean {
+    ): ArmOutcome {
         // No backend means no registration. The reason was already reported when the
-        // backend refused to start, so this is not a second report of the same fact.
-        val runtime = runtime() ?: return false
+        // backend refused to start, so this is not a second report of the same fact — but
+        // the answer is a failure and not a success: the schedule is not armed.
+        val runtime = runtime() ?: return ArmOutcome.Transient("the backend is not available")
         val tag = plan.tagOf(schedule)
         val id = plan.registrationId(jobId, tag, generation, parentDue)
+        // The answers a test brings about: the published backend cannot be told to fail an
+        // arming, and the state the fix is about is a backend that answers with a failure.
+        armAnswers.take(id)?.let { answer ->
+            reportArmFailure(logger, crashReporter, jobId, id, answer)
+            return answer
+        }
         val request =
             BackendTaskRequest(
                 id = id,
                 trigger = TaskTrigger.Exact(due),
                 workerKey = jobId,
                 inputJson =
-                    JobSchedulePayloadCodec.encode(
-                        JobSchedulePayload(
-                            schedule = schedule,
-                            boundaryEpochMillis = due,
-                            generation = payloadGeneration,
-                        ),
-                    ),
+                    JobSchedulePayloadCodec.encode(JobSchedulePayload(schedule, due, payloadGeneration)),
                 // No network constraint: the backend refuses one, and the job's own failure
                 // is what a missing network looks like.
                 constraints = Constraints(backoffDelayMs = RETRY_DELAY_MS, maxRetries = MAX_ATTEMPTS - 1),
                 tags = setOf(tag),
                 policy = policy,
             )
-        return when (val result = runtime.operations.enqueue(request)) {
-            is BackendResult.Success -> {
-                logger.d { "$jobId: armed $id for $due" }
-                true
-            }
+        val outcome =
+            when (val result = runtime.operations.enqueue(request)) {
+                is BackendResult.Success -> {
+                    logger.d { "$jobId: armed $id for $due" }
+                    ArmOutcome.Armed
+                }
 
-            is BackendResult.Rejected -> {
-                logger.e { "$jobId: the scheduler refused $id: ${result.reason} ${result.message.orEmpty()}" }
-                crashReporter.report(
-                    IllegalStateException("The scheduler refused '$id': ${result.reason} ${result.message.orEmpty()}"),
-                    "background_job.arm_failed",
-                )
-                false
-            }
+                is BackendResult.Rejected -> {
+                    ArmOutcome.of(
+                        result.reason.isTransient(),
+                        "the scheduler refused '$id': ${result.reason} ${result.message.orEmpty()}",
+                    )
+                }
 
-            is BackendResult.Unsupported -> {
-                logger.e { "$jobId: the scheduler does not support ${result.capability}" }
-                crashReporter.report(
-                    IllegalStateException("The scheduler does not support ${result.capability}."),
-                    "background_job.arm_failed",
-                )
-                false
-            }
+                is BackendResult.Unsupported -> {
+                    ArmOutcome.of(false, "the scheduler does not support ${result.capability}")
+                }
 
-            is BackendResult.Failure -> {
-                logger.e(result.cause) { "$jobId: arming $id failed" }
-                crashReporter.report(result.cause, "background_job.arm_failed")
-                false
+                is BackendResult.Failure -> {
+                    ArmOutcome.of(result.retryable, "arming $id failed", result.cause)
+                }
             }
+        if (outcome !is ArmOutcome.Armed) {
+            reportArmFailure(logger, crashReporter, jobId, id, outcome)
         }
+        return outcome
     }
 
     /**
@@ -819,11 +795,19 @@ class KmpWorkManagerBackgroundWorkScheduler(
             when (val fence = fence(jobId, payload)) {
                 is ExecutionVerdict.Replaced -> return@withLock fence
                 is ExecutionVerdict.Unknown -> return@withLock fence
+                is ExecutionVerdict.ArmFailed -> return@withLock fence
                 ExecutionVerdict.Current -> Unit
             }
-            // The chain is the current one: it arms its successor before the work runs, and
-            // the work runs.
-            armSuccessorLocked(jobId, payload)
+            // The chain is the current one: it arms its successor before the work runs —
+            // and the work runs only if that succeeded. A successor that could not be
+            // armed means a chain that ends with this work, and nothing would say so.
+            val armed = armSuccessorLocked(jobId, payload)
+            if (armed !is ArmOutcome.Armed) {
+                return@withLock ExecutionVerdict.ArmFailed(
+                    armed.reason,
+                    permanent = armed is ArmOutcome.Permanent,
+                )
+            }
             registerRunning(jobId, worker, payload.generation)
             ExecutionVerdict.Current
         }
@@ -920,7 +904,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
         val runtime = runtime() ?: return ExecutionVerdict.Unknown("the backend is not available")
         return when (val query = allRegistrations(runtime, jobId)) {
             is RegistrationQuery.Failed -> {
-                reportQueryFailure(jobId, query)
+                reportQueryFailure(logger, crashReporter, jobId, query)
                 ExecutionVerdict.Unknown(query.reason)
             }
 
@@ -930,7 +914,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
             }
 
             is RegistrationQuery.Rows -> {
-                val current = currentGeneration(jobId, query.rows)
+                val current = currentGeneration(plan, jobId, query.rows)
                 if (generation < current) {
                     logger.d {
                         "$jobId: the chain of generation $generation was replaced by generation $current; it does not run"
@@ -958,22 +942,34 @@ class KmpWorkManagerBackgroundWorkScheduler(
     internal suspend fun armSuccessor(
         jobId: String,
         payload: JobSchedulePayload,
-    ) = chainLock.withLock {
-        if (fence(jobId, payload) !is ExecutionVerdict.Current) return@withLock
-        armSuccessorLocked(jobId, payload)
-    }
+    ): ArmOutcome? =
+        chainLock.withLock {
+            if (fence(jobId, payload) !is ExecutionVerdict.Current) {
+                return@withLock null
+            }
+            armSuccessorLocked(jobId, payload)
+        }
 
     /**
      * Arms the successor of a generation that is known to be the current one.
      *
      * The caller holds [chainLock] and has already asked the fence.
+     *
+     * What came of it: the work of the generation that fired may only run after its
+     * successor is armed. A successor that could not be armed means a chain that ends
+     * with the work — silently, because nothing failed — so the answer is a failure and
+     * not a success.
      */
     private suspend fun armSuccessorLocked(
         jobId: String,
         payload: JobSchedulePayload,
-    ): Boolean {
-        val boundary = payload.boundaryEpochMillis ?: return false
-        val due = plan.nextDue(payload.schedule, boundary, plan.nowMillis()) ?: return false
+    ): ArmOutcome {
+        val boundary =
+            payload.boundaryEpochMillis
+                ?: return ArmOutcome.Permanent("the registration of the chain carries no boundary")
+        val due =
+            plan.nextDue(payload.schedule, boundary, plan.nowMillis())
+                ?: return ArmOutcome.Permanent("the schedule of the chain has no next occurrence")
         return arm(
             jobId,
             payload.schedule,
@@ -994,64 +990,6 @@ class KmpWorkManagerBackgroundWorkScheduler(
     private suspend fun queryRegistrations(jobId: String): RegistrationQuery {
         val runtime = runtime() ?: return RegistrationQuery.Unavailable("the backend is not available")
         return allRegistrations(runtime, jobId)
-    }
-
-    /**
-     * Every registration the backend holds for [jobId], in every state.
-     *
-     * The states are not filtered: a registration that ran, that was cancelled or that
-     * failed is still part of the answer, because the *generation* of a chain is the highest
-     * generation the job ever had — and that is only visible in the registrations that are
-     * already over. A chain that was replaced and whose cancellation never happened is
-     * found this way, which is the whole point of the generation.
-     *
-     * The answer is a sealed result rather than a list, because "nothing is registered" and
-     * "the backend could not say" are two different states and only one of them is an
-     * answer. A caller that cannot tell them apart replaces a chain that is still armed.
-     */
-    private suspend fun allRegistrations(
-        runtime: BackendRuntime,
-        jobId: String,
-    ): RegistrationQuery {
-        val query =
-            BackendTaskQuery(
-                workerKeys = setOf(jobId),
-            )
-        return when (val result = runtime.operations.queryTasks(query)) {
-            is BackendResult.Success -> {
-                RegistrationQuery.Rows(result.value)
-            }
-
-            is BackendResult.Rejected -> {
-                RegistrationQuery.Failed(
-                    "the scheduler refused the query: ${result.reason}",
-                    IllegalStateException("The scheduler refused the query for '$jobId': ${result.reason}"),
-                )
-            }
-
-            is BackendResult.Unsupported -> {
-                RegistrationQuery.Failed(
-                    "the scheduler does not support querying",
-                    IllegalStateException("The scheduler does not support querying."),
-                )
-            }
-
-            is BackendResult.Failure -> {
-                RegistrationQuery.Failed(
-                    "the query failed",
-                    result.cause,
-                )
-            }
-        }
-    }
-
-    /** Reports a query that failed, so that the unknown state is not a silent one. */
-    private fun reportQueryFailure(
-        jobId: String,
-        query: RegistrationQuery.Failed,
-    ) {
-        logger.e(query.cause) { "$jobId: ${query.reason}; the schedule was left alone" }
-        crashReporter.report(query.cause, "background_job.query_failed")
     }
 
     /**
@@ -1098,41 +1036,6 @@ class KmpWorkManagerBackgroundWorkScheduler(
                 CancelOutcome.REFUSED
             }
         }
-    }
-
-    /** What a cancellation of one registration came to. */
-    private enum class CancelOutcome {
-        /** The registration was cancelled. */
-        CANCELLED,
-
-        /** The registration is running; a running work item is not stopped. */
-        RUNNING,
-
-        /** The cancellation was refused or failed. */
-        REFUSED,
-    }
-
-    /**
-     * What the backend holds for a job — or why it could not say.
-     *
-     * The three cases are the three states a query can end in, and the caller has to
-     * treat them differently: [Rows] is an answer, [Failed] is a broken answer, and
-     * [Unavailable] is no backend at all.
-     */
-    private sealed interface RegistrationQuery {
-        /** The registrations the backend holds. */
-        data class Rows(val rows: List<QueriedTask>) : RegistrationQuery
-
-        /** The backend could not be asked. */
-        data class Failed(val reason: String, val cause: Throwable) : RegistrationQuery
-
-        /**
-         * There is no backend — the ownership was refused, or the runtime is gone.
-         *
-         * The refusal has already been reported as `background_job.backend_unavailable`,
-         * so this case does not report it a second time.
-         */
-        data class Unavailable(val reason: String) : RegistrationQuery
     }
 
     /**
@@ -1235,6 +1138,168 @@ class KmpWorkManagerBackgroundWorkScheduler(
     }
 }
 
+/** What a cancellation of one registration came to. */
+private enum class CancelOutcome {
+    /** The registration was cancelled. */
+    CANCELLED,
+
+    /** The registration is running; a running work item is not stopped. */
+    RUNNING,
+
+    /** The cancellation was refused or failed. */
+    REFUSED,
+}
+
+/**
+ * What the backend holds for a job — or why it could not say.
+ *
+ * The three cases are the three states a query can end in, and the caller has to
+ * treat them differently: [Rows] is an answer, [Failed] is a broken answer, and
+ * [Unavailable] is no backend at all.
+ */
+private sealed interface RegistrationQuery {
+    /** The registrations the backend holds. */
+    data class Rows(val rows: List<QueriedTask>) : RegistrationQuery
+
+    /** The backend could not be asked. */
+    data class Failed(val reason: String, val cause: Throwable) : RegistrationQuery
+
+    /**
+     * There is no backend — the ownership was refused, or the runtime is gone.
+     *
+     * The refusal has already been reported as `background_job.backend_unavailable`,
+     * so this case does not report it a second time.
+     */
+    data class Unavailable(val reason: String) : RegistrationQuery
+}
+
+/**
+ * The generation of the current chain of [jobId].
+ *
+ * The current chain is the one with the highest generation among the registrations the
+ * job ever had — armed, finished or cancelled. The answer comes out of the ids the
+ * backend answers with, so it is the same answer in every process, and a process that
+ * died halfway through a replacement still knows which chain is current.
+ */
+private fun currentGeneration(
+    plan: SchedulerPlan,
+    jobId: String,
+    rows: List<QueriedTask>,
+): Long = rows.mapNotNull { plan.generationOfRegistration(jobId, it.id) }.maxOrNull() ?: 0L
+
+/**
+ * The registrations of the current chain that are still armed.
+ *
+ * A registration that is running counts as armed: the chain it belongs to is live, and
+ * the successor it is about to arm is part of it.
+ */
+private fun liveChain(
+    plan: SchedulerPlan,
+    jobId: String,
+    rows: List<QueriedTask>,
+    generation: Long,
+): List<QueriedTask> =
+    rows
+        .filter { isArmed(it) }
+        .filter { isChainRegistration(plan, jobId, it.id) }
+        .filter { plan.generationOfRegistration(jobId, it.id) == generation }
+
+/** Whether the registration is armed: waiting to run, or running right now. */
+private fun isArmed(row: QueriedTask): Boolean =
+    row.state.kind == TaskState.Kind.ENQUEUED || row.state.kind == TaskState.Kind.RUNNING
+
+/**
+ * Whether the registration belongs to a chain, as opposed to being an immediate run.
+ *
+ * An immediate run is not a chain: it is one registration that runs the job once and is
+ * gone. It is never replaced by a schedule and never cancelled by one.
+ */
+private fun isChainRegistration(
+    plan: SchedulerPlan,
+    jobId: String,
+    id: String,
+): Boolean = plan.tagOfRegistration(jobId, id) != plan.onDemandTag
+
+/** Reports a query that failed, so that the unknown state is not a silent one. */
+private fun reportQueryFailure(
+    logger: Logger,
+    crashReporter: CrashReportingPort,
+    jobId: String,
+    query: RegistrationQuery.Failed,
+) {
+    logger.e(query.cause) { "$jobId: ${query.reason}; the schedule was left alone" }
+    crashReporter.report(query.cause, "background_job.query_failed")
+}
+
+/**
+ * Reports an arming that did not happen.
+ *
+ * The report is the same for every kind of failure, because the application has to
+ * know that the schedule is not armed — a schedule that is not armed is a schedule
+ * that does not run, and the difference between "not yet" and "never" is what the
+ * report says.
+ */
+private fun reportArmFailure(
+    logger: Logger,
+    crashReporter: CrashReportingPort,
+    jobId: String,
+    id: String,
+    outcome: ArmOutcome,
+) {
+    val cause = outcome.cause ?: IllegalStateException(outcome.reason)
+    logger.e(cause) { "$jobId: $id was not armed: ${outcome.reason}" }
+    crashReporter.report(cause, "background_job.arm_failed")
+}
+
+/**
+ * Every registration the backend holds for [jobId], in every state.
+ *
+ * The states are not filtered: a registration that ran, that was cancelled or that
+ * failed is still part of the answer, because the *generation* of a chain is the highest
+ * generation the job ever had — and that is only visible in the registrations that are
+ * already over. A chain that was replaced and whose cancellation never happened is
+ * found this way, which is the whole point of the generation.
+ *
+ * The answer is a sealed result rather than a list, because "nothing is registered" and
+ * "the backend could not say" are two different states and only one of them is an
+ * answer. A caller that cannot tell them apart replaces a chain that is still armed.
+ */
+private suspend fun allRegistrations(
+    runtime: BackendRuntime,
+    jobId: String,
+): RegistrationQuery {
+    val query =
+        BackendTaskQuery(
+            workerKeys = setOf(jobId),
+        )
+    return when (val result = runtime.operations.queryTasks(query)) {
+        is BackendResult.Success -> {
+            RegistrationQuery.Rows(result.value)
+        }
+
+        is BackendResult.Rejected -> {
+            RegistrationQuery.Failed(
+                "the scheduler refused the query: ${result.reason}",
+                IllegalStateException("The scheduler refused the query for '$jobId': ${result.reason}"),
+            )
+        }
+
+        is BackendResult.Unsupported -> {
+            RegistrationQuery.Failed(
+                "the scheduler does not support querying",
+                IllegalStateException("The scheduler does not support querying."),
+            )
+        }
+
+        is BackendResult.Failure -> {
+            RegistrationQuery.Failed(
+                "the query failed",
+                result.cause,
+            )
+        }
+    }
+}
+
 /**
  * A worker that is running right now: the coroutine it runs in and the generation it
  * belongs to.
@@ -1245,6 +1310,106 @@ class KmpWorkManagerBackgroundWorkScheduler(
  * generation — is stopped by a cancellation but not by a replacement.
  */
 private class RunningWorker(val job: Job, val chainGeneration: Long?)
+
+/**
+ * What an arming of a registration came to.
+ *
+ * The three cases are the three states an arming can end in, and the caller has to
+ * treat them differently:
+ *
+ * - [Armed] — the registration is armed: the work may run.
+ * - [Transient] — the backend could not arm it *now*, and may be able to later: a
+ *   backend that is not ready, a storage that is momentarily unavailable, a quota.
+ *   The attempt is worth repeating.
+ * - [Permanent] — the backend will not arm it: a request it refuses, a capability it
+ *   does not have, a registration that carries no boundary. Repeating it would spend
+ *   the user's battery to arrive at the same answer.
+ *
+ * The distinction matters most for the successor of a chain: a chain whose successor
+ * could not be armed may not do its work either, because a work that runs without a
+ * successor ends the schedule — silently.
+ */
+internal sealed interface ArmOutcome {
+    /** What the backend said. */
+    val reason: String
+
+    /** The failure behind the answer, if there was one. */
+    val cause: Throwable?
+
+    /** The registration is armed. */
+    data object Armed : ArmOutcome {
+        override val reason: String = "armed"
+        override val cause: Throwable? = null
+    }
+
+    /** The answer of a backend that did not arm the registration. */
+    companion object {
+        /** The answer of a failure that may pass, or of one that will not. */
+        fun of(
+            transient: Boolean,
+            reason: String,
+            cause: Throwable? = null,
+        ): ArmOutcome =
+            if (transient) {
+                Transient(reason, cause)
+            } else {
+                Permanent(reason, cause)
+            }
+    }
+
+    /** The backend could not arm the registration, and may be able to later. */
+    data class Transient(override val reason: String, override val cause: Throwable? = null) : ArmOutcome
+
+    /** The backend will not arm the registration. */
+    data class Permanent(override val reason: String, override val cause: Throwable? = null) : ArmOutcome
+}
+
+/**
+ * The arming failures a test brings about.
+ *
+ * The answers are given *instead of* the arming of the registrations that match, so
+ * that the adapter has to deal with a backend that refuses — which is the state the
+ * fix is about, and the state the published backend cannot be brought into on its own.
+ */
+internal class ArmAnswers {
+    /** One answer: what the backend says about the registrations that match. */
+    private class Answer(val matches: (String) -> Boolean, val outcome: ArmOutcome, var remaining: Int)
+
+    private val answers = mutableListOf<Answer>()
+
+    /**
+     * The backend answers the arming of every registration whose id matches [matches]
+     * with [outcome], [times] times over.
+     */
+    fun answer(
+        matches: (String) -> Boolean,
+        outcome: ArmOutcome,
+        times: Int = 1,
+    ) {
+        answers += Answer(matches, outcome, times)
+    }
+
+    /** The answer the backend gives to the arming of [id], if there is one. */
+    fun take(id: String): ArmOutcome? {
+        val answer = answers.firstOrNull { it.remaining > 0 && it.matches(id) } ?: return null
+        answer.remaining -= 1
+        return answer.outcome
+    }
+}
+
+/**
+ * Whether a refusal of the backend is worth another attempt.
+ *
+ * The refusals that answer a state — the backend is not ready, the storage is not there,
+ * the quota is used up — are worth another attempt; the refusals that answer the request
+ * itself — it is invalid, the operating system does not allow it — are not.
+ */
+private fun RejectionReason.isTransient(): Boolean =
+    this == RejectionReason.BACKEND_NOT_READY ||
+        this == RejectionReason.STORAGE_UNAVAILABLE ||
+        this == RejectionReason.QUOTA ||
+        this == RejectionReason.DEADLINE_ALREADY_PASSED ||
+        this == RejectionReason.WORK_ITEM_CURRENTLY_EXECUTING
 
 /**
  * The library's clock is a [java.time.Clock]; the application owns a [kotlin.time.Clock].

@@ -33,6 +33,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -942,6 +943,279 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             assertEquals(1, registrations.size, "the schedule was not armed after the retry: $registrations")
         }
 
+    @Test
+    fun aSecondRunNowWhileTheWorkRunsDoesNotCreateAFollowUp() =
+        runBlocking {
+            // The port promises that a request that arrives while the work is running is
+            // satisfied by that work: the caller asked for the job to run, and it runs.
+            // A policy that keeps a follow-up runs it twice — the second run is work the
+            // caller did not ask for, and it is work the user pays for.
+            val fixture = newFixture()
+            val job = GatedJob("sync-push")
+            val probe = TestJob("probe")
+            val scheduler = scheduler(TestCatalog(listOf(job, probe)), fixture.database(), newScope())
+
+            scheduler.schedule(probe.id, JobSchedule.Daily(0, 30))
+            scheduler.runNow(job.id)
+            scheduler.awaitIdle()
+            withTimeout(RUN_TIMEOUT) { job.started.await() }
+
+            // The second request arrives while the work is running.
+            scheduler.runNow(job.id)
+            scheduler.awaitIdle()
+
+            job.release.complete(Unit)
+            withTimeout(RUN_TIMEOUT) { job.finished.await() }
+
+            // The probe is due at 00:30: its running is the proof that the engine polled
+            // past the moment a follow-up would have run.
+            clock.setNow(Instant.parse("2026-03-01T00:30:00Z"))
+            withTimeout(RUN_TIMEOUT) { probe.finished.await() }
+
+            assertEquals(1, job.runs.get(), "the second request created a second run")
+        }
+
+    @Test
+    fun aSecondRunNowBeforeTheWorkIsOverDoesNotCreateASecondRun() =
+        runBlocking {
+            // Two requests that arrive before the first run is over are one request: the
+            // immediate run is one registration, and the second request is satisfied by
+            // the run that is already there — whether it has started yet or not.
+            val fixture = newFixture()
+            val job = GatedJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            scheduler.runNow(job.id)
+            scheduler.awaitIdle()
+            scheduler.runNow(job.id)
+            scheduler.awaitIdle()
+
+            job.release.complete(Unit)
+            withTimeout(RUN_TIMEOUT) { job.finished.await() }
+
+            assertEquals(1, job.runs.get(), "the second request created a second run")
+        }
+
+    @Test
+    fun aRunNowAfterTheWorkIsOverRunsTheJobAgain() =
+        runBlocking {
+            // The request that comes when nothing is running is a new request: the
+            // immediate run is not a chain, and it is over as soon as its work is.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            scheduler.runNow(job.id)
+            scheduler.awaitIdle()
+            withTimeout(RUN_TIMEOUT) { job.finished.await() }
+            // The registration of the run is over: it is terminal, or the backend does
+            // not hold it any more.
+            awaitSettled(scheduler, job.id, IMMEDIATE_ID)
+
+            scheduler.runNow(job.id)
+            scheduler.awaitIdle()
+            withTimeout(RUN_TIMEOUT) {
+                while (job.runs.get() < 2) {
+                    delay(POLL_MILLIS)
+                }
+            }
+
+            assertEquals(2, job.runs.get(), "the second request did not run the job again")
+        }
+
+    @Test
+    fun aRunNowDoesNotMoveThePeriodicDeadline() =
+        runBlocking {
+            // The immediate run is a registration of its own: the periodic chain of the
+            // same job keeps its own deadline, or a push would postpone the polling.
+            val fixture = newFixture()
+            val chain = TestJob("chain-job")
+            val push = TestJob("push-job")
+            val scheduler = scheduler(TestCatalog(listOf(chain, push)), fixture.database(), newScope())
+
+            scheduler.schedule(chain.id, JobSchedule.Periodic(HOUR))
+            scheduler.runNow(push.id)
+            scheduler.awaitIdle()
+
+            // The chain is due at 01:00, and it is still due at 01:00.
+            clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { chain.finished.await() }
+        }
+
+    @Test
+    fun aCancelCancelsAPendingImmediateRun() =
+        runBlocking {
+            // A cancellation is a cancellation of the job: the immediate run that was
+            // asked for and is still waiting does not run.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val probe = TestJob("probe")
+            val scheduler = scheduler(TestCatalog(listOf(job, probe)), fixture.database(), newScope())
+
+            scheduler.schedule(probe.id, JobSchedule.Daily(0, 30))
+            scheduler.runNow(job.id)
+            // The cancellation is queued right after the request, and the two commands
+            // are handled one after the other — while the engine polls every 200 ms.
+            scheduler.cancel(job.id)
+            scheduler.awaitIdle()
+
+            // The probe is due at 00:30: its running is the proof that the engine polled
+            // past the deadline of the cancelled run.
+            clock.setNow(Instant.parse("2026-03-01T00:30:00Z"))
+            withTimeout(RUN_TIMEOUT) { probe.finished.await() }
+
+            assertEquals(0, job.runs.get(), "the cancelled immediate run did the work")
+            val rows = scheduler.registrationsOf(job.id)
+            assertTrue(
+                rows.none { it.state.kind == TaskState.Kind.ENQUEUED || it.state.kind == TaskState.Kind.RUNNING },
+                "the cancelled immediate run is still armed: $rows",
+            )
+        }
+
+    @Test
+    fun aBackendThatRefusesTheSuccessorDoesNotRunTheWork() =
+        runBlocking {
+            // The successor is armed before the work, so that the schedule survives a
+            // crash and a terminal failure. A backend that cannot arm the successor
+            // leaves the schedule without a next step: the work must not run, because a
+            // work that runs without a successor ends the schedule — silently.
+            //
+            // The refusal is one that may pass, so the attempt is retried: the chain is
+            // still there, and the work has not run.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            scheduler.armAnswers.answer(
+                matches = { id -> id.startsWith(SUCCESSOR_PREFIX) && id != FIRST_CHAIN_ID },
+                outcome = ArmOutcome.Transient("the storage is busy"),
+                times = Int.MAX_VALUE,
+            )
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+
+            clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+            withTimeout(RUN_TIMEOUT) {
+                while (reported.none { it.second == "background_job.arm_failed" }) {
+                    delay(POLL_MILLIS)
+                }
+            }
+
+            assertEquals(0, job.runs.get(), "the work ran without a successor")
+            val rows = scheduler.registrationsOf(job.id)
+            assertTrue(
+                rows.none { it.state.kind in TERMINAL_STATES },
+                "the chain was ended instead of being retried: $rows",
+            )
+        }
+
+    @Test
+    fun aBackendThatRefusesTheSuccessorForGoodDoesNotRunTheWork() =
+        runBlocking {
+            // A refusal the backend will not take back is not worth another attempt: the
+            // attempt is terminal. The work does not run either — a work that runs
+            // without a successor ends the schedule silently — and the refusal is
+            // reported, so the application hears that the schedule is not there.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            scheduler.armAnswers.answer(
+                matches = { id -> id.startsWith(SUCCESSOR_PREFIX) && id != FIRST_CHAIN_ID },
+                outcome = ArmOutcome.Permanent("the scheduler refused the registration"),
+                times = Int.MAX_VALUE,
+            )
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+
+            clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+            withTimeout(RUN_TIMEOUT) {
+                while (reported.none { it.second == "background_job.arm_failed" }) {
+                    delay(POLL_MILLIS)
+                }
+            }
+
+            assertEquals(0, job.runs.get(), "the work ran without a successor")
+            // The chain did not continue itself: the successor of the generation that
+            // fired was not armed, so there is no second registration of the job.
+            val ids = scheduler.registrationsOf(job.id).map { it.id }.toSet()
+            assertTrue(
+                ids.none { it != FIRST_CHAIN_ID },
+                "the successor of a refused chain was armed: $ids",
+            )
+            // The chain did not succeed either: the registration never did the work.
+            val chain = scheduler.registrationsOf(job.id).first { it.id == FIRST_CHAIN_ID }
+            assertNotEquals(
+                TaskState.Kind.SUCCEEDED,
+                chain.state.kind,
+                "the chain succeeded without doing the work",
+            )
+        }
+
+    @Test
+    fun theSuccessorIsArmedUnderTheSameIdOnEveryAttempt() =
+        runBlocking {
+            // The id of the successor is derived from the payload of the generation that
+            // fired, so every attempt arms the same registration. The keep policy leaves
+            // the armed timer alone, so a retry does not add a second successor — the
+            // schedule that is armed twice is the schedule that runs twice.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+            val boundary = clock.now().toEpochMilliseconds() + HOUR.inWholeMilliseconds
+            val payload = JobSchedulePayload(JobSchedule.Periodic(HOUR), boundary, 1)
+
+            // The first attempt is refused by the backend.
+            scheduler.armAnswers.answer(
+                matches = { id -> id.startsWith(SUCCESSOR_PREFIX) && id != FIRST_CHAIN_ID },
+                outcome = ArmOutcome.Transient("the storage is busy"),
+            )
+            val refused = scheduler.armSuccessor(job.id, payload)
+            assertTrue(refused is ArmOutcome.Transient, "the refusal was not a failure: $refused")
+
+            // The next attempt arms the same registration.
+            val armed = scheduler.armSuccessor(job.id, payload)
+            assertTrue(armed is ArmOutcome.Armed, "the successor was not armed: $armed")
+            scheduler.armSuccessor(job.id, payload)
+
+            val ids = scheduler.registrationsOf(job.id).map { it.id }.toSet()
+            assertEquals(
+                setOf(FIRST_CHAIN_ID, "bg-sync-push@p3600000@1@$boundary"),
+                ids,
+                "the successor was armed under another id, or twice",
+            )
+        }
+
+    @Test
+    fun theArmFailureOfOneJobDoesNotTakeTheWorkOfAnother() =
+        runBlocking {
+            // A backend that refuses the successor of one job refuses nothing else: the
+            // chains are separate, and a job whose chain cannot continue itself must not
+            // take the schedule of its neighbour with it.
+            val fixture = newFixture()
+            val failing = TestJob("failing-job")
+            val healthy = TestJob("healthy-job")
+            val scheduler = scheduler(TestCatalog(listOf(failing, healthy)), fixture.database(), newScope())
+
+            scheduler.armAnswers.answer(
+                matches = { id -> id.startsWith("bg-failing-job@p3600000@1@") && !id.endsWith("@first") },
+                outcome = ArmOutcome.Transient("the storage is busy"),
+                times = Int.MAX_VALUE,
+            )
+            scheduler.schedule(failing.id, JobSchedule.Periodic(HOUR))
+            scheduler.schedule(healthy.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+
+            clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { healthy.finished.await() }
+
+            assertEquals(0, failing.runs.get(), "the refused chain did the work")
+            assertEquals(1, healthy.runs.get(), "the refusal of the other job took this work with it")
+        }
+
     @AfterEach
     fun tearDown() =
         runBlocking {
@@ -994,6 +1268,33 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         }
 
     /**
+     * Waits until the registration [id] of [jobId] is over.
+     *
+     * A registration is over when it is in a state it does not leave, or when the
+     * backend does not hold it any more: the library deletes the registration of a work
+     * item that failed for good, and a registration that is gone is over as well.
+     */
+    private suspend fun awaitSettled(
+        scheduler: KmpWorkManagerBackgroundWorkScheduler,
+        jobId: String,
+        id: String,
+    ): String =
+        withTimeout(RUN_TIMEOUT) {
+            var settled = ""
+            while (settled.isEmpty()) {
+                val row = scheduler.registrationsOf(jobId).firstOrNull { it.id == id }
+                settled =
+                    when {
+                        row == null -> "gone"
+                        row.state.kind in TERMINAL_STATES -> row.state.kind.name
+                        else -> ""
+                    }
+                if (settled.isEmpty()) delay(POLL_MILLIS)
+            }
+            settled
+        }
+
+    /**
      * Waits until the registration [id] of [jobId] is in a state it does not leave.
      *
      * The backend is a real engine on a real clock, so the only honest way to wait for
@@ -1036,7 +1337,41 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         /** Completed when the work finished. */
         val finished = CompletableDeferred<Unit>()
 
+        /** How often the work was entered. */
+        val runs = AtomicInteger()
+
         override suspend fun run(): JobOutcome {
+            runs.incrementAndGet()
+            finished.complete(Unit)
+            return JobOutcome.Success
+        }
+    }
+
+    /**
+     * A job whose work waits for the test to let it go.
+     *
+     * The wait is what makes the work *running*: a request that arrives while the work
+     * is running is the request the port promises to be satisfied by that work.
+     */
+    private class GatedJob(override val id: String) : BackgroundJob {
+        override val requiresNetwork: Boolean = false
+
+        /** Completed when the work started. */
+        val started = CompletableDeferred<Unit>()
+
+        /** Completed by the test to let the work go on. */
+        val release = CompletableDeferred<Unit>()
+
+        /** Completed when the work finished. */
+        val finished = CompletableDeferred<Unit>()
+
+        /** How often the work was entered. */
+        val runs = AtomicInteger()
+
+        override suspend fun run(): JobOutcome {
+            runs.incrementAndGet()
+            started.complete(Unit)
+            release.await()
             finished.complete(Unit)
             return JobOutcome.Success
         }
@@ -1129,6 +1464,12 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
 
         /** The id of the first chain of the `sync-push` job the tests arm. */
         const val FIRST_CHAIN_ID: String = "bg-sync-push@p3600000@1@first"
+
+        /** The prefix every registration of the chain of the `sync-push` job carries. */
+        const val SUCCESSOR_PREFIX: String = "bg-sync-push@p3600000@1@"
+
+        /** The id of the immediate run of the `sync-push` job. */
+        const val IMMEDIATE_ID: String = "bg-sync-push@ondemand@0@first"
 
         /** The states a registration does not leave any more. */
         val TERMINAL_STATES: Set<TaskState.Kind> =

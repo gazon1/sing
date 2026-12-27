@@ -49,6 +49,18 @@ import kotlin.test.assertTrue
 class KmpWorkManagerJobWorkerTest {
     private val reported = mutableListOf<Pair<Throwable, String>>()
 
+    /**
+     * The payload of an immediate registration.
+     *
+     * A registration always carries one: the payload says which schedule it was armed
+     * for and which generation of the chain it belongs to. A registration without a
+     * payload is damaged state, and the worker does not run it.
+     */
+    private val immediatePayload =
+        JobSchedulePayloadCodec.encode(
+            JobSchedulePayload(schedule = JobSchedule.OnDemand),
+        )
+
     private val crashReporter =
         object : CrashReportingPort {
             override fun report(
@@ -91,7 +103,7 @@ class KmpWorkManagerJobWorkerTest {
     @Test
     fun `a successful job is a success`() =
         runTest {
-            val result = worker(job(JobOutcome.Success)).doWork(null, WorkerEnvironment())
+            val result = worker(job(JobOutcome.Success)).doWork(immediatePayload, WorkerEnvironment())
 
             assertIs<WorkerResult.Success>(result)
         }
@@ -101,7 +113,7 @@ class KmpWorkManagerJobWorkerTest {
         runTest {
             // "Auto backup is disabled" is not an error. A failure here would make the
             // scheduler retry a decision that will not change on the next attempt.
-            val result = worker(job(JobOutcome.Skipped("nothing to do"))).doWork(null, WorkerEnvironment())
+            val result = worker(job(JobOutcome.Skipped("nothing to do"))).doWork(immediatePayload, WorkerEnvironment())
 
             assertIs<WorkerResult.Success>(result)
         }
@@ -111,7 +123,7 @@ class KmpWorkManagerJobWorkerTest {
         runTest {
             val result =
                 worker(job(JobOutcome.Failed(IllegalStateException("the network is down"))))
-                    .doWork(null, WorkerEnvironment())
+                    .doWork(immediatePayload, WorkerEnvironment())
 
             val retry = assertIs<WorkerResult.Retry>(result)
             assertEquals(MAX_ATTEMPTS, retry.attemptCap)
@@ -123,7 +135,7 @@ class KmpWorkManagerJobWorkerTest {
         runTest {
             val result =
                 worker(job(JobOutcome.FailedPermanently(IllegalStateException("the server refused"))))
-                    .doWork(null, WorkerEnvironment())
+                    .doWork(immediatePayload, WorkerEnvironment())
 
             assertIs<WorkerResult.Failure>(result)
         }
@@ -140,7 +152,7 @@ class KmpWorkManagerJobWorkerTest {
                 }
 
             assertFailsWith<CancellationException> {
-                worker(cancelled).doWork(null, WorkerEnvironment())
+                worker(cancelled).doWork(immediatePayload, WorkerEnvironment())
             }
 
             assertTrue(
@@ -164,7 +176,7 @@ class KmpWorkManagerJobWorkerTest {
                     end = { _, _ -> },
                 )
 
-            worker(job(JobOutcome.Success), gate).doWork(null, WorkerEnvironment())
+            worker(job(JobOutcome.Success), gate).doWork(immediatePayload, WorkerEnvironment())
 
             assertEquals(listOf("sync-push"), asked)
         }
@@ -191,7 +203,7 @@ class KmpWorkManagerJobWorkerTest {
                     }
                 }
 
-            val result = worker(job, gate).doWork(null, WorkerEnvironment())
+            val result = worker(job, gate).doWork(immediatePayload, WorkerEnvironment())
 
             assertFalse(ran, "a replaced registration did the work")
             assertIs<WorkerResult.Success>(result)
@@ -219,10 +231,102 @@ class KmpWorkManagerJobWorkerTest {
                     }
                 }
 
-            val result = worker(job, gate).doWork(null, WorkerEnvironment())
+            val result = worker(job, gate).doWork(immediatePayload, WorkerEnvironment())
 
             assertFalse(ran, "an unknown chain did the work")
             assertIs<WorkerResult.Retry>(result)
+        }
+
+    @Test
+    fun `a successor that could not be armed is retried and the work is not done`() =
+        runTest {
+            // The successor is armed before the work, so that a crash or a terminal
+            // failure does not end the schedule. A work that runs without a successor
+            // ends the schedule anyway — only silently, which is worse.
+            //
+            // The failure is one that may pass — a backend that is busy, a storage that
+            // is momentarily unavailable — so the attempt is worth repeating, and the
+            // attempt arms the same successor under the same id.
+            var ran = false
+            val gate =
+                WorkerGate(
+                    begin = { _, _, _ -> ExecutionVerdict.ArmFailed("the storage is busy", permanent = false) },
+                    end = { _, _ -> },
+                )
+            val job =
+                object : BackgroundJob {
+                    override val id: String = "sync-push"
+                    override val requiresNetwork: Boolean = false
+
+                    override suspend fun run(): JobOutcome {
+                        ran = true
+                        return JobOutcome.Success
+                    }
+                }
+
+            val result = worker(job, gate).doWork(immediatePayload, WorkerEnvironment())
+
+            assertFalse(ran, "a chain without a successor did the work")
+            val retry = assertIs<WorkerResult.Retry>(result)
+            assertEquals(MAX_ATTEMPTS, retry.attemptCap)
+        }
+
+    @Test
+    fun `a successor that could not be armed for good is terminal`() =
+        runTest {
+            // A refusal the backend will not take back is not worth another attempt:
+            // the chain ends here, and the work does not run — a work that runs without
+            // a successor ends the schedule silently.
+            var ran = false
+            val gate =
+                WorkerGate(
+                    begin = { _, _, _ -> ExecutionVerdict.ArmFailed("the request was refused", permanent = true) },
+                    end = { _, _ -> },
+                )
+            val job =
+                object : BackgroundJob {
+                    override val id: String = "sync-push"
+                    override val requiresNetwork: Boolean = false
+
+                    override suspend fun run(): JobOutcome {
+                        ran = true
+                        return JobOutcome.Success
+                    }
+                }
+
+            val result = worker(job, gate).doWork(immediatePayload, WorkerEnvironment())
+
+            assertFalse(ran, "a chain without a successor did the work")
+            assertIs<WorkerResult.Failure>(result)
+        }
+
+    @Test
+    fun `a payload that cannot be read does not run the work`() =
+        runTest {
+            // The payload of a registration is persisted state: it may be damaged. A
+            // damaged registration must not run the job — it would run outside the
+            // schedule it was armed for — and it must not arm a successor either, because
+            // a chain that cannot be read cannot continue itself.
+            var ran = false
+            val job =
+                object : BackgroundJob {
+                    override val id: String = "sync-push"
+                    override val requiresNetwork: Boolean = false
+
+                    override suspend fun run(): JobOutcome {
+                        ran = true
+                        return JobOutcome.Success
+                    }
+                }
+
+            val result = worker(job).doWork("not-a-schedule", WorkerEnvironment())
+
+            assertFalse(ran, "a registration nobody could read did the work")
+            assertIs<WorkerResult.Failure>(result)
+            assertTrue(
+                reported.any { it.second == "background_job.payload_invalid" },
+                "the damaged payload was not reported: $reported",
+            )
         }
 
     @Test
@@ -248,7 +352,7 @@ class KmpWorkManagerJobWorkerTest {
                     }
                 }
 
-            val running = async { worker(job, gate).doWork(null, WorkerEnvironment()) }
+            val running = async { worker(job, gate).doWork(immediatePayload, WorkerEnvironment()) }
             started.await()
             checkNotNull(held) { "the gate did not hold the coroutine of the worker" }
                 .cancel(WorkCancelledByApplication("sync-push"))
