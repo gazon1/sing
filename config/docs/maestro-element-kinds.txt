@@ -43,6 +43,7 @@ archive_bulk_action menu
 archive_empty text
 attachments_add_file_row item
 attachments_section item
+attachments_title_input field
 attachments_url_input field
 auth_attach_account_button button
 auth_attach_email_input field
