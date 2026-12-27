@@ -5301,15 +5301,19 @@ exceptions:
       is a reviewed admission for the contract-text change only.'
     evidence: gazon1/sing#3435
   Maestro/flows/backup/07-seeded-content-round-trip.yaml:
-    fingerprint: sha256:73c72c8361e5b262220cdfee61f40ffdd354577cab021cb009a9dfc857163884
-    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
-      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
-      the helper it runs only gained comment lines -- the helper''s steps, its selectors
-      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
-      no selector, timing, navigation, assertion, or seeded data changed. Requalification
-      on device is required before treating this as runtime-qualified; this exception
-      is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#3435
+    fingerprint: sha256:0a7dff705785351196a55eb0e9ad87cbce8b835b692298be3f62413552340ef6
+    reason: 'Fingerprint changed by this change: the flow now scrolls the expanded
+      checklist section into view before it asserts the seeded step, because an open
+      section grows past the bottom of the screen and the step was laid out below
+      the fold, out of the accessibility tree. The change only adds that scroll --
+      the seeded data, the selectors, the navigation, the timeout and the visible
+      assertion are the same, and the flow reads the attachments section the way it
+      always has. The flow still ends at the already-registered SAF debt
+      (Assertion is false: id: dialog_confirm is visible, issue 2721), so it cannot
+      be requalified with three clean runs today; this exception is a reviewed
+      admission for the scroll, and requalification on device is required before
+      treating the flow as runtime-qualified.'
+    evidence: gazon1/sing#4046
   Maestro/flows/lifecycle/03-rotate-in-editor.yaml:
     fingerprint: sha256:39b80b524da630296c6a8c5804b0e9feef43cec6fed8c3565fb3f081adb96e56
     reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
