@@ -44,8 +44,14 @@ Status: **accepted**
 - [x] `shared/commonMain/core/ui/focus/KeyboardOwner.kt` — who owns the keyboard
 - [x] `shared/commonMain/core/ui/focus/FocusRestore.kt` — the registry the palette
       gives the focus back through
+- [x] `shared/commonMain/core/ui/focus/FocusOverlay.kt` — whether an overlay is
+      borrowing the focus, so a field the overlay blurred stays a field
 - [x] The palette asks for the focus of its search field once, not on every
       recomposition
+- [x] The hand-back is made before the palette leaves the composition, and the
+      fallback is the shell's own menu button
+- [x] The palette's own shortcut is the one that does not stand down while a
+      field owns the keyboard
 
 ## Stage 5 — the strings and the tags
 
@@ -59,6 +65,9 @@ Status: **accepted**
 
 - [x] `desktopApp/jvmTest/shell/commands/CommandPaletteTest.kt` — the palette
       opens, filters, navigates, runs, closes and gives the focus back
+- [x] `desktopApp/jvmTest/shell/commands/CommandPaletteFocusTest.kt` — the focus
+      goes back to the control the palette was opened from, the fallback is the
+      shell's own control, and a navigating command leaves the focus alone
 - [x] The task commands are absent with no task on screen
 - [x] A shortcut stands down while a field owns the keyboard
 - [x] The shortcut and the palette reach the same screen

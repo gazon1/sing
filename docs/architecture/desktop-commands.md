@@ -103,6 +103,13 @@ while it does. So:
 - the app's `Ctrl+Enter`, `Ctrl+Backspace` and `Ctrl+P` fire only when no field
   owns the keyboard.
 
+The one exception is the palette's own shortcut: `Ctrl+Shift+P` opens the
+palette even while a field owns the keyboard. It is a chord that opens an
+overlay, so it takes no keystroke away from the person typing, and the palette
+is where a person goes precisely when they do not know the shortcut they need.
+Every other shortcut in the table above still stands down — they navigate away
+from the field.
+
 The one thing the editor does not own is its *root* node's focus: the modifier
 is applied to the editor surface, and a focus change on that surface is what
 publishes the ownership.
@@ -128,6 +135,42 @@ dispatcher resolves a shortcut against the *combined* list in that order, so a
 collision would be resolved by the app's command rather than by a screen's.
 The table above is the audit that keeps them from colliding: no id and no
 shortcut appears twice.
+
+## The palette's focus lifecycle
+
+The palette is an overlay over the screen that was on top, and it borrows the
+focus while it is open. The lifecycle has four steps, and each of them is one
+decision:
+
+1. **The capture.** When the palette opens, the shell remembers the control
+   that had the focus. The controls that can be remembered opt in by carrying
+   `Modifier.restorableFocus()` (`FocusRestoreRegistry`); the task title and
+   the task description are the two that do.
+2. **The borrow.** The palette's search field asks for the focus once, when
+   the palette appears, and does not take it back on a recomposition or on a
+   query change.
+3. **The hand-back.** Escape, a click outside the panel, and a command that
+   leaves the person on the same screen give the focus back to the captured
+   control. The request is made *before* the palette leaves the composition: a
+   palette that is removed first takes the focus with it, and the control under
+   it never gets it back.
+4. **The fallback.** When the captured control is gone — the screen it was on
+   navigated away, or the field it was is no longer there — the focus goes to
+   the shell's own menu button. It is on every screen, in the same place, and
+   always focusable: a fallback that depended on what the screen under the
+   palette happened to draw would not be a fallback.
+
+A command that navigates hands nothing back: the destination's own focus
+policy (#3922) decides where the focus goes, and a palette that forced the
+focus back to a control of the old screen would take it from the new one.
+
+### A field that is blurred by the overlay stays a field
+
+The task detail's title is text until it is tapped, and the tap turns it into
+a field. The field closes when it loses the focus — unless the focus went to
+the palette: the person is still in that field, one layer down, and the
+palette gives the focus back when it closes. The shell says that an overlay is
+up through `LocalFocusOverlayHolder`, and the field asks.
 
 ## How a command is added
 

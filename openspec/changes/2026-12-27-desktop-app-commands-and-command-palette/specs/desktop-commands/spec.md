@@ -93,7 +93,9 @@ present after the palette closes.
 
 Opening the palette **SHALL** capture the current focus owner, **SHALL** move the
 focus into the palette's search field exactly once, and **SHALL** return the
-focus to the captured owner when the palette closes without navigating.
+focus to the captured owner when the palette closes without navigating. When the
+captured owner no longer exists, the palette **SHALL** give the focus to a
+deterministic fallback that is always present.
 
 **Rationale:** a palette that pulled the focus back on every keystroke would
 fight the person who moved it, and a palette that dropped the focus on the
@@ -123,6 +125,13 @@ that closing the palette gives the focus back.
 - **Given** the palette ran a command that opens another screen
 - **Then** the focus follows the destination's own policy
 - **And** it is not forced back to the control the palette was opened from
+
+#### Scenario: A control that is gone leaves the focus somewhere certain
+
+- **Given** the palette was opened from a control that no longer exists
+- **When** the palette is closed without running a command
+- **Then** the focus is on the shell's own menu button
+- **And** it is not left on the floor
 
 ---
 
@@ -164,7 +173,10 @@ query narrows the list and that a query nothing matches leaves an empty state.
 
 While a text field or a rich-text editor holds the focus, **SHALL** the
 app-wide shortcuts stand down, and **SHALL** the field keep its own keys —
-including the keys it uses for formatting, selection and line breaks.
+including the keys it uses for formatting, selection and line breaks. The
+palette's own shortcut **SHALL NOT** stand down: it opens an overlay over the
+screen, it takes no keystroke away from the field, and the palette is where a
+person goes when they do not know the shortcut they need.
 
 **Rationale:** a shortcut that fired while the person was typing would take a
 keystroke away from the field. The keys the editor has are the product's, and
@@ -184,6 +196,13 @@ owns the keyboard, and that it runs when nothing owns it.
 - **Given** the title of a task is not being edited
 - **When** the shortcut for completing the task is pressed
 - **Then** the task is completed
+
+#### Scenario: The palette opens from the field being typed in
+
+- **Given** the title of a task is being edited
+- **When** the palette's shortcut is pressed
+- **Then** the palette opens
+- **And** the typing goes to the palette's own field
 
 ---
 

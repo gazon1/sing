@@ -117,6 +117,39 @@ and a handler installed once would answer with the state it was built with.
 `Ctrl+Q` is the exception: quitting belongs to the window, so the window's own
 adapter answers it, and it is not a command — it has no id and no palette row.
 
+**The palette's focus lifecycle is a hand-back, and the shell owns it.** The
+palette captures the control that had the focus when it opens, borrows the
+focus for its search field, and hands the focus back when it closes: to the
+captured control while it is still there, and to the shell's own menu button
+when it is not. A command that navigates hands nothing back — the destination's
+own policy (#3922) decides where the focus goes there.
+
+Three details of that hand-back are decisions rather than implementation:
+
+- **The request is made before the palette leaves the composition.** A palette
+  that is removed first takes the focus with it: the node that held the focus
+  is gone, and there is no owner left to move the focus to the control under
+  it. The person is left with no focus at all, and the next Tab key starts the
+  traversal from the top of the window.
+- **The fallback is the shell's menu button.** It is on every screen, in the
+  same place, and always focusable. A fallback that depended on what the
+  screen under the palette happened to draw would not be a fallback: a screen
+  of text has no control to name.
+- **The palette's own shortcut does not stand down while a field owns the
+  keyboard.** Every other app-wide shortcut does, because it navigates away
+  from the field and takes the keystroke with it. `Ctrl+Shift+P` is a chord
+  that opens an overlay over the screen: it takes no keystroke away, and the
+  palette is where a person goes precisely when they do not know the shortcut
+  they need. A palette that could not be opened from the field the person was
+  typing in would be a palette for the moments when nothing is typed.
+
+**A field that is blurred by the overlay stays a field.** The task detail's
+title is text until it is tapped, and the tap turns it into a field that closes
+when it loses the focus. A focus that went to the palette is not the person
+leaving: they are still in that field, one layer down, and the palette gives
+the focus back when it closes. The shell says that an overlay is up
+(`LocalFocusOverlayHolder`), and the field asks before it closes.
+
 # Rationale
 
 - **The model is justified by its consumers, and only by them.** Two adapters
@@ -156,6 +189,19 @@ adapter answers it, and it is not a command — it has no id and no palette row.
   the focus — which is also the one case where the shortcut must not fire. The
   window asks first, the shell answers, and the field's ownership is checked
   inside the shell, where the state of the moment is readable.
+- **The focus is handed back before the overlay is taken away.** The order is
+  the whole difference between a hand-back and a dropped focus: a palette that
+  is removed first leaves the focus owner pointing at a node that no longer
+  exists, and the control underneath it is never reached again.
+- **The fallback is owned by the shell.** The screen under the palette may
+  have no focusable control at all — a screen of text has none — and a
+  fallback that asked it for one would have no answer to give. The shell's menu
+  button is always there.
+- **One shortcut stands down for nobody.** The rule that a field owns the
+  keyboard exists so that a keystroke is not taken away from the person
+  typing. A chord that opens an overlay takes no keystroke, so the palette's
+  shortcut is exempt — and the palette is most useful exactly where the other
+  shortcuts are not available.
 
 # Consequences
 
@@ -169,7 +215,13 @@ adapter answers it, and it is not a command — it has no id and no palette row.
 - The focus the palette takes and gives back is owned by the shell
   (`FocusRestoreRegistry`), and it integrates with the primary-input policy
   (#3922) rather than replacing it: the palette asks for the focus of its own
-  search field once, and the screen underneath keeps its own rules.
+  search field once, and the screen underneath keeps its own rules. The hand
+  back is made before the palette leaves the composition, and the fallback —
+  the shell's menu button — is the one focus the app can always reach.
+- The app-wide shortcut stands down while a field owns the keyboard, and the
+  palette's own shortcut is the exception. Every other command keeps the rule:
+  a shortcut that navigates away from the field the person is typing in takes
+  the keystroke with it.
 - The rich editor keeps its own keys. A text surface says that it owns the
   keyboard (`KeyboardOwnerHolder`) while it holds the focus, and the app-wide
   shortcut stands down — a shortcut that fired while the person was typing
