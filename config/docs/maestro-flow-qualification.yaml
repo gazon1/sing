@@ -4756,6 +4756,60 @@ qualifications:
       apk_commit_sha: e612c0096fb6
       maestro_version: 2.10.0
       return_code: 0
+  Maestro/flows/search/11-filter-sheet-reachability.yaml:
+    fingerprint: sha256:27c8fd7a5febc82d8ff52671014dc91ecc3e8b80b320126f84a577702ed1057a
+    qualified_at: '2026-12-27'
+    environment:
+      kind: emulator
+      api: 36
+      device: sdk_gphone64_x86_64
+      serial: emulator-5554
+    commit: 6d001238768b
+    apk_commit_sha: 6d001238768b
+    maestro_version: 2.10.0
+    attempts:
+    - attempt: 1
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/search/11-filter-sheet-reachability/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/search/11-filter-sheet-reachability/attempt-1/11-filter-sheet-reachability.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: 6d001238768b
+      apk_commit_sha: 6d001238768b
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 2
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/search/11-filter-sheet-reachability/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/search/11-filter-sheet-reachability/attempt-2/11-filter-sheet-reachability.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: 6d001238768b
+      apk_commit_sha: 6d001238768b
+      maestro_version: 2.10.0
+      return_code: 0
+    - attempt: 3
+      outcome: pass
+      reason: test passed
+      results_dir: build/maestro-qualification/Maestro/flows/search/11-filter-sheet-reachability/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/search/11-filter-sheet-reachability/attempt-3/11-filter-sheet-reachability.xml
+      environment:
+        kind: emulator
+        api: 36
+        device: sdk_gphone64_x86_64
+        serial: emulator-5554
+      commit: 6d001238768b
+      apk_commit_sha: 6d001238768b
+      maestro_version: 2.10.0
+      return_code: 0
 exceptions:
   Maestro/flows/agenda/01-smart-lists.yaml:
     fingerprint: sha256:f86438bca30f4361c0a19a5f665525deb41fe9e5a4770fea4a16d6e9f08698ab
