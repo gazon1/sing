@@ -86,6 +86,38 @@ commands, and the answer to "what happens when nothing is selected" is
 therefore deterministic and empty: the command is not offered, and pressing its
 shortcut does nothing at all.
 
+**The screen on top is the screen the navigation draws on top.** The scope
+offers the commands of the app and the commands of one screen: the one on top.
+"On top" is a fact about the navigation, and the navigation is what answers
+it. Every publisher says where its screen sits — a *place*, a path of one
+number per level of the navigation, from the outermost stack down to the
+screen — and the scope keeps the commands of the publisher whose place is the
+furthest along. A screen of a nested graph is deeper than the screen that
+holds it, and is drawn over it.
+
+The alternative — the screen that published last is the screen on top — is
+wrong in a way that only shows up under load. A screen below the one on top
+can compose later: a transition redraws the entry underneath, a screen is
+composed for the first time after the one above it already published. The
+scope would then offer the commands of the screen *underneath*, and a
+shortcut or a palette row would act on a screen that is not on top.
+
+So the place is read from the navigation boundary, where the order of the
+entries being drawn is known, and it is read when the screen is composed: an
+entry outlives the stack it was made for, and a place read once would go
+stale the moment the stack moved. The holder itself stays ignorant of
+navigation — it compares places and nothing else, which keeps it a holder and
+not a second navigation state. The alternatives (a counter of publications, a
+timestamp, a heuristic over the order in which the screens happened to
+compose) are all guesses about a fact the navigation already knows.
+
+> **Amended 2026-12-27.** The first version of this record left one question
+> open: which screen's commands the scope offers when several screens have
+> published. The answer given above — the screen the navigation draws on top,
+> by the place the navigation hands it — replaces the earlier answer, which
+> was the screen that published last. The rest of this record — the model, the
+> adapters, the availability question, the focus lifecycle — stands.
+
 **Nothing in `core/commands` knows what a command does.** A command's action is
 the closure the publisher gave it. The task commands are built in
 `feature/tasks/presentation/commands` and delegate to the coordinator's own
@@ -271,6 +303,7 @@ the focus back when it closes. The shell says that an overlay is up
 - Issues: #3951 (keyboard commands), #3952 (command palette), parent #3950
 - Code:
   - `shared/src/commonMain/kotlin/com/singularity/todo/core/commands/`
+  - `shared/src/commonMain/kotlin/com/singularity/todo/feature/nav/ScreenOrderEntries.kt`
   - `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/commands/TaskCommands.kt`
   - `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/focus/`
   - `shared/src/jvmMain/kotlin/com/singularity/todo/shell/commands/`

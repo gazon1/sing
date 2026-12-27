@@ -12,6 +12,7 @@ import com.singularity.todo.feature.nav.NavCallbacks
 import com.singularity.todo.feature.nav.Search
 import com.singularity.todo.feature.nav.rememberAppEntryDecorators
 import com.singularity.todo.feature.nav.rememberAppNavBackStack
+import com.singularity.todo.feature.nav.screenOrderEntryProvider
 import com.singularity.todo.feature.search.SearchScreen
 
 /**
@@ -44,12 +45,16 @@ fun SearchNavGraph(
         // No back handler of the graph's own: the navigation owns the root pop, and
         // a handler here would shadow its predictive-back preview (#3299).
 
+        // The entries of this graph. The place every screen of it is given
+        // is read from the navigation when the screen is composed.
+        val screenEntryProvider = searchScreenEntryProvider()
         NavDisplay(
             backStack = stack,
             modifier = modifier,
             onBack = { navigator.back() },
             entryDecorators = rememberAppEntryDecorators(),
-            entryProvider = searchScreenEntryProvider(),
+            entryProvider =
+                screenOrderEntryProvider(stack = stack, entryProvider = screenEntryProvider),
         )
     }
 }

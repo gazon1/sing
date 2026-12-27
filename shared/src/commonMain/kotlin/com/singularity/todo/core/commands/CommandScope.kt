@@ -13,6 +13,57 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 
 /**
+ * Where a publisher's screen sits in the navigation.
+ *
+ * The holder does not know what a screen is. It knows that two publishers sit
+ * at two different places in the navigation, and that the place that is
+ * further along is the one that is drawn on top. The place is this path: one
+ * number per level of the navigation, from the outermost stack down to the
+ * screen itself.
+ *
+ * The path is compared the way a path is compared: the first level that
+ * differs decides, and a path that continues below an equal prefix is deeper
+ * — and a deeper screen is on top of the screen that holds it.
+ *
+ * The path is the navigation's own answer and not a guess. The navigation
+ * knows the order of the entries it draws, and the entry that publishes says
+ * which place it was given. The holder therefore never has to guess which
+ * screen is on top from the order in which the screens happened to publish.
+ *
+ * @param path the place, one number per level of the navigation.
+ */
+data class ScreenOrder(val path: List<Int>) : Comparable<ScreenOrder> {
+    override fun compareTo(other: ScreenOrder): Int {
+        val shared = minOf(path.size, other.path.size)
+        for (level in 0 until shared) {
+            val compared = path[level].compareTo(other.path[level])
+            if (compared != 0) return compared
+        }
+        return path.size.compareTo(other.path.size)
+    }
+
+    companion object {
+        /**
+         * The place of a publisher that is not under any navigation.
+         *
+         * It is the smallest place there is: a screen the navigation knows
+         * about is always above a screen it does not know about.
+         */
+        val Root: ScreenOrder = ScreenOrder(emptyList())
+    }
+}
+
+/**
+ * The place of the screen that is being composed.
+ *
+ * The navigation provides it: an entry of a back stack knows its place in
+ * that stack, and a stack knows the place of the entry that holds it. A screen
+ * that publishes commands reads the place it was given — it does not work it
+ * out, and it does not keep it.
+ */
+val LocalScreenOrder = compositionLocalOf { ScreenOrder.Root }
+
+/**
  * Who publishes commands, and who reads them.
  *
  * The commands of an app come from two places: the app itself (open the
@@ -26,13 +77,20 @@ import kotlinx.collections.immutable.toImmutableList
  * its own. What it holds is a list of actions, and the actions belong to
  * whoever published them.
  *
+ * Which screen is on top is answered by the navigation, not by the holder:
+ * every publisher says where its screen sits (see [ScreenOrder]), and the
+ * holder keeps the commands of the screen whose place is the furthest along.
+ * The order in which the screens published is not that answer — a screen
+ * below the one on top can compose later, and the commands on offer must not
+ * follow it.
+ *
  * Android has no holder: the platform provides no keyboard adapter and no
  * palette, so the local is null there and publishing is a no-op. Nothing in
  * the common code has to know which platform it runs on — it publishes, and a
  * platform that has no reader ignores it.
  */
 class CommandScopeHolder {
-    private class Entry(val publisher: Any, val actions: ImmutableList<CommandAction>)
+    private class Entry(val publisher: Any, val actions: ImmutableList<CommandAction>, val order: ScreenOrder)
 
     private val entries = mutableListOf<Entry>()
 
@@ -53,17 +111,29 @@ class CommandScopeHolder {
         global = actions.toImmutableList()
     }
 
-    /** Publishes the commands of a screen. */
+    /**
+     * Publishes the commands of a screen.
+     *
+     * The [order] says where the screen is in the navigation, and it is what
+     * makes the screen on top the screen on top: the holder never has to
+     * guess from the order in which the screens published. A screen that
+     * publishes again keeps its place and offers its new commands.
+     *
+     * @param publisher the identity of the screen that publishes.
+     * @param actions the commands the screen offers.
+     * @param order where the screen sits in the navigation.
+     */
     fun publish(
         publisher: Any,
         actions: List<CommandAction>,
+        order: ScreenOrder,
     ) {
         val immutable = actions.toImmutableList()
         val index = entries.indexOfFirst { it.publisher === publisher }
         if (index >= 0) {
-            entries[index] = Entry(publisher, immutable)
+            entries[index] = Entry(publisher, immutable, order)
         } else {
-            entries.add(Entry(publisher, immutable))
+            entries.add(Entry(publisher, immutable, order))
         }
         publishSurface()
     }
@@ -73,8 +143,26 @@ class CommandScopeHolder {
         if (entries.removeAll { it.publisher === publisher }) publishSurface()
     }
 
+    /**
+     * The surface is the commands of the screen on top.
+     *
+     * "On top" is a fact about the navigation, not about the order the
+     * screens happened to publish in: the screen that is drawn over the
+     * others is the one whose place in the navigation is the furthest along.
+     * Two publishers at the same place are one screen publishing in two
+     * places, and their commands are offered together.
+     */
     private fun publishSurface() {
-        surface = entries.lastOrNull()?.actions ?: persistentListOf()
+        val top = entries.maxOfOrNull { it.order }
+        surface =
+            if (top == null) {
+                persistentListOf()
+            } else {
+                entries
+                    .filter { it.order == top }
+                    .flatMap { it.actions }
+                    .toImmutableList()
+            }
     }
 }
 
@@ -99,8 +187,12 @@ val LocalCommandScope = compositionLocalOf<CommandScopeHolder?> { null }
 @Composable
 fun PublishCommands(actions: ImmutableList<CommandAction>) {
     val scope = LocalCommandScope.current ?: return
+    // The place of this screen in the navigation. It is read on every
+    // composition, so a screen that moves keeps its place and the scope that
+    // reads it knows who is on top.
+    val order = LocalScreenOrder.current
     val publisher = remember { Any() }
-    SideEffect { scope.publish(publisher, actions) }
+    SideEffect { scope.publish(publisher, actions, order) }
     DisposableEffect(scope, publisher) {
         onDispose { scope.release(publisher) }
     }

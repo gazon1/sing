@@ -158,6 +158,15 @@ collision would be resolved by the app's command rather than by a screen's.
 The table above is the audit that keeps them from colliding: no id and no
 shortcut appears twice.
 
+"The screen on top" is the screen the navigation draws on top, not the screen
+that published last. The navigation hands every screen its *place* — a path of
+one number per level, from the outermost stack down to the screen — and the
+scope offers the commands of the publisher whose place is the furthest along.
+That is what keeps a screen that composes late (a transition redrawing the
+entry under the top one) from taking the commands of the screen above it. The
+place is read when the screen is composed, so a screen that moves in the
+navigation is told where it stands now.
+
 ## The palette's focus lifecycle
 
 The palette is an overlay over the screen that was on top, and it borrows the

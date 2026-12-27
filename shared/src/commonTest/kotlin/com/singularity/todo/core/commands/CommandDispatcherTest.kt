@@ -115,8 +115,16 @@ class CommandDispatcherTest {
         val under = Any()
         val onScreen = Any()
 
-        scope.publish(under, listOf(CommandAction(AppCommand(CommandId("under"), "Under"), {})))
-        scope.publish(onScreen, listOf(CommandAction(AppCommand(CommandId("top"), "Top"), {})))
+        scope.publish(
+            under,
+            listOf(CommandAction(AppCommand(CommandId("under"), "Under"), {})),
+            ScreenOrder(listOf(0)),
+        )
+        scope.publish(
+            onScreen,
+            listOf(CommandAction(AppCommand(CommandId("top"), "Top"), {})),
+            ScreenOrder(listOf(1)),
+        )
 
         assertEquals(listOf("top"), scope.surface.map { it.id.value })
     }
@@ -127,8 +135,16 @@ class CommandDispatcherTest {
         val under = Any()
         val onScreen = Any()
 
-        scope.publish(under, listOf(CommandAction(AppCommand(CommandId("under"), "Under"), {})))
-        scope.publish(onScreen, listOf(CommandAction(AppCommand(CommandId("top"), "Top"), {})))
+        scope.publish(
+            under,
+            listOf(CommandAction(AppCommand(CommandId("under"), "Under"), {})),
+            ScreenOrder(listOf(0)),
+        )
+        scope.publish(
+            onScreen,
+            listOf(CommandAction(AppCommand(CommandId("top"), "Top"), {})),
+            ScreenOrder(listOf(1)),
+        )
         scope.release(onScreen)
 
         assertEquals(listOf("under"), scope.surface.map { it.id.value })
@@ -138,7 +154,11 @@ class CommandDispatcherTest {
     fun the_commands_of_the_app_and_the_commands_of_the_screen_are_both_offered() {
         val scope = CommandScopeHolder()
         scope.publishGlobal(listOf(CommandAction(AppCommand(CommandId("app"), "App"), {})))
-        scope.publish(Any(), listOf(CommandAction(AppCommand(CommandId("screen"), "Screen"), {})))
+        scope.publish(
+            Any(),
+            listOf(CommandAction(AppCommand(CommandId("screen"), "Screen"), {})),
+            ScreenOrder(listOf(0)),
+        )
 
         assertEquals(listOf("app", "screen"), scope.actions.map { it.id.value })
     }
