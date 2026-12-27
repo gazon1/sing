@@ -173,6 +173,20 @@ disposable, because it was never persisted.
    predates the generation — is never a chain and arms nothing; the old state is
    disposable, and this is where that decision is paid off.
 
+10. **The network contract is not part of this cutover, and it is not met.**
+    `BackgroundJob.requiresNetwork` is part of the application's own contract, and the
+    desktop adapter does not honour it: the published backend has no network capability
+    (`NETWORK_CONSTRAINTS` is absent from the capabilities of
+    `kmpworkmanager-jvm-durable:v4.2.1`, and a request that asks for it is refused as
+    unsupported), and the application has no JVM port that reports whether the machine is
+    online. A DNS lookup, an HTTP ping and the presence of a network interface are not
+    evidence of connectivity, so none of them is used here. What the desktop does today is
+    fail the job when the request cannot be made and retry it — which is not the same as
+    refusing to start. The gap is named and carried by #4074, which owns the decision
+    about the port that would close it. This decision settles the *storage* of the
+    desktop's scheduler; it does not settle the network contract, and it is not evidence
+    for it.
+
 ## The state-by-state disposition
 
 The audit asks for every category of scheduler state to have an explicit disposition.
@@ -218,6 +232,7 @@ over the pre-states a real machine can be in when the new build starts.
 | 6 | The same file, opened by a second process (the desktop runs the tool server beside the GUI) | The second engine is **refused** the ownership lease (`DurableOwnershipException`), reports it, and schedules nothing. The first owner keeps the scheduler | `KmpWorkManagerBackgroundWorkSchedulerTest.aSecondSchedulerOverTheSameDatabaseIsRefusedTheOwnership` |
 | 7 | A file carrying the *library's own* legacy table `scheduled_tasks` (the JDBC db-scheduler of the library, task name `kmp-work`) | The library adopts those rows in its own format. Sing never had that table — its old scheduler was in-process — so the adoption path is a no-op here | `SchedulerSchema.migrateFrom` of v4.2.1; the absence of `scheduled_tasks` in the application's own schema exports |
 | 8 | A file the new build has written, then the application is closed normally | The scheduler is closed on the way out, the ownership lease is released, and the next start takes the ownership at once instead of waiting for the lease to expire | `KmpWorkManagerBackgroundWorkSchedulerTest.theSchedulerReleasesTheOwnershipOnClose`; `installBackgroundSchedulerShutdownHook` in the desktop entry point |
+| 9 | A file the new build has written, then the process is killed outright | The lease is left to expire (eight seconds), the next start is refused the ownership while the lease is valid, and takes it once the lease has expired — the fence is what makes the crash recoverable, and the window is bounded and expected | `KmpWorkManagerBackgroundWorkSchedulerTest.aSecondSchedulerOverTheSameDatabaseIsRefusedTheOwnership`; `KmpWorkManagerBackgroundWorkSchedulerTest.aNewOwnerTakesOverAfterTheOwnerCrashed` |
 
 ## Rationale
 

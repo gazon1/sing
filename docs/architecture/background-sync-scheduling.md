@@ -204,11 +204,21 @@ scheduler's own close needs it — the lease is released *in* it.
   which the delay loop that used to drive the desktop's periodic sync never did. A
   generation that is not the current one does not do the work either: the fence is taken
   before the work, and not only before the next generation.
-- **Network eligibility** is a platform concern. Android asks WorkManager for a
-  connected network. The desktop backend has no operating system behind it and refuses
-  a network constraint outright, so the desktop does not claim the network is up: a job
-  that needs the network and cannot reach it fails with that error, and the failure is
-  retried.
+- **Network eligibility** is a platform concern, and the desktop does not have one yet.
+  Android asks WorkManager for a connected network. The desktop backend has no
+  operating system behind it and refuses a network constraint outright —
+  `NETWORK_CONSTRAINTS` is not among the capabilities of
+  `kmpworkmanager-jvm-durable:v4.2.1` — and the application has no JVM port that says
+  whether the machine is online: the only probe it has is an HTTP call to the sync
+  endpoint, and a request that fails is not a statement about the network. So the
+  desktop adapter does **not** gate a network job on connectivity. A job that needs the
+  network and cannot reach it fails with that error, and the failure is retried —
+  failing after the attempt is not the same as refusing to start, and the difference is
+  an open gap that [#4074](https://github.com/gazon1/sing/issues/4074) carries: it owns
+  the decision about the port that would close it. The cutover to the durable backend
+  does not wait for that decision — the storage, the schedule and the ownership of the
+  scheduler are settled — but the network contract of `BackgroundJob.requiresNetwork`
+  is **not** met on the desktop, and nothing here claims that it is.
 - **Durability** differs in the other direction too: the desktop's guarantee is that
   the *schedule* survives a restart; the work itself still runs in the application
   process, so a cycle missed because the application was closed runs when it comes
