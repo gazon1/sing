@@ -8,6 +8,19 @@ import com.singularity.todo.core.commands.LocalScreenOrder
 import com.singularity.todo.core.commands.ScreenOrder
 
 /**
+ * The number that marks a place as "no place".
+ *
+ * It is the answer `indexOf` gives for a key that is not in the stack. A
+ * screen that has left the navigation has no place in it, and the place it is
+ * given starts with this number: the first number of the place of a screen
+ * that is still drawn is the place of the stack it lives in, and the place of
+ * a stack is a position among the stacks the navigation draws. A marked place
+ * starts below every one of those positions, and so it is below every place a
+ * screen that is still drawn has.
+ */
+private const val GONE_PLACE = -1
+
+/**
  * The place of every entry of a stack, handed to the screens that live in it.
  *
  * ## What this is for
@@ -35,6 +48,16 @@ import com.singularity.todo.core.commands.ScreenOrder
  * created: an entry outlives the stack it was made for, and a place that was
  * read once would go stale the moment the stack moved.
  *
+ * ## The screen that left
+ *
+ * A screen that has left the stack has no place in the navigation: the
+ * navigation does not know where it is any more. The transition keeps it on
+ * the screen for a while — that is what a transition is — and a screen that has
+ * left must not keep the commands of the navigation while it is being drawn:
+ * a shortcut would act on a screen that is no longer there. So the place of a
+ * screen that has left is marked as gone, and a marked place is below every
+ * place a screen that is still in the navigation has.
+ *
  * @param stack the stack whose entries are given their place.
  * @param entryProvider the provider of the entries of the stack.
  * @param place the place of the stack itself, read when a screen is composed.
@@ -58,7 +81,15 @@ fun <T : NavKey> screenOrderEntryProvider(
             // The place of the entry in its own stack, and the place of the stack
             // itself. Both are read here, where the screen is composed: the stack
             // moves, and the screen must be told where it stands now.
-            val own = place() + inherited + listOf(stack.indexOf(entryKey).coerceAtLeast(0))
+            val index = stack.indexOf(entryKey)
+            val own =
+                if (index < 0) {
+                    // The entry has left the stack: it has no place in the
+                    // navigation any more, and the place it is given says so.
+                    listOf(GONE_PLACE) + place() + inherited
+                } else {
+                    place() + inherited + listOf(index)
+                }
             CompositionLocalProvider(LocalScreenOrder provides ScreenOrder(own)) {
                 entry.Content()
             }

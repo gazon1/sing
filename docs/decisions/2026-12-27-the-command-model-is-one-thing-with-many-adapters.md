@@ -95,6 +95,15 @@ screen — and the scope keeps the commands of the publisher whose place is the
 furthest along. A screen of a nested graph is deeper than the screen that
 holds it, and is drawn over it.
 
+A screen that has left the navigation has no place in it. A pop does not take
+the screen away at once: Navigation 3 keeps the outgoing scene in the
+composition for the length of the transition, so the screen that left is
+drawn, composed, and publishing — and its commands are the commands of a
+screen that is no longer there. Its place is marked as gone, and a gone place
+is below every place a screen that is still in the navigation has, so the
+screen under it takes the commands back while the transition is still
+running.
+
 The alternative — the screen that published last is the screen on top — is
 wrong in a way that only shows up under load. A screen below the one on top
 can compose later: a transition redraws the entry underneath, a screen is
@@ -115,8 +124,11 @@ compose) are all guesses about a fact the navigation already knows.
 > open: which screen's commands the scope offers when several screens have
 > published. The answer given above — the screen the navigation draws on top,
 > by the place the navigation hands it — replaces the earlier answer, which
-> was the screen that published last. The rest of this record — the model, the
-> adapters, the availability question, the focus lifecycle — stands.
+> was the screen that published last. The same amendment answers the screen
+> that left the navigation: its place is marked as gone, so a transition that
+> is still drawing it does not keep its commands on offer. The rest of this
+> record — the model, the adapters, the availability question, the focus
+> lifecycle — stands.
 
 **Nothing in `core/commands` knows what a command does.** A command's action is
 the closure the publisher gave it. The task commands are built in

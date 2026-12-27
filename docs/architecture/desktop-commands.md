@@ -167,6 +167,14 @@ entry under the top one) from taking the commands of the screen above it. The
 place is read when the screen is composed, so a screen that moves in the
 navigation is told where it stands now.
 
+A screen that has left the navigation has no place in it. A pop does not take
+the screen away at once: Navigation 3 keeps the outgoing scene in the
+composition for the length of the transition, so the screen that left is
+drawn, composed, and publishing — and its commands are the commands of a
+screen that is no longer there. Its place is marked as gone, and a gone place
+is below every place a screen that is still in the navigation has: the screen
+under it takes the commands back while the transition is still running.
+
 ## The palette's focus lifecycle
 
 The palette is an overlay over the screen that was on top, and it borrows the

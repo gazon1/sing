@@ -4,6 +4,7 @@ package com.singularity.todo.feature.nav
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,6 +33,7 @@ import kotlinx.collections.immutable.persistentListOf
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -73,12 +75,17 @@ class CommandSurfaceOrderTest {
     private class ScreenProbe {
         private val places = mutableMapOf<String, ScreenOrder>()
         private val published = mutableSetOf<String>()
+        private val composed = mutableSetOf<String>()
+        private val disposed = mutableSetOf<String>()
 
         /** The place the navigation gave the screen with this id. */
         fun place(id: String): ScreenOrder? = places[id]
 
         /** Whether the screen with this id has published its commands. */
         fun hasPublished(id: String): Boolean = published.contains(id)
+
+        /** Whether the screen with this id is in the composition right now. */
+        fun isComposed(id: String): Boolean = composed.contains(id) && !disposed.contains(id)
 
         /** Records the place a screen was given. */
         fun record(
@@ -91,6 +98,16 @@ class CommandSurfaceOrderTest {
         /** Records that a screen published its commands. */
         fun markPublished(id: String) {
             published.add(id)
+        }
+
+        /** Records that a screen is in the composition. */
+        fun markComposed(id: String) {
+            composed.add(id)
+        }
+
+        /** Records that a screen left the composition. */
+        fun markDisposed(id: String) {
+            disposed.add(id)
         }
     }
 
@@ -211,15 +228,199 @@ class CommandSurfaceOrderTest {
             )
         }
 
+    /**
+     * The screen that left the stack stops offering its commands while the
+     * navigation is still drawing it.
+     *
+     * A pop does not take the screen away at once: Navigation 3 keeps the
+     * outgoing scene in the composition for the length of the transition, so
+     * the screen that left is drawn, composed, and publishing. The commands it
+     * publishes are the commands of a screen that is no longer in the
+     * navigation, and a shortcut or a palette row must not run them.
+     *
+     * The display here is the production one: the production scene strategy
+     * and the production transition. The clock is held so the transition
+     * cannot run to its end — nothing here sleeps, and no wall-clock time is
+     * waited for.
+     */
+    @Test
+    fun the_screen_that_left_the_stack_stops_offering_its_commands_while_the_transition_draws_it() =
+        runIsolatedComposeTest {
+            val scope = CommandScopeHolder()
+            val probe = ScreenProbe()
+            val stack = NavBackStack(ProbeRoute("below"), ProbeRoute("above"))
+
+            setContent {
+                CompositionLocalProvider(LocalCommandScope provides scope) {
+                    NavDisplay(
+                        backStack = stack,
+                        entryProvider =
+                            screenOrderEntryProvider(
+                                stack = stack,
+                                entryProvider =
+                                    entryProvider {
+                                        entry<ProbeRoute>(clazzContentKey = { it.id }) { route ->
+                                            Screen(route.id, probe)
+                                        }
+                                    },
+                            ),
+                    )
+                }
+            }
+            waitForIdle()
+
+            assertEquals(
+                listOf("probe.above"),
+                scope.surface.map { it.id.value },
+                "the screen the navigation draws on top is the one whose commands are on offer",
+            )
+
+            // The clock is held: the transition that follows the pop cannot run
+            // to its end, so the navigation keeps drawing the screen that left.
+            mainClock.autoAdvance = false
+            stack.remove(ProbeRoute("above"))
+            // A few frames: the navigation composes the screen it draws now, and
+            // the transition is a long way from its end.
+            repeat(3) { mainClock.advanceTimeByFrame() }
+
+            assertTrue(
+                probe.isComposed("above"),
+                "the transition must still be drawing the screen that left the stack",
+            )
+            assertTrue(
+                probe.hasPublished("below"),
+                "the screen the navigation draws now must be publishing its commands",
+            )
+            assertEquals(
+                listOf("probe.below"),
+                scope.surface.map { it.id.value },
+                "the screen that left the stack must not offer its commands, not even while " +
+                    "the transition is still drawing it",
+            )
+
+            // The transition ends: the screen that left leaves the composition,
+            // and its commands do not come back with it.
+            mainClock.advanceTimeBy(1_000)
+
+            assertFalse(
+                probe.isComposed("above"),
+                "the transition must have ended: the screen that left is gone",
+            )
+            assertEquals(
+                listOf("probe.below"),
+                scope.surface.map { it.id.value },
+                "the commands of the screen that left must not come back",
+            )
+        }
+
+    /**
+     * A screen that left a nested stack does not outrank the screen that holds
+     * the graph.
+     *
+     * The place of a screen is a path, and the path of a screen in a nested
+     * graph continues the path of the screen that holds the graph: the screen
+     * inside the graph is deeper, and is drawn over the one that holds it.
+     * That is the answer while both of them are there. A screen that has left
+     * the nested stack has left the navigation, and the screen that holds the
+     * graph is still in it — so the one that left must be below it, and must
+     * not keep the commands of the navigation while the transition is still
+     * drawing it.
+     *
+     * This is the case the plain "position minus one" cannot answer: the
+     * screen that left would sit one level below the screen that holds the
+     * graph — deeper, and therefore on top of it.
+     */
+    @Test
+    fun a_screen_that_left_a_nested_stack_does_not_outrank_the_screen_that_holds_the_graph() =
+        runIsolatedComposeTest {
+            val scope = CommandScopeHolder()
+            val probe = ScreenProbe()
+            val nested = NavBackStack(ProbeRoute("silent"), ProbeRoute("inner"))
+            val outer = NavBackStack(ProbeRoute("host"))
+
+            setContent {
+                CompositionLocalProvider(LocalCommandScope provides scope) {
+                    NavDisplay(
+                        backStack = outer,
+                        entryProvider =
+                            screenOrderEntryProvider(
+                                stack = outer,
+                                entryProvider =
+                                    entryProvider {
+                                        entry<ProbeRoute>(clazzContentKey = { it.id }) { route ->
+                                            // The screen that holds the graph, and the
+                                            // graph inside it.
+                                            Screen(route.id, probe)
+                                            NestedGraph(nested, probe)
+                                        }
+                                    },
+                            ),
+                    )
+                }
+            }
+            waitForIdle()
+
+            assertEquals(
+                listOf("probe.inner"),
+                scope.surface.map { it.id.value },
+                "the screen inside the graph is drawn over the screen that holds it",
+            )
+
+            // The screen inside the graph leaves the nested stack. The clock is
+            // held, so the transition that follows is still drawing it.
+            mainClock.autoAdvance = false
+            nested.remove(ProbeRoute("inner"))
+            repeat(3) { mainClock.advanceTimeByFrame() }
+
+            assertTrue(
+                probe.isComposed("inner"),
+                "the transition must still be drawing the screen that left the nested stack",
+            )
+            assertEquals(
+                listOf("probe.host"),
+                scope.surface.map { it.id.value },
+                "the screen that left the nested stack must not outrank the screen that holds " +
+                    "the graph, and must not keep the commands of the navigation",
+            )
+        }
+
+    /** The graph the screen that holds it draws. */
+    @Composable
+    private fun NestedGraph(
+        nested: NavBackStack<ProbeRoute>,
+        probe: ScreenProbe,
+    ) {
+        NavDisplay(
+            backStack = nested,
+            entryProvider =
+                screenOrderEntryProvider(
+                    stack = nested,
+                    entryProvider =
+                        entryProvider {
+                            entry<ProbeRoute>(clazzContentKey = { it.id }) { inner ->
+                                Screen(inner.id, probe, publishes = inner.id != "silent")
+                            }
+                        },
+                ),
+        )
+    }
+
     /** A screen that publishes as soon as it is composed. */
     @Composable
     private fun Screen(
         id: String,
         probe: ScreenProbe,
+        publishes: Boolean = true,
     ) {
         probe.record(id, LocalScreenOrder.current)
-        probe.markPublished(id)
-        PublishCommands(actionsOf(id))
+        probe.markComposed(id)
+        DisposableEffect(id) {
+            onDispose { probe.markDisposed(id) }
+        }
+        if (publishes) {
+            probe.markPublished(id)
+            PublishCommands(actionsOf(id))
+        }
     }
 
     /**
