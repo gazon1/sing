@@ -23,6 +23,16 @@ class FocusRestoreTarget(val requester: FocusRequester) {
     /** Whether the control is still on screen. */
     var attached: Boolean by mutableStateOf(true)
         internal set
+
+    /**
+     * Whether the control held the focus at some point since it was registered.
+     *
+     * A control that has never held the focus has not given it up either: it
+     * only ever reported that it does not hold it, which is what every newly
+     * composed control reports. Without this fact a control that merely
+     * appeared would look like a control that lost the focus.
+     */
+    internal var hasHeldFocus: Boolean = false
 }
 
 /**
@@ -51,11 +61,13 @@ class FocusRestoreRegistry {
 
     internal fun unregister(target: FocusRestoreTarget) {
         target.attached = false
+        target.hasHeldFocus = false
         targets.remove(target)
         if (lastFocused === target) lastFocused = null
     }
 
     internal fun onFocused(target: FocusRestoreTarget) {
+        target.hasHeldFocus = true
         lastFocused = target
     }
 
@@ -73,6 +85,11 @@ class FocusRestoreRegistry {
      * after a newer target took the focus must not take that target away.
      */
     internal fun onFocusLost(target: FocusRestoreTarget) {
+        // A control that never held the focus did not give it up: it only
+        // reported that it does not have it, which is what every control that
+        // has just been composed says.
+        if (!target.hasHeldFocus) return
+        target.hasHeldFocus = false
         if (lastFocused === target) lastFocused = null
     }
 }

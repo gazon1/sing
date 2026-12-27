@@ -98,4 +98,52 @@ class FocusRestoreRegistryTest {
         assertNull(registry.lastFocused, "one unregister must be enough to take the target out")
         check(!registry.isAttached(target)) { "a target that was unregistered must not be attached any more" }
     }
+
+    @Test
+    fun `a control that has just appeared does not take the current target away`() {
+        val registry = FocusRestoreRegistry()
+        val current = FocusRestoreTarget(FocusRequester())
+        val appeared = FocusRestoreTarget(FocusRequester())
+        registry.register(current)
+        registry.onFocused(current)
+
+        // A control that has just been composed says that it does not hold
+        // the focus. It never held it, so it did not give it up either, and
+        // the control that holds the focus now must stay the one to give it
+        // back to.
+        registry.register(appeared)
+        registry.onFocusLost(appeared)
+
+        assertSame(
+            current,
+            registry.lastFocused,
+            "a control that never held the focus must not take the current one away",
+        )
+    }
+
+    @Test
+    fun `a target that gave the focus up stays forgotten when it says so again`() {
+        val registry = FocusRestoreRegistry()
+        val target = FocusRestoreTarget(FocusRequester())
+        registry.register(target)
+        registry.onFocused(target)
+
+        registry.onFocusLost(target)
+        registry.onFocusLost(target)
+
+        assertNull(registry.lastFocused, "a repeated loss must not bring a forgotten target back")
+    }
+
+    @Test
+    fun `a target that takes the focus again becomes the target to give it back to`() {
+        val registry = FocusRestoreRegistry()
+        val target = FocusRestoreTarget(FocusRequester())
+        registry.register(target)
+        registry.onFocused(target)
+        registry.onFocusLost(target)
+
+        registry.onFocused(target)
+
+        assertSame(target, registry.lastFocused, "a target that holds the focus again is the target to give it back to")
+    }
 }

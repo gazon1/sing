@@ -13,6 +13,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.helpers.DesktopShell
 import com.singularity.todo.test.helpers.assertTagFocused
+import com.singularity.todo.test.helpers.assertTagNotFocused
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.awaitTagGone
 import com.singularity.todo.test.helpers.clickContentDescription
@@ -179,6 +180,34 @@ class CommandPaletteFocusTest {
             // the focus back to a control that has had it for a while is a
             // palette that takes the focus away from the person.
             assertTagFocused(TestTags.NAV_MENU_BUTTON)
+        }
+
+    @Test
+    @DisplayName("the focus goes back to the menu button when the title the person left is not a field any more")
+    fun the_focus_goes_back_to_the_menu_button_and_not_to_the_title() =
+        runDesktopAppTest(clock = TEST_CLOCK, overrides = testTimeZoneModule()) { koin ->
+            openTaskWithTheTitleFocused(koin)
+
+            // The person moves the focus to a control the registry does not
+            // know: the shell's own menu button. It is asked for the focus
+            // and not clicked, because a click would open the drawer and
+            // take the person off the screen this is about.
+            awaitTag(TestTags.NAV_MENU_BUTTON).performSemanticsAction(SemanticsActions.RequestFocus)
+            assertTagFocused(TestTags.NAV_MENU_BUTTON)
+
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE_SEARCH)
+
+            pressShortcut(Key.Escape)
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+
+            // The title of a task is a field only while it holds the focus:
+            // it turns back into text and leaves the registry the moment the
+            // focus goes elsewhere. So the focus belongs to the control that
+            // holds it now — the menu button — and the title is not a field
+            // that could take it back.
+            assertTagFocused(TestTags.NAV_MENU_BUTTON)
+            assertTagNotFocused(TestTags.TASK_EDITOR_TITLE_INPUT)
         }
 
     /**
