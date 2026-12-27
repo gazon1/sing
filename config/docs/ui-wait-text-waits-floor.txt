@@ -51,4 +51,16 @@
 # wait the catalogue cannot price is counted.
 #
 # Rewrite with: scripts/check-ui-wait-budgets.py --update-floor
-37
+# Raised 2026-12-27 from 37 to 38: the tile of a URL attachment has no id of
+# its own -- the tile draws the title the attachment was given and the link
+# under it, and nothing that identifies the row -- so the flow that adds one
+# waits for that tile by the title it typed. The wait is the scroll that
+# brings the tile back onto the screen after the detail behind the sheet is
+# rebuilt; it is the tile the seeded-content flow waits for, for the same
+# reason: what has to come back is the title the flow wrote, and a wait on an
+# id would only say that some row with that id is there. The section the tile
+# lives in is found by its id (attachments_section), so the flow prices what
+# it can.
+#
+# Rewrite with: scripts/check-ui-wait-budgets.py --update-floor
+38

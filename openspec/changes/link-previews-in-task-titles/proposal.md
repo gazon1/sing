@@ -14,9 +14,16 @@ A task title is plain text. People paste links into it — an article to read, a
 ticket, a document — and the link is all the screen shows: a run of coloured
 characters that says nothing about what is behind it.
 
-This change adds the Telegram-style preview: under the title in Task Detail, a
-compact card with the site's name, the page's title, a short description and, when
-the page offers one, a picture.
+Task Detail shows up to three compact previews under the title for links in the
+title and rich description. Each preview shows publisher metadata and a bounded
+landscape cover when the locally cached image decodes.
+
+The document base and metadata precedence are pinned by offline fixtures,
+including a capture of the Fedora homepage. See issues #4057, #4058, #4059 and
+the presentation and text fixes in #4060 and #4061. Task behavior follows #4064,
+which supersedes #3326 and uses #4063's title policy.
+The local image and task draft contracts are in ADR
+`2026-12-27-link-previews-follow-the-document-and-the-draft`.
 
 ## What it does not change
 
@@ -49,8 +56,8 @@ Three parts of this are decisions rather than plumbing:
 - `core/linkpreview/` — the rule for which address a title previews, the metadata
   reader, the public-address judge, the guarded fetcher, the cache and the
   repository. `HostAddressResolver` is the one platform port.
-- `TaskLinkPreviewSlot` — the screen's slice: the title draft drives it, a fresh
-  cache entry costs no request, and a failure is a quiet line rather than an error.
+- `TaskLinkPreviewSlot` — the title and description drafts drive the selected
+  addresses. Fresh cache entries cost no requests.
 - `LinkPreviewCard` — drawn inside the hero, between the title and the
   description.
 - A setting, on by default, that stops the fetch before it is made when off.

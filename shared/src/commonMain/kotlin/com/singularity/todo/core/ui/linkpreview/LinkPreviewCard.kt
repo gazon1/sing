@@ -1,7 +1,9 @@
 package com.singularity.todo.core.ui.linkpreview
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,18 +20,29 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.compose.LocalPlatformContext
+import coil3.compose.rememberAsyncImagePainter
+import coil3.request.CachePolicy
+import coil3.request.ImageRequest
 import com.singularity.todo.core.linkpreview.LinkPreviewState
+import com.singularity.todo.core.linkpreview.LocalPreviewImage
 import com.singularity.todo.core.linkpreview.PreviewUrls
 import com.singularity.todo.core.ui.TestTags
-import com.singularity.todo.core.ui.touchTarget
+import com.singularity.todo.core.ui.TouchTarget
+import okio.Path.Companion.toPath
 
 /**
  * The gap above the card and the padding inside it.
@@ -38,9 +51,12 @@ import com.singularity.todo.core.ui.touchTarget
  * and under a note, and neither feature's spacing may own it.
  */
 private val CardPadding = 8.dp
+private val CoverMaxHeight = 144.dp
+private val CoverDecodeWidth = 640.dp
+private const val COVER_ASPECT_RATIO = 2.5f
 
 /**
- * The link preview card, as Telegram draws one.
+ * Compact publisher metadata with a landscape cover when its cached file decodes.
  *
  * ## What it always is
  *
@@ -61,17 +77,15 @@ private val CardPadding = 8.dp
  *
  * Loaded from the local file the cache wrote, never from the remote address: the page
  * chose that address, and the app fetched it through the guarded path. A file that is
- * missing or will not decode leaves the text — the card is text first.
+ * missing or will not decode leaves only the compact text row.
  *
  * @param state what the preview holds for the address.
- * @param imagePath the local file the preview image was stored at, or null.
  * @param onOpen opens the address outside the app.
  * @param onHide dismisses the card for this address. The text is untouched.
  */
 @Composable
 fun LinkPreviewCard(
     state: LinkPreviewState,
-    imagePath: String?,
     onOpen: () -> Unit,
     onHide: () -> Unit,
     modifier: Modifier = Modifier,
@@ -94,7 +108,6 @@ fun LinkPreviewCard(
         is LinkPreviewState.Ready -> {
             ReadyCard(
                 ready = state,
-                imagePath = imagePath,
                 onOpen = onOpen,
                 onHide = onHide,
                 modifier = modifier,
@@ -106,14 +119,13 @@ fun LinkPreviewCard(
 @Composable
 private fun ReadyCard(
     ready: LinkPreviewState.Ready,
-    imagePath: String?,
     onOpen: () -> Unit,
     onHide: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val preview = ready.preview
     val shape = RoundedCornerShape(12.dp)
-    Row(
+    Column(
         modifier =
             modifier
                 .fillMaxWidth()
@@ -122,65 +134,101 @@ private fun ReadyCard(
                 .background(MaterialTheme.colorScheme.surfaceVariant)
                 .clickable(onClick = onOpen)
                 .testTag(TestTags.LINK_PREVIEW),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Column(
-            modifier = Modifier.weight(1f).padding(CardPadding),
+        ready.image?.let { image ->
+            key(image) { PreviewCover(image) }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            val site = preview.siteName ?: PreviewUrls.host(preview.url)
-            if (site.isNotBlank()) {
-                Text(
-                    text = site,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag(TestTags.LINK_PREVIEW_SITE),
-                )
-            }
-            Text(
-                text = preview.displayTitle,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.testTag(TestTags.LINK_PREVIEW_TITLE),
+            PreviewText(
+                site = preview.siteName ?: PreviewUrls.host(preview.url),
+                title = preview.displayTitle,
+                description = preview.description,
+                modifier = Modifier.weight(1f).padding(CardPadding),
             )
-            preview.description?.takeIf { it.isNotBlank() }?.let { description ->
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = description,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.testTag(TestTags.LINK_PREVIEW_DESCRIPTION),
+            IconButton(
+                onClick = onHide,
+                modifier = Modifier.size(TouchTarget.MinSize).testTag(TestTags.LINK_PREVIEW_HIDE),
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.Close,
+                    contentDescription = "Hide preview",
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
+    }
+}
 
-        if (imagePath != null) {
-            AsyncImage(
-                model = imagePath,
+@Composable
+private fun PreviewCover(image: LocalPreviewImage) {
+    val context = LocalPlatformContext.current
+    val density = LocalDensity.current
+    val request =
+        remember(image, context, density) {
+            ImageRequest
+                .Builder(context)
+                // A filesystem path stays local even when the network fetcher is installed in Coil.
+                .data(image.path.toPath())
+                .size(with(density) { CoverDecodeWidth.roundToPx() }, with(density) { CoverMaxHeight.roundToPx() })
+                // The preview cache may overwrite this path on refresh.
+                .memoryCachePolicy(CachePolicy.DISABLED)
+                .build()
+        }
+    val painter = rememberAsyncImagePainter(request, contentScale = ContentScale.Crop)
+    val state by painter.state.collectAsState()
+    if (state is AsyncImagePainter.State.Success) {
+        BoxWithConstraints(Modifier.fillMaxWidth()) {
+            Image(
+                painter = painter,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier =
                     Modifier
-                        .size(72.dp)
-                        .padding(end = CardPadding)
-                        .clip(RoundedCornerShape(8.dp))
+                        .fillMaxWidth()
+                        .height((maxWidth / COVER_ASPECT_RATIO).coerceAtMost(CoverMaxHeight))
                         .testTag(TestTags.LINK_PREVIEW_IMAGE),
             )
         }
+    }
+}
 
-        IconButton(
-            onClick = onHide,
-            modifier = Modifier.touchTarget().testTag(TestTags.LINK_PREVIEW_HIDE),
-        ) {
-            Icon(
-                imageVector = Icons.Filled.Close,
-                contentDescription = "Hide preview",
-                modifier = Modifier.size(16.dp),
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+@Composable
+private fun PreviewText(
+    site: String,
+    title: String,
+    description: String?,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier) {
+        if (site.isNotBlank()) {
+            Text(
+                text = site,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag(TestTags.LINK_PREVIEW_SITE),
+            )
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.bodyMedium,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.testTag(TestTags.LINK_PREVIEW_TITLE),
+        )
+        if (!description.isNullOrBlank()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.testTag(TestTags.LINK_PREVIEW_DESCRIPTION),
             )
         }
     }

@@ -3,6 +3,7 @@ package com.singularity.todo.core.linkpreview
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -11,6 +12,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -34,6 +36,7 @@ class LinkPreviewSlotTest {
 
         /** Answers per address, so a test can say what the *new* address shows. */
         val byUrl = mutableMapOf<String, LinkPreviewState>()
+        val updatesByUrl = mutableMapOf<String, Flow<LinkPreviewState>>()
 
         /** What [refresh] answers, when it differs from [stored]. */
         var refreshResult: LinkPreviewState? = null
@@ -44,7 +47,7 @@ class LinkPreviewSlotTest {
         override fun observe(url: String?): Flow<LinkPreviewState> =
             when {
                 url == null -> flowOf(LinkPreviewState.None)
-                else -> flowOf(byUrl[url] ?: stored)
+                else -> updatesByUrl[url] ?: flowOf(byUrl[url] ?: stored)
             }
 
         override suspend fun refresh(url: String): LinkPreviewState {
@@ -108,6 +111,33 @@ class LinkPreviewSlotTest {
         }
 
     @Test
+    fun `a cache update for an address the source already dropped is not shown`() =
+        runTest {
+            val old = "https://example.com/a"
+            val current = "https://example.com/b"
+            val observed = MutableSharedFlow<String?>()
+            var selected = old
+            val updates = MutableStateFlow<LinkPreviewState>(LinkPreviewState.Loading)
+            val previews = FakePreviews()
+            previews.updatesByUrl[old] = updates
+            previews.byUrl[current] = LinkPreviewState.Ready(preview(current))
+            val slot = LinkPreviewSlot(previews, backgroundScope, observed) { selected }
+            runCurrent()
+            observed.emit(old)
+            runCurrent()
+            assertEquals(LinkPreviewState.Loading, slot.state.value)
+
+            selected = current
+            updates.value = LinkPreviewState.Ready(preview(old))
+            runCurrent()
+            assertEquals(LinkPreviewState.Loading, slot.state.value)
+
+            observed.emit(current)
+            runCurrent()
+            assertEquals(LinkPreviewState.Ready(preview(current)), slot.state.value)
+        }
+
+    @Test
     fun `a late answer for an address that is no longer observed is dropped`() =
         runTest {
             // The address changes while the fetch is in flight. The card describes the
@@ -138,6 +168,40 @@ class LinkPreviewSlotTest {
                 slot.state.value,
                 "a card for an address that is no longer observed must not be shown",
             )
+        }
+
+    @Test
+    fun `changing the source cancels its running refresh and accepts the next answer`() =
+        runTest {
+            val old = "https://example.com/a"
+            val current = "https://example.com/b"
+            val urls = MutableStateFlow<String?>(old)
+            val previews = FakePreviews()
+            val blocked = CompletableDeferred<Unit>()
+            var exited = false
+            previews.onRefresh = {
+                try {
+                    blocked.await()
+                } finally {
+                    exited = true
+                }
+            }
+            val slot = LinkPreviewSlot(previews, backgroundScope, urls) { urls.value }
+            slot.refresh(old)
+            runCurrent()
+            assertEquals(listOf(old), previews.refreshed)
+
+            urls.value = current
+            runCurrent()
+            assertTrue(exited)
+
+            val answer = LinkPreviewState.Ready(preview(current))
+            previews.onRefresh = {}
+            previews.refreshResult = answer
+            slot.refresh(current)
+            runCurrent()
+            assertEquals(listOf(old, current), previews.refreshed)
+            assertEquals(answer, slot.state.value)
         }
 
     @Test
@@ -226,12 +290,17 @@ class LinkPreviewSlotTest {
         }
 
     @Test
-    fun `a fetch in flight is cancelled with the owner`() =
+    fun `a result returning after its owner was closed cannot publish`() =
         runTest {
             val previews = FakePreviews()
             val owner = CoroutineScope(StandardTestDispatcher(testScheduler) + Job())
             val gate = CompletableDeferred<Unit>()
-            previews.onRefresh = { gate.await() }
+            var returned = false
+            previews.refreshResult = LinkPreviewState.Ready(preview("https://example.com/a"))
+            previews.onRefresh = {
+                withContext(NonCancellable) { gate.await() }
+                returned = true
+            }
             val slot = LinkPreviewSlot(previews, owner, flowOf("https://example.com/a")) { "https://example.com/a" }
             runCurrent()
 
@@ -242,6 +311,7 @@ class LinkPreviewSlotTest {
             gate.complete(Unit)
             runCurrent()
 
+            assertTrue(returned)
             assertEquals(
                 LinkPreviewState.Loading,
                 slot.state.value,
