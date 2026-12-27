@@ -419,7 +419,12 @@ fun jvmPlatformModule(applicationRoot: File): Module =
         // tables it creates inside it and never closes it. The scope is the graph's
         // background scope, and the clock is the graph's clock, so the schedule the tests
         // see is the schedule the application runs.
-        single<BackgroundWorkScheduler> {
+        //
+        // The concrete type is bound as well, because the shutdown of the application
+        // closes it: the scheduler holds the backend's ownership lease on the database,
+        // and the lease is only released when the scheduler is closed. The port binding
+        // is the one the rest of the application uses — one scheduler, two names.
+        single {
             KmpWorkManagerBackgroundWorkScheduler(
                 catalog = get(),
                 database = get<AppDatabase>(),
@@ -428,6 +433,7 @@ fun jvmPlatformModule(applicationRoot: File): Module =
                 crashReporter = get(),
             )
         }
+        single<BackgroundWorkScheduler> { get<KmpWorkManagerBackgroundWorkScheduler>() }
 
         // ─── Calendar Sync ────────────────────────────────────────────────
 

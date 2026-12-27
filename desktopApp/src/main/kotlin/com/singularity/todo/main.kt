@@ -25,6 +25,7 @@ import com.singularity.todo.core.log.initLogging
 import com.singularity.todo.core.mcp.McpServerCommandProvider
 import com.singularity.todo.core.version.appVersion
 import com.singularity.todo.core.work.BackgroundWorkBootstrapper
+import com.singularity.todo.core.work.installBackgroundSchedulerShutdownHook
 import com.singularity.todo.feature.auth.AuthLinkSpec
 import com.singularity.todo.feature.calendarSync.work.GOOGLE_SYNC_INTERVAL_MINUTES
 import com.singularity.todo.feature.calendarSync.work.GoogleSyncPeriodicTrigger
@@ -78,6 +79,11 @@ private val ToolServerKoin =
         startKoin {
             modules(toolServerModules(fixedProfileId))
         }
+        // The server mode is a process of its own over the same database. It never
+        // arms a schedule of its own, so it never takes the ownership lease — but if
+        // it ever did, the lease has to be given back on the way out, exactly as the
+        // GUI does it.
+        installBackgroundSchedulerShutdownHook(GlobalContext.get().get())
     }
 
 /**
@@ -174,6 +180,13 @@ fun main(args: Array<String>) {
         startKoin {
             modules(desktopAppModules())
         }
+
+        // The background scheduler holds the durable backend's ownership lease on the
+        // application's database, and the lease is released when the scheduler is closed.
+        // Without this the lease is left to expire after every exit, and a desktop that
+        // restarts inside that window finds a database it does not own and schedules
+        // nothing. The hook runs on the way out of the process, whatever ended it.
+        installBackgroundSchedulerShutdownHook(GlobalContext.get().get())
 
         // Seed the default 'Personal' profile on first launch (idempotent). The
         // profile switcher and the saved-view copy-to-profile picker list
