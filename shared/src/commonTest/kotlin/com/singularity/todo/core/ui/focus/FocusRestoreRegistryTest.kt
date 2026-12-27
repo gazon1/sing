@@ -1,6 +1,7 @@
 package com.singularity.todo.core.ui.focus
 
 import androidx.compose.ui.focus.FocusRequester
+import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertNull
 import kotlin.test.assertSame
@@ -17,6 +18,7 @@ import kotlin.test.assertSame
  * can report that either before or after the control that took it. Both
  * orders are pinned down here.
  */
+@Tag("fast")
 class FocusRestoreRegistryTest {
     @Test
     fun `a target that took the focus is the target to give it back to`() {
