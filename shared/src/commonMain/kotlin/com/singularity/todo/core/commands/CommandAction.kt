@@ -28,12 +28,23 @@ class CommandAction(
      * as it was, and the focus belongs where it was.
      */
     val navigates: Boolean = false,
+    /**
+     * Whether the command takes the focus for itself.
+     *
+     * Some commands open a field to type into — "edit the title" turns the
+     * title into a field and puts the caret in it. The focus there belongs to
+     * the command, not to the screen: the palette hands the focus back to the
+     * control it was opened from, and a hand-back would take the caret out of
+     * the field the command has just opened.
+     */
+    val takesFocus: Boolean = false,
 ) {
     constructor(
         command: AppCommand,
         action: () -> Unit,
         navigates: Boolean = false,
-    ) : this(command, { true }, action, navigates)
+        takesFocus: Boolean = false,
+    ) : this(command, { true }, action, navigates, takesFocus)
 
     /** The stable identity of the command this action runs. */
     val id: CommandId get() = command.id

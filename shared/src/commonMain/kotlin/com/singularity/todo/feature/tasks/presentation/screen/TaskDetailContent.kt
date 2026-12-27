@@ -25,6 +25,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -55,6 +56,8 @@ import com.singularity.todo.feature.tasks.domain.state.TaskDetailUiEvent
 import com.singularity.todo.feature.tasks.domain.state.TaskEditorSheet
 import com.singularity.todo.feature.tasks.presentation.commands.PublishTaskCommands
 import com.singularity.todo.feature.tasks.presentation.components.TaskAiBottomSheet
+import com.singularity.todo.feature.tasks.presentation.components.detail.LocalTitleEditRequest
+import com.singularity.todo.feature.tasks.presentation.components.detail.TitleEditRequest
 import com.singularity.todo.feature.tasks.presentation.nav.LocalTasksNavigator
 import com.singularity.todo.feature.tasks.presentation.state.TaskDetailUiState
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
@@ -105,6 +108,11 @@ fun TaskDetailContent(
     var showAiSheet by rememberSaveable { mutableStateOf(false) }
     var showTimeEntrySheet by rememberSaveable { mutableStateOf(false) }
     val sheets = rememberOverlayState<TaskEditorSheet>()
+    // The request that turns the title into a field without a tap: the
+    // keyboard's way of editing the task that is on screen. It is owned here,
+    // by the screen that outlives a single frame of its state, and the row
+    // that shows the title watches it.
+    val titleEdit = remember { TitleEditRequest() }
     // One collector, one owner.
     //
     // The events live in a channel, and a channel has one consumer: two
@@ -171,6 +179,7 @@ fun TaskDetailContent(
         TaskDetailContext(
             coordinator = coordinator,
             sheets = sheets,
+            titleEdit = titleEdit,
             notifications = notifications,
             snackbarHostState = snackbarHostState,
             savedPill = savedPill,
@@ -186,26 +195,28 @@ fun TaskDetailContent(
             onDismissTimeEntrySheet = { showTimeEntrySheet = false },
         )
 
-    Box(modifier = modifier.fillMaxSize()) {
-        RefreshableContent {
-            when (val s = state) {
-                TaskDetailUiState.Loading -> {
-                    LoadingState()
-                }
+    CompositionLocalProvider(LocalTitleEditRequest provides titleEdit) {
+        Box(modifier = modifier.fillMaxSize()) {
+            RefreshableContent {
+                when (val s = state) {
+                    TaskDetailUiState.Loading -> {
+                        LoadingState()
+                    }
 
-                is TaskDetailUiState.Error -> {
-                    ErrorState(
-                        message = s.message,
-                        onRetry = { coordinator.retry() },
-                    )
-                }
+                    is TaskDetailUiState.Error -> {
+                        ErrorState(
+                            message = s.message,
+                            onRetry = { coordinator.retry() },
+                        )
+                    }
 
-                is TaskDetailUiState.Loaded -> {
-                    TaskDetailLoadedContent(
-                        state = s,
-                        context = context,
-                        overlays = overlays,
-                    )
+                    is TaskDetailUiState.Loaded -> {
+                        TaskDetailLoadedContent(
+                            state = s,
+                            context = context,
+                            overlays = overlays,
+                        )
+                    }
                 }
             }
         }
@@ -221,6 +232,8 @@ fun TaskDetailContent(
 internal data class TaskDetailContext(
     val coordinator: TaskDetailCoordinator,
     val sheets: OverlayState<TaskEditorSheet>,
+    /** The request that turns the title into a field, without a tap. */
+    val titleEdit: TitleEditRequest,
     val notifications: Channel<Notification>,
     val snackbarHostState: SnackbarHostState,
     val savedPill: SavedPillState,
@@ -370,6 +383,7 @@ private fun TaskDetailLoadedContent(
         state = state,
         coordinator = context.coordinator,
         sheets = context.sheets,
+        onEditTitle = context.titleEdit::request,
         today = today,
     )
 

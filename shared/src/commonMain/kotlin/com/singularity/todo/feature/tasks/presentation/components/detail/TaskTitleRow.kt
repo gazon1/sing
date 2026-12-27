@@ -164,6 +164,9 @@ private fun TitleFieldRow(
     // read when the focus is lost, not when the row is drawn, so the row does
     // not have to be recomposed to hear that the overlay came or went.
     val focusOverlay = LocalFocusOverlayHolder.current
+    // The request that turns the title into a field without a tap: the
+    // keyboard's way of saying "edit the title".
+    val titleEditRequest = LocalTitleEditRequest.current
     // Focus follows a *tap*, not the field's existence — except where the caller asks
     // for it outright ([autoFocus]), which is the capture case: there the keyboard is
     // the point of opening the screen, and a tap to get it is a tap between the person
@@ -178,6 +181,17 @@ private fun TitleFieldRow(
         if (focusRequested) {
             focusRequester.requestFocus()
             focusRequested = false
+        }
+    }
+
+    // The request opens the same door the tap opens: the title becomes a
+    // field, and the caret goes into it. The row watches the request rather
+    // than being handed a callback, because the command that makes the
+    // request runs outside the row's composition.
+    LaunchedEffect(titleEditRequest?.requests) {
+        if ((titleEditRequest?.requests ?: 0) > 0) {
+            editing = true
+            focusRequested = true
         }
     }
 

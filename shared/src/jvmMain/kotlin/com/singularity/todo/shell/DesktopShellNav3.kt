@@ -611,12 +611,23 @@ fun DesktopShellNav3Root(
             CommandPaletteOverlay(
                 actions = commandScope.actions,
                 onExecute = { action ->
-                    // A command that navigates leaves the screen; the
-                    // destination decides where the focus goes. A command
-                    // that stays leaves the screen as it was, and the
-                    // focus belongs where it was.
-                    closePalette(!action.navigates)
-                    action.execute()
+                    if (action.takesFocus) {
+                        // A command that takes the focus for itself — one
+                        // that opens a field to type into — runs before the
+                        // palette lets go of it, and the palette hands
+                        // nothing back: the caret belongs to the field the
+                        // command opened, and a hand-back would take it out
+                        // of it again.
+                        action.execute()
+                        closePalette(false)
+                    } else {
+                        // A command that navigates leaves the screen; the
+                        // destination decides where the focus goes. A
+                        // command that stays leaves the screen as it was,
+                        // and the focus belongs where it was.
+                        closePalette(!action.navigates)
+                        action.execute()
+                    }
                 },
                 onDismiss = { closePalette(true) },
             )

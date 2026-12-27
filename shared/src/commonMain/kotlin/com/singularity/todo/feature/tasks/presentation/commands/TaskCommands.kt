@@ -21,6 +21,7 @@ import org.jetbrains.compose.resources.stringResource
 import singularity_todo.shared.generated.resources.Res
 import singularity_todo.shared.generated.resources.command_task_complete
 import singularity_todo.shared.generated.resources.command_task_delete
+import singularity_todo.shared.generated.resources.command_task_edit_title
 import singularity_todo.shared.generated.resources.command_task_priority
 import singularity_todo.shared.generated.resources.command_task_reopen
 import singularity_todo.shared.generated.resources.command_task_schedule_open
@@ -54,6 +55,8 @@ import singularity_todo.shared.generated.resources.command_task_schedule_tomorro
  * @param coordinator the screen's coordinator: the intents go through it.
  * @param sheets the editor's sheets: the date and the priority are opened the
  *   way the editor opens them.
+ * @param onEditTitle asks the title to become a field, the way a tap on it
+ *   does — the keyboard's way of editing the task that is on screen.
  * @param today the date "schedule for today" means.
  */
 @Composable
@@ -61,10 +64,12 @@ fun PublishTaskCommands(
     state: TaskDetailUiState,
     coordinator: TaskDetailCoordinator,
     sheets: OverlayState<TaskEditorSheet>,
+    onEditTitle: () -> Unit,
     today: LocalDate,
 ) {
     val completeTitle = stringResource(Res.string.command_task_complete)
     val reopenTitle = stringResource(Res.string.command_task_reopen)
+    val editTitleTitle = stringResource(Res.string.command_task_edit_title)
     val scheduleTodayTitle = stringResource(Res.string.command_task_schedule_today)
     val scheduleTomorrowTitle = stringResource(Res.string.command_task_schedule_tomorrow)
     val scheduleOpenTitle = stringResource(Res.string.command_task_schedule_open)
@@ -78,8 +83,10 @@ fun PublishTaskCommands(
         remember(
             coordinator,
             sheets,
+            onEditTitle,
             today,
             completeCommandTitle,
+            editTitleTitle,
             scheduleTodayTitle,
             scheduleTomorrowTitle,
             scheduleOpenTitle,
@@ -92,6 +99,7 @@ fun PublishTaskCommands(
             val loaded = { coordinator.stateFlow.value is TaskDetailUiState.Loaded }
             (
                 completionCommand(completeCommandTitle, loaded, coordinator) +
+                    editTitleCommand(editTitleTitle, loaded, onEditTitle) +
                     scheduleCommands(
                         scheduleTodayTitle,
                         scheduleTomorrowTitle,
@@ -112,6 +120,45 @@ fun PublishTaskCommands(
 
     PublishCommands(actions)
 }
+
+/**
+ * The command that edits the title of the task on screen.
+ *
+ * The title is text until it is tapped, and the tap is what turns it into a
+ * field. This command is the keyboard's way of the same tap: it asks the
+ * title to become a field, and the field takes the focus the way it does
+ * after a tap.
+ *
+ * The command takes the focus for itself: the caret belongs to the field it
+ * opened, and a palette that handed the focus back to the control it was
+ * opened from would take the caret out of it.
+ */
+private fun editTitleCommand(
+    title: String,
+    available: () -> Boolean,
+    onEditTitle: () -> Unit,
+): List<CommandAction> =
+    listOf(
+        CommandAction(
+            command =
+                AppCommand(
+                    id = CommandId("task.title.edit"),
+                    title = title,
+                    keywords =
+                        listOf(
+                            "rename",
+                            "title",
+                            "name",
+                            "переименовать",
+                            "название",
+                        ).toImmutableList(),
+                    shortcut = CommandShortcut(key = "E", ctrl = true),
+                ),
+            availability = available,
+            action = onEditTitle,
+            takesFocus = true,
+        ),
+    )
 
 /**
  * The command that closes the task on screen — or opens it again, if it is

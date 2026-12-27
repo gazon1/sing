@@ -877,6 +877,7 @@
     <string name="command_settings">Настройки</string>
     <string name="command_task_complete">Закрыть задачу</string>
     <string name="command_task_reopen">Переоткрыть задачу</string>
+    <string name="command_task_edit_title">Изменить название</string>
     <string name="command_task_schedule_today">Запланировать на сегодня</string>
     <string name="command_task_schedule_tomorrow">Запланировать на завтра</string>
     <string name="command_task_schedule_open">Открыть выбор даты</string>

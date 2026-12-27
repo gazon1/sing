@@ -876,6 +876,7 @@
     <string name="command_settings">Settings</string>
     <string name="command_task_complete">Complete task</string>
     <string name="command_task_reopen">Reopen task</string>
+    <string name="command_task_edit_title">Edit title</string>
     <string name="command_task_schedule_today">Schedule for today</string>
     <string name="command_task_schedule_tomorrow">Schedule for tomorrow</string>
     <string name="command_task_schedule_open">Open the date picker</string>
