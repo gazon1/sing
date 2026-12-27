@@ -20,12 +20,53 @@ tags:
 - runFlow: ../../helpers/open-attachments-sheet.yaml
 
 # Add a URL attachment.
+#
+# The URL is typed, then checked, and typed again while the field does not hold
+# the URL the flow means. On a loaded runner the IME that `inputText` drives
+# can send a character twice: a nightly run typed "httttps://example.com/article",
+# the app refused it ("Invalid URL format"), and no attachment was ever added —
+# so the tile the flow waits for below was never there. The field is erased and
+# typed again while it does not hold the URL.
 - tapOn:
     id: attachments_url_input
 - inputText: "https://example.com/article"
+- repeat:
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            notVisible:
+              id: attachments_url_input
+              text: "https://example.com/article"
+          commands:
+            - eraseText
+            - inputText: "https://example.com/article"
+- extendedWaitUntil:
+    visible:
+      id: attachments_url_input
+      text: "https://example.com/article"
+    timeout: 5000
+# The title names the tile the flow waits for below, and a doubled character in
+# it is a tile the flow cannot name: the same IME, the same repair.
 - tapOn:
     id: attachments_title_input
 - inputText: "Example Article"
+- repeat:
+    times: 3
+    commands:
+      - runFlow:
+          when:
+            notVisible:
+              id: attachments_title_input
+              text: "Example Article"
+          commands:
+            - eraseText
+            - inputText: "Example Article"
+- extendedWaitUntil:
+    visible:
+      id: attachments_title_input
+      text: "Example Article"
+    timeout: 5000
 - tapOn:
     id: attachments_add_url_button
 

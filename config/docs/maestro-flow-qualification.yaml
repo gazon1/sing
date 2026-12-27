@@ -2975,15 +2975,15 @@ qualifications:
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/attachments/01-add-url.yaml:
-    fingerprint: sha256:388559d3eb39019dbc3e6eb4e452dfda52e307d81a7ec91e8fdb0a8952b6d26d
+    fingerprint: sha256:42de21273dc3e10e9a76a319265b3450e3bad8b86ec24eb0a3b90ce81f186c0e
     qualified_at: '2026-12-27'
     environment:
       kind: emulator
       api: 36
       device: sdk_gphone64_x86_64
       serial: emulator-5554
-    commit: d70b69742a58
-    apk_commit_sha: d70b69742a58
+    commit: 10e56a76f68c
+    apk_commit_sha: 10e56a76f68c
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
@@ -2996,8 +2996,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: d70b69742a58
-      apk_commit_sha: d70b69742a58
+      commit: 10e56a76f68c
+      apk_commit_sha: 10e56a76f68c
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
@@ -3010,8 +3010,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: d70b69742a58
-      apk_commit_sha: d70b69742a58
+      commit: 10e56a76f68c
+      apk_commit_sha: 10e56a76f68c
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
@@ -3024,8 +3024,8 @@ qualifications:
         api: 36
         device: sdk_gphone64_x86_64
         serial: emulator-5554
-      commit: d70b69742a58
-      apk_commit_sha: d70b69742a58
+      commit: 10e56a76f68c
+      apk_commit_sha: 10e56a76f68c
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/attachments/03-empty-url-rejected.yaml:
@@ -3461,57 +3461,57 @@ qualifications:
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/search/12-no-results-recovery.yaml:
-    fingerprint: sha256:fcd30343b8b087c8ff6f14680df8b77b00ae2108e743fd7f85b8569f5ff5d880
-    qualified_at: '2026-11-26'
+    fingerprint: sha256:d6283989b7efbc31c1ac0c3c85e0250d2465610657bcd04dc7447c33cdecc94b
+    qualified_at: '2026-12-27'
     environment:
       kind: emulator
       api: 36
       device: sdk_gphone64_x86_64
-      serial: emulator-5590
-    commit: 3c637206d564
-    apk_commit_sha: 3c637206d564
+      serial: emulator-5554
+    commit: 10e56a76f68c
+    apk_commit_sha: 10e56a76f68c
     maestro_version: 2.10.0
     attempts:
     - attempt: 1
       outcome: pass
       reason: test passed
-      results_dir: build/diagnostics/qualify-r17/Maestro/flows/search/12-no-results-recovery/attempt-1
-      junit: build/diagnostics/qualify-r17/Maestro/flows/search/12-no-results-recovery/attempt-1/12-no-results-recovery.xml
+      results_dir: build/maestro-qualification/Maestro/flows/search/12-no-results-recovery/attempt-1
+      junit: build/maestro-qualification/Maestro/flows/search/12-no-results-recovery/attempt-1/12-no-results-recovery.xml
       environment:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5590
-      commit: 3c637206d564
-      apk_commit_sha: 3c637206d564
+        serial: emulator-5554
+      commit: 10e56a76f68c
+      apk_commit_sha: 10e56a76f68c
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 2
       outcome: pass
       reason: test passed
-      results_dir: build/diagnostics/qualify-r17/Maestro/flows/search/12-no-results-recovery/attempt-2
-      junit: build/diagnostics/qualify-r17/Maestro/flows/search/12-no-results-recovery/attempt-2/12-no-results-recovery.xml
+      results_dir: build/maestro-qualification/Maestro/flows/search/12-no-results-recovery/attempt-2
+      junit: build/maestro-qualification/Maestro/flows/search/12-no-results-recovery/attempt-2/12-no-results-recovery.xml
       environment:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5590
-      commit: 3c637206d564
-      apk_commit_sha: 3c637206d564
+        serial: emulator-5554
+      commit: 10e56a76f68c
+      apk_commit_sha: 10e56a76f68c
       maestro_version: 2.10.0
       return_code: 0
     - attempt: 3
       outcome: pass
       reason: test passed
-      results_dir: build/diagnostics/qualify-r17/Maestro/flows/search/12-no-results-recovery/attempt-3
-      junit: build/diagnostics/qualify-r17/Maestro/flows/search/12-no-results-recovery/attempt-3/12-no-results-recovery.xml
+      results_dir: build/maestro-qualification/Maestro/flows/search/12-no-results-recovery/attempt-3
+      junit: build/maestro-qualification/Maestro/flows/search/12-no-results-recovery/attempt-3/12-no-results-recovery.xml
       environment:
         kind: emulator
         api: 36
         device: sdk_gphone64_x86_64
-        serial: emulator-5590
-      commit: 3c637206d564
-      apk_commit_sha: 3c637206d564
+        serial: emulator-5554
+      commit: 10e56a76f68c
+      apk_commit_sha: 10e56a76f68c
       maestro_version: 2.10.0
       return_code: 0
   Maestro/flows/tasks/13-create-full-task.yaml:
@@ -5316,16 +5316,6 @@ exceptions:
     evidence: gazon1/sing#3435
   Maestro/flows/search/05-filter-pinned.yaml:
     fingerprint: sha256:114889e3f09b33341c95a45c2bb07b4d859d1eabb61557ba4fe1dfcb88d289a6
-    reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
-      states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
-      the helper it runs only gained comment lines -- the helper''s steps, its selectors
-      and the data it seeds are the same -- so the flow''s behaviour is unchanged:
-      no selector, timing, navigation, assertion, or seeded data changed. Requalification
-      on device is required before treating this as runtime-qualified; this exception
-      is a reviewed admission for the contract-text change only.'
-    evidence: gazon1/sing#3435
-  Maestro/flows/search/12-no-results-recovery.yaml:
-    fingerprint: sha256:3956fb99f08687c142e046003dc3f9b198a2157d27243b3c53e11af08850595d
     reason: 'Fingerprint changed by #3435 (the seed helper''s contract header now
       states the sixth case, `reset=backupKey`): this flow''s file is unchanged and
       the helper it runs only gained comment lines -- the helper''s steps, its selectors
