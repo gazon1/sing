@@ -14,6 +14,7 @@ import io.github.gazon1.syncengine.contract.SyncEventApplier
 import io.github.gazon1.syncengine.contract.SyncEventKind
 import io.github.gazon1.syncengine.contract.SyncScope
 import io.github.gazon1.syncengine.contract.SyncScopeLease
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
 import com.singularity.todo.core.sync.SyncScope as AppSyncScope
@@ -43,6 +44,20 @@ import com.singularity.todo.core.sync.SyncScope as AppSyncScope
  *
  * The write itself goes through the app's own unit of work, and a nested unit of work
  * joins the transaction that is already open rather than opening its own.
+ *
+ * ## A failed write rolls the whole event back
+ *
+ * The write path answers with a `Result`, and a `Result` that carries a failure is not
+ * an exception: it is a value, and a value that leaves the transaction block commits
+ * whatever the write had already done. A write that stores a document and then fails
+ * would therefore leave half of the event in the database — a document the user can see
+ * and the server never learns about, while the cursor holds and the same event is
+ * offered again. So the failure leaves the transaction as an exception, Room rolls the
+ * transaction back, and only then does the applier say what the failure means.
+ *
+ * The outcome of an applied event is therefore decided *after* the transaction: an
+ * `Applied` event is one that is committed, and a `RetryableFailure` is one that is not
+ * committed at all and can be offered again safely.
  */
 class AppSyncEventApplier(
     private val database: AppDatabase,
@@ -59,14 +74,24 @@ class AppSyncEventApplier(
 
         val type = docTypeOrNull(event.documentType) ?: return ApplyOutcome.Unsupported(REASON_DOCUMENT_TYPE)
 
-        return database.withWriteTransaction {
-            // The lease is checked inside the transaction that carries the write, and
-            // a lease that no longer holds leaves the state exactly as it was.
-            if (leases.requireLive(scope, lease) == null) {
-                ApplyOutcome.ScopeGone
-            } else {
-                write(scope, type, event)
+        return try {
+            database.withWriteTransaction {
+                // The lease is checked inside the transaction that carries the write, and
+                // a lease that no longer holds leaves the state exactly as it was.
+                if (leases.requireLive(scope, lease) == null) {
+                    ApplyOutcome.ScopeGone
+                } else {
+                    write(scope, type, event)
+                }
             }
+        } catch (cancellation: CancellationException) {
+            // A cancellation is not a failed write: it is the caller going away, and
+            // it leaves the applier as the cancellation it is.
+            throw cancellation
+        } catch (failure: WriteFailed) {
+            // The transaction has been rolled back by now: whatever the write had
+            // already changed is gone, and the outcome may be decided outside of it.
+            classify(failure.failure)
         }
     }
 
@@ -108,6 +133,11 @@ class AppSyncEventApplier(
      * document this build must not store is skipped and the cursor moves on, and a
      * write that did not happen is transient and the cursor holds so the event is
      * offered again.
+     *
+     * A failed write does not become an outcome here: it leaves the transaction as a
+     * [WriteFailed], so that the transaction is rolled back before the outcome is
+     * decided. A cancellation is not a failed write at all — it leaves as itself and
+     * stays a cancellation.
      */
     private suspend fun write(
         scope: SyncScope,
@@ -116,12 +146,8 @@ class AppSyncEventApplier(
     ): ApplyOutcome =
         when (event.kind) {
             SyncEventKind.DELETED -> {
-                documents
-                    .delete(type, event.documentId)
-                    .fold(
-                        onSuccess = { ApplyOutcome.Applied },
-                        onFailure = { ApplyOutcome.RetryableFailure(REASON_APPLY_FAILED) },
-                    )
+                documents.delete(type, event.documentId).getOrElse { it.asWriteFailure() }
+                ApplyOutcome.Applied
             }
 
             SyncEventKind.CREATED,
@@ -131,15 +157,27 @@ class AppSyncEventApplier(
                 val row = rowOf(event) ?: return ApplyOutcome.Corrupt(REASON_CORRUPT_EVENT)
                 documents
                     .upsert(type, event.documentId, row, scope.toAppScope())
-                    .fold(
-                        onSuccess = { ApplyOutcome.Applied },
-                        onFailure = { failure -> classify(failure) },
-                    )
+                    .getOrElse { it.asWriteFailure() }
+                ApplyOutcome.Applied
             }
 
             SyncEventKind.UNKNOWN -> {
                 ApplyOutcome.Unsupported(REASON_EVENT_KIND)
             }
+        }
+
+    /**
+     * The failure of a write, as it leaves the transaction that carries it.
+     *
+     * A cancellation is rethrown as itself: it is the caller going away, not a write
+     * that failed, and it must not be reported to the engine as a transient failure
+     * the cursor would act on.
+     */
+    private fun Throwable.asWriteFailure(): Nothing =
+        if (this is CancellationException) {
+            throw this
+        } else {
+            throw WriteFailed(this)
         }
 
     /**
@@ -192,6 +230,17 @@ class AppSyncEventApplier(
         /** The write did not happen. */
         const val REASON_APPLY_FAILED: String = "sync.apply_failed"
     }
+
+    /**
+     * A write that failed inside the transaction that carries it.
+     *
+     * The class exists for one reason: to leave the transaction as an exception. A
+     * `Result` that carries a failure is a value, and a value that leaves the block of
+     * a transaction commits what the block had already written. The exception makes
+     * Room roll the transaction back, and the applier turns it into an outcome only
+     * after the rollback has happened.
+     */
+    private class WriteFailed(val failure: Throwable) : RuntimeException(failure)
 }
 
 /**

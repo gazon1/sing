@@ -83,7 +83,14 @@ composition root puts the answers and the library together — once.
    verified in the same atomic boundary as the mutation it guards, and that is what the
    applier does: the liveness check and the write share one Room write transaction, and
    the app's nested unit of work joins it rather than opening its own. A lease that no
-   longer holds leaves the state exactly as it was.
+   longer holds leaves the state exactly as it was. A write that fails rolls that
+   transaction back before the outcome is decided: the write path answers with a
+   `Result`, and a `Result` that leaves the transaction block as a value would commit
+   whatever the write had already stored. So the failure leaves the transaction as an
+   exception, Room rolls the transaction back, and only then does the applier say what
+   the failure means. An `Applied` event is therefore one that is committed, and a
+   `RetryableFailure` is one that is not committed at all and can be offered again. A
+   cancellation is not a failed write: it leaves as a cancellation and stays one.
 6. **An event this build cannot read holds the cursor.** A newer protocol version, an
    unknown document type and an unknown event kind are all `Unsupported`, and a payload
    that is not a document is `Corrupt`. Every one of them holds the cursor at the last

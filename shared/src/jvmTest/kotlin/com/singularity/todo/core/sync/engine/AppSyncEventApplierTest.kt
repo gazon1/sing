@@ -2,6 +2,7 @@ package com.singularity.todo.core.sync.engine
 
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.NoteEntity
 import com.singularity.todo.core.sync.DocType
 import io.github.gazon1.syncengine.contract.ApplyOutcome
 import io.github.gazon1.syncengine.contract.HlcTimestamp
@@ -9,6 +10,7 @@ import io.github.gazon1.syncengine.contract.SyncEvent
 import io.github.gazon1.syncengine.contract.SyncEventKind
 import io.github.gazon1.syncengine.contract.SyncScopeLease
 import io.github.gazon1.syncengine.contract.SyncValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
@@ -17,6 +19,8 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import com.singularity.todo.core.sync.SyncScope as AppSyncScope
 
@@ -181,13 +185,77 @@ class AppSyncEventApplierTest {
             assertTrue(outcome is ApplyOutcome.RetryableFailure)
         }
 
+    @Test
+    fun `a write that changed something and then failed leaves nothing behind`() =
+        runTest {
+            // The write path of the app, for real: the row lands in the app's own
+            // table, and then the write fails. The transaction that carries the row
+            // and the lease must not commit the row - a half-written event is a
+            // change the user sees and the server never learns about.
+            val room = RoomSink(db)
+            val applier = applier(documents = room)
+
+            val outcome = applier.apply(engineScope(), lease(), taskEvent())
+
+            assertTrue(outcome is ApplyOutcome.RetryableFailure)
+            assertNull(
+                db.noteDao().getByIdForUser(NOTE_ID, OWNER),
+                "the row of a failed write was committed anyway",
+            )
+        }
+
+    @Test
+    fun `a delete that changed something and then failed leaves the row in place`() =
+        runTest {
+            // The other half of the same defect: the row is gone and the delete then
+            // fails. The rollback has to bring the row back - the user must not lose
+            // a document because the server's answer was not what we expected.
+            db.noteDao().upsert(note(NOTE_ID))
+            val room = RoomSink(db)
+            val applier = applier(documents = room)
+
+            val outcome =
+                applier.apply(
+                    engineScope(),
+                    lease(),
+                    taskEvent(kind = SyncEventKind.DELETED, payload = null),
+                )
+
+            assertTrue(outcome is ApplyOutcome.RetryableFailure)
+            assertEquals(
+                NOTE_ID,
+                db.noteDao().getByIdForUser(NOTE_ID, OWNER)?.id,
+                "the row of a failed delete was removed anyway",
+            )
+        }
+
+    @Test
+    fun `a cancelled write leaves nothing behind and is not a sync failure`() =
+        runTest {
+            // A cancellation is not a failed write: it is the caller going away. It
+            // must not become a retryable failure the cursor would act on, and the
+            // row the write had already put in must not survive the cancellation.
+            val room = RoomSink(db)
+            room.cancelUpsert = true
+            val applier = applier(documents = room)
+
+            assertFailsWith<CancellationException> {
+                applier.apply(engineScope(), lease(), taskEvent())
+            }
+
+            assertNull(
+                db.noteDao().getByIdForUser(NOTE_ID, OWNER),
+                "the row of a cancelled write was committed anyway",
+            )
+        }
+
     // ── the fixtures ──────────────────────────────────────────────────────────
 
-    private fun applier(): AppSyncEventApplier =
+    private fun applier(documents: PulledDocumentSink = sink): AppSyncEventApplier =
         AppSyncEventApplier(
             database = db,
             leases = issuer,
-            documents = sink,
+            documents = documents,
         )
 
     /**
@@ -251,5 +319,63 @@ class AppSyncEventApplierTest {
             deletes += type to documentId
             return failure?.let { Result.failure(it) } ?: Result.success(Unit)
         }
+    }
+
+    /**
+     * A write path that writes to the app's own table.
+     *
+     * The applier's promise is about the app's data, so the proof has to be about the
+     * app's data too: this sink puts a real row into a real table and then fails,
+     * which is the only way to see whether the transaction rolled back or committed
+     * what it had already done.
+     */
+    private class RoomSink(private val db: AppDatabase) : PulledDocumentSink {
+        /** Whether the next upsert is cancelled instead of answered. */
+        var cancelUpsert: Boolean = false
+
+        /** The failure the write meets after it changed something. */
+        var failure: Throwable? = IllegalStateException("the disk is full")
+
+        override suspend fun upsert(
+            type: DocType,
+            documentId: String,
+            row: JsonObject,
+            scope: AppSyncScope,
+        ): Result<Unit> {
+            db.noteDao().upsert(note(NOTE_ID, scope.ownerId))
+            if (cancelUpsert) throw CancellationException("the write was cancelled")
+            return failure?.let { Result.failure(it) } ?: Result.success(Unit)
+        }
+
+        override suspend fun delete(
+            type: DocType,
+            documentId: String,
+        ): Result<Unit> {
+            db.noteDao().deleteForUser(NOTE_ID, OWNER)
+            return failure?.let { Result.failure(it) } ?: Result.success(Unit)
+        }
+    }
+
+    private companion object {
+        /** The row the writes of these tests put into the app's table. */
+        const val NOTE_ID: String = "note-1"
+
+        /** A row of the app's own notes table. */
+        fun note(
+            id: String,
+            userId: String = OWNER,
+        ): NoteEntity =
+            NoteEntity(
+                id = id,
+                userId = userId,
+                title = "a note",
+                bodyMarkdown = null,
+                bodyHtml = null,
+                parentNoteId = null,
+                createdAt = 1L,
+                updatedAt = 1L,
+                deletedAt = null,
+                archivedAt = null,
+            )
     }
 }

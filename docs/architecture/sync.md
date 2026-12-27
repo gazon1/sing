@@ -1037,6 +1037,13 @@ Four things about them are worth knowing before reading the code:
   transaction, verifies the lease inside it, and writes through the app's own
   `SyncDocumentWriter` — whose nested unit of work joins the transaction that is already
   open. A lease that no longer holds leaves the state exactly as it was.
+- **A failed write rolls the event back.** The write path answers with a `Result`, and a
+  `Result` that leaves the transaction block as a value commits whatever the write had
+  already stored — a document the user can see and the server never learns about. So a
+  failed write leaves the transaction as an exception, Room rolls it back, and only then
+  does the applier decide what the failure means. `Applied` means the change is
+  committed; `RetryableFailure` means it is not committed at all and the event can be
+  offered again. A cancellation is not a failed write: it leaves as a cancellation.
 - **What this build cannot read holds the cursor.** A newer protocol version, an unknown
   document type and an unknown event kind are `Unsupported`; a payload that is not a
   document is `Corrupt`. The server still holds the change and nobody will send it
@@ -1113,12 +1120,12 @@ the root itself is reached by nothing the app runs. ADR
 | `shared/src/jvmTest/.../core/sync/engine/RoomLeaseLivenessTest.kt` | The liveness of a lease against a real Room database |
 | `core/sync/engine/SyncEngineComposition.kt` | The one place the published engine is put together |
 | `core/sync/engine/AppSyncScopeProvider.kt` | The scope the engine may work on: the account and the active profile |
-| `core/sync/engine/AppSyncEventApplier.kt` | The applier: the app's document types, the app's write path, the lease in the same transaction |
+| `core/sync/engine/AppSyncEventApplier.kt` | The applier: the app's document types, the app's write path, the lease in the same transaction, and the rollback of a failed write |
 | `core/sync/engine/AppSyncDiagnostics.kt` | The engine's typed events, written down; the app's wall and monotonic clocks |
 | `core/sync/engine/SingSyncFacade.kt` | The app's face of the engine: the only thing feature code may talk to |
 | `shared/src/commonTest/.../core/sync/engine/AppSyncScopeProviderTest.kt` | The scope handed to the engine: the account, the profile, and nothing at all |
 | `shared/src/commonTest/.../core/sync/engine/SingSyncFacadeTest.kt` | The facade: no scope, a coalesced cycle, a cycle that ran |
-| `shared/src/jvmTest/.../core/sync/engine/AppSyncEventApplierTest.kt` | The applier against a real Room database: applied, deleted, stale, refused |
+| `shared/src/jvmTest/.../core/sync/engine/AppSyncEventApplierTest.kt` | The applier against a real Room database: applied, deleted, stale, refused, and the rollback of a failed write |
 | `core/refresh/RefreshCoordinator.kt` | The one owner of a refresh: archive first, then one sync cycle |
 | `core/refresh/RefreshableContent.kt` | The gesture every screen wraps its content in |
 | `core/database/Entities.kt` | TaskEntity, NoteEntity, ProjectEntity, TagEntity (with sync columns) |
