@@ -1,17 +1,21 @@
 package com.singularity.todo.shell.commands
 
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.core.platform.todayAt
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.test.fakes.FakeClock
+import com.singularity.todo.test.helpers.DesktopShell
 import com.singularity.todo.test.helpers.assertTagFocused
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.awaitTagGone
+import com.singularity.todo.test.helpers.clickContentDescription
 import com.singularity.todo.test.helpers.pressShortcut
 import com.singularity.todo.test.helpers.runDesktopAppTest
 import com.singularity.todo.test.helpers.tapTab
@@ -137,6 +141,43 @@ class CommandPaletteFocusTest {
             // The fallback is the shell's menu button: it is on every screen,
             // in the same place, and always focusable. A focus that landed
             // nowhere would be a focus nobody can continue from.
+            assertTagFocused(TestTags.NAV_MENU_BUTTON)
+        }
+
+    @Test
+    @DisplayName("the focus goes back to the control that held it, not to the one that held it before")
+    fun the_focus_goes_back_to_the_control_that_held_it() =
+        runDesktopAppTest(clock = TEST_CLOCK, overrides = testTimeZoneModule()) {
+            // The create screen opens on its title field: a field that is a
+            // field from the start, and a field the registry knows about.
+            //
+            // The task detail's title is not the place to watch this: that one
+            // is a field only while it holds the focus — it turns back into
+            // text and leaves the registry the moment the focus goes
+            // elsewhere, so it cannot be the target that stayed behind.
+            clickContentDescription(DesktopShell.FAB_ADD_TASK)
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+            assertTagFocused(TestTags.TASK_EDITOR_TITLE_INPUT)
+
+            // The person moves the focus to a control the registry does not
+            // know: the shell's own menu button. The title field is still on
+            // screen, and it is still registered — but it is not where the
+            // focus is any more, and it is not where the focus was when the
+            // palette was opened.
+            awaitTag(TestTags.NAV_MENU_BUTTON).performSemanticsAction(SemanticsActions.RequestFocus)
+            assertTagFocused(TestTags.NAV_MENU_BUTTON)
+
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE_SEARCH)
+
+            pressShortcut(Key.Escape)
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+
+            // The focus goes back to the control that held it when the palette
+            // was opened — not to the title field, which held it once and
+            // gave it up before the palette was opened. A palette that gives
+            // the focus back to a control that has had it for a while is a
+            // palette that takes the focus away from the person.
             assertTagFocused(TestTags.NAV_MENU_BUTTON)
         }
 

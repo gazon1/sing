@@ -184,7 +184,11 @@ decision:
 1. **The capture.** When the palette opens, the shell remembers the control
    that had the focus. The controls that can be remembered opt in by carrying
    `Modifier.restorableFocus()` (`FocusRestoreRegistry`); the task title and
-   the task description are the two that do.
+   the task description are the two that do. The registry follows the focus:
+   a target that takes the focus is the one to give it back to, and a target
+   that gives it up stops being the one — it may stay on the screen, but the
+   person has moved on, and a palette that gave the focus back to it would
+   take the focus away from the control the person is on.
 2. **The borrow.** The palette's search field asks for the focus once, when
    the palette appears, and does not take it back on a recomposition or on a
    query change.
@@ -197,7 +201,10 @@ decision:
    navigated away, or the field it was is no longer there — the focus goes to
    the shell's own menu button. It is on every screen, in the same place, and
    always focusable: a fallback that depended on what the screen under the
-   palette happened to draw would not be a fallback.
+   palette happened to draw would not be a fallback. The same fallback answers
+   for a focus that is on a control the registry does not know: there is no
+   control to give the focus back to, and the last one that held it is not the
+   one that holds it now.
 
 A command that navigates hands nothing back: the destination's own focus
 policy (#3922) decides where the focus goes, and a palette that forced the

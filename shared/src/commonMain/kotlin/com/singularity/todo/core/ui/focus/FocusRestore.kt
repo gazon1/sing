@@ -29,9 +29,10 @@ class FocusRestoreTarget(val requester: FocusRequester) {
  * The controls that can be given the focus back, and the one that had it.
  *
  * A control opts in by carrying the modifier; it is then a target the palette
- * can restore the focus to. The registry remembers the last target that took
- * the focus, and forgets a target that leaves the screen — so the palette
- * never asks for the focus of a control that is gone.
+ * can restore the focus to. The registry remembers the target that holds the
+ * focus now, and forgets a target that loses it or leaves the screen — so the
+ * palette never asks for the focus of a control that is gone, and never asks
+ * for the focus of a control that gave it up a while ago.
  */
 class FocusRestoreRegistry {
     private val targets = mutableStateListOf<FocusRestoreTarget>()
@@ -56,6 +57,23 @@ class FocusRestoreRegistry {
 
     internal fun onFocused(target: FocusRestoreTarget) {
         lastFocused = target
+    }
+
+    /**
+     * The target that gave the focus up is not the target to give it back to.
+     *
+     * A target that keeps its place in the registry after it loses the focus
+     * is a target that merely stayed registered: the person has moved on to
+     * another control, and a palette that gave the focus back to the old one
+     * would take it away from the control the person is on.
+     *
+     * The focus can move in either order — the old target can lose it before
+     * the new one takes it, or after — so the target that lost it is only
+     * forgotten while the registry still points at it. A loss that arrives
+     * after a newer target took the focus must not take that target away.
+     */
+    internal fun onFocusLost(target: FocusRestoreTarget) {
+        if (lastFocused === target) lastFocused = null
     }
 }
 
@@ -101,5 +119,11 @@ fun Modifier.restorableFocus(requester: FocusRequester): Modifier {
         registry.register(target)
         onDispose { registry.unregister(target) }
     }
-    return this.onFocusChanged { state -> if (state.isFocused) registry.onFocused(target) }
+    return this.onFocusChanged { state ->
+        if (state.isFocused) {
+            registry.onFocused(target)
+        } else {
+            registry.onFocusLost(target)
+        }
+    }
 }
