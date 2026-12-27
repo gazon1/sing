@@ -37,6 +37,7 @@ import com.singularity.todo.core.attachments.Attachment
 import com.singularity.todo.core.attachments.AttachmentId
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.sectionTitle
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.touchTarget
 import com.singularity.todo.feature.attachments.AttachmentTile
 import com.singularity.todo.feature.checklist.ChecklistItem
@@ -202,6 +203,7 @@ private fun ChecklistInlineAddRow(
                 Modifier
                     .weight(1f)
                     .bringIntoViewOnFocus(revision = revision)
+                    .keyboardOwnedByTextEntry()
                     .testTag(TestTags.CHECKLIST_INLINE_ADD_INPUT),
             placeholder = { Text("Add item...", style = MaterialTheme.typography.bodySmall) },
             lineLimits = TextFieldLineLimits.SingleLine,

@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.textfields.digitsOnlyTransformation
 import com.singularity.todo.feature.tasks.presentation.theme.TaskSpacing
@@ -73,7 +74,10 @@ fun TaskEditorEstimateSheet(
             // Digits only — the old onValueChange filtered every non-digit out of
             // the text before storing it.
             inputTransformation = digitsOnlyTransformation(),
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .keyboardOwnedByTextEntry(),
         )
 
         if (customText.isNotEmpty()) {

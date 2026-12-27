@@ -40,6 +40,7 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.localizedShortDateWithYear
 import com.singularity.todo.core.ui.components.rememberDateLabels
 import com.singularity.todo.core.ui.components.sheet.DatePickerSheet
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
 import com.singularity.todo.core.ui.textfields.dayOfMonthTransformation
@@ -580,7 +581,10 @@ private fun IntervalEditor(
         OutlinedTextField(
             state = amountState,
             label = { Text(stringResource(Res.string.recurrence_every)) },
-            modifier = Modifier.width(80.dp),
+            modifier =
+                Modifier
+                    .width(80.dp)
+                    .keyboardOwnedByTextEntry(),
             inputTransformation = recurrenceIntervalTransformation(),
         )
         Spacer(Modifier.width(8.dp))
@@ -658,7 +662,10 @@ private fun DayOfMonthEditor(
         OutlinedTextField(
             state = dayState,
             label = { Text(stringResource(Res.string.recurrence_day_of_month)) },
-            modifier = Modifier.width(140.dp),
+            modifier =
+                Modifier
+                    .width(140.dp)
+                    .keyboardOwnedByTextEntry(),
             inputTransformation = dayOfMonthTransformation(),
         )
         Text(

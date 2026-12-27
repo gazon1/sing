@@ -40,6 +40,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.feature.projects.domain.logic.ProjectPickerMatch
 import com.singularity.todo.feature.projects.domain.logic.ProjectPickerSearch
@@ -145,6 +146,7 @@ private fun ProjectPickerSearchField(searchState: androidx.compose.foundation.te
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
+                .keyboardOwnedByTextEntry()
                 .testTag(TestTags.PROJECT_PICKER_SEARCH),
         placeholder = { Text("Search projects") },
         lineLimits = TextFieldLineLimits.SingleLine,

@@ -30,6 +30,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.sectionTitle
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.touchTarget
 import com.singularity.todo.feature.checklist.ChecklistMove
@@ -165,6 +166,7 @@ private fun SubtaskInlineAddRow(
                 Modifier
                     .weight(1f)
                     .bringIntoViewOnFocus(revision = revision)
+                    .keyboardOwnedByTextEntry()
                     .testTag(TestTags.SUBTASK_ADD_INPUT),
             placeholder = { Text("Add subtask...", style = MaterialTheme.typography.bodySmall) },
             lineLimits = TextFieldLineLimits.SingleLine,
