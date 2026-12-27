@@ -120,7 +120,7 @@ internal class KmpWorkManagerJobWorker(
                 }
 
                 ExecutionVerdict.Current -> {
-                    Unit
+                    logger.d { "${job.id}: the registration is the current chain; the work runs" }
                 }
             }
             val outcome = runTheWork(worker)
