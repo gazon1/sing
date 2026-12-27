@@ -10,6 +10,8 @@ import com.singularity.todo.core.linkpreview.PageSource
 import com.singularity.todo.core.linkpreview.PreviewFetchException
 import com.singularity.todo.core.platform.todayAt
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.feature.tasks.domain.model.TaskDocument
+import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.assertTagNotExists
@@ -24,6 +26,8 @@ import com.singularity.todo.test.helpers.tapTab
 import com.singularity.todo.test.helpers.tasks
 import com.singularity.todo.test.helpers.typeIntoTag
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.isActive
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import org.junit.jupiter.api.DisplayName
@@ -65,10 +69,8 @@ import kotlin.time.Instant
  *   `TaskDetailTitleAndCompletionTest`; proving it here would mean letting a desktop
  *   test tap a link into the platform's browser handler, which is the app leaving the
  *   test rather than the test observing the app.
- * * The guard against a late answer for an address the title no longer names is proven
- *   deterministically at the slot level (`TaskLinkPreviewSlotTest`); the test here
- *   shows the same shape end to end, and a late answer that *did* overwrite the card
- *   would leave the wrong page's title on screen.
+ * * `TaskLinkPreviewSlotTest` drives a draft edit racing with an answer. This flow
+ *   checks that a real editor change cancels the obsolete request.
  */
 @OptIn(ExperimentalTestApi::class)
 @Tag("slow")
@@ -95,6 +97,25 @@ class TaskDetailLinkPreviewFlowTest {
 
             // The page was fetched through the production repository, once.
             assertEquals(listOf(FIRST_URL), source.requested)
+        }
+
+    @Test
+    @DisplayName("task detail renders title and description links and deduplicates across fields")
+    fun task_detail_renders_title_and_description_links() =
+        runDesktopAppTest(
+            clock = TEST_CLOCK,
+            checkA11y = true,
+            overrides = module { single<PageSource> { source } },
+        ) { koin ->
+            openTask(
+                koin,
+                WEB_TASK,
+                """<p><a href="$FIRST_URL#same">Duplicate</a> <a href="$SECOND_URL">Description link</a></p>""",
+            )
+
+            assertTextDisplayed(FIRST_PAGE_TITLE)
+            assertTextDisplayed(SECOND_PAGE_TITLE)
+            assertEquals(listOf(FIRST_URL, SECOND_URL).sorted(), source.requested.sorted())
         }
 
     @Test
@@ -186,8 +207,8 @@ class TaskDetailLinkPreviewFlowTest {
         }
 
     @Test
-    @DisplayName("a page that arrives after the title changed does not become the card")
-    fun a_page_that_arrives_after_the_title_changed_does_not_become_the_card() =
+    @DisplayName("a request for a removed title link is cancelled")
+    fun a_request_for_a_removed_title_link_is_cancelled() =
         runDesktopAppTest(
             clock = TEST_CLOCK,
             checkA11y = true,
@@ -203,15 +224,34 @@ class TaskDetailLinkPreviewFlowTest {
             typeIntoTag(TestTags.TASK_EDITOR_TITLE_INPUT, SECOND_URL)
             waitUntil(timeoutMillis = TIMEOUT_MS) { source.requested.contains(SECOND_URL) }
 
-            // Now the first page answers, for an address the title no longer names.
-            source.release(FIRST_URL)
-            waitUntil(timeoutMillis = TIMEOUT_MS) { source.delivered.contains(FIRST_URL) }
+            // Editing the title cancels the obsolete request.
+            waitUntil(timeoutMillis = TIMEOUT_MS) { source.cancelled.contains(FIRST_URL) }
             waitForIdle()
 
             // The card is about the address in the title now: the second page's.
             assertTagDisplayed(TestTags.LINK_PREVIEW)
             assertTextDisplayed(SECOND_PAGE_TITLE)
             assertTextNotExists(FIRST_PAGE_TITLE)
+        }
+
+    @Test
+    @DisplayName("closing Task Detail cancels its preview before another task opens")
+    fun closing_task_detail_cancels_its_preview_before_another_task_opens() =
+        runDesktopAppTest(
+            clock = TEST_CLOCK,
+            checkA11y = true,
+            overrides = module { single<PageSource> { source } },
+        ) { koin ->
+            source.hold(FIRST_URL)
+            openTask(koin, WEB_TASK)
+            waitUntil(timeoutMillis = TIMEOUT_MS) { source.requested.contains(FIRST_URL) }
+            clickScreenBack()
+            waitUntil(timeoutMillis = TIMEOUT_MS) { source.cancelled.contains(FIRST_URL) }
+
+            openTask(koin, "Read $SECOND_URL")
+            assertTextDisplayed(SECOND_PAGE_TITLE)
+            assertTextNotExists(FIRST_PAGE_TITLE)
+            assertEquals(listOf(FIRST_URL, SECOND_URL), source.requested)
         }
 
     /**
@@ -237,8 +277,14 @@ class TaskDetailLinkPreviewFlowTest {
     private suspend fun androidx.compose.ui.test.DesktopComposeUiTest.openTask(
         koin: Koin,
         title: String,
+        descriptionHtml: String? = null,
     ) {
-        requireNotNull(tasks(koin).given(due = TODAY, title = title).lastTaskId)
+        val id = requireNotNull(tasks(koin).given(due = TODAY, title = title).lastTaskId)
+        if (descriptionHtml != null) {
+            val repository = koin.get<TaskRepository>()
+            val task = requireNotNull(repository.get(id))
+            repository.upsert(TaskDocument(task.copy(descriptionHtml = descriptionHtml), tags = null, blockedBy = null))
+        }
         tapTab("Today")
         awaitTag(TestTags.taskItem(title)).performClick()
         awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
@@ -273,15 +319,14 @@ class TaskDetailLinkPreviewFlowTest {
  * The pages this test serves, in place of the network.
  *
  * A page is served from [pages]; an address that is not there fails the way a page
- * that would not load fails. [hold] keeps an address on the wire until [release], so a
- * test can move the title on before the answer arrives.
+ * that would not load fails. [hold] keeps an address on the wire so a test can
+ * observe cancellation when the title moves on.
  */
 private class FakePageSource : PageSource {
     /** Every address that was asked for, in order. */
     val requested = CopyOnWriteArrayList<String>()
 
-    /** Every address whose answer was handed back. */
-    val delivered = CopyOnWriteArrayList<String>()
+    val cancelled = CopyOnWriteArrayList<String>()
 
     private val gates = java.util.concurrent.ConcurrentHashMap<String, CompletableDeferred<Unit>>()
 
@@ -291,9 +336,12 @@ private class FakePageSource : PageSource {
         kind: FetchKind,
     ): FetchedPage {
         requested += url
-        gates[url]?.await()
+        try {
+            gates[url]?.await()
+        } finally {
+            if (!currentCoroutineContext().isActive) cancelled += url
+        }
         val html = pages[url] ?: throw PreviewFetchException("no page for $url")
-        delivered += url
         return FetchedPage(
             finalUrl = url,
             bytes = html.encodeToByteArray(),
@@ -301,14 +349,9 @@ private class FakePageSource : PageSource {
         )
     }
 
-    /** Keeps [url] on the wire until [release] is called. */
+    /** Keeps [url] on the wire until its caller cancels. */
     fun hold(url: String) {
         gates[url] = CompletableDeferred()
-    }
-
-    /** Lets the held [url] answer. */
-    fun release(url: String) {
-        gates.remove(url)?.complete(Unit)
     }
 
     private val pages =

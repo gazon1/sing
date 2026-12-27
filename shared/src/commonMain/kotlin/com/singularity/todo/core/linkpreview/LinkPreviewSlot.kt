@@ -2,13 +2,20 @@ package com.singularity.todo.core.linkpreview
 
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The preview of the address a piece of text names, kept alive by whoever shows it.
@@ -41,9 +48,9 @@ import kotlinx.coroutines.launch
  *
  * ## Who owns the work
  *
- * [scope] owns everything here: the collection and the fetch. When that scope is
- * closed, both stop — no orphaned collection and no orphaned request are left
- * running.
+ * [scope] owns the collection and the current refresh. A source change cancels
+ * this slot's refresh if its normalized address is obsolete. Other callers can
+ * keep the same address alive through the repository.
  *
  * @param previews the repository, which owns the cache and the guarded fetch.
  * @param scope the scope that owns the collection and the fetch.
@@ -58,7 +65,14 @@ class LinkPreviewSlot(
     urls: Flow<String?>,
     private val currentUrl: () -> String?,
 ) {
+    private data class Refresh(val key: String, val job: Job)
+
     private val _state = MutableStateFlow<LinkPreviewState>(LinkPreviewState.None)
+
+    // Slot owners can run on different threads. Keep the validity check and the
+    // publication together so an obsolete result cannot overwrite a newer card.
+    private val slotState = Mutex()
+    private var activeRefresh: Refresh? = null
 
     /** What the screen shows for the address being observed. */
     val state: StateFlow<LinkPreviewState> = _state.asStateFlow()
@@ -74,9 +88,14 @@ class LinkPreviewSlot(
         scope.launch {
             urls
                 .distinctUntilChanged()
-                .flatMapLatest { url -> previews.observe(url) }
-                .collect { state ->
-                    _state.value = state
+                .onEach { cancelObsoleteRefresh() }
+                .flatMapLatest { url ->
+                    val key = url?.let(PreviewUrls::keyOf)
+                    previews.observe(url).map { key to it }
+                }.collect { (key, state) ->
+                    slotState.withLock {
+                        if (isCurrent(key)) _state.value = state
+                    }
                 }
         }
 
@@ -85,17 +104,37 @@ class LinkPreviewSlot(
      * while the page was in flight.
      */
     fun refresh(url: String) {
+        val key = PreviewUrls.keyOf(url)
         scope.launch {
+            val job = coroutineContext.job
+            slotState.withLock {
+                val previous = activeRefresh
+                if (!isCurrent(key) || (previous?.key == key && previous.job.isActive)) return@launch
+                activeRefresh = Refresh(key, job)
+                previous?.job?.cancel()
+            }
+            ensureActive()
             val refreshed = previews.refresh(url)
-            // The text may have named another address while the page was in flight. The
-            // card describes *the address being observed*, so a late answer for an
-            // address the text no longer names must not replace what the collector is
-            // showing.
-            if (currentUrl() == url) {
-                _state.value = refreshed
+            slotState.withLock {
+                ensureActive()
+                if (activeRefresh?.job === job) {
+                    if (isCurrent(key)) _state.value = refreshed
+                    activeRefresh = null
+                }
             }
         }
     }
+
+    private fun isCurrent(key: String?): Boolean = currentUrl()?.let(PreviewUrls::keyOf) == key
+
+    private suspend fun cancelObsoleteRefresh() =
+        slotState.withLock {
+            val request = activeRefresh ?: return@withLock
+            if (!isCurrent(request.key)) {
+                activeRefresh = null
+                request.job.cancel()
+            }
+        }
 
     /**
      * Dismisses the preview that is on screen.
