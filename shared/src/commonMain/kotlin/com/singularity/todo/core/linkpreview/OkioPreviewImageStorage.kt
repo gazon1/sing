@@ -1,6 +1,7 @@
 package com.singularity.todo.core.linkpreview
 
 import co.touchlab.kermit.Logger
+import com.singularity.todo.core.error.runCatchingCancellable
 import okio.Buffer
 import okio.FileSystem
 import okio.IOException
@@ -39,16 +40,27 @@ class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val di
     ): Boolean {
         fileSystem.createDirectories(directory)
         val path = pathOfId(imageId)
-        val sink =
-            try {
-                fileSystem.sink(path, mustCreate = true)
-            } catch (failure: IOException) {
-                // The id is taken when the file is there. Anything else is a real
-                // failure, and a failure that looks like a taken id would let a
-                // caller publish a picture that was never written.
-                if (fileSystem.exists(path)) return false
-                throw failure
-            }
+        val outcome = runCatchingCancellable { writeTo(path, bytes) }
+        val failure = outcome.exceptionOrNull() ?: return true
+        // The id is taken when the file is there. Anything else is a real failure,
+        // and a failure that looks like a taken id would let a caller publish a
+        // picture that was never written.
+        if (fileSystem.exists(path)) return false
+        throw failure
+    }
+
+    /**
+     * Writes the bytes to [path] and leaves nothing behind when the write fails.
+     *
+     * Not a suspending function on purpose: it suspends nothing, and a function that
+     * catches an [IOException] without the ceremony of a cancellation rethrow is one
+     * the house rule about swallowed cancellation has no reason to touch.
+     */
+    private fun writeTo(
+        path: Path,
+        bytes: ByteArray,
+    ) {
+        val sink = fileSystem.sink(path, mustCreate = true)
         try {
             // Okio's `Sink` writes from a `Buffer`; the bytes are put in one first.
             val buffer = Buffer().apply { write(bytes) }
@@ -57,23 +69,23 @@ class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val di
         } catch (failure: IOException) {
             // A partial file is an orphan with a name nobody will look up. It is
             // removed here rather than left for the reconciler to find later.
-            try {
-                fileSystem.delete(path, mustExist = false)
-            } catch (cleanupFailure: IOException) {
-                // The partial file stays; the reconciler finds it by name on the
-                // next start. The failure is written down rather than dropped —
-                // a file nobody cleans up is a file nobody knows about.
-                log.w(cleanupFailure) { "A partial preview image could not be deleted" }
-            }
+            runCatchingCancellable { fileSystem.delete(path, mustExist = false) }
+                .onFailure { cleanupFailure ->
+                    // The partial file stays; the reconciler finds it by name on the
+                    // next start. The failure is written down rather than dropped —
+                    // a file nobody cleans up is a file nobody knows about.
+                    log.w(cleanupFailure) { "A partial preview image could not be deleted" }
+                }
             throw failure
         } finally {
-            try {
-                sink.close()
-            } catch (closeFailure: IOException) {
-                log.w(closeFailure) { "A preview image sink could not be closed" }
-            }
+            // The sink is closed here, and a close that fails is written down rather
+            // than thrown: a throw from a finally would discard the failure that
+            // got the write here in the first place.
+            runCatchingCancellable { sink.close() }
+                .onFailure { closeFailure ->
+                    log.w(closeFailure) { "A preview image sink could not be closed" }
+                }
         }
-        return true
     }
 
     override suspend fun delete(imageId: String): Boolean {

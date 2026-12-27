@@ -58,6 +58,7 @@ class AndroidSharePortTest {
         assertEquals("Pay the rent", send.getStringExtra(Intent.EXTRA_SUBJECT))
     }
 
+    @Suppress("DEPRECATION") // the chooser's parcelable extras are read the old way, which is what the platform answers
     @Test
     fun `the shared text is plain text, not a URI`() {
         val context = RecordingContext(application)

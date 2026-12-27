@@ -34,7 +34,7 @@ class JvmSharePort(
         try {
             copyToClipboard(text)
             ShareOutcome.CopiedToClipboard
-        } catch (failure: HeadlessException) {
+        } catch (_: HeadlessException) {
             // There is no display, so there is no clipboard either. Nothing was
             // shared, and the caller is told so rather than left guessing.
             ShareOutcome.Unsupported

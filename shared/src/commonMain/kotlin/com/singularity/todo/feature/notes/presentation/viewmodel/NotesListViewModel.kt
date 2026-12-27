@@ -353,6 +353,7 @@ class NotesListViewModel(
      * What came back is reported as it is. The app knows the platform took the text;
      * it does not know that any receiving app ever delivered it, so it does not say so.
      */
+    @Suppress("TooGenericExceptionCaught") // any failure of the repository is a share that did not happen
     private suspend fun shareNote(id: NoteId) {
         val note =
             try {

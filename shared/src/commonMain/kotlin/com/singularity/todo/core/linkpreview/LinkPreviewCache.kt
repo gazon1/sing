@@ -94,6 +94,7 @@ import kotlin.random.Random
  * @param maxImageBytes how many bytes the pictures may take together. The default is
  *   the budget the app runs with; a test may set another one.
  */
+@Suppress("TooManyFunctions") // 23 functions: one cache, three policies, one entry
 class LinkPreviewCache(
     private val dataStore: DataStore<Preferences>,
     private val images: PreviewImageStorage,

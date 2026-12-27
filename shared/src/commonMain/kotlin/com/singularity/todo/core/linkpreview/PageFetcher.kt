@@ -109,27 +109,51 @@ class PageFetcher(client: HttpClient, private val addresses: HostAddressResolver
      * into the exception, so there is one place to read what a refusal means.
      */
     private suspend fun refusalReason(url: String): String? {
-        // The address is read by Ktor, which is the only parser here: the shape of a
-        // URL — scheme, authority, host, user info, IPv6 brackets — is Ktor's job, and
-        // a second parser would be a second answer to the same question.
-        val parsed = PreviewUrls.parse(url) ?: return "The address is not one a preview can read"
-        val scheme = parsed.protocolOrNull?.name?.lowercase() ?: return "The address is not one a preview can read"
-        // Credentials in an address are somebody's login. A preview has no use for them,
-        // and this app holds a token for its own backend — none of that belongs at a
-        // stranger's site. Ktor does not turn them into an `Authorization` header today,
-        // but "the client happens not to" is not a reason to pass them along.
-        val carriesCredentials = PreviewUrls.carriesCredentials(url)
-        // An IPv6 literal comes back with its brackets; the address check wants the
-        // address, not the URL spelling of it.
-        val host = parsed.host.orEmpty().removeSurrounding("[", "]")
-        if (scheme != "http" && scheme != "https") return "Only http and https addresses are previewed"
-        if (!PreviewUrls.namesHost(url)) return "The address names no host"
-        if (host.isBlank()) return "The address names no host"
-        if (carriesCredentials) return "The address carries credentials"
+        // The cheap, side-effect-free stage: everything that can be decided from the
+        // text of the address is decided before a name is looked up.
+        val (reason, host) = cheapRefusal(url)
+        if (reason != null) return reason
         // The last step, and the only one that leaves the process: a name is looked up
         // only now, when the address is otherwise eligible.
         val resolved = if (PublicAddresses.isLiteral(host)) emptyList() else addresses.resolve(host)
         return if (!PublicAddresses.isFetchable(host, resolved)) "The address is not a public one" else null
+    }
+
+    /**
+     * Why [url] is refused by its own text, and the host it names.
+     *
+     * The questions are asked in the order that refuses the cheapest thing first:
+     * an address that is not an address at all, then a scheme nobody fetches, then
+     * an authority that names no host, then credentials. A reason of null means the
+     * address has survived all of them and may be looked up.
+     *
+     * The address is read by Ktor, which is the only parser here: the shape of a
+     * URL — scheme, authority, host, user info, IPv6 brackets — is Ktor's job, and
+     * a second parser would be a second answer to the same question.
+     */
+    private fun cheapRefusal(url: String): Pair<String?, String> {
+        val parsed = PreviewAddress.parse(url)
+        val scheme = parsed?.protocolOrNull?.name?.lowercase()
+        // An IPv6 literal comes back with its brackets; the address check wants the
+        // address, not the URL spelling of it.
+        val host = parsed?.host?.removeSurrounding("[", "]").orEmpty()
+        val reason =
+            when {
+                parsed == null || scheme == null -> "The address is not one a preview can read"
+
+                scheme != "http" && scheme != "https" -> "Only http and https addresses are previewed"
+
+                !PreviewAddress.namesHost(url) || host.isBlank() -> "The address names no host"
+
+                // Credentials in an address are somebody's login. A preview has no use for them,
+                // and this app holds a token for its own backend — none of that belongs at a
+                // stranger's site. Ktor does not turn them into an `Authorization` header today,
+                // but "the client happens not to" is not a reason to pass them along.
+                PreviewAddress.carriesCredentials(url) -> "The address carries credentials"
+
+                else -> null
+            }
+        return reason to host
     }
 
     /** The `Location` of a redirect response, or null when the response is not one. */

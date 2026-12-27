@@ -161,6 +161,7 @@ class AgendaViewModelTest {
      * what the clock says, which drafts are kept, which reminders are
      * cancelled, and which hours the greeting is cut at.
      */
+    @Suppress("LongParameterList") // one named seam per collaborator, so a test says which one it replaces
     private fun agendaDeps(
         clock: kotlin.time.Clock = FakeClock(now),
         draftStore: FakeDraftStore = FakeDraftStore(),

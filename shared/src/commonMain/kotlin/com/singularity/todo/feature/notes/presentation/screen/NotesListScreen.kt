@@ -200,7 +200,14 @@ fun NotesListScreen(
                 }
             }
 
-            else -> {
+            // The editor's events: this screen does not show them, and the list
+            // says so by naming them rather than by swallowing whatever comes.
+            is NotesUiEvent.AiResult,
+            is NotesUiEvent.SaveFailed,
+            is NotesUiEvent.CloseFailed,
+            is NotesUiEvent.NavigateBack,
+            is NotesUiEvent.SavedPulse,
+            -> {
                 Unit
             }
         }

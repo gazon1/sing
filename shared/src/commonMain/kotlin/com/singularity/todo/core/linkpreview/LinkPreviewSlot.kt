@@ -84,6 +84,7 @@ class LinkPreviewSlot(
      * observe the object before it is finished, and the rule that forbids it is the one
      * this field exists to satisfy.
      */
+    @Suppress("UnusedPrivateProperty") // the field holds the job; it is never read
     private val collector =
         scope.launch {
             urls
