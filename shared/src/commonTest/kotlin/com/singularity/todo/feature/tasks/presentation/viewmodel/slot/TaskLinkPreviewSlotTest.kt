@@ -7,11 +7,13 @@ import com.singularity.todo.core.linkpreview.PreviewUrls
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailDraftState
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -138,6 +140,88 @@ class TaskLinkPreviewSlotTest {
             runCurrent()
             assertEquals(listOf(added, existing), slot.state.value.map { it.key })
             assertEquals(listOf(existing, added), previews.refreshed)
+
+            draft.setDescription("""<p>Reworded <a href="$existing#anchor">description</a></p>""")
+            runCurrent()
+            assertEquals(listOf(existing, added), previews.refreshed)
+
+            val selected = "https://EXAMPLE.com:443/a#top"
+            draft.setTitle("Read $selected then $added")
+            runCurrent()
+            assertEquals(listOf(existing, added), slot.state.value.map { it.key })
+            assertEquals(listOf(existing, added), previews.refreshed)
+            assertEquals(
+                selected,
+                (
+                    slot.state.value
+                        .first()
+                        .state as LinkPreviewState.Ready
+                ).preview.url,
+            )
+        }
+
+    @Test
+    fun `a late result cannot replace a readded link even when the keys match`() =
+        runTest {
+            val original = "https://example.com/a"
+            val other = "https://example.com/b"
+            val readded = "$original#restored"
+            val oldGate = CompletableDeferred<Unit>()
+            val restoredGate = CompletableDeferred<Unit>()
+            val requests = mutableListOf<String>()
+            var oldReturned = false
+            val previews =
+                object : LinkPreviewRepository {
+                    override fun observe(url: String?) = flowOf(LinkPreviewState.Loading)
+
+                    override suspend fun refresh(url: String): LinkPreviewState.Ready {
+                        requests += url
+                        val title =
+                            when (url) {
+                                original -> {
+                                    withContext(NonCancellable) { oldGate.await() }
+                                    oldReturned = true
+                                    "Old page"
+                                }
+
+                                readded -> {
+                                    restoredGate.await()
+                                    "Restored page"
+                                }
+
+                                else -> {
+                                    "Other page"
+                                }
+                            }
+                        return LinkPreviewState.Ready(LinkPreview(url, null, title, null, null, 0L))
+                    }
+
+                    override suspend fun hide(url: String) = Unit
+                }
+            val draft = draft(original)
+            val slot = TaskLinkPreviewSlot(previews, testSlotScope(backgroundScope), draft.state)
+            runCurrent()
+            try {
+                draft.setTitle(other)
+                runCurrent()
+                assertEquals(listOf(other), slot.state.value.map { it.key })
+
+                draft.setTitle(readded)
+                runCurrent()
+                assertEquals(listOf(original, other, readded), requests)
+                restoredGate.complete(Unit)
+                runCurrent()
+                val restored = slot.state.value.single()
+                assertEquals(original, restored.key)
+                assertEquals("Restored page", (restored.state as LinkPreviewState.Ready).preview.title)
+
+                oldGate.complete(Unit)
+                runCurrent()
+                assertTrue(oldReturned)
+                assertEquals(restored, slot.state.value.single())
+            } finally {
+                oldGate.complete(Unit)
+            }
         }
 
     @Test

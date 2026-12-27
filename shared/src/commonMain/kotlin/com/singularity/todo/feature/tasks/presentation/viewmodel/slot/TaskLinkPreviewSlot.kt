@@ -3,6 +3,7 @@ package com.singularity.todo.feature.tasks.presentation.viewmodel.slot
 import com.singularity.todo.core.linkpreview.HtmlPreviewUrls
 import com.singularity.todo.core.linkpreview.LinkPreviewRepository
 import com.singularity.todo.core.linkpreview.LinkPreviewSlot
+import com.singularity.todo.core.linkpreview.LinkPreviewState
 import com.singularity.todo.core.linkpreview.PreviewUrls
 import com.singularity.todo.core.ui.featureSlot.FeatureSlot
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
@@ -40,7 +41,14 @@ class TaskLinkPreviewSlot(
     private val scope: CoroutineScope,
     private val draftFlow: StateFlow<TaskDetailDraft>,
 ) : FeatureSlot<ImmutableList<TaskLinkPreviewItem>, TaskLinkPreviewIntent> {
-    private data class ActivePreview(val key: String, val owner: Job, val slot: LinkPreviewSlot)
+    private data class ActivePreview(val key: String, val url: String, val owner: Job, val slot: LinkPreviewSlot) {
+        fun item(state: LinkPreviewState): TaskLinkPreviewItem {
+            // Open the selected anchor even when its metadata came from another spelling.
+            val display =
+                if (state is LinkPreviewState.Ready) state.copy(preview = state.preview.copy(url = url)) else state
+            return TaskLinkPreviewItem(key, display)
+        }
+    }
 
     private val active = MutableStateFlow(emptyList<ActivePreview>())
     private val shown = MutableStateFlow<ImmutableList<TaskLinkPreviewItem>>(persistentListOf())
@@ -57,7 +65,7 @@ class TaskLinkPreviewSlot(
                     val retained = active.value.associateBy { it.key }
                     val keys = urls.mapTo(mutableSetOf(), PreviewUrls::keyOf)
                     retained.values.filter { it.key !in keys }.forEach { it.owner.cancel() }
-                    active.value = urls.map { url -> retained[PreviewUrls.keyOf(url)] ?: start(url) }
+                    active.value = urls.map { url -> retained[PreviewUrls.keyOf(url)]?.copy(url = url) ?: start(url) }
                 }
         }
 
@@ -70,7 +78,7 @@ class TaskLinkPreviewSlot(
                     } else {
                         combine(entries.map { it.slot.state }) { states ->
                             entries
-                                .mapIndexed { index, entry -> TaskLinkPreviewItem(entry.key, states[index]) }
+                                .mapIndexed { index, entry -> entry.item(states[index]) }
                                 .toImmutableList()
                         }
                     }
@@ -106,7 +114,7 @@ class TaskLinkPreviewSlot(
                 },
             )
         slot.refresh(url)
-        return ActivePreview(key, job, slot)
+        return ActivePreview(key, url, job, slot)
     }
 }
 

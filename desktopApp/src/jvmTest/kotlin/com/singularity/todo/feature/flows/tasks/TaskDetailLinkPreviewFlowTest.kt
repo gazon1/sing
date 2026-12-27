@@ -234,6 +234,26 @@ class TaskDetailLinkPreviewFlowTest {
             assertTextNotExists(FIRST_PAGE_TITLE)
         }
 
+    @Test
+    @DisplayName("closing Task Detail cancels its preview before another task opens")
+    fun closing_task_detail_cancels_its_preview_before_another_task_opens() =
+        runDesktopAppTest(
+            clock = TEST_CLOCK,
+            checkA11y = true,
+            overrides = module { single<PageSource> { source } },
+        ) { koin ->
+            source.hold(FIRST_URL)
+            openTask(koin, WEB_TASK)
+            waitUntil(timeoutMillis = TIMEOUT_MS) { source.requested.contains(FIRST_URL) }
+            clickScreenBack()
+            waitUntil(timeoutMillis = TIMEOUT_MS) { source.cancelled.contains(FIRST_URL) }
+
+            openTask(koin, "Read $SECOND_URL")
+            assertTextDisplayed(SECOND_PAGE_TITLE)
+            assertTextNotExists(FIRST_PAGE_TITLE)
+            assertEquals(listOf(FIRST_URL, SECOND_URL), source.requested)
+        }
+
     /**
      * Puts the title into its edit mode.
      *
