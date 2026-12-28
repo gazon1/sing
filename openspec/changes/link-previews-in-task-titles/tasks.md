@@ -25,9 +25,8 @@ Status: **active**
 
 ## Stage 3 — the screen
 
-- [x] `TaskLinkPreviewSlot` + `TaskLinkPreviewIntent` + `RefreshLinkPreview` /
-      `HideLinkPreview` intents
-- [x] `TaskDetailExtras.Ready.linkPreview`, coordinator merge and routing
+- [x] `TaskLinkPreviewSlot` + `TaskLinkPreviewIntent` + `HideLinkPreview`
+- [x] Task Detail extras, coordinator merge and routing
 - [x] `LinkPreviewCard` + `TaskLinkPreview`, drawn in the hero
 - [x] `TaskLinkPreviewSlotTest`
 
@@ -40,3 +39,14 @@ Status: **active**
 
 - [x] ADR `2026-11-14-link-preview-is-fetched-and-cached-by-address`
 - [x] This change, and its entry in `.specify/issues/`
+
+## Metadata and task-description follow-ups
+
+- [x] shared/ Pin publisher fallback and document-base semantics with offline
+      fixtures in `PageMetadataParserTest`.
+- [x] shared/ Verify local image availability and failure in
+      `LinkPreviewRepositoryTest` and `LinkPreviewCacheTest`.
+- [x] shared/ Verify ordered, bounded draft selection and cancellation in
+      `TaskLinkPreviewSlotTest`.
+- [x] desktopApp/ Verify the cover layout, compact fallback and actions in
+      `LinkPreviewCardTest`, and field integration in `TaskDetailLinkPreviewFlowTest`.

@@ -1054,37 +1054,19 @@ GATE_AREAS = (
 #: not two facts that can drift apart.
 PRODUCTION_CONFIG_AREAS = tuple(EXTERNAL_INPUT_AREAS)
 
-#: The paths that change the Pkl codegen plugin (#3798).
-#:
-#: The plugin is an INCLUDED build, and a change in it changes the build of
-#: every module that applies it. The plugin's own tests are the guarantee that
-#: it still does what it says — and a plugin that is applied but never tested
-#: is a plugin that breaks the build of everybody who applies it.
-PLUGIN_AREAS = (
-    'build-logic/',
-    'settings.gradle.kts',
-)
-
-#: The task that runs the tests of the Pkl codegen plugin.
-#:
-#: The plugin's test task is `:test` of the INCLUDED build, and a task of an
-#: included build is not addressable as `:pkl:test` from this one. The root
-#: build holds a bridge task — `:pklPluginTest` — and the bridge is the one
-#: name the plan, the CI and the developer use.
-PLUGIN_TASKS = (
-    ':pklPluginTest',
-)
-
 #: The tasks that produce the application configuration.
 #:
 #: They are named in the plan when the configuration changes, because the plan
 #: is what the developer reads: a Pkl edit that generates different Kotlin has
 #: to say that the generation is part of the answer, and not only the tests
 #: that happen to compile the result.
+#:
+#: The generation is ONE task since the external Pkl KMP plugin (#4102): it
+#: evaluates the module, writes the JSON and publishes the generated Kotlin
+#: next to it. The tasks of the deleted in-repository plugin —
+#: `evaluateAppConfig` and `generateAppConfigValues` — are gone with it.
 APP_CONFIG_TASKS = (
     ':shared:generateAppConfig',
-    ':shared:evaluateAppConfig',
-    ':shared:generateAppConfigValues',
 )
 
 #: The modules the build declares, and the paths they own.
@@ -1269,11 +1251,6 @@ def plan(paths: list[str]) -> tuple[list[str], list[str]]:
     known = MODULES
 
     for path in paths:
-        if path.startswith(PLUGIN_AREAS):
-            for task in PLUGIN_TASKS:
-                if task not in tasks:
-                    tasks.append(task)
-            reasons.append(f'{path} — the Pkl codegen plugin changed')
         if path.startswith(('proto/backup/', 'proto/sync/')):
             owner = 'shared' if path.startswith('proto/backup/') else 'sync-proto'
             modules.add(owner)

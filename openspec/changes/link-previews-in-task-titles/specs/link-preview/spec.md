@@ -8,17 +8,12 @@
 
 ### Requirement: REQ-LINKPREVIEW-001
 
-A task detail **SHALL** show a compact preview of the web address its title names,
-and the title **MUST** remain the plain text the user wrote.
-
-**Rationale:** the title is the task, and the preview is a description of something
-the title points at. Rewriting the title to carry the preview would make the task
-depend on a page that may not answer, and would lose the address the user chose.
-When the title holds several addresses, the first web address is the one previewed;
-the others stay in the title untouched.
-
-**Test coverage:** `PreviewUrlsTest` (which address, and what it is cached under),
-`TaskLinkPreviewSlotTest` (an address drives the card, an internal link does not).
+A task detail **SHALL** show up to three previews for eligible web addresses. It
+**MUST** select title links in source order first, then absolute HTTP(S) anchors
+in the description in document order, deduplicating by normalized address.
+It **MUST** track both fields as they are edited, preserve the order regardless
+of fetch completion, and discard results for removed addresses. Both fields
+**MUST** preserve their content and link interactions.
 
 #### Scenario: A title with a public link shows a card
 
@@ -27,10 +22,18 @@ the others stay in the title untouched.
 - **Then** a card appears under the title with the page's title and description
 - **And** the title still reads `Read https://example.com/a`
 
-#### Scenario: A title with no address shows nothing
+#### Scenario: A task with no address shows nothing
 
-- **Given** a task whose title is `Buy milk`
+- **Given** a task whose title is `Buy milk` and whose description has no anchor
 - **Then** no preview card is drawn
+
+#### Scenario: The title and description share an address
+
+- **Given** a title with one web address and a description with the same address followed by two more
+- **When** the task detail opens
+- **Then** the title's address appears once, followed by the other description links in order
+- **When** a link is removed from both fields
+- **Then** its card disappears and its pending result cannot restore it
 
 #### Scenario: An internal link is not previewed
 
@@ -56,14 +59,8 @@ benchmarking (`2001:2::/48`), the discarded and deprecated prefixes, and Teredo.
 address in a form that carries an IPv4 address (mapped, compatible, NAT64, 6to4) is
 judged by the address it carries, so `2002:7f00:1::` is loopback and is refused.
 
-**Known limitation — DNS rebinding.** The judgement happens before the connection,
-and the transport resolves the name again to open it. A DNS answer that changes
-between the two therefore reaches an address the fetch did not judge. Closing this
-needs a transport pinned to a judged address while keeping the name for `Host`, TLS
-SNI and certificate verification; Ktor does not expose that, and hand-writing one for
-a decorative card is the larger risk. The limitation is accepted in
-`docs/decisions/2026-11-14-link-preview-is-fetched-and-cached-by-address.md`; a
-deployment that needs the stronger property must add the pinned transport.
+The connection uses a resolver that enforces the same public-address policy.
+See ADR `2026-12-11-link-preview-dns-pinning-has-a-supported-seam`.
 
 **Test coverage:** `PublicAddressesTest` (every spelling of a private address, and the
 non-global blocks inside global unicast), `PublicAddressesOracleTest` (the policy
@@ -226,3 +223,39 @@ preview type has no field for an inferred summary, so there is nothing to send.
 - **When** the preview is produced
 - **Then** the card shows only what the page said about itself, and no model is
   called
+
+### Requirement: REQ-LINKPREVIEW-008
+
+Previews **SHALL** select title and description from the first usable publisher
+source in this order: Open Graph, Twitter, then standard HTML. Images **SHALL**
+use the first usable Open Graph image group, with a paired HTTPS alternative
+preferred within that group, then Twitter image and Twitter image source.
+Relative images **MUST** resolve against the document base, which is the first
+usable HTTP(S) base in the head or the final response address as a fallback.
+
+#### Scenario: A redirected page declares a base and a canonical address
+
+- **Given** the final response has an HTML base, a canonical link on another host, and a relative Open Graph image
+- **When** its preview is built
+- **Then** the image is resolved with the HTML base and the preview remains cached under the requested address
+
+#### Scenario: The higher-priority publisher fields are unusable
+
+- **Given** blank Open Graph text and a malformed Open Graph image alongside usable Twitter fields
+- **When** its preview is built
+- **Then** the usable text and image are selected from the Twitter fields
+
+### Requirement: REQ-LINKPREVIEW-009
+
+The shared preview card **SHALL** show a bounded landscape cover above its
+metadata when a current local image decodes. Missing or undecodable images
+**MUST** leave a compact text card. Opening the page and hiding the preview
+**MUST** be distinct actions.
+
+#### Scenario: An image becomes available after its metadata
+
+- **Given** a preview has already shown the site's metadata
+- **When** its current image is available in the local cache and decodes
+- **Then** a cropped, bounded landscape cover appears above the text
+- **When** the person taps the hide control
+- **Then** the card is dismissed without opening the page

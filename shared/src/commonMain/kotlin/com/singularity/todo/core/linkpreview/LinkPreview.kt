@@ -41,8 +41,8 @@ sealed interface LinkPreviewState {
     /** The metadata is being read. */
     data object Loading : LinkPreviewState
 
-    /** The page answered, or the cache held a previous answer. */
-    data class Ready(val preview: LinkPreview) : LinkPreviewState
+    /** The metadata and the optional local file currently owned by its cache entry. */
+    data class Ready(val preview: LinkPreview, val image: LocalPreviewImage? = null) : LinkPreviewState
 
     /**
      * The page could not be read.
@@ -55,3 +55,6 @@ sealed interface LinkPreviewState {
     /** The user dismissed the preview for this address. */
     data object Hidden : LinkPreviewState
 }
+
+/** A local file and its in-process write version, so overwrites trigger a new decode. */
+data class LocalPreviewImage(val path: String, val version: Long)

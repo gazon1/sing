@@ -38,10 +38,6 @@ import unittest
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent.parent
 SHARED_BUILD = ROOT / "shared" / "build.gradle.kts"
-PLUGIN = (
-    ROOT / "build-logic" / "pkl" / "src" / "main" / "kotlin" / "com" / "singularity"
-    / "todo" / "pkl" / "PklCodegenPlugin.kt"
-)
 ANDROID_BUILD = ROOT / "androidApp" / "build.gradle.kts"
 DEBUG_MANIFEST = ROOT / "androidApp" / "src" / "debug" / "AndroidManifest.xml"
 RELEASE_MANIFEST = ROOT / "androidApp" / "src" / "release" / "AndroidManifest.xml"
@@ -78,12 +74,11 @@ class TheGeneratedConfigurationTest(unittest.TestCase):
 
     def setUp(self):
         self.text = SHARED_BUILD.read_text(encoding="utf-8")
-        self.plugin = PLUGIN.read_text(encoding="utf-8")
 
     def test_the_generated_configuration_is_registered_on_the_common_source_set(self):
-        block = _block(self.text, "pklCodegen {")
+        block = _block(self.text, "pklCodegens {")
 
-        self.assertIsNotNone(block, "the build declares no pklCodegen block")
+        self.assertIsNotNone(block, "the build declares no pklCodegens block")
         self.assertIn(
             'sourceSets.add("commonMain")',
             block,
@@ -102,20 +97,32 @@ class TheGeneratedConfigurationTest(unittest.TestCase):
         The check names the tree of the APPLICATION CONFIGURATION and not every
         generated tree: the Wire plugin registers a generated directory of its
         own in the same build script, and that one is a different contract.
+
+        The plugin is EXTERNAL since #4102, and its source is not in this
+        repository. What this repository CAN prove is the half it owns: the
+        build script registers no generated directory of its own, and the
+        registration is the plugin's — the plugin is applied by its id, and the
+        in-repository implementation is not applied any more.
         """
 
-        self.assertEqual(
-            len(re.findall(r"kotlin\.srcDir\(", self.plugin)),
-            2,
-            "the plugin does not register the generated types and the generated values "
-            "- the generated tree is registered twice, or not at all",
-        )
         self.assertEqual(
             re.findall(r"kotlin\.srcDir\([^)]*(?:appConfig|app-config|pkl|generated[\"')])", self.text),
             [],
             "the build script registers the generated configuration of the application "
             "of its own - the "
             "registration belongs to the plugin, and a second one is a second contract",
+        )
+        self.assertIn(
+            'id("dev.gazon1.pkl-kmp")',
+            self.text,
+            "the build does not apply the external Pkl plugin - the registration of the "
+            "generated tree belongs to it, and nothing else registers it",
+        )
+        self.assertNotIn(
+            'id("singularity.pkl")',
+            self.text,
+            "the build still applies the in-repository plugin - two implementations of one "
+            "integration are two answers to the question 'what may this read'",
         )
 
 

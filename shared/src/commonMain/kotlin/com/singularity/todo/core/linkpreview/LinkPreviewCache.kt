@@ -7,9 +7,20 @@ import androidx.datastore.preferences.core.edit
 import com.singularity.todo.core.datastore.catchDataStoreIoError
 import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.files.FileSystem
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import okio.ByteString
+import okio.ByteString.Companion.encodeUtf8
 
 /**
  * The preview cache: one entry per address, and one image per entry that has one.
@@ -76,6 +87,12 @@ class LinkPreviewCache(
     data class PutOutcome(val evicted: Int)
 
     private val codec = PreviewRecordCodec()
+    private val filesAndEntries = Mutex()
+
+    // A cover interrupted after metadata was published can resume within the freshness window.
+    private val pendingImages = mutableMapOf<String, PendingImage>()
+    private val imageVersions = MutableStateFlow(emptyMap<String, Long>())
+    private var latestImageVersion = 0L
 
     /** The cached entry for [key], or null when there is none. Never fetches. */
     fun observe(key: String): Flow<LinkPreview?> =
@@ -91,6 +108,37 @@ class LinkPreviewCache(
 
     /** Whether there is a stored entry at all, stale or fresh. */
     suspend fun cached(key: String): LinkPreview? = observe(key).first()
+
+    /** Re-read when the metadata changes or its image write finishes. */
+    internal fun observeReady(key: String): Flow<LinkPreviewState.Ready?> =
+        combine(observe(key).distinctUntilChanged(), imageVersions.map { it[key] }.distinctUntilChanged()) { _, _ ->
+            ready(key)
+        }.distinctUntilChanged()
+
+    internal suspend fun ready(key: String): LinkPreviewState.Ready? =
+        filesAndEntries.withLock {
+            cached(key)?.let { preview ->
+                LinkPreviewState.Ready(
+                    preview,
+                    preview.imageUrl
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let { imagePathOrNull(key) }
+                        ?.let { LocalPreviewImage(it, imageVersions.value[key] ?: 0L) },
+                )
+            }
+        }
+
+    internal suspend fun pendingImageUrl(key: String): String? = filesAndEntries.withLock { pendingImages[key]?.url }
+
+    internal suspend fun discardPendingImage(
+        key: String,
+        expectedImageUrl: String,
+    ) {
+        filesAndEntries.withLock {
+            currentCoroutineContext().ensureActive()
+            pendingImages.remove(key, expectedImageUrl.pendingImage())
+        }
+    }
 
     /** Whether the entry for [key] was read recently enough to leave alone. */
     suspend fun isFresh(key: String): Boolean {
@@ -108,25 +156,51 @@ class LinkPreviewCache(
      * "these addresses went" would have to remember to turn an address back into a key,
      * and the first version of this got that wrong and leaked every evicted file.
      */
-    suspend fun put(preview: LinkPreview): PutOutcome {
+    suspend fun put(preview: LinkPreview): PutOutcome =
+        filesAndEntries.withLock {
+            val caller = currentCoroutineContext()
+            caller.ensureActive()
+            // DataStore can commit before its caller resumes. Finish the matching
+            // cover bookkeeping and deletions even if that caller is cancelled.
+            val outcome = withContext(NonCancellable) { writeEntry(preview) }
+            caller.ensureActive()
+            outcome
+        }
+
+    private suspend fun writeEntry(preview: LinkPreview): PutOutcome {
         var evictedKeys = emptyList<String>()
-        var replacedImage = false
+        var pendingImage: PendingImage? = null
         val key = PreviewUrls.keyOf(preview.url)
+        val entry = preview.clamped()
         dataStore.edit { prefs ->
             val previous = prefs[codec.entryKey(key)]?.let(codec::decode)
-            prefs[codec.entryKey(key)] = codec.encode(preview.clamped())
-            replacedImage = previous != null && previous.imageUrl != preview.imageUrl
+            // If the old file cannot be removed, keep the new text and leave the
+            // image absent so that file cannot be read for the replacement entry.
+            val current =
+                if (previous?.imageUrl == preview.imageUrl || deleteImage(key)) {
+                    entry
+                } else {
+                    entry.copy(imageUrl = null)
+                }
+            prefs[codec.entryKey(key)] = codec.encode(current)
+            pendingImage = preview.imageUrl?.takeUnless { current.imageUrl.isNullOrBlank() }?.pendingImage()
             evictedKeys = evictOldest(prefs)
         }
-        if (replacedImage) deleteImage(key)
+        val image = pendingImage
+        if (image == null) pendingImages.remove(key) else pendingImages[key] = image
+        val evicted = evictedKeys.toSet()
+        pendingImages.keys.removeAll(evicted)
+        imageVersions.value -= evicted
         for (evictedKey in evictedKeys) deleteImage(evictedKey)
         return PutOutcome(evicted = evictedKeys.size)
     }
 
-    /** Deletes [key]'s image. A missing file and a failed delete are both fine. */
-    private suspend fun deleteImage(key: String) {
-        runCatchingCancellable { fileSystem.delete(imagePath(key)) }
-    }
+    /** True when no old file remains. An already absent file counts as removed. */
+    private suspend fun deleteImage(key: String): Boolean =
+        runCatchingCancellable {
+            val path = imagePath(key)
+            fileSystem.delete(path) || !fileSystem.exists(path)
+        }.getOrDefault(false)
 
     /**
      * Drops the oldest records once there are more than [MAX_ENTRIES].
@@ -152,55 +226,45 @@ class LinkPreviewCache(
                 }
         val dropped = entries.sortedBy { it.second }.take((entries.size - MAX_ENTRIES).coerceAtLeast(0))
         dropped.forEach { (key, _) -> prefs.remove(codec.entryKey(key)) }
-        evictOldestDismissals(prefs)
+        evictOldestDismissals(prefs, codec)
         return dropped.map { it.first }
     }
 
-    /** Drops dismissal records past the bound; see [evictOldest]. */
-    private fun evictOldestDismissals(prefs: MutablePreferences) {
-        val hidden = prefs.asMap().keys.filter { codec.isHiddenKey(it) }
-        if (hidden.size <= MAX_ENTRIES) return
-        // There is no timestamp on a dismissal; the key order is the only order there is,
-        // and this bound is loose enough that it does not matter which end goes.
-        hidden
-            .sortedBy { it.name }
-            .take(hidden.size - MAX_ENTRIES)
-            .forEach { prefs.remove(it) }
-    }
-
     /**
-     * [preview] with each field cut to a size the card can hold.
-     *
-     * A page is untrusted input, and a title is not bounded by the standard: a page may
-     * state a description of a megabyte, and storing it would put a megabyte in the
-     * settings file for a card that shows two lines. The limits are generous relative to
-     * what the card renders, so trimming is invisible in ordinary use.
+     * Publishes a complete image only while [key] still expects [expectedImageUrl].
      */
-    private fun LinkPreview.clamped(): LinkPreview =
-        copy(
-            title = title.take(MAX_TITLE_CHARS),
-            siteName = siteName?.take(MAX_SITE_CHARS),
-            description = description?.take(MAX_DESCRIPTION_CHARS),
-            imageUrl = imageUrl?.take(MAX_URL_CHARS),
-        )
-
-    /**
-     * Stores the image bytes for [key] and returns the local path.
-     *
-     * The path is derived from the key rather than stored: one image per address, and a
-     * re-fetch overwrites it, so a stale file cannot outlive the entry it belongs to and
-     * nothing has to track it separately.
-     */
-    suspend fun putImage(
+    internal suspend fun putImage(
         key: String,
+        expectedImageUrl: String,
         bytes: ByteArray,
-    ): String =
-        runCatchingCancellable {
+    ): String? =
+        filesAndEntries.withLock {
+            val caller = currentCoroutineContext()
+            caller.ensureActive()
+            if (pendingImages[key] != expectedImageUrl.pendingImage() ||
+                cached(key)?.imageUrl != expectedImageUrl.take(MAX_URL_CHARS)
+            ) {
+                return@withLock null
+            }
             fileSystem.ensureDir(imageDir)
+            caller.ensureActive()
             val path = imagePath(key)
-            fileSystem.writeBytes(path, bytes)
+            val temporary = "$path.tmp"
+            try {
+                fileSystem.writeBytes(temporary, bytes)
+                caller.ensureActive()
+                withContext(NonCancellable) {
+                    fileSystem.move(temporary, path)
+                    pendingImages.remove(key)
+                    latestImageVersion += 1
+                    imageVersions.value += key to latestImageVersion
+                }
+            } finally {
+                withContext(NonCancellable) { runCatchingCancellable { fileSystem.delete(temporary) } }
+            }
+            caller.ensureActive()
             path
-        }.getOrThrow()
+        }
 
     /** The local image for [key], or null when none was stored. */
     suspend fun imagePathOrNull(key: String): String? =
@@ -229,7 +293,7 @@ class LinkPreviewCache(
     suspend fun hide(key: String) {
         dataStore.edit { prefs ->
             prefs[codec.hiddenKey(key)] = HIDDEN
-            evictOldestDismissals(prefs)
+            evictOldestDismissals(prefs, codec)
         }
     }
 
@@ -266,3 +330,36 @@ class LinkPreviewCache(
         private const val HIDDEN = "1"
     }
 }
+
+private data class PendingImage(val url: String?, val fullUrlDigest: ByteString?)
+
+/** Match the full URL on the first fetch without retaining oversized URLs for retries. */
+private fun String.pendingImage(): PendingImage =
+    if (length <= LinkPreviewCache.MAX_URL_CHARS) {
+        PendingImage(url = this, fullUrlDigest = null)
+    } else {
+        PendingImage(url = null, fullUrlDigest = encodeUtf8().sha256())
+    }
+
+/** Drops dismissal records past the cache bound. */
+private fun evictOldestDismissals(
+    prefs: MutablePreferences,
+    codec: PreviewRecordCodec,
+) {
+    val hidden = prefs.asMap().keys.filter { codec.isHiddenKey(it) }
+    if (hidden.size <= LinkPreviewCache.MAX_ENTRIES) return
+    // Dismissals have no timestamp, so key order determines which ones go.
+    hidden
+        .sortedBy { it.name }
+        .take(hidden.size - LinkPreviewCache.MAX_ENTRIES)
+        .forEach { prefs.remove(it) }
+}
+
+/** A copy with fields limited to the size the card can hold. */
+private fun LinkPreview.clamped(): LinkPreview =
+    copy(
+        title = title.take(LinkPreviewCache.MAX_TITLE_CHARS),
+        siteName = siteName?.take(LinkPreviewCache.MAX_SITE_CHARS),
+        description = description?.take(LinkPreviewCache.MAX_DESCRIPTION_CHARS),
+        imageUrl = imageUrl?.take(LinkPreviewCache.MAX_URL_CHARS),
+    )
