@@ -29,13 +29,22 @@ data class StoredPreviewImage(val id: String, val sizeBytes: Long)
  * than allowed to overwrite. A published image is therefore never changed under the
  * feet of a reader: a new picture is a new file, and the old one is deleted only
  * after the metadata has stopped pointing at it.
+ *
+ * ## An id is a name, not a path
+ *
+ * An id names one file inside the storage's directory. An id that is not a plain
+ * file name — one that carries a separator, that steps out of the directory, that is
+ * absolute — names nothing here: the storage refuses it rather than reaching a file
+ * that belongs to somebody else. A refused id is never repaired into a valid one.
  */
 interface PreviewImageStorage {
     /**
      * Writes [bytes] as the image [imageId].
      *
      * @return `true` when the file was written, `false` when the id was already taken —
-     *   in which case nothing was written and nothing was changed.
+     *   in which case nothing was written and nothing was changed — or when the id is
+     *   not a file name at all, which is refused the same way: nothing is written and
+     *   nothing is changed.
      */
     suspend fun write(
         imageId: String,
@@ -45,16 +54,23 @@ interface PreviewImageStorage {
     /**
      * Deletes the image [imageId].
      *
-     * @return `true` when a file was there and is gone now, `false` when there was none.
+     * @return `true` when a file was there and is gone now, `false` when there was none
+     *   — or when the id names no file here.
      */
     suspend fun delete(imageId: String): Boolean
 
     /** Every image the storage holds, with the size of each. */
     suspend fun list(): List<StoredPreviewImage>
 
-    /** Whether the image [imageId] is there. */
+    /** Whether the image [imageId] is there. An id that is not a file name names no image. */
     suspend fun exists(imageId: String): Boolean
 
-    /** The path the image loader reads [imageId] from. */
+    /**
+     * The path the image loader reads [imageId] from.
+     *
+     * @throws IllegalArgumentException when the id is not a file name — there is no
+     *   path to give for it, and a path that pointed somewhere else would be worse
+     *   than no path at all.
+     */
     fun pathOf(imageId: String): String
 }

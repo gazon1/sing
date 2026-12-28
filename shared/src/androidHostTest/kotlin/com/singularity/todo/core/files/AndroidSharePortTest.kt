@@ -94,4 +94,18 @@ class AndroidSharePortTest {
 
         assertTrue("the refusal was not reported: $outcome", outcome is ShareOutcome.Failed)
     }
+
+    @Test
+    fun `a chooser that fails in a way nobody expected is reported as a failure`() {
+        val context = RecordingContext(application, failure = IllegalStateException("the chooser could not be shown"))
+        val port = AndroidSharePort(context)
+
+        val outcome = port.shareText("Pay the rent", "Pay the rent")
+
+        assertTrue("the failure was not reported: $outcome", outcome is ShareOutcome.Failed)
+        assertTrue(
+            "the reason was lost: ${(outcome as ShareOutcome.Failed).reason}",
+            (outcome as ShareOutcome.Failed).reason.contains("the chooser could not be shown"),
+        )
+    }
 }

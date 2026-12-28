@@ -43,6 +43,15 @@ import okio.Sink
  * behind belongs to nobody, so it is removed on the way out. A write that is
  * cancelled is a failed write as well — and the cancellation reaches the caller as
  * a cancellation rather than as an ordinary error.
+ *
+ * ## An id is a name, not a path
+ *
+ * An id names one file in the storage's directory, and nothing else. So an id that
+ * carries a separator, that steps out of the directory, that is absolute, or that
+ * carries a character the platform reads as something other than a name is refused
+ * before any file is touched: a metadata entry that was corrupted must not be able
+ * to reach a file outside this directory. A refused id is never repaired into a
+ * valid one — a repaired id would name somebody else's file.
  */
 class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val directory: Path) : PreviewImageStorage {
     private val log: Logger = Logger.withTag("PreviewImageStorage")
@@ -51,8 +60,8 @@ class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val di
         imageId: String,
         bytes: ByteArray,
     ): Boolean {
+        val path = pathOfIdOrNull(imageId) ?: return false
         fileSystem.createDirectories(directory)
-        val path = pathOfId(imageId)
         return writeTo(path, bytes)
     }
 
@@ -224,7 +233,7 @@ class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val di
     }
 
     override suspend fun delete(imageId: String): Boolean {
-        val path = pathOfId(imageId)
+        val path = pathOfIdOrNull(imageId) ?: return false
         // Okio's `delete` answers nothing, so the question "was there one?" is
         // asked first: the caller wants to know whether a file went away, not
         // whether the request was understood.
@@ -244,12 +253,60 @@ class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val di
         }
     }
 
-    override suspend fun exists(imageId: String): Boolean = fileSystem.exists(pathOfId(imageId))
+    override suspend fun exists(imageId: String): Boolean {
+        val path = pathOfIdOrNull(imageId) ?: return false
+        return fileSystem.exists(path)
+    }
 
     override fun pathOf(imageId: String): String = pathOfId(imageId).toString()
 
-    /** The file's own path — Okio's type, not the string the image loader wants. */
-    private fun pathOfId(imageId: String): Path = directory / "$imageId$SUFFIX"
+    /**
+     * The file's own path — Okio's type, not the string the image loader wants.
+     *
+     * The id is checked before the path is built, and the path is checked once it
+     * is built: the file it names has to be inside the storage's directory, and
+     * there is no second answer to give for an id that is not a file name.
+     */
+    private fun pathOfId(imageId: String): Path {
+        require(isImageIdName(imageId)) {
+            "A preview image id must name one file inside the storage directory"
+        }
+        val path = directory / "$imageId$SUFFIX"
+        require(path.parent == directory) {
+            "A preview image id must name one file inside the storage directory"
+        }
+        return path
+    }
+
+    /**
+     * The path of [imageId], or null when the id is not the name of a file here.
+     *
+     * A refused id is written down: an id that is not a file name comes from
+     * metadata that was corrupted somewhere else, and a storage that silently
+     * ignores it hides that.
+     */
+    private fun pathOfIdOrNull(imageId: String): Path? {
+        if (!isImageIdName(imageId)) {
+            log.w { "A preview image id that is not the name of a file was refused" }
+            return null
+        }
+        return pathOfId(imageId)
+    }
+
+    /**
+     * Whether [imageId] is the name of one file and nothing else.
+     *
+     * A name may not be empty, may not be a step out of the directory ("." and
+     * ".."), may not carry a separator — the platform's own or the other one, which
+     * is a separator on some platforms and a letter on others — may not be
+     * absolute, and may not carry a character the platform reads as something other
+     * than a name: a drive letter, a control character, a null.
+     */
+    private fun isImageIdName(imageId: String): Boolean =
+        imageId.isNotEmpty() &&
+            imageId != "." &&
+            imageId != ".." &&
+            imageId.none { it == '/' || it == '\\' || it == ':' || it.isISOControl() }
 
     private companion object {
         /** The one suffix every image file carries, so a stray file is not read as one. */

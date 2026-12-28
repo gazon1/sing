@@ -43,7 +43,30 @@ class AndroidSharePort(private val context: Context) : SharePort {
             // The chooser was refused by the platform — a locked-down profile, a
             // missing permission, a policy that forbids handing text out. The caller
             // is told what happened rather than left with a share that did nothing.
-            ShareOutcome.Failed(failure.message ?: "The system refused the share")
+            ShareOutcome.Failed(reasonOf(failure, "The system refused the share"))
+        } catch (failure: RuntimeException) {
+            // Any other failure of the platform's own handoff — a window that cannot
+            // host the chooser, a device in a state the chooser cannot be shown in —
+            // is a share that did not happen. The port promises an outcome, so the
+            // failure is the outcome: it is reported to the caller that is waiting
+            // for a message to show, rather than thrown at it.
+            //
+            // An `Error` is not caught: a failure of that kind is not something the
+            // process can be expected to keep running through, and pretending
+            // otherwise would hide it.
+            ShareOutcome.Failed(reasonOf(failure, "The system could not share the text"))
         }
     }
+
+    /**
+     * What the user is told when the handoff failed.
+     *
+     * The reason the platform gave is kept whenever there is one: a share that
+     * failed for a reason nobody can read is a share nobody can act on. When the
+     * failure has no words of its own, the fallback says what happened.
+     */
+    private fun reasonOf(
+        failure: Throwable,
+        fallback: String,
+    ): String = failure.message?.takeIf { it.isNotBlank() } ?: fallback
 }

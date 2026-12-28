@@ -41,16 +41,18 @@ import kotlin.test.assertTrue
 class OkioPreviewImageStorageTest {
     private val fileSystem = FileSystem.SYSTEM
 
-    private fun storage(): OkioPreviewImageStorage {
-        val directory = Files.createTempDirectory("preview-image-test").toString().toPath()
-        return OkioPreviewImageStorage(fileSystem = fileSystem, directory = directory)
-    }
+    /** A directory of its own for one test, thrown away with the test. */
+    private fun tempDirectory(): Path = Files.createTempDirectory("preview-image-test").toString().toPath()
+
+    /** The storage on a directory the test can look at. */
+    private fun storageIn(directory: Path): OkioPreviewImageStorage =
+        OkioPreviewImageStorage(fileSystem = fileSystem, directory = directory)
+
+    private fun storage(): OkioPreviewImageStorage = storageIn(tempDirectory())
 
     /** The same storage, on a filesystem that fails where it is told to. */
-    private fun storage(fs: FileSystem): OkioPreviewImageStorage {
-        val directory = Files.createTempDirectory("preview-image-test").toString().toPath()
-        return OkioPreviewImageStorage(fileSystem = fs, directory = directory)
-    }
+    private fun storage(fs: FileSystem): OkioPreviewImageStorage =
+        OkioPreviewImageStorage(fileSystem = fs, directory = tempDirectory())
 
     @Test
     fun `a written image is on disk with the bytes that were given`() =
@@ -283,6 +285,116 @@ class OkioPreviewImageStorageTest {
 
             assertEquals("the write was cancelled", failure.message, "the cancellation is the failure the caller hears")
             assertFalse(sut.exists("img-1"), "a cancelled write must leave no file behind")
+        }
+
+    // ─── The boundary of the id ──────────────────────────────────────────
+
+    @Test
+    fun `an empty id names nothing and is refused`() =
+        runTest {
+            val sut = storage()
+
+            assertFalse(sut.write("", byteArrayOf(1, 2, 3)), "an empty id is not a file name")
+            assertEquals(emptyList(), sut.list(), "nothing was written under an empty id")
+        }
+
+    @Test
+    fun `an id that climbs out of the directory is refused`() =
+        runTest {
+            val root = tempDirectory()
+            val sut = storageIn(root / "images")
+            val outside = root / "escape.img"
+
+            assertFalse(sut.write("../escape", byteArrayOf(1, 2, 3)), "the id climbs out of the directory")
+            assertFalse(fileSystem.exists(outside), "the write went outside the storage directory")
+            assertEquals(emptyList(), sut.list())
+        }
+
+    @Test
+    fun `an id that climbs out with a windows separator is refused`() =
+        runTest {
+            val root = tempDirectory()
+            val sut = storageIn(root / "images")
+
+            assertFalse(sut.write("..\\escape", byteArrayOf(1, 2, 3)), "the id climbs out with a backslash")
+            assertFalse(fileSystem.exists(root / "escape.img"), "the write went outside the storage directory")
+            assertEquals(emptyList(), sut.list(), "nothing was written under a climbing id")
+        }
+
+    @Test
+    fun `an absolute path is refused as an id`() =
+        runTest {
+            val root = tempDirectory()
+            val sut = storageIn(root / "images")
+            val outside = root / "absolute.img"
+
+            assertFalse(sut.write(outside.toString(), byteArrayOf(1, 2, 3)), "a path is not an id")
+            assertFalse(fileSystem.exists(outside), "the write went outside the storage directory")
+        }
+
+    @Test
+    fun `an id that carries a directory separator is refused`() =
+        runTest {
+            val root = tempDirectory()
+            val sut = storageIn(root / "images")
+
+            assertFalse(sut.write("nested/img", byteArrayOf(1, 2, 3)), "a separator is not part of an id")
+            assertFalse(fileSystem.exists(root / "images" / "nested"), "the write made a directory of its own")
+            assertEquals(emptyList(), sut.list())
+        }
+
+    @Test
+    fun `a delete cannot reach a file outside the storage directory`() =
+        runTest {
+            val root = tempDirectory()
+            val sut = storageIn(root / "images")
+            val outside = root / "secret.img"
+            // The storage directory has to be there: a path that climbs out of a
+            // directory that does not exist reaches nothing, and the test would
+            // prove nothing.
+            sut.write("img-1", byteArrayOf(1, 2, 3))
+            fileSystem.write(outside) { writeUtf8("not ours to delete") }
+
+            val deleted = sut.delete("../secret")
+
+            assertFalse(deleted, "a climbing id deletes nothing")
+            assertTrue(fileSystem.exists(outside), "the file outside the directory is still there")
+            fileSystem.delete(outside)
+        }
+
+    @Test
+    fun `an existence check cannot reach a file outside the storage directory`() =
+        runTest {
+            val root = tempDirectory()
+            val sut = storageIn(root / "images")
+            val outside = root / "secret.img"
+            // The storage directory has to be there: a path that climbs out of a
+            // directory that does not exist reaches nothing, and the test would
+            // prove nothing.
+            sut.write("img-1", byteArrayOf(1, 2, 3))
+            fileSystem.write(outside) { writeUtf8("not ours to look for") }
+
+            assertFalse(sut.exists("../secret"), "a climbing id finds nothing")
+            fileSystem.delete(outside)
+        }
+
+    @Test
+    fun `a path is not handed out for an id that is not a file name`() =
+        runTest {
+            val sut = storage()
+
+            assertFailsWith<IllegalArgumentException> { sut.pathOf("../escape") }
+            assertFailsWith<IllegalArgumentException> { sut.pathOf("") }
+        }
+
+    @Test
+    fun `an ordinary id still works after the ids that are refused`() =
+        runTest {
+            val sut = storage()
+
+            assertTrue(sut.write("img-1", byteArrayOf(1, 2, 3)))
+            assertTrue(sut.exists("img-1"))
+            assertTrue(sut.delete("img-1"))
         }
 }
 
