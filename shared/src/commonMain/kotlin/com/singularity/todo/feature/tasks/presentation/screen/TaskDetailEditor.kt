@@ -3,6 +3,7 @@ package com.singularity.todo.feature.tasks.presentation.screen
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -10,7 +11,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.attachments.Attachment
 import com.singularity.todo.core.files.FilePickPurpose
 import com.singularity.todo.core.files.rememberAppFilePicker
-import com.singularity.todo.core.linkpreview.LinkPreviewState
 import com.singularity.todo.core.notifications.NotificationPermissionRequester
 import com.singularity.todo.core.notifications.NotificationSettingsPort
 import com.singularity.todo.core.notifications.rememberNotificationPermissionRequester
@@ -124,29 +124,15 @@ internal fun TaskDetailEditor(
         onDescriptionChange = {
             coordinator.onIntent(TaskDetailIntent.Domain.DescriptionChanged(it))
         },
-        // The preview of the address in the title.
-        //
-        // The refresh is keyed by the address, not fired unconditionally:
-        // `LaunchedEffect` re-runs when the key changes, and the cache
-        // answers a fresh entry without a request — so opening the task
-        // once costs one fetch, and editing the title costs one per
-        // *different* address. Nothing is fetched on recomposition.
         heroExtra = {
-            val preview =
-                when (val ex = state.extras) {
-                    is TaskDetailExtras.Unresolved -> LinkPreviewState.None
-                    is TaskDetailExtras.Ready -> ex.linkPreview
-                }
-            val url = remember(ui.titleDraft.value) { taskDetailLinkPreviewUrl(ui.titleDraft.value) }
-            LaunchedEffect(url) {
-                if (url != null) {
-                    coordinator.onIntent(TaskDetailIntent.Domain.RefreshLinkPreview)
+            (state.extras as? TaskDetailExtras.Ready)?.linkPreviews?.forEach { preview ->
+                key(preview.key) {
+                    LinkPreview(
+                        state = preview.state,
+                        onHide = { coordinator.onIntent(TaskDetailIntent.Domain.HideLinkPreview(preview.key)) },
+                    )
                 }
             }
-            LinkPreview(
-                state = preview,
-                onHide = { coordinator.onIntent(TaskDetailIntent.Domain.HideLinkPreview) },
-            )
         },
         callbacks = taskDetailEditorCallbacks(editorState, banner, onBack = flushAndGoBack),
         // The handles the back asks through: the last keystroke has to reach the

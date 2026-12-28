@@ -64,7 +64,9 @@ tags:
     text: "BackupContentTag"
 
 # The checklist section is closed until its header is tapped: a section that
-# hides its rows is not a section whose rows are there.
+# hides its rows is not a section whose rows are there. An open section grows
+# past the bottom of the screen, so the row is scrolled into view after the
+# header is tapped -- the way the attachments section below is read.
 - scrollUntilVisible:
     element:
       id: task_checklist_section
@@ -72,6 +74,11 @@ tags:
     timeout: 8000
 - tapOn:
     id: task_checklist_section
+- scrollUntilVisible:
+    element:
+      id: checklist_item_backupcontentstep
+    direction: DOWN
+    timeout: 8000
 - extendedWaitUntil:
     visible:
       id: checklist_item_backupcontentstep
@@ -157,6 +164,11 @@ tags:
     timeout: 8000
 - tapOn:
     id: task_checklist_section
+- scrollUntilVisible:
+    element:
+      id: checklist_item_backupcontentstep
+    direction: DOWN
+    timeout: 8000
 - extendedWaitUntil:
     visible:
       id: checklist_item_backupcontentstep

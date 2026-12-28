@@ -41,7 +41,6 @@ import kotlinx.datetime.LocalTime
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import org.junit.jupiter.api.Tag as JUnitTag
@@ -138,15 +137,6 @@ class TaskDetailEditorProjectionTest {
         assertEquals(ReminderOffsetState.Unknown(7), model.reminderState)
         assertTrue(model.notificationsEnabled)
         assertTrue(model.moreParameters.isEmpty())
-    }
-
-    @Test
-    fun `link preview url uses primary url in title`() {
-        assertEquals(
-            "https://example.test/path",
-            taskDetailLinkPreviewUrl("See https://example.test/path now"),
-        )
-        assertNull(taskDetailLinkPreviewUrl("No links here"))
     }
 
     @Test

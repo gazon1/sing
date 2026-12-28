@@ -35,15 +35,17 @@ sealed interface TaskDetailExtras {
         val proposals: ImmutableList<AiProposal> = persistentListOf(),
         val proposalFailures: ImmutableMap<ProposalItemId, String> = persistentMapOf(),
         /**
-         * The link preview under the title.
+         * Previews under the title, in title-then-description source order.
          *
          * Folded in here rather than added as an eleventh input to the coordinator's
          * combine: this partition exists to keep that combine bounded, and a preview is
          * another slice of "the rest of the screen", not a sixth top-level concern.
          */
-        val linkPreview: LinkPreviewState = LinkPreviewState.None,
+        val linkPreviews: ImmutableList<TaskLinkPreviewItem> = persistentListOf(),
     ) : TaskDetailExtras
 }
+
+data class TaskLinkPreviewItem(val key: String, val state: LinkPreviewState)
 
 /**
  * Whether the task-detail screen should offer first-run scaffolding.
