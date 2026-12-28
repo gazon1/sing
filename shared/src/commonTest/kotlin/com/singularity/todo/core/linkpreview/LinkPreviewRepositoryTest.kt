@@ -815,4 +815,44 @@ class LinkPreviewRepositoryTest {
             assertTrue(answer is LinkPreviewState.Ready)
             assertEquals("The new title", (answer as LinkPreviewState.Ready).preview.title)
         }
+
+    @Test
+    fun `an entry evicted while its cover is in flight never gets the cover`() =
+        runTest {
+            val imageUrl = "https://example.com/cover.png"
+            val source = FakeSource(mapOf(url to html), mapOf(imageUrl to byteArrayOf(1, 2, 3)))
+            val gate = CompletableDeferred<Unit>().also { source.holds[imageUrl] = it }
+            val files = FakePreviewImageStorage()
+            val cache = LinkPreviewCache(MemoryPreferences(), files, clock)
+            val repo = repository(source, cache = cache)
+
+            val refresh = async { repo.refresh(url) }
+            runCurrent()
+
+            // The page is stored, and the cover is on the wire.
+            assertNotNull(cache.cached(url))
+
+            // The entry is pushed out by the bound while the cover is in flight.
+            clock.advance(kotlin.time.Duration.parse("1h"))
+            repeat(LinkPreviewCache.MAX_ENTRIES) { index ->
+                cache.put(
+                    LinkPreview(
+                        url = "https://example.com/$index",
+                        siteName = "Example",
+                        title = "A page",
+                        description = null,
+                        imageUrl = null,
+                        fetchedAt = clock.now().toEpochMilliseconds(),
+                    ),
+                )
+                clock.advance(kotlin.time.Duration.parse("1h"))
+            }
+            assertNull(cache.cached(url), "the entry must be gone before the cover arrives")
+
+            gate.complete(Unit)
+            refresh.await()
+
+            assertTrue(files.ids().isEmpty(), "a cover for an entry that is gone must not be written")
+            assertNull(cache.cached(url), "the entry that was evicted is not brought back by the cover")
+        }
 }

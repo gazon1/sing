@@ -232,9 +232,14 @@ class LinkPreviewCache(
                     imageUrl = entry.imageUrl,
                     fetchedAt = entry.fetchedAt,
                     imageId = if (samePicture) previous.imageId else null,
-                    // The clock may have gone backwards; a stamp in the future is
-                    // re-based by the sweep rather than trusted.
-                    lastAccessedAt = maxOf(previous?.lastAccessedAt ?: now, now),
+                    // A refresh is not a use. The entry keeps the stamp of the last
+                    // time it was really used, so a page that is fetched again in
+                    // the background does not move to the back of the LRU order
+                    // and does not extend its own retention. A new entry is used
+                    // the moment it is written, because that is the only use it has
+                    // ever had. A stamp from a clock that has since gone backwards
+                    // is re-based by the sweep rather than trusted.
+                    lastAccessedAt = previous?.lastAccessedAt ?: now,
                 )
             prefs[codec.entryKey(key)] = codec.encode(record)
             if (!samePicture) previous?.imageId?.let { orphaned += it }
@@ -407,39 +412,101 @@ class LinkPreviewCache(
     /**
      * Keeps the pictures inside the disk budget.
      *
-     * The pictures are counted by what they are, not by what they belong to: only
-     * the files a live entry points at are the cache's bytes. The oldest go first —
-     * the entry that has not been used for longest loses its picture — and the text
-     * stays, because a card with a title and no picture is a working card.
+     * The budget is a statement about the disk, so it is measured against the disk:
+     * the files that are there, whoever owns them. A file a failed delete left
+     * behind is still a file on disk, and it is counted until it is gone — a counter
+     * that believed a failed delete worked would report a budget that is not met.
+     *
+     * The files nobody points at go first: they cost bytes and belong to nobody.
+     * The files a live entry owns go next, oldest use first, and the metadata gives
+     * up the picture before the file is deleted — so a reader never sees a picture on
+     * its way out, and a cleanup never takes a file a retained entry still owns.
+     * The text stays, because a card with a title and no picture is a working card.
      */
     private suspend fun enforceImageBudget() {
         val now = clock.now().toEpochMilliseconds()
-        val owners = allRecords().mapNotNull { entry -> entry.record.imageId?.let { it to entry } }.toMap()
-        val files = images.list().filter { it.id in owners }
+        var files = images.list()
         var total = files.sumOf { it.sizeBytes }
         if (total <= maxImageBytes) return
+        // The files nobody owns are worth nothing to anybody, and they are the
+        // cheapest bytes to get back.
+        val owners = ownersByImage()
+        files.filter { it.id !in owners }.forEach { deleteImage(it.id) }
+        // What is on disk now — not what the delete was supposed to do.
+        files = images.list()
+        total = files.sumOf { it.sizeBytes }
+        if (total <= maxImageBytes) return
+        val ownerByImage = ownersByImage()
         val oldestFirst =
-            files.sortedWith(
+            files.filter { it.id in ownerByImage }.sortedWith(
                 compareBy(
-                    { effectiveLastUsed(owners.getValue(it.id).record.lastAccessedAt, now) },
+                    { effectiveLastUsed(ownerByImage.getValue(it.id).record.lastAccessedAt, now) },
                     { it.id },
                 ),
             )
         for (victim in oldestFirst) {
             if (total <= maxImageBytes) break
-            val owner = owners.getValue(victim.id)
-            // The metadata gives up the picture first, so a reader never sees a
-            // picture that is on its way out, and a failed delete leaves an orphan
-            // rather than a file a live entry points at.
-            dataStore.edit { prefs ->
-                val current = prefs[codec.entryKey(owner.key)]?.let(codec::decode) ?: return@edit
-                prefs[codec.entryKey(owner.key)] = codec.encode(current.copy(imageId = null))
+            giveUpImage(ownerByImage.getValue(victim.id), victim.id)
+            // The file may still be there: a delete that failed leaves it, and a
+            // file that is still there is still bytes the cache takes.
+            files = images.list()
+            total = files.sumOf { it.sizeBytes }
+        }
+        if (total > maxImageBytes) {
+            log.w {
+                "The preview images on disk still take $total bytes, over the budget of $maxImageBytes; " +
+                    "the files that could not be deleted stay until the next sweep"
             }
-            deleteImage(victim.id)
+        }
+    }
+
+    /** The entry that owns each image, by the image id. */
+    private suspend fun ownersByImage(): Map<String, Entry> =
+        allRecords().mapNotNull { entry -> entry.record.imageId?.let { it to entry } }.toMap()
+
+    /**
+     * Gives the picture [imageId] up and deletes the file.
+     *
+     * The metadata gives the picture up first, so a reader never sees a file on its
+     * way out. An entry that has named another picture since has already given this
+     * one up: the file is an orphan then, and nobody may keep it for a picture
+     * nobody shows.
+     */
+    private suspend fun giveUpImage(
+        owner: Entry,
+        imageId: String,
+    ) {
+        val released = releaseImage(owner.key, imageId)
+        deleteImage(imageId)
+        if (released) {
             latestImageVersion += 1
             imageVersions.value += owner.key to latestImageVersion
-            total -= victim.sizeBytes
         }
+    }
+
+    /**
+     * Takes the picture [imageId] away from the entry stored under [key].
+     *
+     * The metadata gives up the file before the file is deleted, so a reader never
+     * sees a picture that is on its way out. An entry that has named another picture
+     * since is left alone: its ownership of this file is already gone, and taking it
+     * again would throw away a picture it still shows.
+     *
+     * @return whether the entry owned this picture and gave it up.
+     */
+    private suspend fun releaseImage(
+        key: String,
+        imageId: String,
+    ): Boolean {
+        var released = false
+        dataStore.edit { prefs ->
+            val current = prefs[codec.entryKey(key)]?.let(codec::decode)
+            if (current != null && current.imageId == imageId) {
+                prefs[codec.entryKey(key)] = codec.encode(current.copy(imageId = null))
+                released = true
+            }
+        }
+        return released
     }
 
     /** Every entry in the store, with the key it is stored under. */

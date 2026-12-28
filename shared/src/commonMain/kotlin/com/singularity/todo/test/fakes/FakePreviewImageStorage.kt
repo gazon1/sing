@@ -2,6 +2,7 @@ package com.singularity.todo.test.fakes
 
 import com.singularity.todo.core.linkpreview.PreviewImageStorage
 import com.singularity.todo.core.linkpreview.StoredPreviewImage
+import kotlinx.coroutines.CompletableDeferred
 
 /**
  * The picture store, in memory.
@@ -23,18 +24,35 @@ class FakePreviewImageStorage : PreviewImageStorage {
     /** When true, every listing fails as if the directory could not be read. */
     var listingsFail = false
 
+    /**
+     * When set, a write waits for it before it stores anything.
+     *
+     * This is how a write that is still in flight is modelled: the test holds the
+     * write at the door while something else happens to the cache, and lets it in
+     * afterwards. A write that is cancelled while it waits leaves nothing behind.
+     */
+    var writeGate: CompletableDeferred<Unit>? = null
+
+    /** The files whose delete is refused, whoever asks. */
+    val deleteFailsFor = mutableSetOf<String>()
+
+    /** Every file a delete was asked for, in the order it was asked. */
+    val deleteAttempts = mutableListOf<String>()
+
     override suspend fun write(
         imageId: String,
         bytes: ByteArray,
     ): Boolean {
         if (writesFail) error("The picture could not be written")
+        writeGate?.await()
         if (imageId in files) return false
         files[imageId] = bytes
         return true
     }
 
     override suspend fun delete(imageId: String): Boolean {
-        if (deletesFail) error("The picture could not be deleted")
+        deleteAttempts += imageId
+        if (deletesFail || imageId in deleteFailsFor) error("The picture could not be deleted")
         return files.remove(imageId) != null
     }
 
