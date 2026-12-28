@@ -1,11 +1,16 @@
 # build-logic
 
-Two things live here, and they are not the same thing:
+One thing lives here:
 
 | Directory | What it is | Wired? |
 |---|---|---|
-| `build-logic/pkl` | the Pkl codegen plugin (`singularity.pkl`) — an INCLUDED build of its own | yes: `settings.gradle.kts` includes it in `pluginManagement`, and `:shared` applies it |
 | `build-logic/convention` | the reference convention plugins | no — see below |
+
+The Pkl codegen plugin that used to live here (`build-logic/pkl`,
+`id("singularity.pkl")`) is EXTERNAL since #4102: it is the plugin
+`dev.gazon1.pkl-kmp` of `gazon1/pkl-kotlin-gradle-plugin`, resolved from
+JitPack under an immutable release tag. ADR
+`docs/decisions/2026-12-28-the-pkl-codegen-is-an-external-plugin.md`.
 
 The rest of this file is about `build-logic/convention`.
 
@@ -49,8 +54,9 @@ Before wiring, verify all four plugins exist and are documented:
 
 The ids are the ones the migration steps below use. Nothing registers them
 yet: `build-logic/convention/` has no build file, so there is no `gradlePlugin { }`
-block that would publish an id. (`build-logic/pkl` is a build of its own and publishes
-`id("singularity.pkl")` — it is a different thing, and the two do not interact.)
+block that would publish an id. (The Pkl codegen plugin is a build of its own
+in another repository, and publishes `id("dev.gazon1.pkl-kmp")` — it is a
+different thing, and the two do not interact.)
 
 ## Why not yet applied
 

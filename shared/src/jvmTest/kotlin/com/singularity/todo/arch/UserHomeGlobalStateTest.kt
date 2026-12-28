@@ -178,11 +178,11 @@ class UserHomeGlobalStateTest {
 
     @Test
     fun `a file under a plain test source set is a test source`() {
-        // The build-logic and the tool modules keep their tests in `src/test`.
-        // A file under it is a test that lives outside the app modules, and
-        // reading it as production holds the production rule against it.
+        // The tool modules keep their tests in `src/test`. A file under it is
+        // a test that lives outside the app modules, and reading it as
+        // production holds the production rule against it.
         assertTrue(
-            isTestSourcePath("build-logic/pkl/src/test/kotlin/com/singularity/todo/pkl/PklCodegenPluginTest.kt"),
+            isTestSourcePath("adr-cli/src/test/kotlin/com/singularity/todo/adr/cli/AdrCliTest.kt"),
         )
     }
 
