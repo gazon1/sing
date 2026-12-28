@@ -154,6 +154,17 @@ class TagGroupRepositoryImpl(
      *
      * The members are released in that namespace too: a tag of another profile must
      * not lose its group because of a delete that belongs to this one.
+     *
+     * ## Nothing is queued here
+     *
+     * This is the apply of a delete that **arrived**: the server's own event, and
+     * not the user's action. The server already holds the delete, so a patch queued
+     * here would travel back as an echo of it under a new identity, and the account
+     * would see a change that nobody asked for. So the namespace-bound delete
+     * changes the local state of the namespace and stops there.
+     *
+     * The user's own delete is a different operation: it announces itself to the
+     * server, and it queues its patch exactly as it always did.
      */
     override suspend fun deleteInNamespace(
         id: TagGroupId,
@@ -166,17 +177,9 @@ class TagGroupRepositoryImpl(
                 val rows = tagGroupDao.softDeleteForUser(id.value, ts, owner.value)
                 require(rows > 0) { "TagGroup $id not found or not owned by $owner" }
 
-                val releasedTags = tagDao.listByGroupForUser(id.value, owner.value)
                 tagDao.clearGroupForUser(id.value, ts, owner.value)
-                val scope = syncScopeForScopedUserId(owner)
-                releasedTags.forEach { tag -> syncRepository.enqueue(tag.toTag(), scope).getOrThrow() }
 
                 inheritedTagGroupDao.deleteByGroupForUser(id.value, owner.value)
-
-                val row =
-                    tagGroupDao.getByIdForUser(id.value, owner.value)
-                        ?: throw IllegalStateException("TagGroup $id vanished between soft delete and sync")
-                syncRepository.enqueue(row.toTagGroup(), scope).getOrThrow()
             }
         }
 

@@ -29,6 +29,22 @@ import com.singularity.todo.core.ids.UserId
  * by that owner in the where clause, so the delete either takes the row of the
  * namespace it names or changes nothing.
  *
+ * ## What the delete is: an arrival, not a command
+ *
+ * The namespace-bound delete is the apply of a delete that **arrived** — the
+ * server's own event, and not the user's action. It changes the local state of the
+ * namespace it names and stops there: **it queues nothing**.
+ *
+ * The reason is the echo. The server already holds the delete, so a patch queued
+ * on the way in travels back as a new change with a new identity: the account sees
+ * a deletion that nobody asked for, and every delivery of the event makes another
+ * one. A delete that arrived is therefore not announced again.
+ *
+ * The user's own delete is a different operation, and it is not this one: the
+ * ordinary `delete` / `softDelete` of a repository announces itself to the server,
+ * atomically with the change of the row. That behaviour is the legacy runtime's
+ * and it stays exactly as it was.
+ *
  * ## The default refuses
  *
  * A repository that cannot name a namespace cannot delete in one, and the

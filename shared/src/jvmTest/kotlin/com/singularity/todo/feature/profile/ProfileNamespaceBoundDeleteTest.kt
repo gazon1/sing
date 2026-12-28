@@ -8,7 +8,6 @@ import com.singularity.todo.core.database.UnitOfWork
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.FakeSyncRepository
 import com.singularity.todo.core.sync.SyncOutboxDao
-import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import kotlinx.coroutines.test.TestScope
@@ -68,7 +67,8 @@ class ProfileNamespaceBoundDeleteTest {
             withFixture { fixture ->
                 val database = fixture.database()
                 seedProfiles(database)
-                val repository = repository(database)
+                val outbox = FakeSyncRepository(this)
+                val repository = repository(database, syncRepository = outbox)
 
                 val result = repository.deleteInNamespace(ProfileId.fromString(WORK), UserId.fromString(ACCOUNT_B))
 
@@ -80,6 +80,51 @@ class ProfileNamespaceBoundDeleteTest {
                 assertNotNull(
                     database.profileDao().getById(DEFAULT_PROFILE),
                     "the delete of a profile took the default profile of the account with it",
+                )
+                assertTrue(
+                    outbox.enqueuedEntities.isEmpty(),
+                    "a delete that arrived queued a tombstone of its own: the server already " +
+                        "holds the delete, and the echo of it would travel back under a new identity",
+                )
+            }
+        }
+
+    /**
+     * A profile row that does not say whose profile it is is not confirmed to belong
+     * to anybody, and a delete that names an account may not remove it: the row
+     * could be the profile of another account whose id happens to be the same.
+     *
+     * The refusal happens before the wipe, so the profile and its content stay.
+     */
+    @Test
+    fun `the delete of a profile whose owner is unknown is refused and the profile stays`() =
+        runTest {
+            withFixture { fixture ->
+                val database = fixture.database()
+                seedProfiles(database)
+                database.profileDao().upsert(
+                    ProfileEntity(
+                        id = ORPHAN,
+                        name = "Orphan",
+                        emoji = "CASE",
+                        colorIdx = 2,
+                        isDefault = false,
+                        createdAt = 2L,
+                        updatedAt = 2L,
+                        userId = null,
+                    ),
+                )
+                val repository = repository(database)
+
+                val result = repository.deleteInNamespace(ProfileId.fromString(ORPHAN), UserId.fromString(ACCOUNT_B))
+
+                assertTrue(
+                    result.isFailure,
+                    "the delete of a profile whose owner is unknown must not be reported as applied",
+                )
+                assertNotNull(
+                    database.profileDao().getById(ORPHAN),
+                    "a profile whose owner is unknown was deleted by a delete that names an account",
                 )
             }
         }
@@ -102,7 +147,7 @@ class ProfileNamespaceBoundDeleteTest {
         },
         syncOutboxDaoProvider: () -> SyncOutboxDao? = { database.syncOutboxDao() },
         unitOfWorkProvider: () -> UnitOfWork? = { RoomUnitOfWork(database) },
-        syncRepositoryProvider: () -> SyncRepository? = { FakeSyncRepository(this) },
+        syncRepository: FakeSyncRepository = FakeSyncRepository(this),
     ): ProfileRepositoryImpl =
         ProfileRepositoryImpl(
             profileDao = database.profileDao(),
@@ -115,7 +160,7 @@ class ProfileNamespaceBoundDeleteTest {
                     currentUserProvider = currentUserProvider,
                     syncOutboxDaoProvider = syncOutboxDaoProvider,
                     unitOfWorkProvider = unitOfWorkProvider,
-                    syncRepositoryProvider = syncRepositoryProvider,
+                    syncRepositoryProvider = { syncRepository },
                 ),
         )
 
@@ -159,5 +204,8 @@ class ProfileNamespaceBoundDeleteTest {
         const val ACCOUNT_B: String = "account-b"
         const val DEFAULT_PROFILE: String = "default"
         const val WORK: String = "work"
+
+        /** A profile whose owner nobody knows. */
+        const val ORPHAN: String = "orphan"
     }
 }

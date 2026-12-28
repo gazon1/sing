@@ -437,14 +437,13 @@ class ProfileRepositoryImpl(
                             }
 
                             is ProfileDeletePreparation.Deleted -> {
-                                // The tombstone is queued in the account the delete belongs
-                                // to, and not in the account the device is signed in to
-                                // now.
-                                syncRepository
-                                    .enqueue(
-                                        preparation.tombstone,
-                                        SyncScope.account(owner.value),
-                                    ).getOrThrow()
+                                // Nothing is queued here. This is the apply of a
+                                // delete that **arrived**: the server's own event,
+                                // and not the user's action. The server already holds
+                                // the tombstone, so a tombstone queued here would
+                                // travel back as an echo of it under a new identity.
+                                // The user's own delete queues its tombstone in the
+                                // account it belongs to, exactly as it always did.
                                 ProfileDeleteOutcome.Deleted
                             }
                         }
@@ -510,6 +509,21 @@ class ProfileRepositoryImpl(
             throw ProfileScopeGoneException("The owner was erased")
         }
         val profile = profileDao.getById(profileId.value)
+        if (profile != null && expectedProfileOwner != null) {
+            // The row is found by its id, and the id does not say whose
+            // profile it is. The delete names the account it belongs to, so
+            // the row has to belong to that account too — otherwise the
+            // delete of a profile of one account takes the profile of
+            // another one away.
+            //
+            // The row has to *confirm* its owner, and a row that does not know
+            // its owner (`user_id` is null) confirms nothing: an unknown owner
+            // is not a confirmation of the one the delete names. Such a row is
+            // refused as well — the delete may be of a profile of another
+            // account, and the row cannot say that it is not. The refusal
+            // happens before the wipe, so nothing of the profile is touched.
+            requireProfileOwner(profile, profileId, expectedProfileOwner)
+        }
         return when {
             profile == null -> {
                 // The profile is already gone: there is nothing to delete and
@@ -519,20 +533,6 @@ class ProfileRepositoryImpl(
                 // there, so the switch waits for the commit here too.
                 registerAfterCommit { switchToTheDefaultProfileAfterCommit(profileId) }
                 ProfileDeletePreparation.Gone
-            }
-
-            expectedProfileOwner != null &&
-                profile.userId != null &&
-                profile.userId != expectedProfileOwner.value -> {
-                // The row is found by its id, and the id does not say whose
-                // profile it is. The delete names the account it belongs to, so
-                // the row has to belong to that account too — otherwise the
-                // delete of a profile of one account takes the profile of
-                // another one away.
-                throw ProfileOwnedByAnotherAccountException(
-                    profileId = profileId.value,
-                    owner = expectedProfileOwner.value,
-                )
             }
 
             profile.isDefault || profile.id == ProfileId.default.value -> {
@@ -588,6 +588,36 @@ class ProfileRepositoryImpl(
                     )
                 }
             }
+        }
+    }
+
+    /**
+     * The owner of the row of a profile, checked against the account the delete names.
+     *
+     * The row has to confirm its owner: a row that names another account is refused,
+     * and so is a row that names none (`user_id` is null) — an unknown owner is not
+     * a confirmation. The refusal happens before anything of the profile is touched.
+     *
+     * @param profile the row the delete found.
+     * @param profileId the id of that row.
+     * @param expectedProfileOwner the account the row has to belong to.
+     */
+    private fun requireProfileOwner(
+        profile: ProfileEntity,
+        profileId: ProfileId,
+        expectedProfileOwner: UserId,
+    ) {
+        if (profile.userId == null) {
+            throw ProfileOwnerUnknownException(
+                profileId = profileId.value,
+                owner = expectedProfileOwner.value,
+            )
+        }
+        if (profile.userId != expectedProfileOwner.value) {
+            throw ProfileOwnedByAnotherAccountException(
+                profileId = profileId.value,
+                owner = expectedProfileOwner.value,
+            )
         }
     }
 
@@ -838,4 +868,21 @@ class ProfileOwnedByAnotherAccountException(profileId: String, owner: String) :
     IllegalStateException(
         "The profile $profileId does not belong to the account $owner: the delete of a " +
             "namespace must not take the profile of another account away",
+    )
+
+/**
+ * A profile row that does not say whose profile it is.
+ *
+ * The row of a profile carries the account it belongs to, and a row whose owner is
+ * not known carries nothing: it cannot confirm that it belongs to the account the
+ * delete names, and a missing confirmation is not a confirmation. The delete of a
+ * namespace is therefore refused — the profile stays, and the caller — the sync
+ * path — turns the refusal into a retryable failure, which holds the cursor where
+ * it is and offers the event again in the cycle of the account it belongs to.
+ */
+class ProfileOwnerUnknownException(profileId: String, owner: String) :
+    IllegalStateException(
+        "The profile $profileId does not say whose profile it is: a delete of the " +
+            "namespace of the account $owner must not take a profile whose owner is " +
+            "unknown away",
     )
