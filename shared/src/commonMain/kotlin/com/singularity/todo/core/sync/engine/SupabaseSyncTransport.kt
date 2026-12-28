@@ -81,7 +81,10 @@ class SupabaseSyncTransport(
             is BatchPushOutcome.Applied -> {
                 val requestedIds = request.patches.map { it.patchId }.toSet()
                 val returnedIds = outcome.results.map { it.patchId }.toSet()
-                if (returnedIds != requestedIds || outcome.results.size != requestedIds.size) {
+                val patchCount = request.patches.size
+                if (requestedIds.size != patchCount || outcome.results.size != patchCount ||
+                    returnedIds != requestedIds
+                ) {
                     throw malformed("The push response must contain exactly one result for each requested patch.")
                 }
                 PushBatchResult(outcome.results.map { SyncEngineWireMapper.toPushOutcome(it) })

@@ -144,22 +144,24 @@ class SupabaseSyncTransportTest {
         }
 
     @Test
-    fun `missing duplicate and unknown patch results make delivery unknown`() =
+    fun `patch requests and results must match one to one`() =
         runTest {
-            val invalidResponses =
+            val requested = listOf("patch-1", "patch-2")
+            val invalidBatches =
                 listOf(
-                    listOf("patch-1"),
-                    listOf("patch-1", "patch-2", "patch-2"),
-                    listOf("patch-1", "patch-unrequested"),
+                    requested to listOf("patch-1"),
+                    requested to listOf("patch-1", "patch-2", "patch-2"),
+                    requested to listOf("patch-1", "patch-unrequested"),
+                    listOf("patch-1", "patch-1") to listOf("patch-1"),
                 )
-            val patches = listOf(titlePatch("patch-1"), titlePatch("patch-2"))
-            for (ids in invalidResponses) {
+            for ((requestIds, ids) in invalidBatches) {
+                val patches = requestIds.map { titlePatch(it) }
                 val results = ids.joinToString(",") { id -> """{"patchId":"$id","ok":true,"newVersion":2}""" }
                 val rpc = FakeRpc(mapOf("sync_batch_apply" to """{"results":[$results]}"""))
                 val transport = transport(rpc, sessionFor(SyncSession(OWNER, TOKEN)))
 
                 val failure =
-                    assertFailsWith<AppError.Network>("unexpected response IDs: $ids") {
+                    assertFailsWith<AppError.Network>("request IDs $requestIds, response IDs $ids") {
                         transport.push(scope, patches, lease)
                     }
                 assertEquals("sync.malformed_response", failure.code)
