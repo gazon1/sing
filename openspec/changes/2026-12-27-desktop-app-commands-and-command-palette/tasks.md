@@ -39,8 +39,8 @@ Status: **accepted**
       palette, the focus registry and the shortcut handling
 - [x] `shared/jvmMain/shell/DesktopShortcutDispatch.kt` — the seam the window
       reads the key through, and the shell answers through
-- [x] `desktopApp/main.kt` — the window's preview handler asks the seam, and
-      answers `Ctrl+Q` itself
+- [x] `desktopApp/main.kt` — the window's preview handler asks the seam; the
+      quit chord is resolved by the keymap
 
 ## Stage 4 — the focus lifecycle
 

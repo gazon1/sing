@@ -163,8 +163,10 @@ the shell over a seam that holds a handler and nothing else
 its handler into the seam on every recomposition, because the handler reads
 the state of the moment (is the palette open, does a field own the keyboard),
 and a handler installed once would answer with the state it was built with.
-`Ctrl+Q` is the exception: quitting belongs to the window, so the window's own
-adapter answers it, and it is not a command — it has no id and no palette row.
+`Ctrl+Q` is the exception: quitting belongs to the window, so it is bound in the
+scope of the window — the scope that is in force in every context — and the
+keymap resolves it before the shell is asked; it is not a command, so it has no
+id and no palette row.
 
 **Every field of the task screen says that it owns the keyboard.** The rule
 that a field owns the keyboard is only as good as the fields that claim it,

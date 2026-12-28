@@ -44,9 +44,10 @@ recomposition, because the handler reads the state of the moment: whether the
 palette is open, and whether a text field owns the keyboard. A handler
 installed once would answer with the state it was built with.
 
-The seam carries no state, no screen and no task. `Ctrl+Q` does not go through
-it: quitting belongs to the window, so the window's own adapter answers it, and
-it is deliberately not a command — it has no id and no palette row.
+The seam carries no state, no screen and no task. `Ctrl+Q` is not a command of
+the app: the keymap resolves it in the scope of the window — the scope that is
+in force in every context — and the shell answers it by leaving the app. It is
+deliberately not a command — it has no id and no palette row.
 
 ## The keyboard belongs to the keymap runtime
 
