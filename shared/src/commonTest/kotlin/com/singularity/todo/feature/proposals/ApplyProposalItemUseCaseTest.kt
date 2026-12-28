@@ -5,10 +5,13 @@ package com.singularity.todo.feature.proposals
 import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.ProposalItemId
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.feature.profile.ProfileId
+import com.singularity.todo.feature.profile.scopedUserIdFor
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
 import com.singularity.todo.feature.proposals.domain.logic.ProposalFingerprint
 import com.singularity.todo.feature.proposals.domain.model.AiProposal
+import com.singularity.todo.feature.proposals.domain.model.DecidedActor
 import com.singularity.todo.feature.proposals.domain.model.ProposalItem
 import com.singularity.todo.feature.proposals.domain.model.ProposalItemKind
 import com.singularity.todo.feature.proposals.domain.model.ProposalItemStatus
@@ -128,7 +131,18 @@ class ApplyProposalItemUseCaseTest {
     private suspend fun seedProposal(
         kind: ProposalItemKind,
         target: String = taskId.value,
+        owner: UserId = user,
     ): ProposalItemId {
+        val (proposalId, itemId) = seedProposalWithId(kind, target, owner)
+        return itemId
+    }
+
+    /** Seeds a one-item proposal for [kind] and returns the proposal id and the item id. */
+    private suspend fun seedProposalWithId(
+        kind: ProposalItemKind,
+        target: String = taskId.value,
+        owner: UserId = user,
+    ): Pair<ProposalId, ProposalItemId> {
         val proposalId = ProposalId.generate()
         val item =
             ProposalItem(
@@ -145,14 +159,14 @@ class ApplyProposalItemUseCaseTest {
                 id = proposalId,
                 targetKind = ProposalTargetKind.Task,
                 targetId = target,
-                userId = user,
+                userId = owner,
                 source = ProposalSource.Detail,
                 createdAt = clock.now(),
                 updatedAt = clock.now(),
                 items = listOf(item),
             ),
         )
-        return item.id
+        return proposalId to item.id
     }
 
     /**
@@ -284,6 +298,197 @@ class ApplyProposalItemUseCaseTest {
 
             assertEquals(ProposalItemStatus.Confirmed, proposals.getItem(id)?.status)
             assertEquals(1, checklist.items.value.size)
+        }
+
+    // ── Whose decision it is ──────────────────────────────────────────────────
+
+    /**
+     * A confirmation that belongs to another user applies nothing.
+     *
+     * The change belongs to the user who owns it, and nobody else decides it. A tap
+     * that carries another identity -- a stale session, another device, another
+     * account -- must not apply a change the user was never shown.
+     */
+    @Test
+    fun `a confirmation that belongs to another user applies nothing`() =
+        runTest {
+            tasks.seed(task())
+            val id = seedProposal(ProposalItemKind.SetTaskField(TaskValue.Title("Renamed")))
+
+            useCase.confirm(id, UserId("somebody-else"))
+
+            assertEquals("Original", tasks.get(taskId)?.title, "another user's confirmation renamed the task")
+            assertEquals(
+                ProposalItemStatus.Pending,
+                proposals.getItem(id)?.status,
+                "another user decided the change; the decision is the owner's",
+            )
+        }
+
+    /**
+     * A confirmation from another profile applies nothing.
+     *
+     * A profile is a namespace: the rows of one profile are not the rows of another, and
+     * the identity that owns a change carries the profile. A confirmation that carries
+     * another profile's identity is a confirmation of another user's change -- so it must
+     * apply nothing, and leave the change waiting for the user it belongs to.
+     */
+    @Test
+    fun `a confirmation from another profile applies nothing`() =
+        runTest {
+            val mine = scopedUserIdFor(ProfileId.fromString("profile-a"), user)
+            val theirs = scopedUserIdFor(ProfileId.fromString("profile-b"), user)
+            val id = seedProposal(ProposalItemKind.SetTaskField(TaskValue.Title("Renamed")), owner = mine)
+
+            useCase.confirm(id, theirs)
+
+            assertEquals(
+                ProposalItemStatus.Pending,
+                proposals.getItem(id)?.status,
+                "another profile decided the change; the decision is the profile's",
+            )
+        }
+
+    /**
+     * A confirmation of a change that is not there applies nothing.
+     *
+     * The id of a change is what the user taps on. An id that names no change -- a stale
+     * one, a mistyped one, one from another device -- must not apply anything, and must not
+     * decide the change that *is* there.
+     */
+    @Test
+    fun `a confirmation of a change that does not exist applies nothing`() =
+        runTest {
+            tasks.seed(task())
+            val id = seedProposal(ProposalItemKind.SetTaskField(TaskValue.Title("Renamed")))
+
+            val result = useCase.confirm(ProposalItemId.fromString("no-such-change"), user)
+
+            assertTrue(result.isFailure, "a confirmation of a change that is not there reported success")
+            assertEquals(
+                "Original",
+                tasks.get(taskId)?.title,
+                "a change was applied by a confirmation that named no change",
+            )
+            assertEquals(
+                ProposalItemStatus.Pending,
+                proposals.getItem(id)?.status,
+                "the change that is there was decided by a confirmation meant for another one",
+            )
+
+            val afterwards = useCase.confirm(id, user)
+            assertTrue(
+                afterwards.isSuccess,
+                "the change that is there could not be confirmed after a wrong confirmation: " +
+                    "${afterwards.exceptionOrNull()?.message}",
+            )
+            assertEquals(
+                "Renamed",
+                tasks.get(taskId)?.title,
+                "the change that is there was not applied when it was confirmed",
+            )
+        }
+
+    /**
+     * A decision that lost the race applies nothing.
+     *
+     * Between the moment the user taps and the moment the change is claimed, another
+     * decision can land. The claim is a compare-and-set: the loser of the race applies
+     * nothing, and the change stays decided by the decision that won -- not by the tap
+     * that lost.
+     */
+    @Test
+    fun `a confirmation that lost the race applies nothing`() =
+        runTest {
+            tasks.seed(task())
+            val id = seedProposal(ProposalItemKind.SetTaskField(TaskValue.Title("Renamed")))
+
+            // The other tap lands first: it decides the change while this one is on its
+            // way. The claim of the confirmation that follows finds the row decided.
+            var inside = false
+            proposals.beforeClaim = {
+                if (!inside) {
+                    inside = true
+                    proposals.claim(
+                        id,
+                        ProposalItemStatus.Rejected,
+                        ProposalItemStatus.Pending,
+                        DecidedActor.User,
+                        "decided elsewhere",
+                        user,
+                    )
+                }
+            }
+
+            useCase.confirm(id, user)
+
+            assertEquals("Original", tasks.get(taskId)?.title, "the confirmation that lost the race renamed the task")
+            assertEquals(
+                ProposalItemStatus.Rejected,
+                proposals.getItem(id)?.status,
+                "the confirmation that lost the race overwrote the decision that won",
+            )
+        }
+
+    /**
+     * A confirmation of a withdrawn change applies nothing.
+     *
+     * The user can withdraw a change before they decide about it. A withdrawn change is
+     * no longer theirs to apply: the tap that confirms it afterwards must not bring it
+     * back, and it must not write the row the withdrawal took away.
+     */
+    @Test
+    fun `a confirmation of a withdrawn change applies nothing`() =
+        runTest {
+            tasks.seed(task())
+            val kind = ProposalItemKind.SetTaskField(TaskValue.Title("Renamed"))
+            val (proposalId, itemId) = seedProposalWithId(kind)
+            proposals.retract(proposalId, user)
+
+            val result = useCase.confirm(itemId, user)
+
+            assertTrue(result.isFailure, "a withdrawn change was confirmed")
+            assertEquals(
+                "Original",
+                tasks.get(taskId)?.title,
+                "the task was renamed although the change had been withdrawn",
+            )
+        }
+
+    /**
+     * A confirmation applies the change it names and no other.
+     *
+     * The agent may propose twice, and the two proposals are the user's to decide --
+     * one at a time. Confirming one of them must leave the other waiting: a change the
+     * user did not say yes to is a change the user did not make.
+     */
+    @Test
+    fun `a confirmation applies the change it names and no other`() =
+        runTest {
+            tasks.seed(task())
+            val otherId = TaskId("t2")
+            tasks.seed(task(id = otherId, title = "Other"))
+            val first = seedProposal(ProposalItemKind.SetTaskField(TaskValue.Title("First")))
+            val second =
+                seedProposal(
+                    kind = ProposalItemKind.SetTaskField(TaskValue.Title("Second")),
+                    target = otherId.value,
+                )
+
+            val result = useCase.confirm(second, user)
+
+            assertTrue(result.isSuccess, "the confirmation failed: ${result.exceptionOrNull()?.message}")
+            assertEquals(
+                ProposalItemStatus.Pending,
+                proposals.getItem(first)?.status,
+                "the other change was decided by a confirmation meant for another one",
+            )
+            assertEquals(
+                "Original",
+                tasks.get(taskId)?.title,
+                "the change that was not confirmed was applied as well",
+            )
+            assertEquals("Second", tasks.get(otherId)?.title, "the confirmed change was not applied")
         }
 
     // ── Dispatch ──────────────────────────────────────────────────────────────

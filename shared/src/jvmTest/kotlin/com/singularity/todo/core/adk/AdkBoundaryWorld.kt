@@ -1,8 +1,5 @@
 package com.singularity.todo.core.adk
 
-import com.google.adk.kt.models.LlmResponse
-import com.google.adk.kt.types.Content
-import com.google.adk.kt.types.Role
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.llm.ModelResolver
 import com.singularity.todo.core.llm.contract.CompletionPort
@@ -41,9 +38,6 @@ import org.koin.core.module.Module
 import org.koin.dsl.module
 import kotlin.time.Clock
 import com.singularity.todo.feature.tags.Tag as AppTag
-
-/** The model's answer: the work is done. */
-internal fun doneAnswer(): LlmResponse = LlmResponse(content = Content.fromText(Role.MODEL, "Done."))
 
 /** The plan the compound tool asks the model for. */
 internal const val SUBTASKS = """{"subTasks":["Buy milk","Call the vet"]}"""
@@ -185,12 +179,4 @@ internal class AdkBoundaryWorld(val user: UserId = TestUsers.DEFAULT) {
             .items
             .single()
             .id
-}
-
-/** The app's own toolbox, built for this world, closed when the test is over. */
-internal suspend fun withProductionToolbox(
-    world: AdkBoundaryWorld,
-    block: suspend (ProductionToolbox) -> Unit,
-) {
-    productionToolbox(world.overrides()).use { toolbox -> block(toolbox) }
 }

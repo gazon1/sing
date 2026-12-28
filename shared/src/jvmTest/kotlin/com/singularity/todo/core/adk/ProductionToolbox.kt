@@ -94,14 +94,15 @@ internal class ProductionToolbox(
  * @param overrides the bindings the test replaces -- the repositories, the clock, the
  *   current user, the model ports. The production modules are the rest.
  */
-internal fun productionToolbox(overrides: Module): ProductionToolbox {
+internal fun productionToolbox(vararg overrides: Module): ProductionToolbox {
     val app =
         koinApplication {
             allowOverride(true)
             modules(
                 listOf(coreLoggingModule()) +
                     domainModule(ProfileId.fromString("ai-agent")) +
-                    listOf(toolboxInfrastructure(), overrides),
+                    listOf(toolboxInfrastructure()) +
+                    overrides.toList(),
             )
         }
     return try {
@@ -193,4 +194,12 @@ internal class ScriptedCompletionPort(private val answer: String = "{}") : Compl
 /** The model the compound tool resolves. */
 internal class ScriptedModelResolver : ModelResolver {
     override suspend fun resolve(): ModelId = ModelId(provider = "scripted", model = "scripted")
+}
+
+/** The app's own toolbox, built for this world, closed when the test is over. */
+internal suspend fun withProductionToolbox(
+    world: AdkBoundaryWorld,
+    block: suspend (ProductionToolbox) -> Unit,
+) {
+    productionToolbox(world.overrides()).use { toolbox -> block(toolbox) }
 }

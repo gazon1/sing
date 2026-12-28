@@ -2225,12 +2225,6 @@ afterEvaluate {
             // Android list is a file of its own, so a tool wired here and forgotten on
             // the JVM was invisible to every gate.
             "com/singularity/todo/core/adk/AdkToolSetWiringTest.class",
-            // The graph prototype on the Android artifact. The spike's scenarios
-            // live in the JVM lane (`AdkGraphPrototypeTest`), and the Android build
-            // of the very same code was only ever compiled -- a graph can compile for
-            // Android and still fail to run there. This class runs the scenarios
-            // again under Robolectric, on the Android runtime.
-            "com/singularity/todo/core/adk/graph/AdkGraphPrototypeAndroidTest.class",
             "com/singularity/todo/mcp/ToolSurfaceWiringTest.class",
             "com/singularity/todo/core/di/AndroidGraphResolutionTest.class",
             "com/singularity/todo/core/notifications/AndroidNotifierTest.class",

@@ -37,8 +37,8 @@ import kotlin.test.assertTrue
  * without a proposal says why.
  *
  * The behaviour of those classes is proved where it belongs: the proposal-gated tools are
- * driven through the agent in `AdkToolProposalBoundaryTest`, and the two tools that write
- * without a proposal are driven in `AdrToolsAdkBoundaryTest`. Nothing here reads a name
+ * driven on their own in `AdkToolProposalBoundaryTest`, and the two tools that write
+ * without a proposal are driven in `AdrDirectWriteToolsTest`. Nothing here reads a name
  * and concludes anything about what a tool does.
  *
  * ## The Android half

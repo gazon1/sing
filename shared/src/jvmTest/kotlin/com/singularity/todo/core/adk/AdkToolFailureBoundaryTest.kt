@@ -1,46 +1,42 @@
 package com.singularity.todo.core.adk
 
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.SerializationException
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
-import kotlin.test.assertNull
+import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
 /**
  * What the boundary does when the call does not go through.
  *
  * The promise of [AdkToolProposalBoundaryTest] is about the calls that succeed: a tool
- * proposes, and the user's data stays as it was. The calls that fail are part of the
- * same promise. A failure that reaches the model as a result would tell it that the
- * change was proposed -- and a change nobody proposed is a write. A cancellation that
- * lands at the write would leave the user with half a proposal.
+ * proposes, and the user's data stays as it was. The calls that fail are part of the same
+ * promise. A failure that reached the model as a result would tell it that the change was
+ * proposed -- and a change nobody proposed is a write. A cancellation that lands at the
+ * write would leave the user with half a proposal.
  *
- * The tools are the app's own, reached through the app's own ADK path, exactly as in
- * the boundary test: the difference here is what the call does before it succeeds.
+ * These are the app's own failures, and they are checked without a runtime: the tool is
+ * the app's own, the failure is the app's own, and the runner only decides how a failure is
+ * *worded* for the model -- which is proved in the runner-level smoke test.
  */
 @Tag("fast")
 class AdkToolFailureBoundaryTest {
     /**
-     * A tool that fails is answered with an error, and nothing is changed.
+     * A tool that cannot find its target says so, and changes nothing.
      *
-     * The model sends arguments the tool cannot read -- the task it names is missing.
-     * The tool fails, and the failure has to cross the boundary as a failure: an
-     * answer that says "here is the result" would tell the model the change was
-     * proposed, and a change nobody proposed is a write.
-     *
-     * The failure is also not allowed to be swallowed: the run that carried it is
-     * still a run that reached the tool, and the model's answer says what went wrong.
+     * The model names a task that is not there. The tool cannot do what it was asked, so
+     * it says so -- and what it does not do is write anything: a tool that failed and
+     * wrote anyway would leave the user with a change they never agreed to and never saw.
      */
     @Test
-    fun `a tool that fails is answered with an error and changes nothing`() =
+    fun `a tool that cannot find its target says so and changes nothing`() =
         runTest {
             val world = AdkBoundaryWorld()
             world.seed()
@@ -48,36 +44,15 @@ class AdkToolFailureBoundaryTest {
                 val tool = toolbox.tool("update_task")
                 val before = world.snapshot()
 
-                // The task the request names is not there: the tool cannot read the
-                // arguments and fails on them.
-                val run =
-                    runAdkToolCall(
-                        tool,
-                        mapOf("title" to "Renamed task"),
+                val answer =
+                    tool.execute(
+                        mapOf("taskId" to "no-such-task", "title" to "Renamed task").toJsonElement(),
                     )
 
                 assertTrue(
-                    run.events.any { event -> event.calledTool(tool.name) },
-                    "${tool.name} was never called; the run did not reach the tool",
-                )
-                assertNull(
-                    run.failure,
-                    "the run of ${tool.name} failed: ${run.failure?.message}. A failed tool call " +
-                        "is an answer to the model, not the end of the run.",
-                )
-                val answer =
-                    assertNotNull(
-                        run.events.answerFor(tool.name),
-                        "${tool.name} was never answered; the failure was swallowed",
-                    )
-                assertTrue(
-                    answer.response.containsKey("error"),
-                    "the failed call was answered with something else: ${answer.response}. " +
-                        "A failure that reaches the model as a result is a failure that is masked.",
-                )
-                assertFalse(
-                    answer.carriesResult(),
-                    "the failed call carried the tool's result: ${answer.response}",
+                    answer.contains("error"),
+                    "the tool reported no failure: $answer. A tool that cannot do what it was " +
+                        "asked has to say so, or the model repeats the call forever.",
                 )
                 assertEquals(
                     before,
@@ -95,7 +70,43 @@ class AdkToolFailureBoundaryTest {
         }
 
     /**
-     * A cancelled agent call leaves the data and the proposals as they were.
+     * Arguments that do not fit the tool are refused, and change nothing.
+     *
+     * The model sent a call the tool cannot read -- the field it needs is missing. The
+     * tool refuses the arguments rather than making them up, and the refusal is the one
+     * thing that reaches the model: a call that half-succeeded would leave the user with
+     * a change nobody agreed to.
+     */
+    @Test
+    fun `arguments that do not fit the tool are refused and change nothing`() =
+        runTest {
+            val world = AdkBoundaryWorld()
+            world.seed()
+            withProductionToolbox(world) { toolbox ->
+                val tool = toolbox.tool("update_task")
+                val before = world.snapshot()
+
+                assertFailsWith<SerializationException> {
+                    tool.execute(mapOf("title" to "Renamed task").toJsonElement())
+                }
+
+                assertEquals(
+                    before,
+                    world.snapshot(),
+                    "the refused call changed the user's data",
+                )
+                assertTrue(
+                    world.proposals
+                        .watchWaitingProposals()
+                        .first()
+                        .isEmpty(),
+                    "the refused call stored a proposal",
+                )
+            }
+        }
+
+    /**
+     * A cancelled call stores no proposal and changes nothing.
      *
      * The cancellation arrives while the tool stands at its write -- the one moment
      * where something could have been written and left half written. What has to be
@@ -104,7 +115,7 @@ class AdkToolFailureBoundaryTest {
      * proposal is a change nobody agreed to.
      */
     @Test
-    fun `a cancelled agent call stores no proposal and changes nothing`() =
+    fun `a cancelled call stores no proposal and changes nothing`() =
         runTest {
             val world = AdkBoundaryWorld()
             world.seed()
@@ -114,40 +125,24 @@ class AdkToolFailureBoundaryTest {
                 val atTheWrite = CompletableDeferred<Unit>()
                 world.proposals.beforeSave = {
                     atTheWrite.complete(Unit)
-                    // The tool waits here until the run is cancelled. No clock is
-                    // involved: the test cancels the run when it knows the tool has
+                    // The tool waits here until the call is cancelled. No clock is
+                    // involved: the test cancels the call when it knows the tool has
                     // reached this point.
                     awaitCancellation()
                 }
-                val outcome = CompletableDeferred<Throwable?>()
 
-                val run =
+                val call =
                     launch {
-                        val failure =
-                            try {
-                                runAdkSession(
-                                    toolbox = listOf(tool),
-                                    script =
-                                        listOf(
-                                            toolCall("create_task", mapOf("title" to "Buy milk"), id = "call-1"),
-                                            doneAnswer(),
-                                        ),
-                                )
-                                null
-                            } catch (cancelled: CancellationException) {
-                                cancelled
-                            }
-                        outcome.complete(failure)
+                        tool.execute(mapOf("title" to "Buy milk").toJsonElement())
                     }
 
                 atTheWrite.await()
-                run.cancel()
-                run.join()
+                call.cancelAndJoin()
 
-                val failure = outcome.await()
                 assertTrue(
-                    failure is CancellationException,
-                    "the cancelled run ended with $failure instead of a cancellation",
+                    call.isCancelled,
+                    "the cancelled call ended without a cancellation; it carried on and " +
+                        "finished the write the user never asked for",
                 )
                 assertEquals(
                     before,

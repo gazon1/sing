@@ -21,16 +21,36 @@ import kotlinx.coroutines.flow.toList
 /**
  * The agent, driven by a script.
  *
- * ## What this is for
+ * ## Why a model of our own
  *
- * The tests that use it are about the path between the model and the tool: which tools
- * the agent is offered, what happens when the model calls one, and what the tool does to
- * the user's data. None of that is about a model, so the model is a script: it asks for
- * one tool call and then answers.
+ * ADK has a testing module -- `google/adk-kotlin`, project `:google-adk-kotlin-testing`,
+ * package `com.google.adk.kt.testing` -- and it is the obvious place to look. It is not
+ * usable here, and the reason is written down in its own build file:
  *
- * ## What is still the real thing
+ * > Source-only KMP test fixtures shared by the core, a2a and processor tests.
+ * > Not published; consumed only by other modules' test source sets.
  *
- * The runner is ADK's own, the toolset is the app's own [AdkToolSet], and the tool is
+ * So `com.google.adk:google-adk-kotlin-testing` is not on Maven Central and not on
+ * Google's Maven, at any version, and neither is the artifact the Java ADK keeps its
+ * `com.google.adk.testing.TestLlm` in -- that one lives in `core/src/test/java` and is
+ * never published either. There is nothing to depend on.
+ *
+ * What the unpublished module holds does not close the gap either:
+ *
+ * - `DummyTool`, `DummyAgent`, `testInvocationContext()` and `testSession()` are fixtures
+ *   for ADK's *own* internals. They would let a test exercise ADK's routing -- which is
+ *   ADK's guarantee, not ours -- and they would not remove a single line of what this
+ *   repository writes, because the tools here are the app's own and the agent here is the
+ *   app's own agent.
+ * - `DummyLiveModel` is a model for the *live* (streaming) API. The app talks the plain
+ *   `Model` API, and for that API ADK ships no scripted implementation at all: the core
+ *   artifact carries the real providers and nothing else.
+ *
+ * A model is therefore the one piece of the runner that has to be written here -- and it
+ * is written as small as the job allows: it answers with the responses it was given, and
+ * it remembers which tools each request carried.
+ *
+ * The runner is ADK's own, the toolset is the app's own [AdkToolSet], and every tool is
  * reached through the app's own [AdkToolBridge]. A test that called the tool directly
  * would prove something weaker: it would prove that the tool proposes, not that the
  * agent's path to the tool cannot write.
@@ -50,9 +70,6 @@ internal class ScriptedAdkModel(
 
     private val script = script.toMutableList()
 
-    /** The tools every request carried. The request is where the declaration boundary is. */
-    val sawTools: MutableSet<String> = mutableSetOf()
-
     /**
      * The tools of every request, one entry per request, in the order the requests came.
      *
@@ -68,7 +85,6 @@ internal class ScriptedAdkModel(
         stream: Boolean,
     ): Flow<LlmResponse> {
         requests += request.tools.keys
-        sawTools += request.tools.keys
         onRequest(requests.size)
         val answer = if (script.size > 1) script.removeFirst() else script.first()
         return flowOf(answer)
@@ -96,14 +112,11 @@ internal class AdkAgentRun(
  * Runs one session of the agent, the way the app runs it.
  *
  * The runner is ADK's own, the toolset is the app's own [AdkToolSet], and every tool is
- * reached through the app's own [AdkToolBridge]. A test that called a tool directly would
- * prove something weaker: it would prove that the tool proposes, not that the agent's path
- * to the tool cannot write.
- *
- * The agent is built the way the app builds it, down to what a failed tool call looks
- * like: the app's own [AdkToolErrorHandler] is the callback ADK asks what to tell the
- * model. A test that left the callback out would see a different failure than the user
- * sees, and would prove nothing about the boundary the agent really has.
+ * reached through the app's own [AdkToolBridge]. The agent is built the way the app builds
+ * it, down to what a failed tool call looks like: the app's own [AdkToolErrorHandler] is
+ * the callback ADK asks what to tell the model. A test that left the callback out would
+ * see a different failure than the user sees, and would prove nothing about the boundary
+ * the agent really has.
  *
  * @param toolbox the tools the agent is given -- the app's own toolbox, or one tool of it.
  * @param script what the model answers, one answer per request.
@@ -226,11 +239,14 @@ internal fun Event.calledTool(name: String): Boolean =
  * Whether the answer to a call carries the tool's own result.
  *
  * ADK answers a call that ran with the tool's result under `result`, and a call
- * that failed — or a call to a tool that is not there — with an `error`. A tool
+ * that failed -- or a call to a tool that is not there -- with an `error`. A tool
  * that was called and never finished has neither: there is no answer at all.
  */
 internal fun FunctionResponse.carriesResult(): Boolean =
     response.containsKey("result") && !response.containsKey("error")
+
+/** The model's answer: the work is done. */
+internal fun doneAnswer(): LlmResponse = LlmResponse(content = Content.fromText(Role.MODEL, "Done."))
 
 /** The session the runs belong to. The agent keeps no memory between them. */
 internal const val SESSION_ID = "adk-test-agent"
