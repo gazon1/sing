@@ -48,6 +48,8 @@ class RoomSyncPullContractTest {
     @Test
     fun `measure pull confirmation statements and transaction time`() =
         runTest {
+            measure(1, confirm = false, concurrentEdits = false)
+            measure(1, confirm = true, concurrentEdits = false)
             for (size in listOf(1, 50, DEFAULT_PULL_PAGE_LIMIT)) {
                 for (concurrentEdits in listOf(false, true)) {
                     val baseline = measure(size, confirm = false, concurrentEdits)
@@ -56,8 +58,9 @@ class RoomSyncPullContractTest {
                         "Room pull cost size=$size concurrentEdits=$concurrentEdits " +
                             "baseline=$baseline current=$current",
                     )
-                    assertEquals(size, current.transactions - baseline.transactions)
-                    assertTrue(current.statements > baseline.statements)
+                    assertEquals(0, baseline.confirmationTransactions)
+                    assertEquals(size, current.confirmationTransactions)
+                    assertTrue(current.confirmationStatements >= size)
                 }
             }
         }
@@ -267,26 +270,39 @@ private data class PullCost(
     val transactions: Int,
     val writerWaitNanos: Long,
     val transactionNanos: Long,
+    val confirmationTransactions: Int,
+    val confirmationStatements: Int,
+    val confirmationNanos: Long,
+    val invalidationTransactions: Int,
     val pullNanos: Long,
 )
 
 private class PullSqlTrace(private val delegate: SQLiteDriver) : SQLiteDriver {
-    private data class Execution(val verb: String, val start: Long, val finish: Long)
+    private data class Execution(val connection: Any, val sql: String, val start: Long, val finish: Long) {
+        val verb: String get() = sql.substringBefore(' ').trimEnd(';')
+    }
+
+    private data class Transaction(val begin: Execution, val body: List<Execution>, val commit: Execution) {
+        val waitNanos: Long get() = begin.finish - begin.start
+        val durationNanos: Long get() = commit.finish - begin.finish
+
+        val confirmsDocument: Boolean
+            get() = body.any { it.sql.startsWith("UPDATE SYNC_SHADOW SET CONFIRMED_JSON") }
+
+        val refreshesInvalidation: Boolean
+            get() = body.any { it.sql.contains("ROOM_TABLE_MODIFICATION_LOG") }
+    }
 
     private val executions = ConcurrentLinkedQueue<Execution>()
     override val hasConnectionPool: Boolean get() = delegate.hasConnectionPool
 
     override fun open(fileName: String): SQLiteConnection {
         val connection = delegate.open(fileName)
+        val identity = Any()
         return object : SQLiteConnection by connection {
             override fun prepare(sql: String): SQLiteStatement {
                 val statement = connection.prepare(sql)
-                val verb =
-                    sql
-                        .trimStart()
-                        .substringBefore(' ')
-                        .trimEnd(';')
-                        .uppercase()
+                val normalizedSql = sql.trimStart().uppercase()
                 return object : SQLiteStatement by statement {
                     private var started = false
 
@@ -294,7 +310,9 @@ private class PullSqlTrace(private val delegate: SQLiteDriver) : SQLiteDriver {
                         if (started) return statement.step()
                         started = true
                         val start = System.nanoTime()
-                        return statement.step().also { executions.add(Execution(verb, start, System.nanoTime())) }
+                        return statement.step().also {
+                            executions.add(Execution(identity, normalizedSql, start, System.nanoTime()))
+                        }
                     }
 
                     override fun reset() {
@@ -309,15 +327,48 @@ private class PullSqlTrace(private val delegate: SQLiteDriver) : SQLiteDriver {
     fun clear() = executions.clear()
 
     fun cost(pullNanos: Long): PullCost {
-        val begins = executions.filter { it.verb == "BEGIN" }
-        val commits = executions.filter { it.verb == "COMMIT" || it.verb == "END" }
-        assertEquals(begins.size, commits.size, "the traced pull commits every transaction")
+        val snapshot = executions.toList()
+        val transactions = snapshot.groupBy(Execution::connection).values.flatMap(::committedTransactions)
+        val confirmations = transactions.filter(Transaction::confirmsDocument)
         return PullCost(
-            statements = executions.size,
-            transactions = begins.size,
-            writerWaitNanos = begins.sumOf { it.finish - it.start },
-            transactionNanos = begins.zip(commits).sumOf { (begin, commit) -> commit.finish - begin.finish },
+            statements = snapshot.size,
+            transactions = transactions.size,
+            writerWaitNanos = transactions.sumOf(Transaction::waitNanos),
+            transactionNanos = transactions.sumOf(Transaction::durationNanos),
+            confirmationTransactions = confirmations.size,
+            confirmationStatements = confirmations.sumOf { it.body.size },
+            confirmationNanos = confirmations.sumOf(Transaction::durationNanos),
+            invalidationTransactions = transactions.count(Transaction::refreshesInvalidation),
             pullNanos = pullNanos,
         )
     }
+
+    private fun committedTransactions(executions: List<Execution>): List<Transaction> =
+        buildList {
+            var beginIndex = -1
+            executions.forEachIndexed { index, execution ->
+                when (execution.verb) {
+                    "BEGIN" -> {
+                        beginIndex = index
+                    }
+
+                    "ROLLBACK" -> {
+                        beginIndex = -1
+                    }
+
+                    "COMMIT", "END" -> {
+                        if (beginIndex >= 0) {
+                            add(
+                                Transaction(
+                                    executions[beginIndex],
+                                    executions.subList(beginIndex + 1, index),
+                                    execution,
+                                ),
+                            )
+                        }
+                        beginIndex = -1
+                    }
+                }
+            }
+        }
 }

@@ -70,10 +70,9 @@ version into the same shadow guarded by the pull confirmation. A real later
 update can therefore leave the application's document current while the
 confirmation returns `Superseded` and leaves an older confirmed shadow.
 The pre-cutover proof needs a comparable version for push and pull, with
-defined behavior for replay of existing versionless events. That is a
-separate protocol change from the Room adapter and SQL parity work. The
-existing push-version issue records the historical form of this discrepancy.
-[Push version history](https://github.com/gazon1/sing/issues/207)
+defined behavior for replay of existing versionless events. The protocol
+follow-up covers that design and its regression criteria.
+[Comparable push and pull revisions](https://github.com/gazon1/sing/issues/4133).
 
 ## Reproduce the evidence
 
@@ -98,7 +97,7 @@ between Apply and confirmation.
 | Enqueue rollback, claims, marker ownership and late settlement | `RoomSyncStorageTest` and the Android adapter exercise cover Room transactions. Legacy retry, backoff, abandoned claims and outbox restart scenarios remain in the legacy suites pending equivalence against the released engine. |
 | Same document in different scopes, account-level profiles, profile deletion and owner switch | `RoomLeaseLivenessTest`, `RoomSyncConfirmPulledDocumentLeaseTest`, `RoomSyncCursorStoreTest` and `AppSyncEventApplierScopeIsolationTest` exercise the application boundaries. Re-run account-switch, ownership-transfer and profile lifecycle carriers through the new composition during cutover. |
 | Crash before Apply, after Apply or before cursor commit, dirty page and unreadable event | `RoomSyncPullContractTest` closes and reopens the database after the note write and before confirmation. The released pull policy has its own classification tests. Legacy replay, shelf recovery, unknown-field and profile tombstone carriers remain in the post-cutover suite for application data semantics. |
-| Request identity, mixed outcomes, malformed responses and transport replay | `AccountBoundSyncSessionSourceTest` uses account-switch barriers. `KtorSyncSessionRpcTest` checks the bearer header. `SupabaseSyncTransportTest` covers malformed patch identities. `PostgrestAuthorizationIntegrationTest` exercises real JWT-backed writes and idempotent resubmission. The full engine retry and accounting path still needs a consumer test. |
+| Request identity, mixed outcomes, malformed responses and transport replay | `AccountBoundSyncSessionSourceTest` uses account-switch barriers. `KtorSyncSessionRpcTest` checks the bearer header. `SupabaseSyncTransportTest` covers malformed patch identities, cancellation and fatal failures. `PostgrestAuthorizationIntegrationTest` exercises JWT-backed writes and uses the released Push phase and Room to retry after losing a response. |
 | Migration history and legacy database contents | `RoomSyncStorageMigrationTest`, the JVM Room migration suite and `AndroidDatabaseUpgradeTest` retain their schema and populated-upgrade checks. |
 | Device registration, capabilities, snapshots, app preferences and periodic scheduling | Keep the existing application suites. Those features remain outside the published storage and transport ports. Re-run the legacy carrier suites after wiring the replacement runtime. |
 | Production DI, navigation and app synchronization triggers | Post-cutover composition and carrier checks belong with the runtime switch. |
