@@ -132,10 +132,7 @@ class ApplyProposalItemUseCaseTest {
         kind: ProposalItemKind,
         target: String = taskId.value,
         owner: UserId = user,
-    ): ProposalItemId {
-        val (proposalId, itemId) = seedProposalWithId(kind, target, owner)
-        return itemId
-    }
+    ): ProposalItemId = seedProposalWithId(kind, target, owner).second
 
     /** Seeds a one-item proposal for [kind] and returns the proposal id and the item id. */
     private suspend fun seedProposalWithId(
