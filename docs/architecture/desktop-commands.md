@@ -183,8 +183,12 @@ decision:
 
 1. **The capture.** When the palette opens, the shell remembers the control
    that had the focus. The controls that can be remembered opt in by carrying
-   `Modifier.restorableFocus()` (`FocusRestoreRegistry`); the task title and
-   the task description are the two that do. The registry follows the focus:
+   `Modifier.restorableFocus()` (`FocusRestoreRegistry`). Every field that owns
+   the keyboard does — the task title, the task description, the subtask row,
+   the estimate and recurrence sheets, the project search, the body of a note —
+   because the palette may be opened over any of them, and a field it does
+   not know about is a field the focus cannot go back to. The registry follows
+   the focus:
    a target that takes the focus is the one to give it back to, and a target
    that gives it up stops being the one — it may stay on the screen, but the
    person has moved on, and a palette that gave the focus back to it would
