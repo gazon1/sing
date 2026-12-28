@@ -2033,10 +2033,16 @@ jobs {
   // break without anybody seeing, and this one is about the bytes on the disk:
   // a file that is published half-written is a file every reader sees.
   //
-  // The selection is the `slow:data` slice and one named class. The slice is not
+  // The selection is the `slow:data` slice and the named classes. The slice is not
   // a population — `config/test-populations.properties` says so on purpose —
-  // and the class is named one by one so that a class that is renamed or deleted
+  // and the classes are named one by one so that a class that is renamed or deleted
   // empties the lane instead of quietly emptying it.
+  //
+  // There are two of them, and the second is the chain the first cannot see:
+  // `OkioPreviewImageStorageTest` proves the storage against a real disk, and
+  // `LinkPreviewCacheOnDiskTest` proves the cache over that storage — a write that
+  // fails on a real disk, the file it left behind, the metadata that must not name
+  // it, and the reconciliation that removes it on the next start.
   ["preview-storage"] {
     name = "Preview storage tests"
     `runs-on` = "ubuntu-24.04"
@@ -2057,6 +2063,7 @@ jobs {
           ./gradlew --no-parallel :shared:jvmTest \\
             -Ptest.tags=slow:data \\
             --tests 'com.singularity.todo.core.linkpreview.OkioPreviewImageStorageTest' \\
+            --tests 'com.singularity.todo.core.linkpreview.LinkPreviewCacheOnDiskTest' \\
             -Pcoverage.enabled=false
 
           """
@@ -2073,7 +2080,8 @@ jobs {
 """
           python3 scripts/ci/check-concurrency-classes-ran.py \\
             --results-dir shared/build/test-results/jvmTest \\
-            --class com.singularity.todo.core.linkpreview.OkioPreviewImageStorageTest
+            --class com.singularity.todo.core.linkpreview.OkioPreviewImageStorageTest \\
+            --class com.singularity.todo.core.linkpreview.LinkPreviewCacheOnDiskTest
 
           """
       }

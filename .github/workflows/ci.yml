@@ -922,12 +922,14 @@ jobs:
         ./gradlew --no-parallel :shared:jvmTest \
           -Ptest.tags=slow:data \
           --tests 'com.singularity.todo.core.linkpreview.OkioPreviewImageStorageTest' \
+          --tests 'com.singularity.todo.core.linkpreview.LinkPreviewCacheOnDiskTest' \
           -Pcoverage.enabled=false
     - name: The preview storage class ran
       run: |
         python3 scripts/ci/check-concurrency-classes-ran.py \
           --results-dir shared/build/test-results/jvmTest \
-          --class com.singularity.todo.core.linkpreview.OkioPreviewImageStorageTest
+          --class com.singularity.todo.core.linkpreview.OkioPreviewImageStorageTest \
+          --class com.singularity.todo.core.linkpreview.LinkPreviewCacheOnDiskTest
   android:
     name: Android (${{ matrix.variant }})
     if: |
