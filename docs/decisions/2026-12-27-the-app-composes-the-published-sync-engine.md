@@ -71,10 +71,14 @@ composition root puts the answers and the library together — once.
    that every write of the cycle carries the scope the cycle was started with: the
    write path never resolves the active profile for itself. The delete is bound to the
    scope of the event as well, and it is refused rather than redirected when it would
-   land in another namespace: the repositories resolve the owner of a row themselves,
-   and the owner they resolve is the profile the device works in *now*. The lease is
-   the other half of the capture: it is minted once, by the cursor store, together with
-   the cursor, and it is never re-minted.
+   land in another namespace. The repositories resolve the owner of a row themselves,
+   and the owner they resolve is the profile the device works in *now* - which is a
+   reading, and a reading is a moment. So the namespace of the scope travels *into*
+   the mutation: the delete names the owner its scope resolves to, and the row is found
+   by that owner in the where clause - the delete either takes the row of the namespace
+   it names or changes nothing. The lease is the
+   other half of the capture: it is minted once, by the cursor store, together with the
+   cursor, and it is never re-minted.
 4. **The applier is the application's own document registry.** `AppSyncEventApplier` knows
    the app's document types, refuses what this build cannot read, and writes through the
    app's own `SyncDocumentWriter` behind the narrow `PulledDocumentSink` port. The
@@ -162,6 +166,20 @@ composition root puts the answers and the library together — once.
   would land somewhere else is refused: nothing is deleted, the outcome is a
   `RetryableFailure`, and the event is offered again in the cycle of the scope it
   belongs to.
+- **Why does the namespace travel into the mutation, and not only into the check?**
+  Because a check is a *reading*, and a reading is a moment: between the comparison of
+  the scope with the identity of the device and the mutation that follows it, the
+  profile can change - and then the mutation lands in the namespace the device works
+  in *now*, which takes a row of another profile away while the event is reported as
+  applied. Neither the transaction nor the lease closes that window: a transaction is
+  about the database and the identity that decides the namespace lives in the process,
+  and the lease says that the incarnation of the scope is still the live one - which a
+  profile switch does not have to invalidate. So the delete names the owner its scope
+  resolves to, and the row is found by that owner in the where clause: the delete
+  either takes the row of the namespace it names or changes nothing, and a delete that
+  matched no row is refused rather than reported as applied. The check that is left is
+  the early refusal - this device does not write into that namespace at all - and it is
+  a refusal, never a redirection.
 - **Why is the applier behind a narrow port instead of taking the writer?** The writer
   knows about seven repositories. A test of the applier should not have to build seven of
   them to find out what the applier decided, and the port says exactly what the applier

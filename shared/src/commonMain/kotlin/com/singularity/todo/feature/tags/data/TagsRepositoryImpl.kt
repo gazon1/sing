@@ -110,6 +110,36 @@ class TagsRepositoryImpl(
             }
         }
 
+    /**
+     * Deletes the tag of [id] in the namespace of [owner].
+     *
+     * The owner is named rather than read: the ordinary delete resolves the
+     * namespace from the ambient identity at the moment of the call, and the profile
+     * can change between the moment the caller decided which namespace it was
+     * talking about and the moment the row is found. Here the row is found by
+     * [owner] itself, so the delete either takes the row of the namespace it names
+     * or changes nothing.
+     */
+    override suspend fun deleteInNamespace(
+        id: TagId,
+        owner: UserId,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                currentUser.assertScopeAlive(owner)
+                val ts = clock.now().toEpochMilliseconds()
+                val rows = tagDao.softDeleteForUser(id.value, ts, owner.value)
+                require(rows > 0) { "Tag $id not found or not owned by $owner" }
+                // The row is read back in the namespace it was deleted from, and
+                // the patch is queued there: a tag of another profile must not be
+                // offered to the server as this profile's delete.
+                val row = tagDao.getByIdForUser(id.value, owner.value)
+                if (row != null) {
+                    syncRepository.enqueue(row.toTag(), syncScopeForScopedUserId(owner)).getOrThrow()
+                }
+            }
+        }
+
     // Scoped: the unscoped `watchById` returns another profile's tag, and — because it
     // also lacks the `deleted_at` filter — a soft-deleted one. See TagsReadIsolationTest.
     override fun observeTag(id: TagId): Flow<Tag?> =

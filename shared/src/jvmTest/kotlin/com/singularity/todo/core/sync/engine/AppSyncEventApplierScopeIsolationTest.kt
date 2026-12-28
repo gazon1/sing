@@ -9,7 +9,9 @@ import com.singularity.todo.core.database.textIndex
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.sync.FakeSyncRepository
 import com.singularity.todo.core.sync.fakeSyncDocumentWriter
+import com.singularity.todo.feature.notes.NoteId
 import com.singularity.todo.feature.notes.data.NotesRepositoryImpl
+import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.profile.Profile
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.profile.ProfileId
@@ -180,6 +182,100 @@ class AppSyncEventApplierScopeIsolationTest {
         }
 
     @Test
+    fun `the profile that moved under the cycle does not lose its row to the delete of another scope`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            // The cycle is about the first profile, and the device works in it: the
+            // check of the write path passes.
+            identity.workIn(ProfileId(PROFILE))
+            // The row with this id lives in the namespace of the *other* profile.
+            db.noteDao().upsert(note(NOTE_ID, namespace(OTHER_PROFILE)))
+
+            // The user moves to the other profile while the cycle runs — after the
+            // check has passed and before the row is found. A delete that resolves
+            // the namespace at the moment of the mutation lands in the namespace the
+            // device moved to, and takes that profile's row away for an event that
+            // says nothing about it.
+            val outcome =
+                apply(
+                    engineScope(OWNER, PROFILE),
+                    deleteEvent(NOTE_ID),
+                    notes = notesThatSwitchProfileTo(ProfileId(OTHER_PROFILE)),
+                )
+
+            assertNull(
+                db.noteDao().getByIdForUser(NOTE_ID, namespace(OTHER_PROFILE))?.deletedAt,
+                "the delete of one scope took the row of the profile the device moved to away",
+            )
+            assertTrue(
+                outcome is ApplyOutcome.RetryableFailure,
+                "a delete that found nothing in the namespace of its scope must not be " +
+                    "reported as applied: $outcome",
+            )
+        }
+
+    @Test
+    fun `the delete of a scope does not move to the profile the device moved to`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            // The cycle is about the second profile, and the device works in it.
+            identity.workIn(ProfileId(OTHER_PROFILE))
+            // The row with this id lives in the namespace of the *first* profile.
+            db.noteDao().upsert(note(NOTE_ID, namespace(PROFILE)))
+
+            // The device moves to the first profile under the cycle.
+            val outcome =
+                apply(
+                    engineScope(OWNER, OTHER_PROFILE),
+                    deleteEvent(NOTE_ID),
+                    notes = notesThatSwitchProfileTo(ProfileId(PROFILE)),
+                )
+
+            assertNull(
+                db.noteDao().getByIdForUser(NOTE_ID, namespace(PROFILE))?.deletedAt,
+                "the delete of one scope took the row of the profile the device moved to away",
+            )
+            assertTrue(
+                outcome is ApplyOutcome.RetryableFailure,
+                "a delete that found nothing in the namespace of its scope must not be " +
+                    "reported as applied: $outcome",
+            )
+        }
+
+    @Test
+    fun `the delete of a scope takes the row of that scope even when the device moved on`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            // The cycle is about the first profile, and the device works in it.
+            identity.workIn(ProfileId(PROFILE))
+            db.noteDao().upsert(note(NOTE_ID, namespace(PROFILE)))
+            db.noteDao().upsert(note(OTHER_NOTE_ID, namespace(OTHER_PROFILE)))
+
+            // The device moves to the other profile while the cycle runs. The delete
+            // belongs to the scope of the event, and the row of that scope is the row
+            // it takes — the profile the device works in now is not a part of it.
+            val outcome =
+                apply(
+                    engineScope(OWNER, PROFILE),
+                    deleteEvent(NOTE_ID),
+                    notes = notesThatSwitchProfileTo(ProfileId(OTHER_PROFILE)),
+                )
+
+            assertEquals(ApplyOutcome.Applied, outcome)
+            assertNotNull(
+                db.noteDao().getByIdForUser(NOTE_ID, namespace(PROFILE))?.deletedAt,
+                "the row of the scope the event belongs to was not deleted",
+            )
+            assertNull(
+                db.noteDao().getByIdForUser(OTHER_NOTE_ID, namespace(OTHER_PROFILE))?.deletedAt,
+                "the delete of one scope took a row of another scope away",
+            )
+        }
+
+    @Test
     fun `the delete of a profile keeps the semantics of a namespace`() =
         runTest {
             givenProfilesOfTheAccount()
@@ -279,14 +375,14 @@ class AppSyncEventApplierScopeIsolationTest {
     /**
      * The applier of the event, over the app's own write path.
      */
-    private fun applier() =
+    private fun applier(notes: NotesRepository = notes()) =
         AppSyncEventApplier(
             database = db,
             leases = issuer,
             documents =
                 SyncDocumentWriterSink(
                     fakeSyncDocumentWriter(
-                        notes = notes(),
+                        notes = notes,
                         profiles = profiles,
                         currentUser = identity,
                     ),
@@ -307,13 +403,31 @@ class AppSyncEventApplierScopeIsolationTest {
         )
 
     /**
+     * The notes, with a profile that changes under the delete.
+     *
+     * The race is between two readings of the identity: the write path reads it to
+     * check the namespace, and the repository reads it again to find the row it is
+     * about to delete. The profile can change between those two readings.
+     *
+     * The change happens here — on the way into the delete, after the check and
+     * before the row is found. That is a named point of the call, so the race is
+     * reproduced by construction and not by luck: no sleep, no timing, no thread.
+     */
+    private fun notesThatSwitchProfileTo(profileId: ProfileId): NotesRepository =
+        ProfileSwitchingNotesRepository(
+            delegate = notes(),
+            switchTo = { identity.workIn(profileId) },
+        )
+
+    /**
      * Applies the event in the scope, with a lease of that scope.
      */
     private suspend fun apply(
         scope: io.github.gazon1.syncengine.contract.SyncScope,
         event: SyncEvent,
         lease: SyncScopeLease? = null,
-    ): ApplyOutcome = applier().apply(scope, lease ?: lease(scope), event)
+        notes: NotesRepository = notes(),
+    ): ApplyOutcome = applier(notes).apply(scope, lease ?: lease(scope), event)
 
     /**
      * The lease of the scope, minted against a profile that is really there.
@@ -382,6 +496,33 @@ class AppSyncEventApplierScopeIsolationTest {
         /** The profile this device works in, from now on. */
         fun workIn(profileId: ProfileId) {
             scoped.value = scopedUserIdFor(profileId, owner)
+        }
+    }
+
+    /**
+     * The notes repository with a profile that changes under the delete.
+     *
+     * The delete resolves the namespace of the row it takes, and it resolves it at
+     * the moment of the mutation. This decorator changes the profile of the device
+     * exactly there — after the write path has checked the namespace, before the row
+     * is found — so the delete that follows has to find the row of the namespace it
+     * names, and not the one the device happens to be in.
+     */
+    private class ProfileSwitchingNotesRepository(
+        private val delegate: NotesRepository,
+        private val switchTo: () -> Unit,
+    ) : NotesRepository by delegate {
+        override suspend fun delete(id: NoteId): Result<Unit> {
+            switchTo()
+            return delegate.delete(id)
+        }
+
+        override suspend fun deleteInNamespace(
+            id: NoteId,
+            owner: UserId,
+        ): Result<Unit> {
+            switchTo()
+            return delegate.deleteInNamespace(id, owner)
         }
     }
 

@@ -1047,6 +1047,20 @@ Four things about them are worth knowing before reading the code:
   the event is offered again in the cycle of the scope it belongs to. The legacy
   runtime's own delete path is untouched by this: it reads its scope from the coroutine
   context it installs and has none to hand over.
+- **The namespace of a delete is in the mutation, and not only in the check.** The check
+  above compares the scope with the identity of the device, and a comparison is a
+  *reading*: between it and the mutation, the profile can change - and the mutation then
+  lands in the namespace the device works in *now*, which takes a row of another profile
+  away while the event is reported as applied. Neither the transaction nor the lease
+  closes that window: a transaction is about the database, and the identity that
+  decides the namespace lives in the process; the lease says the incarnation of the
+  scope is still live, which a profile switch does not have to invalidate. So the delete
+  names the owner its scope resolves to - the scoped id of the profile, or the account
+  for a profile document - and the row is found by that owner in the where clause: the
+  delete either takes the row of the namespace it names or changes nothing, and a delete
+  that matched no row is refused rather than reported as applied. The check that is left
+  is the early refusal - this device does not write into that namespace at all - and it
+  refuses, it never redirects.
 - **The lease check and the write are one transaction.** The applier opens one Room write
   transaction, verifies the lease inside it, and writes through the app's own
   `SyncDocumentWriter` — whose nested unit of work joins the transaction that is already

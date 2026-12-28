@@ -136,11 +136,11 @@
     <ID>TooManyFunctions:Daos.kt:NoteDao</ID>
     <ID>TooManyFunctions:Daos.kt:ProjectDao</ID>
     <ID>TooManyFunctions:Daos.kt:ReminderDao</ID>
-    <ID>TooManyFunctions:NotesRepository.kt:NotesRepository : GenericUserScopedRepositorySoftDeletable</ID>
+    <ID>TooManyFunctions:NotesRepository.kt:NotesRepository : GenericUserScopedRepositoryNamespaceBoundDeletableSoftDeletable</ID>
     <ID>TooManyFunctions:ProjectDetailActions.kt:ProjectDetailActions</ID>
     <ID>TooManyFunctions:ProjectsRepositoryImpl.kt:ProjectsRepositoryImpl : ProjectsRepository</ID>
     <ID>TooManyFunctions:Prompts.kt:Prompts</ID>
-    <ID>TooManyFunctions:TaskRepository.kt:TaskRepository : SoftDeletable</ID>
+    <ID>TooManyFunctions:TaskRepository.kt:TaskRepository : SoftDeletableNamespaceBoundDeletable</ID>
     <ID>TooManyFunctions:TaskRepositoryImpl.kt:TaskRepositoryImpl : TaskRepository</ID>
     <ID>UnusedParameter:AttachmentUploadService.kt:StubAttachmentUploadService$remotePath: String</ID>
     <ID>UnusedParameter:AttachmentUploadService.kt:StubAttachmentUploadService$targetPath: String</ID>

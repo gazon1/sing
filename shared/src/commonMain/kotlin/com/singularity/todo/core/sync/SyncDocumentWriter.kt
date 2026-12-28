@@ -458,21 +458,31 @@ internal class SyncDocumentWriter(
      * lands in. Those are two different invariants, and only one of them is the
      * lease's.
      *
-     * For the ordinary documents the repositories have a guard of their own: they
-     * delete with the current user id in the where clause and refuse a delete that
-     * matched no row, so a document of the old scope is not found in the new one and
-     * the delete is refused. The **profile** document has no such guard — a profile is
-     * deleted by its id, and the content of the profile goes with it — so the binding
-     * of the delete to the scope of the event has to be a property of this write path.
-     *
      * So the delete is bound to the scope of the event, and it is refused when the
      * write would land in another namespace. A refused delete changes nothing: the
      * event is not applied, the cursor holds, and the event is offered again in the
      * cycle of the scope it belongs to.
      *
-     * The comparison is made against the same identity the repositories read, so the
-     * check and the write agree even while a profile switch is on its way through
-     * the process.
+     * ## The binding is in the mutation, and not only in the check
+     *
+     * A check that compares the scope with the identity of the device is a *reading*,
+     * and a reading is a moment: between it and the mutation the profile can change,
+     * and then the mutation lands in the namespace the device works in *now* — the row
+     * of another profile goes away, and the event that named it is reported as
+     * applied. A transaction does not close that window: a transaction is about the
+     * database, and the identity that decides the namespace lives in the process.
+     * The lease does not close it either — the lease says that the incarnation of the
+     * scope is still the live one, and a profile switch does not have to invalidate
+     * the lease of the old profile.
+     *
+     * So the namespace travels *into* the mutation: the delete names the owner its
+     * scope resolves to, and the row is found by that owner in the where clause. The
+     * delete either takes the row of the namespace it names or changes nothing, and
+     * a delete that matched no row is refused rather than reported as applied.
+     *
+     * The check that is left is the early refusal — this device does not write into
+     * that namespace at all — and it is a refusal, not a redirection: it never sends
+     * a delete to another namespace.
      *
      * @param scope the scope the event was accepted for.
      */
@@ -481,6 +491,14 @@ internal class SyncDocumentWriter(
         id: String,
         scope: SyncScope,
     ): Result<Unit> {
+        val owner =
+            ownerOfScope(type, scope)
+                ?: return Result.failure(
+                    ForeignScopeWriteException(
+                        "the delete of $id belongs to the account scope of " +
+                            "${scope.ownerId}, and a document of type $type has no namespace there",
+                    ),
+                )
         if (!writesInto(type, scope)) {
             return Result.failure(
                 ForeignScopeWriteException(
@@ -489,7 +507,7 @@ internal class SyncDocumentWriter(
                 ),
             )
         }
-        return deleteRow(type, id)
+        return deleteRow(type, id, owner)
     }
 
     /**
@@ -542,27 +560,79 @@ internal class SyncDocumentWriter(
     private suspend fun deleteRow(
         type: DocType,
         id: String,
+        owner: UserId? = null,
     ): Result<Unit> =
-        when (type) {
-            DocType.Task -> taskRepo.delete(TaskId.fromString(id))
+        if (owner == null) {
+            // The delete of the app's own runtime: the namespace is the one this
+            // device works in, and the repository resolves it at the moment of the
+            // call. The legacy runtime reads its scope from the coroutine context
+            // it installs and has none to hand over.
+            when (type) {
+                DocType.Task -> taskRepo.delete(TaskId.fromString(id))
 
-            DocType.Note -> noteRepo.delete(NoteId.fromString(id))
+                DocType.Note -> noteRepo.delete(NoteId.fromString(id))
 
-            DocType.Project -> projectRepo.delete(ProjectId.fromString(id))
+                DocType.Project -> projectRepo.delete(ProjectId.fromString(id))
 
-            DocType.Tag -> tagRepo.delete(TagId.fromString(id))
+                DocType.Tag -> tagRepo.delete(TagId.fromString(id))
 
-            DocType.TagGroup -> tagGroupRepo.delete(TagGroupId.fromString(id))
+                DocType.TagGroup -> tagGroupRepo.delete(TagGroupId.fromString(id))
 
-            DocType.TimeEntry -> timeTrackingRepo.delete(TimeEntryId.fromString(id))
+                DocType.TimeEntry -> timeTrackingRepo.delete(TimeEntryId.fromString(id))
 
-            // A profile is a namespace, not a document: there is no trash for a
-            // namespace, so the delete is a real one — with the profile's content.
-            // The gate `SyncedEntityDeleteIsSoftTest` knows this one exception and
-            // says so.
-            DocType.Profile -> profileRepo.delete(ProfileId.fromString(id))
+                // A profile is a namespace, not a document: there is no trash for a
+                // namespace, so the delete is a real one — with the profile's content.
+                // The gate `SyncedEntityDeleteIsSoftTest` knows this one exception and
+                // says so.
+                DocType.Profile -> profileRepo.delete(ProfileId.fromString(id))
+            }
+        } else {
+            // The delete of a scope: the namespace is named here and not read by the
+            // repository, so the row is found by the owner the scope resolves to —
+            // either the row of that namespace goes, or nothing changes.
+            when (type) {
+                DocType.Task -> taskRepo.deleteInNamespace(TaskId.fromString(id), owner)
+
+                DocType.Note -> noteRepo.deleteInNamespace(NoteId.fromString(id), owner)
+
+                DocType.Project -> projectRepo.deleteInNamespace(ProjectId.fromString(id), owner)
+
+                DocType.Tag -> tagRepo.deleteInNamespace(TagId.fromString(id), owner)
+
+                DocType.TagGroup -> tagGroupRepo.deleteInNamespace(TagGroupId.fromString(id), owner)
+
+                DocType.TimeEntry -> timeTrackingRepo.deleteInNamespace(TimeEntryId.fromString(id), owner)
+
+                // A profile is a namespace, not a document: there is no trash for a
+                // namespace, so the delete is a real one — with the profile's content.
+                // The gate `SyncedEntityDeleteIsSoftTest` knows this one exception and
+                // says so.
+                DocType.Profile -> profileRepo.deleteInNamespace(ProfileId.fromString(id), owner)
+            }
         }
 }
+
+/**
+ * The namespace the row of [type] belongs to in [scope].
+ *
+ * An ordinary row belongs to the profile of the scope — the scoped id of that
+ * profile under the account of the scope — and a profile document belongs to the
+ * **account** itself, because a profile is a namespace of the account rather than
+ * of one of its profiles. An ordinary row has no namespace in the account scope:
+ * the account scope holds the profile documents and nothing else, so there is
+ * nothing an ordinary row of [scope] could be in.
+ */
+private fun ownerOfScope(
+    type: DocType,
+    scope: SyncScope,
+): UserId? =
+    if (type.isAccountScoped) {
+        UserId.fromString(scope.ownerId)
+    } else if (scope.isAccountScoped) {
+        null
+    } else {
+        scopedUserIdFor(ProfileId.fromString(scope.profileId), UserId.fromString(scope.ownerId))
+    }
 
 /**
  * A task document whose row the write path must not store.

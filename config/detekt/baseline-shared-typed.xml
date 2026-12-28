@@ -449,11 +449,11 @@
     <ID>TooGenericExceptionCaught:SummarizeNoteTool.kt:SummarizeNoteTool$e: Exception</ID>
     <ID>TooGenericExceptionCaught:SyncOutboxWorker.kt:SyncOutboxWorker$e: Exception</ID>
     <ID>TooGenericExceptionCaught:SyncViewModel.kt:SyncViewModel$e: Throwable</ID>
-    <ID>TooManyFunctions:NotesRepository.kt:NotesRepository : GenericUserScopedRepositorySoftDeletable</ID>
+    <ID>TooManyFunctions:NotesRepository.kt:NotesRepository : GenericUserScopedRepositoryNamespaceBoundDeletableSoftDeletable</ID>
     <ID>TooManyFunctions:ProjectDetailActions.kt:ProjectDetailActions</ID>
     <ID>TooManyFunctions:ProjectsRepositoryImpl.kt:ProjectsRepositoryImpl : ProjectsRepository</ID>
     <ID>TooManyFunctions:Prompts.kt:Prompts</ID>
-    <ID>TooManyFunctions:TaskRepository.kt:TaskRepository : SoftDeletable</ID>
+    <ID>TooManyFunctions:TaskRepository.kt:TaskRepository : SoftDeletableNamespaceBoundDeletable</ID>
     <ID>TooManyFunctions:TaskRepositoryImpl.kt:TaskRepositoryImpl : TaskRepository</ID>
     <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeAgendaViewDao$filter { it.userId == userId }</ID>
     <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeAttachmentAnnotationDao$filter { it.userId == userId }</ID>
