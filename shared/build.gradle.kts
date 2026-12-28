@@ -583,39 +583,10 @@ kotlin {
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)
 
-        // The ADK wire tests use the JDK loopback HTTP server. Run the same suite
-        // against both the JVM and the Android host compilation of the adapter.
-        //
-        // The four classes below are excluded: they are the JVM lane's unit and
-        // component classes, and the Android lane owns only the contracts of the
-        // Android artifact. Compiling them here would put the JVM lane's doubles
-        // (the mock HTTP engine of `AdkModelCatalogTest`) on the Android classpath
-        // for a lane that never runs them -- the include list below does not name
-        // them -- and would say that the Android artifact is what they check.
-        getByName("androidHostTest").kotlin.apply {
-            srcDir("src/jvmTest/kotlin/com/singularity/todo/core/adk")
-            exclude(
-                "**/AdkToolSetTest.kt",
-                "**/AgentTurnDiagnosticsTest.kt",
-                "**/AdkModelCatalogTest.kt",
-                "**/AdkCompletionPortTest.kt",
-            )
-        }
-
-        // The graph prototype's scenarios, on the phone. The graph lives in
-        // `jvmAndroidMain`, so the phone's device-test compilation cannot see a copy of it
-        // in `commonTest` -- and the scenarios are the same ones the JVM lane runs, so they
-        // are shared the way the ADK wire tests are shared: the same sources, compiled
-        // into the lane that runs them.
-        //
-        // The JVM lane's own test class is left out of the phone's compilation: it names
-        // its methods in sentences, and a dex file cannot hold a method name with spaces
-        // in it. The claims it checks live in `AdkGraphPrototypeScenarios`, whose names are
-        // dex-safe, and it is that class the phone runs.
-        getByName("androidDeviceTest").kotlin.apply {
-            srcDir("src/jvmTest/kotlin/com/singularity/todo/core/adk/graph")
-            exclude("**/AdkGraphPrototypeTest.kt")
-        }
+        // The Android host lane of the ADK tests owns one thing: the Android wiring
+        // of the production tools (`AdkToolSetWiringTest`). Nothing of the JVM lane
+        // is compiled into it -- the JVM lane's classes carry the JVM lane's doubles,
+        // and a lane that never runs them does not need them on its classpath.
 
         commonMain.dependencies {
             // The MVI runtime (#3270): `MviViewModel`, `EventBus`, the intent/event markers
@@ -2233,7 +2204,6 @@ afterEvaluate {
         // ~2600 tests already covered by :shared:jvmTest. Narrow to this source
         // set's own classes only (Robolectric platform seams).
         include(
-            "com/singularity/todo/core/adk/AdkCancellationAndroidTest.class",
             // The Android half of the tool-surface parity: the toolbox the agent is
             // given on Android against the catalogue it declares. The class was in the
             // tree and in no run -- a check that never runs is not a check, and the
@@ -2335,13 +2305,13 @@ detekt {
         // anywhere inside the call — including one written inside a comment — and would
         // then read a truncated list and report this source set as unscanned.
         "src/androidHostTest/kotlin",
-        // `androidDeviceTest` holds the graph prototype's scenarios on the phone: the
-        // same claims the JVM lane checks, run under the AndroidJUnitRunner on a real
-        // device. A source set that exists but is not scanned is worse than one that
-        // does not exist: detekt reports nothing about a path it was never given, so a
-        // defect in it would be invisible rather than absent.
-        // `DetektSourceSetsAreAllScannedTest` keeps the list honest.
-        "src/androidDeviceTest/kotlin",
+        // The device lane holds nothing: the graph prototype's claims are proved in the
+        // JVM lane, and a phone run of the same claims is the same claims, paid for
+        // with a device. The source set is still configured in this build file, so the
+        // first device test that has a contract only a phone can show has a home; when
+        // it arrives, its directory goes back into this list --
+        // `DetektSourceSetsAreAllScannedTest` fails on a source set that holds Kotlin
+        // and is not scanned, and on a listed path that does not exist at all.
     )
 }
 

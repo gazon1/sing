@@ -90,7 +90,7 @@ class AdkRuntimeSmokeTest {
             world.seed()
             withProductionToolbox(world) { toolbox ->
                 val tool = toolbox.tool("create_task")
-                val before = world.snapshot()
+                val before = world.rows(Entity.TASKS)
 
                 val run = runAdkToolCall(tool, mapOf("title" to "Buy milk"))
 
@@ -118,7 +118,7 @@ class AdkRuntimeSmokeTest {
                 )
                 assertEquals(
                     before,
-                    world.snapshot(),
+                    world.rows(Entity.TASKS),
                     "the agent's path to the tool wrote the user's data",
                 )
             }
@@ -210,7 +210,7 @@ class AdkRuntimeSmokeTest {
             world.seed()
             withProductionToolbox(world) { toolbox ->
                 val tool = toolbox.tool("create_task")
-                val before = world.snapshot()
+                val before = world.rows(Entity.TASKS)
                 val atTheWrite = CompletableDeferred<Unit>()
                 world.proposals.beforeSave = {
                     atTheWrite.complete(Unit)
@@ -240,7 +240,7 @@ class AdkRuntimeSmokeTest {
                 )
                 assertEquals(
                     before,
-                    world.snapshot(),
+                    world.rows(Entity.TASKS),
                     "the cancelled run changed the user's data",
                 )
                 assertTrue(

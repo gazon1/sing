@@ -8,7 +8,6 @@ import com.singularity.todo.core.di.domainModule
 import com.singularity.todo.core.di.platformModule
 import com.singularity.todo.core.security.SecureStoragePort
 import com.singularity.todo.feature.ai.McpToolCatalog
-import com.singularity.todo.feature.ai.WriteBehavior
 import com.singularity.todo.feature.gate.gateModule
 import com.singularity.todo.test.fakes.FakeSecureStorage
 import kotlinx.coroutines.test.runTest
@@ -20,7 +19,6 @@ import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
-import kotlin.test.assertTrue
 
 // No `fast`/`slow` tag: this is a JUnit4 class under the Vintage engine, and
 // Jupiter's `@Tag` does not reach it — a tag here would read as "this can be
@@ -28,13 +26,18 @@ import kotlin.test.assertTrue
 // filter for exactly that reason (shared/build.gradle.kts:519-543).
 
 /**
- * The Android toolbox the in-app ADK agent is given is the toolbox the catalogue declares.
+ * The toolbox the in-app ADK agent is given on Android.
  *
- * ## The JVM half of this check
+ * ## What this lane owns
  *
- * `AdkToolSurfaceParityTest` in `jvmTest`, and the two halves are separate for a reason:
- * the catalogue and the Koin list are two files, one per platform, and a tool wired on one
- * and forgotten on the other is invisible to any check that reads only one of them.
+ * The Android DI list of the tools is a separate file from the JVM one, so the Android
+ * wiring is checked on its own: a tool wired on one platform and forgotten on the other is
+ * invisible to any check that reads only one of them.
+ *
+ * The catalogue is the app's own and lives in `commonMain`, so it is the same list on both
+ * platforms. The JVM half of the comparison is `AdkToolSurfaceParityTest` in `jvmTest`:
+ * each platform's wiring is compared with the same catalogue, and the two surfaces are
+ * therefore equal to each other.
  *
  * ## The one binding that is replaced
  *
@@ -44,11 +47,16 @@ import kotlin.test.assertTrue
  * list unresolvable, and the test would report "the toolbox cannot be created" instead of
  * what it is for. So the storage is replaced by a fake and nothing else is: the list of
  * tools is still the production list, built by the production module.
+ *
+ * ## What this lane does not own
+ *
+ * The behaviour of the tools. What a tool does is proved in the JVM lane, where the tools
+ * are driven; what the catalogue says about them is proved by the catalogue's own tests.
  */
 @RunWith(RobolectricTestRunner::class)
 class AdkToolSetWiringTest {
     @Test
-    fun `the tools the agent is given are the tools the catalogue declares`() =
+    fun `the Android wiring assembles the surface the catalogue declares`() =
         runTest {
             withWiredTools { tools ->
                 val wired = tools.map { it.name }.sorted()
@@ -57,20 +65,14 @@ class AdkToolSetWiringTest {
                 assertEquals(
                     declared,
                     wired,
-                    "the tools wired into the agent and the tools the catalogue declares disagree",
+                    "the tools wired into the agent on Android and the tools the catalogue " +
+                        "declares disagree",
                 )
                 assertEquals(
                     wired.size,
                     wired.distinct().size,
                     "two wired tools answer to the same name; the second one wins silently",
                 )
-            }
-        }
-
-    @Test
-    fun `every wired tool is the implementation the catalogue declares`() =
-        runTest {
-            withWiredTools { tools ->
                 for (tool in tools) {
                     val entry =
                         assertNotNull(
@@ -84,30 +86,6 @@ class AdkToolSetWiringTest {
                             "catalogue declares. The catalogue names the class on purpose: a " +
                             "name in a string would be a second copy of a fact that could drift.",
                     )
-                }
-            }
-        }
-
-    @Test
-    fun `every tool that writes is classified, and every exception says why`() =
-        runTest {
-            withWiredTools { tools ->
-                val declared = McpToolCatalog.catalog.associateBy { it.name }
-
-                for (tool in tools) {
-                    val entry = declared[tool.name]
-                    assertNotNull(entry, "${tool.name} is wired but not declared")
-                    if (entry.writeBehavior == WriteBehavior.DIRECT_WRITE_EXCEPTION) {
-                        assertTrue(
-                            !entry.exceptionReason.isNullOrBlank(),
-                            "${tool.name} writes directly and says nothing about why",
-                        )
-                    } else {
-                        assertTrue(
-                            entry.exceptionReason == null,
-                            "${tool.name} is ${entry.writeBehavior} and still carries an exception reason",
-                        )
-                    }
                 }
             }
         }

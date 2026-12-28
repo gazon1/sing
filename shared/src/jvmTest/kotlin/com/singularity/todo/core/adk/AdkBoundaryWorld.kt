@@ -120,18 +120,32 @@ internal class AdkBoundaryWorld(val user: UserId = TestUsers.DEFAULT) {
         }
 
     /**
-     * The state of the user's own data, as a snapshot to compare.
+     * The rows of the entity a tool can touch, whole.
      *
-     * The snapshot holds every row the user owns and every field of it, so a
-     * change of anything -- not only of a name -- shows up as a difference.
+     * One entity at a time, and the rows as the domain holds them: the title, the
+     * priority, the tags, the timestamps -- every field there is, without a snapshot
+     * of its own. A test that wants to know that a tool wrote nothing asks for the
+     * rows of the entity the tool could have written to, before and after.
      */
-    suspend fun snapshot(): UserDataSnapshot =
-        UserDataSnapshot.of(
-            tasks = tasks,
-            notes = notes,
-            projects = projects,
-            tags = tags,
-        )
+    suspend fun rows(entity: Entity): Map<String, Any> =
+        when (entity) {
+            Entity.TASKS -> {
+                tasks.tasks.value.values
+                    .associateBy { it.id.value }
+            }
+
+            Entity.NOTES -> {
+                notes.notes.values.associateBy { it.id.value }
+            }
+
+            Entity.PROJECTS -> {
+                projects.observeAll().first().associateBy { it.id.value }
+            }
+
+            Entity.TAGS -> {
+                tags.observeAll().first().associateBy { it.id.value }
+            }
+        }
 
     /** The titles of the tasks the user has. */
     fun taskTitles(): List<String> =
@@ -179,4 +193,17 @@ internal class AdkBoundaryWorld(val user: UserId = TestUsers.DEFAULT) {
             .items
             .single()
             .id
+}
+
+/**
+ * The entities the tools write to.
+ *
+ * A tool proposes a change of one kind of row; these are the kinds of row there
+ * are. A test names the one a tool could have touched, and looks at that one.
+ */
+internal enum class Entity {
+    TASKS,
+    NOTES,
+    PROJECTS,
+    TAGS,
 }

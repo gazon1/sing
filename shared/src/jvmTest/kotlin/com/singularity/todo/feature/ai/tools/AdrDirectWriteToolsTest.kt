@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.ai.tools
 
 import com.singularity.todo.core.adk.AdkBoundaryWorld
+import com.singularity.todo.core.adk.Entity
 import com.singularity.todo.core.adk.productionToolbox
 import com.singularity.todo.core.adk.toJsonElement
 import com.singularity.todo.core.platform.HostEnvironmentPort
@@ -33,7 +34,7 @@ import kotlin.test.assertTrue
  * The tools are the app's own: they are resolved from the app's own Koin graph, with only
  * the storage they write to and the repositories they would touch replaced. So the tools
  * that write here are the very instances the app hands to the agent -- and the repositories
- * they would write to are the fakes the snapshot reads, which is what makes "they wrote
+ * they would write to are the fakes the rows are read from, which is what makes "they wrote
  * nothing of the user's data" a statement about the wired tool and not about a stand-in.
  *
  * ## Why the tools are called directly
@@ -89,7 +90,7 @@ class AdrDirectWriteToolsTest {
             val world = World()
             try {
                 val storage = world.storage()
-                val before = world.boundary.snapshot()
+                val before = userRows(world)
 
                 withToolbox(world, storage) { toolbox ->
                     val answer =
@@ -104,7 +105,7 @@ class AdrDirectWriteToolsTest {
                     assertTrue(answer.contains(SLUG), "write_adr did not answer with the decision it wrote: $answer")
                 }
 
-                assertEquals(before, world.boundary.snapshot(), "write_adr changed the user's data")
+                assertEquals(before, userRows(world), "write_adr changed the user's data")
                 assertTrue(
                     world.boundary.proposals
                         .watchWaitingProposals()
@@ -150,7 +151,7 @@ class AdrDirectWriteToolsTest {
                     body = "The body of the decision.",
                 )
                 val file = File(storage.filePath(SLUG))
-                val before = world.boundary.snapshot()
+                val before = userRows(world)
                 val bodyBefore = bodyOf(file.readText())
 
                 withToolbox(world, storage) { toolbox ->
@@ -164,7 +165,7 @@ class AdrDirectWriteToolsTest {
                     )
                 }
 
-                assertEquals(before, world.boundary.snapshot(), "update_adr changed the user's data")
+                assertEquals(before, userRows(world), "update_adr changed the user's data")
                 assertTrue(
                     world.boundary.proposals
                         .watchWaitingProposals()
@@ -223,6 +224,14 @@ class AdrDirectWriteToolsTest {
             world.boundary.overrides(),
             module { single<AdrStorage> { storage } },
         ).use { toolbox -> block(toolbox) }
+
+    /**
+     * The rows of the user's own data, one entity at a time.
+     *
+     * The ADR tools touch no entity of their own -- they write a decision file -- so every
+     * entity is looked at: the promise is that they write nothing the user owns.
+     */
+    private suspend fun userRows(world: World): List<Map<String, Any>> = Entity.entries.map { world.boundary.rows(it) }
 
     /** The decisions the storage wrote, without the backups it keeps beside them. */
     private fun decisionFiles(storage: AdrStorage): List<String> =

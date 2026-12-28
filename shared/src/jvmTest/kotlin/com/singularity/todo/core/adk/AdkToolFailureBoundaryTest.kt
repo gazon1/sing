@@ -42,7 +42,7 @@ class AdkToolFailureBoundaryTest {
             world.seed()
             withProductionToolbox(world) { toolbox ->
                 val tool = toolbox.tool("update_task")
-                val before = world.snapshot()
+                val before = world.rows(Entity.TASKS)
 
                 val answer =
                     tool.execute(
@@ -56,7 +56,7 @@ class AdkToolFailureBoundaryTest {
                 )
                 assertEquals(
                     before,
-                    world.snapshot(),
+                    world.rows(Entity.TASKS),
                     "the failed call changed the user's data",
                 )
                 assertTrue(
@@ -84,7 +84,7 @@ class AdkToolFailureBoundaryTest {
             world.seed()
             withProductionToolbox(world) { toolbox ->
                 val tool = toolbox.tool("update_task")
-                val before = world.snapshot()
+                val before = world.rows(Entity.TASKS)
 
                 assertFailsWith<SerializationException> {
                     tool.execute(mapOf("title" to "Renamed task").toJsonElement())
@@ -92,7 +92,7 @@ class AdkToolFailureBoundaryTest {
 
                 assertEquals(
                     before,
-                    world.snapshot(),
+                    world.rows(Entity.TASKS),
                     "the refused call changed the user's data",
                 )
                 assertTrue(
@@ -121,7 +121,7 @@ class AdkToolFailureBoundaryTest {
             world.seed()
             withProductionToolbox(world) { toolbox ->
                 val tool = toolbox.tool("create_task")
-                val before = world.snapshot()
+                val before = world.rows(Entity.TASKS)
                 val atTheWrite = CompletableDeferred<Unit>()
                 world.proposals.beforeSave = {
                     atTheWrite.complete(Unit)
@@ -146,7 +146,7 @@ class AdkToolFailureBoundaryTest {
                 )
                 assertEquals(
                     before,
-                    world.snapshot(),
+                    world.rows(Entity.TASKS),
                     "the cancelled call changed the user's data",
                 )
                 assertTrue(

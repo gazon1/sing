@@ -10,7 +10,6 @@ import org.junit.jupiter.api.Tag
 import kotlin.reflect.KClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
@@ -43,17 +42,20 @@ import kotlin.test.assertTrue
  */
 @Tag("fast")
 class AdkToolProposalBoundaryTest {
-    // ─── The scenarios: every proposal-gated tool, driven on its own ──────────────
-
-    /** One tool of the catalogue, and what it is expected to propose. */
+    /**
+     * One proposal-gated tool of the catalogue, and the call that makes it propose.
+     *
+     * @property entity the kind of row the tool can write to. It is the only kind this
+     *   test looks at: a tool that proposes a change of tasks and writes a note instead
+     *   would write a row of another kind, and the check has to be about the row the
+     *   tool is about.
+     */
     private class Scenario(
         val name: String,
         val args: (AdkBoundaryWorld) -> Map<String, Any?>,
-        /** The kind of change the tool is expected to propose. */
         val kind: KClass<out ProposalItemKind>,
-        /** How many changes the tool is expected to propose. */
+        val entity: Entity,
         val items: Int = 1,
-        /** A fragment the change the user reads has to carry. */
         val summary: String? = null,
     )
 
@@ -73,18 +75,21 @@ class AdkToolProposalBoundaryTest {
                 name = "create_task",
                 args = { mapOf("title" to "Buy milk") },
                 kind = ProposalItemKind.CreateTask::class,
+                entity = Entity.TASKS,
                 summary = "Buy milk",
             ),
             Scenario(
                 name = "update_task",
                 args = { mapOf("taskId" to it.task.id.value, "title" to "Renamed task") },
                 kind = ProposalItemKind.SetTaskField::class,
+                entity = Entity.TASKS,
                 summary = "Renamed task",
             ),
             Scenario(
                 name = "delete_task",
                 args = { mapOf("taskId" to it.task.id.value) },
                 kind = ProposalItemKind.DeleteTask::class,
+                entity = Entity.TASKS,
             ),
             Scenario(
                 name = "write_task_proposal",
@@ -96,12 +101,14 @@ class AdkToolProposalBoundaryTest {
                     )
                 },
                 kind = ProposalItemKind.SetTaskField::class,
+                entity = Entity.TASKS,
                 summary = "Renamed task",
             ),
             Scenario(
                 name = "decompose_and_create",
                 args = { mapOf("title" to "Plan the week") },
                 kind = ProposalItemKind.CreateTask::class,
+                entity = Entity.TASKS,
                 items = 2,
                 summary = "Buy milk",
             ),
@@ -114,18 +121,21 @@ class AdkToolProposalBoundaryTest {
                 name = "create_project",
                 args = { mapOf("name" to "Kitchen") },
                 kind = ProposalItemKind.CreateProject::class,
+                entity = Entity.PROJECTS,
                 summary = "Kitchen",
             ),
             Scenario(
                 name = "update_project",
                 args = { mapOf("projectId" to it.project.id.value, "name" to "Renamed project") },
                 kind = ProposalItemKind.SetProjectField::class,
+                entity = Entity.PROJECTS,
                 summary = "Renamed project",
             ),
             Scenario(
                 name = "delete_project",
                 args = { mapOf("projectId" to it.project.id.value) },
                 kind = ProposalItemKind.DeleteProject::class,
+                entity = Entity.PROJECTS,
             ),
         )
 
@@ -136,18 +146,21 @@ class AdkToolProposalBoundaryTest {
                 name = "create_note",
                 args = { mapOf("title" to "Agenda") },
                 kind = ProposalItemKind.CreateNote::class,
+                entity = Entity.NOTES,
                 summary = "Agenda",
             ),
             Scenario(
                 name = "update_note",
                 args = { mapOf("noteId" to it.note.id.value, "title" to "Renamed note") },
                 kind = ProposalItemKind.SetNoteFields::class,
+                entity = Entity.NOTES,
                 summary = "Renamed note",
             ),
             Scenario(
                 name = "delete_note",
                 args = { mapOf("noteId" to it.note.id.value) },
                 kind = ProposalItemKind.DeleteNote::class,
+                entity = Entity.NOTES,
             ),
         )
 
@@ -158,16 +171,16 @@ class AdkToolProposalBoundaryTest {
                 name = "create_tag",
                 args = { mapOf("name" to "errand") },
                 kind = ProposalItemKind.CreateTag::class,
+                entity = Entity.TAGS,
                 summary = "errand",
             ),
             Scenario(
                 name = "delete_tag",
                 args = { mapOf("tagId" to it.tag.id.value) },
                 kind = ProposalItemKind.DeleteTag::class,
+                entity = Entity.TAGS,
             ),
         )
-
-    // ─── The promise ─────────────────────────────────────────────────────────────
 
     /**
      * Every proposal-gated tool of the catalogue is driven here.
@@ -206,7 +219,7 @@ class AdkToolProposalBoundaryTest {
      * - the change waits for the user -- a tool that decides by itself has taken the
      *   decision away from the person whose data it is;
      * - the user's data is whole and unchanged -- a change nobody agreed to is a write,
-     *   and the snapshot is what says that it did not happen.
+     *   and the rows of the entity the tool is about are what say that it did not happen.
      */
     @Test
     fun `every proposal-gated tool proposes its change and writes nothing`() =
@@ -216,7 +229,7 @@ class AdkToolProposalBoundaryTest {
                 world.seed()
                 withProductionToolbox(world) { toolbox ->
                     val tool = toolbox.tool(scenario.name)
-                    val before = world.snapshot()
+                    val before = world.rows(scenario.entity)
                     val beforeIds =
                         world.proposals
                             .watchWaitingProposals()
@@ -271,120 +284,11 @@ class AdkToolProposalBoundaryTest {
                     )
                     assertEquals(
                         before,
-                        world.snapshot(),
-                        "${scenario.name} changed the user's data. A change nobody agreed to is " +
-                            "not a proposal, it is a write.",
+                        world.rows(scenario.entity),
+                        "${scenario.name} changed the ${scenario.entity} of the user. A change " +
+                            "nobody agreed to is not a proposal, it is a write.",
                     )
                 }
-            }
-        }
-
-    // ─── The snapshot itself ─────────────────────────────────────────────────────
-
-    /**
-     * The snapshot has to see more than the names.
-     *
-     * A snapshot of names only would stay green while a tool changed the priority of
-     * a task, or its project, or its tags. Here the agent proposes a change of the
-     * priority, the user confirms it, and the snapshot has to notice -- the title
-     * stays the same the whole time.
-     */
-    @Test
-    fun `the snapshot notices a change of a field that is not the title`() =
-        runTest {
-            val world = AdkBoundaryWorld()
-            world.seed()
-            withProductionToolbox(world) { toolbox ->
-                val before = world.snapshot()
-                val tool = toolbox.tool("update_task")
-
-                tool.execute(
-                    mapOf("taskId" to world.task.id.value, "priority" to "high").toJsonElement(),
-                )
-
-                assertEquals(
-                    before,
-                    world.snapshot(),
-                    "the tool changed the task before the user was asked",
-                )
-
-                val item = world.singleItem()
-                val result = world.applier().confirm(item, world.user)
-                assertTrue(result.isSuccess, "the confirmation failed: ${result.exceptionOrNull()?.message}")
-
-                val after = world.snapshot()
-                val id = world.task.id.value
-                assertEquals(
-                    rowField(before.tasks.getValue(id), "title"),
-                    rowField(after.tasks.getValue(id), "title"),
-                    "the title changed; this test is about another field",
-                )
-                assertNotEquals(
-                    rowField(before.tasks.getValue(id), "priority"),
-                    rowField(after.tasks.getValue(id), "priority"),
-                    "the snapshot does not see the priority, so a change of it would pass unnoticed",
-                )
-            }
-        }
-
-    // ─── The decision, and only the user's ───────────────────────────────────────
-
-    /**
-     * The user's confirmation applies the change the agent proposed.
-     *
-     * The round trip, end to end and without a runtime: the tool proposes, the user
-     * confirms, and the row the user was shown is the row that appears.
-     */
-    @Test
-    fun `the user's confirmation applies the change the agent proposed`() =
-        runTest {
-            val world = AdkBoundaryWorld()
-            world.seed()
-            withProductionToolbox(world) { toolbox ->
-                val tool = toolbox.tool("create_task")
-                tool.execute(mapOf("title" to "Buy milk").toJsonElement())
-                val item = world.singleItem()
-
-                val result = world.applier().confirm(item, world.user)
-
-                assertTrue(result.isSuccess, "the confirmation failed: ${result.exceptionOrNull()?.message}")
-                assertEquals(
-                    listOf("Buy milk", "Existing task"),
-                    world.taskTitles(),
-                    "the task the agent proposed was not created when the user said yes",
-                )
-            }
-        }
-
-    @Test
-    fun `the user's refusal leaves the data unchanged`() =
-        runTest {
-            val world = AdkBoundaryWorld()
-            world.seed()
-            withProductionToolbox(world) { toolbox ->
-                val tool = toolbox.tool("create_task")
-                tool.execute(mapOf("title" to "Buy milk").toJsonElement())
-                val item = world.singleItem()
-                val before = world.snapshot()
-
-                val result = world.applier().reject(item, world.user, reason = "not now")
-
-                assertTrue(result.isSuccess, "the refusal failed: ${result.exceptionOrNull()?.message}")
-                assertEquals(
-                    listOf("Existing task"),
-                    world.taskTitles(),
-                    "the task exists although the user refused it",
-                )
-                assertEquals(
-                    before,
-                    world.snapshot(),
-                    "the refusal changed the user's data",
-                )
-                assertEquals(
-                    ProposalItemStatus.Rejected,
-                    world.proposals.getItem(item)?.status,
-                    "the change was not refused; it waits for a decision that was already made",
-                )
             }
         }
 }

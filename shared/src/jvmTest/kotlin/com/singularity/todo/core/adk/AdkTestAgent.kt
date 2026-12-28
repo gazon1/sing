@@ -47,8 +47,10 @@ import kotlinx.coroutines.flow.toList
  *   artifact carries the real providers and nothing else.
  *
  * A model is therefore the one piece of the runner that has to be written here -- and it
- * is written as small as the job allows: it answers with the responses it was given, and
- * it remembers which tools each request carried.
+ * is written as small as the job allows: it answers with the responses it was given, one
+ * response per request, and it remembers which tools each request carried. A request the
+ * script does not answer is an error, not a reason to answer again: a model that repeats
+ * its last answer hides the very thing a test is looking for.
  *
  * The runner is ADK's own, the toolset is the app's own [AdkToolSet], and every tool is
  * reached through the app's own [AdkToolBridge]. A test that called the tool directly
@@ -86,7 +88,13 @@ internal class ScriptedAdkModel(
     ): Flow<LlmResponse> {
         requests += request.tools.keys
         onRequest(requests.size)
-        val answer = if (script.size > 1) script.removeFirst() else script.first()
+        val answer =
+            script.removeFirstOrNull()
+                ?: error(
+                    "the model was asked for an answer the script does not have. The script " +
+                        "holds one answer per request, and a request that was not scripted is " +
+                        "a request the test did not expect.",
+                )
         return flowOf(answer)
     }
 }
