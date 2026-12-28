@@ -137,6 +137,81 @@ class SingSyncFacadeTest {
         }
 
     /**
+     * A zero the engine reports is a zero the facade passes on: it adds nothing of
+     * its own to the counts, and the counts are the engine's own arithmetic.
+     */
+    @Test
+    fun `a measured zero of released claims changes nothing`() =
+        runTest {
+            val facade =
+                SingSyncFacade {
+                    SyncCycleResult.Ran(
+                        push =
+                            EnginePushSummary(
+                                processed = 3,
+                                accepted = 2,
+                                retried = 1,
+                                deadLettered = 0,
+                                releasedClaims = 0,
+                            ),
+                        pull = null,
+                        durationNanos = 11L,
+                    )
+                }
+
+            val outcome = facade.syncOnce()
+
+            val ran = outcome as SingSyncOutcome.Ran
+            assertEquals(1, ran.push?.failed)
+            assertEquals(1, ran.push?.pending)
+        }
+
+    /**
+     * The summary of a push that lost its scope: the claims were released, and the
+     * engine does not count them - its `releasedClaims` is zero on that path, while
+     * the run releases the claims in the `finally` of the lease-guarded block.
+     *
+     * The facade does not count them either. A number the library does not report is
+     * not invented at the facade, and the app's summary carries no count of released
+     * claims of its own - so nothing here says that no claim was released, and
+     * nothing here says how many were.
+     */
+    @Test
+    fun `the summary of a push that lost its scope is not read as a measurement`() =
+        runTest {
+            val facade =
+                SingSyncFacade {
+                    SyncCycleResult.Ran(
+                        push =
+                            EnginePushSummary(
+                                processed = 2,
+                                accepted = 0,
+                                retried = 0,
+                                deadLettered = 0,
+                                releasedClaims = 0,
+                            ),
+                        pull = null,
+                        durationNanos = 13L,
+                    )
+                }
+
+            val outcome = facade.syncOnce()
+
+            val ran = outcome as SingSyncOutcome.Ran
+            assertEquals(2, ran.push?.processed)
+            assertEquals(
+                0,
+                ran.push?.failed,
+                "the facade counted the claims the engine does not report",
+            )
+            assertEquals(
+                0,
+                ran.push?.pending,
+                "the facade counted the claims the engine does not report",
+            )
+        }
+
+    /**
      * The engine's summary reports no lost race and no superseded patch, and the
      * facade does not invent them: a conflict the engine settles is visible in the
      * diagnostics, not as a number the app made up.

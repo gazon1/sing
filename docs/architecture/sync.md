@@ -1104,8 +1104,8 @@ facade and nothing else — the engine behind it is a private detail of the comp
 root, so the library cannot be reached around the facade. The summaries the facade
 answers with are the engine's counts in the app's words: `accepted`, `retried` and
 `deadLettered` become `succeeded`, `failed` and `discarded`, and a claim released
-without a settlement is counted the way a retried record is counted, because it keeps
-its identity and stays queued. Two counts stay at zero on purpose - `lost` and
+without a settlement would be counted the way a retried record is counted, because it
+keeps its identity and stays queued. Two counts stay at zero on purpose - `lost` and
 `superseded` describe facts the engine's summary does not report; the engine settles a
 conflict and records it in the diagnostics, and a number the library cannot speak is
 not invented at the facade. The pull summary carries the counts of the pull and not its
@@ -1136,6 +1136,28 @@ need the engine's `FAILED` in the app's words, because with the engine a failed 
 pull result that carries the status rather than an exception; that is a change of the
 app's own contract, and it belongs to the cutover (#3752, #4023), where it is decided
 together with the caller that reads it.
+
+The count of released claims is a fact of the same kind, and it is checked rather than
+assumed. The engine's summary carries a field for it - `releasedClaims`, "the number of
+claims that were released without a settlement, for example because the cycle was
+cancelled or the scope was lost" (`io.github.gazon1.syncengine.engine.PushSummary`,
+v1.0.0) - and in v1.0.0 that field is **not a measurement**: every construction site of
+the engine's summary sets it to zero, including the paths that lose the scope and
+release the claims in the `finally` of the lease-guarded run. So the engine says "zero"
+where the truth is "the claims of that batch were released without a settlement", and
+the engine's API cannot say "not measured" either: the field is a non-null `Int`, and
+no value of it means "the engine does not count this". The app therefore cannot tell
+the two apart, and it claims neither: the app's summary carries no count of released
+claims of its own (a gate pins that absence), and the facade does not count the
+released claims here - a number the library does not report is not invented at the
+facade, the same rule that keeps `lost` and `superseded` at zero. What the app reports
+is the engine's own arithmetic: `failed` and `pending` are the engine's `retried` plus
+the engine's `releasedClaims`, which is zero today and contributes nothing. The
+minimal change is on the library's side and is not this PR's to make: the engine has to
+make the absence expressible - a nullable `releasedClaims`, where null means "not
+measured", or a count that is true - and only then can the app carry an unknown value
+of its own, as a nullable field on the app's `PushSummary`, at the cutover that gives
+it a reader.
 
 The composition is **not in the production graph yet**: the production entry point still
 runs the app's own runtime, because the pre-cutover parity gate (#3752) has not passed.

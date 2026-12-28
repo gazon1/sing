@@ -158,6 +158,39 @@ private fun SyncCycleResult.toSingOutcome(): SingSyncOutcome =
  * are the ones that keep their identity too, so they are counted as retried: they
  * are still queued, and a queued record is what [PushSummary.pending] counts.
  *
+ * ## The count of released claims, and what it is not
+ *
+ * The engine's summary has a field for the claims that were released without a
+ * settlement — `releasedClaims`, "the number of claims that were released without a
+ * settlement, for example because the cycle was cancelled or the scope was lost"
+ * (`io.github.gazon1.syncengine.engine.PushSummary`, v1.0.0). The facade adds that
+ * number to `failed` and to `pending`, because a released claim keeps its identity
+ * and stays queued.
+ *
+ * In v1.0.0 that number is **not a measurement**. Every construction site of the
+ * engine's summary sets it to zero — the run itself ends with `releasedClaims = 0`,
+ * and the paths that lose the scope return `PushSummary(claimed.size, 0, 0, 0, 0)` —
+ * while the claims themselves *are* released: the run releases them in the `finally`
+ * of the lease-guarded block. So the engine says "zero" where the truth is "the
+ * claims of that batch were released without a settlement".
+ *
+ * The engine's API cannot say "not measured": the field is a non-null `Int`, so
+ * there is no value in it that means "the engine does not count this". The app
+ * cannot tell the two apart either, so it does not claim either: the app's summary
+ * carries no count of released claims of its own, and the facade does not count the
+ * released claims here — a number the library does not report is not invented at
+ * the facade, the same rule that keeps `lost` and `superseded` at zero. What the
+ * app reports is the engine's own arithmetic: `failed` and `pending` are the engine's
+ * `retried` plus the engine's `releasedClaims`, which is zero today and contributes
+ * nothing.
+ *
+ * The minimal change is on the library's side and it is not this PR's to make: the
+ * engine has to make the absence expressible — a nullable `releasedClaims` (null
+ * meaning "not measured") or a count that is true — and only then can the app
+ * carry an unknown value of its own (a nullable field on the app's `PushSummary`,
+ * which the legacy runtime shares and which must stay untouched until the cutover
+ * gives it a reader). Until the engine can say it, the app says nothing.
+ *
  * ## The two counts that stay at zero
  *
  * [PushSummary.lost] and [PushSummary.superseded] describe two things the engine's
