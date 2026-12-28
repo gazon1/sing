@@ -90,6 +90,34 @@ sealed interface SingSyncOutcome {
      * say "the events are stored" about a pull that stopped halfway. The status
      * itself lives in the engine's diagnostics, which is where the reason for it is
      * as well; nothing here is invented to fill the gap.
+     *
+     * ## Why the status is not translated here
+     *
+     * The engine's pull result does carry the status and a reason code, so this
+     * could translate them - and the app's summary is a type it cannot carry them
+     * in. The app's `PullSummary` has three count fields and no more, and that
+     * shape is pinned: the legacy runtime speaks the same type, and the gate
+     * `ApplyOutcomeArmsTest` reads the declaration of that summary and fails when a
+     * field is added to it. A status field is not a field the pull path cannot
+     * produce - the engine does produce one - but adding it would change a type the
+     * legacy runtime owns, and that is not this change's to make.
+     *
+     * Nothing in the app branches on the status today, and that is a checked fact
+     * rather than an assumption. The composition is not in the production graph
+     * (#3752), so this outcome has no production caller at all; the app's own sync
+     * path reads the legacy result, and the one production caller of a pull result
+     * asks the result whether it *failed*, never which state the pull ended in.
+     * The status is therefore not lost - the engine reports the pull as a typed
+     * diagnostic (stage `PULL`, an outcome and a reason code) and
+     * `AppSyncDiagnostics` writes it down - it is simply not something the app's
+     * own words have a place for yet.
+     *
+     * When the cutover comes, the caller that today reads `outcome.pull.isFailure`
+     * will need the engine's `FAILED` in the app's words: with the engine a failed
+     * pull is a pull result that carries the status, not an exception. That is a
+     * change of the app's own contract, and it belongs to the cutover (#3752,
+     * #4023) - where it can be decided together with the caller - rather than being
+     * added here, where no caller would read it.
      */
     data class Ran(val push: PushSummary?, val pull: PullSummary?) : SingSyncOutcome
 }

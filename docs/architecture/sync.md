@@ -1104,6 +1104,24 @@ engine and one facade. The ownership is per composition: two compositions hold t
 engines, and there is no global engine the app could reach around the composition
 root.
 
+The pull's status is a fact the facade deliberately does not carry, and the reason is a
+checked one rather than a guess. The engine's pull result does carry a status - `COMMITTED`,
+`HELD`, `SCOPE_GONE` or `FAILED` - together with a reason code, and the facade translates
+the counts and leaves the status behind. The app's `PullSummary` has three count fields
+and no more, and that shape is pinned by a gate (`ApplyOutcomeArmsTest` reads the
+declaration and fails when a field the pull path cannot produce comes back); the legacy
+runtime speaks the same type, so a status field would change a contract the legacy
+runtime owns. Nothing in the app branches on the status today: the composition is not in
+the production graph, so the facade's outcome has no production caller at all, and the
+app's own sync path asks its legacy result whether the pull *failed* - never which state
+the pull ended in. The status is not lost: the engine reports the pull as a typed
+diagnostic - stage `PULL`, an outcome and a reason code - and `AppSyncDiagnostics` writes
+it down. When the cutover comes, the caller that today reads `outcome.pull.isFailure` will
+need the engine's `FAILED` in the app's words, because with the engine a failed pull is a
+pull result that carries the status rather than an exception; that is a change of the
+app's own contract, and it belongs to the cutover (#3752, #4023), where it is decided
+together with the caller that reads it.
+
 The composition is **not in the production graph yet**: the production entry point still
 runs the app's own runtime, because the pre-cutover parity gate (#3752) has not passed.
 Until the switch, the composition root carries an exemption row in
