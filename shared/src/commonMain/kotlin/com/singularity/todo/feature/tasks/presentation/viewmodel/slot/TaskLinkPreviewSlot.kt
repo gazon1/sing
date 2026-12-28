@@ -54,6 +54,7 @@ class TaskLinkPreviewSlot(
     private val shown = MutableStateFlow<ImmutableList<TaskLinkPreviewItem>>(persistentListOf())
     override val state: StateFlow<ImmutableList<TaskLinkPreviewItem>> = shown.asStateFlow()
 
+    @Suppress("UnusedPrivateProperty") // the handle is never read: the field exists to host the launch
     private val selection =
         scope.launch {
             draftFlow
@@ -69,6 +70,7 @@ class TaskLinkPreviewSlot(
                 }
         }
 
+    @Suppress("UnusedPrivateProperty") // the handle is never read: the field exists to host the launch
     private val observation =
         scope.launch {
             active
@@ -109,7 +111,7 @@ class TaskLinkPreviewSlot(
                     val draft = draftFlow.value
                     url.takeIf {
                         selectPreviewUrls(draft.title.value, draft.description.value)
-                            .any { PreviewUrls.keyOf(it) == key }
+                            .any { candidate -> PreviewUrls.keyOf(candidate) == key }
                     }
                 },
             )
