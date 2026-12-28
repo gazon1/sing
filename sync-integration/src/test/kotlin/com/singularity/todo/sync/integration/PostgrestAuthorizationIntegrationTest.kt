@@ -3,6 +3,7 @@ package com.singularity.todo.sync.integration
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.sync.BatchPushRequest
 import com.singularity.todo.core.sync.DeltaPatch
+import com.singularity.todo.core.sync.DeviceIdProvider
 import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.sync.FieldChange
 import com.singularity.todo.core.sync.FieldOp
@@ -13,9 +14,22 @@ import com.singularity.todo.core.sync.SyncRpc
 import com.singularity.todo.core.sync.binary.ProtobufSyncApiClient
 import com.singularity.todo.core.sync.binary.SyncBinaryResponse
 import com.singularity.todo.core.sync.binary.SyncBinaryTransport
+import com.singularity.todo.core.sync.engine.SupabaseSyncTransport
+import com.singularity.todo.core.sync.engine.SyncSession
+import com.singularity.todo.core.sync.engine.SyncSessionRpc
+import com.singularity.todo.core.sync.engine.SyncSessionSource
 import com.singularity.todo.sync.ingress.PostgrestAuthenticatedSyncRpc
 import com.singularity.todo.sync.ingress.SyncIngressCodec
 import com.singularity.todo.sync.ingress.syncIngressRoutes
+import io.github.gazon1.syncengine.contract.HlcTimestamp
+import io.github.gazon1.syncengine.contract.PatchOperation
+import io.github.gazon1.syncengine.contract.PushOutcome
+import io.github.gazon1.syncengine.contract.SyncPatch
+import io.github.gazon1.syncengine.contract.SyncScope
+import io.github.gazon1.syncengine.contract.SyncScopeLease
+import io.github.gazon1.syncengine.contract.SyncScopedPatch
+import io.github.gazon1.syncengine.contract.SyncTransport
+import io.github.gazon1.syncengine.contract.SyncValue
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
@@ -82,10 +96,8 @@ import com.singularity.todo.sync.proto.v1.HealthResponse as ProtoHealthResponse
  *         -Psync.postgrest.url=http://127.0.0.1:3000 \
  *         -Psync.postgrest.jwt.secret=<the secret PostgREST verifies with>
  *
- * The database must carry this repository's sync schema (the same one the
- * other suite needs) and the PLATFORM's part - the API roles, the identity
- * function and the privileges - which the suite installs itself, because the
- * platform provides them and the repository does not.
+ * The database must carry the applied sync migrations and Supabase's API roles,
+ * privileges and `auth.uid()`. The local database gate provides both services.
  *
  * ## The tokens are real
  *
@@ -139,7 +151,6 @@ class PostgrestAuthorizationIntegrationTest {
     @BeforeEach
     fun prepareThePlatform() {
         observer = DriverManager.getConnection(dsn)
-        installThePlatform()
         listOf(jsonOwner, protobufOwner, strangerOwner).forEach { account(it) }
         http = HttpClient(CIO)
     }
@@ -171,6 +182,79 @@ class PostgrestAuthorizationIntegrationTest {
             // token. The answer names the same kind of account - the caller's,
             // and not one the ingress chose.
             assertEquals(protobufOwner, healthOwnerOverProtobuf(protobufOwner))
+        }
+
+    @Test
+    fun `the released adapter maps a mixed PostgREST response without losing patch identity`() =
+        runTest {
+            val scope = SyncScope(jsonOwner, "profile-1")
+            val transport = publishedTransport()
+            val task = entity("already-written")
+            transport.push(scope, listOf(scopedPatch(scope, "seed", task, clock = 9000)), engineLease)
+
+            val response =
+                transport.push(
+                    scope,
+                    listOf(
+                        scopedPatch(scope, "accepted", entity("new-task"), clock = 1000),
+                        scopedPatch(scope, "stale", task, clock = 1000),
+                        scopedPatch(scope, "refused", entity("bad-field"), clock = 1000, field = "owner_id"),
+                    ),
+                    engineLease,
+                )
+
+            assertEquals(
+                listOf(
+                    PushOutcome.Accepted("accepted", 1L),
+                    PushOutcome.Conflict("stale", 0L),
+                    PushOutcome.TerminalRejected("refused", "field_not_writable"),
+                ),
+                response.outcomes,
+            )
+            assertEquals(jsonOwner, ownerOf(entity("new-task")))
+            assertNull(ownerOf(entity("bad-field")))
+        }
+
+    @Test
+    fun `push and pull expose different version information on the current wire`() =
+        runTest {
+            val scope = SyncScope(jsonOwner, "profile-1")
+            val push = publishedTransport()
+            val document = entity("versioned-task")
+            push.push(scope, listOf(scopedPatch(scope, "create", document, clock = 1000)), engineLease)
+            push.push(scope, listOf(scopedPatch(scope, "first-update", document, clock = 2000)), engineLease)
+
+            val latest =
+                push.push(
+                    scope,
+                    listOf(scopedPatch(scope, "second-update", document, clock = 3000)),
+                    engineLease,
+                )
+            assertEquals(PushOutcome.Accepted("second-update", 2L), latest.outcomes.single())
+
+            val page = push.pull(null, 50, engineLease)
+            assertEquals(listOf(document, document, document), page.events.map { it.documentId })
+            assertEquals(listOf(0L, 0L, 0L), page.events.map { it.version })
+        }
+
+    @Test
+    fun `retrying the same patch after the response is lost does not duplicate the SQL write`() =
+        runTest {
+            val scope = SyncScope(jsonOwner, "profile-1")
+            val document = entity("response-lost")
+            val request = listOf(scopedPatch(scope, "retry-me", document, clock = 1000))
+            var responses = 0
+            val transport = publishedTransport { ++responses == 1 }
+
+            assertFailsWith<AppError.Network> { transport.push(scope, request, engineLease) }
+            assertEquals(jsonOwner, ownerOf(document), "the first request committed before the response was lost")
+
+            val retry = transport.push(scope, request, engineLease)
+
+            assertEquals(PushOutcome.Accepted("retry-me", 1L), retry.outcomes.single())
+            val events = SupabaseSyncApiClient(jsonRpc(token(jsonOwner))).getEventsSince(0L, 50)
+            assertEquals(listOf(document), events.map { it.entityId })
+            assertEquals(2, responses)
         }
 
     @Test
@@ -432,6 +516,52 @@ class PostgrestAuthorizationIntegrationTest {
         )
     }
 
+    private val engineLease = object : SyncScopeLease {}
+
+    private fun publishedTransport(discardResponse: () -> Boolean = { false }): SyncTransport =
+        SupabaseSyncTransport(
+            rpc =
+                object : SyncSessionRpc {
+                    override suspend fun call(
+                        function: String,
+                        params: JsonObject,
+                        accessToken: String,
+                    ): String {
+                        val response = jsonRpc(accessToken).call(function, params)
+                        if (discardResponse()) throw AppError.Network("Response lost after PostgreSQL committed")
+                        return response
+                    }
+                },
+            sessions =
+                object : SyncSessionSource {
+                    override suspend fun capture(lease: SyncScopeLease): SyncSession? =
+                        if (lease === engineLease) SyncSession(jsonOwner, token(jsonOwner)) else null
+                },
+            deviceIdProvider =
+                object : DeviceIdProvider {
+                    override suspend fun getOrInitDeviceId(): String = "device-1"
+                },
+        )
+
+    private fun scopedPatch(
+        scope: SyncScope,
+        patchId: String,
+        document: String,
+        clock: Long,
+        field: String = "title",
+    ): SyncScopedPatch =
+        SyncScopedPatch(
+            scope,
+            SyncPatch(
+                patchId = patchId,
+                documentType = "task",
+                documentId = document,
+                baseVersion = null,
+                operations = listOf(PatchOperation.Set(field, SyncValue.Text(patchId))),
+                timestamp = HlcTimestamp(clock, 0, "device-1"),
+            ),
+        )
+
     /** The patch every transport pushes: the same shape, the same clock, the same field. */
     private fun patch(
         patchId: String,
@@ -588,27 +718,6 @@ class PostgrestAuthorizationIntegrationTest {
     }
 
     /**
-     * The platform's part of the database.
-     *
-     * The API roles, the identity function the schema reads, and the
-     * usage of the public schema. None of it belongs to this repository:
-     * Supabase provides it, and a plain PostgreSQL does not - so the suite
-     * installs what the schema expects, and says in the schema's own terms what
-     * it is.
-     *
-     * What the API roles may DO with the sync tables and the sync functions is
-     * NOT installed here: that is this repository's own, and its migrations say
-     * it - the functions are reachable by `authenticated` and the tables are
-     * not. A suite that granted the tables to make its life easy would be
-     * proving a configuration the product does not have.
-     */
-    private fun installThePlatform() {
-        observer.createStatement().use { statement ->
-            statement.execute(PLATFORM)
-        }
-    }
-
-    /**
      * A signed token for the caller.
      *
      * The token is signed with the secret PostgREST verifies with, so the server
@@ -651,57 +760,6 @@ class PostgrestAuthorizationIntegrationTest {
      * is the whole point of the proof.
      */
     private fun anonKey(): String = token(null, role = "anon")
-
-    private companion object {
-        /**
-         * The platform's part, in one script.
-         *
-         * The identity function reads the claims the way Supabase's does today:
-         * the whole claims document PostgREST sets, and the single claim the
-         * older PostgREST set. A token that says who the caller is therefore
-         * becomes `auth.uid()` - which is what every row-level policy and every
-         * sync function reads.
-         */
-        const val PLATFORM =
-            """
-            do $$
-            begin
-                if not exists (select 1 from pg_roles where rolname = 'anon') then
-                    create role anon nologin noinherit;
-                end if;
-                if not exists (select 1 from pg_roles where rolname = 'authenticated') then
-                    create role authenticated nologin noinherit;
-                end if;
-                if not exists (select 1 from pg_roles where rolname = 'service_role') then
-                    create role service_role nologin noinherit bypassrls;
-                end if;
-            end
-            $$;
-
-            create schema if not exists auth;
-
-            create table if not exists auth.users (
-                id uuid primary key,
-                aud text,
-                role text,
-                email text,
-                raw_app_meta_data jsonb,
-                raw_user_meta_data jsonb,
-                created_at timestamptz,
-                updated_at timestamptz,
-                instance_id uuid
-            );
-
-            create or replace function auth.uid() returns uuid language sql stable as $$
-                select coalesce(
-                    nullif(current_setting('request.jwt.claim.sub', true), ''),
-                    (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')
-                )::uuid
-            $$;
-
-            grant usage on schema public to anon, authenticated, service_role;
-            """
-    }
 }
 
 /** The base64 of the bytes, as a token carries it: no padding, and the URL alphabet. */

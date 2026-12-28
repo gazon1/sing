@@ -12,23 +12,9 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
  * Everything else in the tree proves the transports agree with each other; only
  * this module proves they agree with the database that will serve them.
  *
- * ## Why the suite does NOT run in CI
- *
- * Because it needs a PostgreSQL with this repository's sync schema applied, and
- * a suite that needs a database the CI job does not have would either fail
- * there or — worse — be skipped there and read as a pass. So the suite is a
- * task of its own, it is NOT wired into `check`, and it FAILS when the DSN is
- * missing instead of skipping: a run that cannot reach the database has
- * proved nothing, and a silent green is the one thing this suite must not be.
- *
- *     ./gw :sync-integration:integrationTest \
- *         -Psync.postgres.dsn=jdbc:postgresql://localhost:5432/postgres
- *
- * The class therefore carries no CI tag: `fast` and `slow` both name a CI
- * population, and this suite is in neither one. The class says so in its own
- * documentation, and the gap - a suite that proves the Protobuf wire against
- * a real PostgreSQL and is run by hand - is written down in
- * `specs/018-protobuf-sync-transport/spec.md`.
+ * CI and local runs can provision one disposable Supabase environment with
+ * `bash scripts/test-sync-database.sh`. Each Gradle task also accepts the
+ * endpoints of a running test environment and fails when required inputs are absent.
  *
  * ## What it depends on
  *
@@ -57,6 +43,7 @@ dependencies {
     testImplementation(project(":shared"))
     testImplementation(project(":sync-ingress"))
     testImplementation(project(":sync-proto"))
+    testImplementation(libs.sync.contract)
 
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.junit.jupiter)
@@ -98,6 +85,9 @@ tasks.register<Test>("integrationTest") {
     useJUnitPlatform()
     // Discovering nothing is a configuration error, not a pass.
     failOnNoDiscoveredTests = true
+    outputs.upToDateWhen { false }
+    outputs.doNotCacheIf("Requires live database evidence for every invocation") { true }
+    testLogging { events("passed", "failed", "skipped") }
     // The authorization suite needs a PostgREST as well, and it is run by its
     // own task below: a suite that needs more of the world than the task
     // provides would fail here for a reason that has nothing to do with the
@@ -136,6 +126,9 @@ tasks.register<Test>("postgrestIntegrationTest") {
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform()
     failOnNoDiscoveredTests = true
+    outputs.upToDateWhen { false }
+    outputs.doNotCacheIf("Requires live database evidence for every invocation") { true }
+    testLogging { events("passed", "failed", "skipped") }
     filter {
         includeTestsMatching("com.singularity.todo.sync.integration.PostgrestAuthorizationIntegrationTest")
     }

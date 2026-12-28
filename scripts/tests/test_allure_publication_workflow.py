@@ -79,7 +79,7 @@ def _gate_run() -> str:
 
 
 #: The environment the policy step reads the event from.
-POLICY_ENV = ("EVENT", "BASE", "REF", "BUILD")
+POLICY_ENV = ("EVENT", "BASE", "REF", "BUILD", "SYNC_DATABASE")
 
 #: The action that aggregates the leaves, pinned to the commit of its release.
 AGGREGATOR = "re-actors/alls-green"
@@ -113,6 +113,7 @@ def _run_policy(
     base: str = "dev",
     ref: str = "refs/pull/1/merge",
     build: str = "false",
+    sync_database: str = "false",
 ) -> tuple[subprocess.CompletedProcess, str]:
     """Run the policy step and read the skips it allows.
 
@@ -129,6 +130,7 @@ def _run_policy(
     environment["BASE"] = base
     environment["REF"] = ref
     environment["BUILD"] = build
+    environment["SYNC_DATABASE"] = sync_database
     with tempfile.TemporaryDirectory() as directory:
         output = pathlib.Path(directory) / "output"
         output.write_text("", encoding="utf-8")
@@ -439,7 +441,7 @@ class GatePolicyTest(unittest.TestCase):
         result, skips = _run_policy(event="pull_request", base="dev")
         self._assert_passes(result)
         self.assertEqual(
-            {"static", "tests", "concurrency", "android", "detekt", "toolchain"},
+            {"static", "tests", "concurrency", "android", "detekt", "toolchain", "sync-database"},
             set(skips.split(",")) - {""},
         )
 
@@ -454,7 +456,7 @@ class GatePolicyTest(unittest.TestCase):
                 result, skips = _run_policy(event="push", base="", ref=ref)
                 self._assert_passes(result)
                 self.assertEqual(
-                    {"quick", "detekt", "toolchain", "pr-title"},
+                    {"quick", "detekt", "toolchain", "pr-title", "sync-database"},
                     set(skips.split(",")) - {""},
                 )
 
@@ -466,7 +468,7 @@ class GatePolicyTest(unittest.TestCase):
                 result, skips = _run_policy(event=event, base="", ref="refs/heads/main")
                 self._assert_passes(result)
                 self.assertEqual(
-                    {"quick", "toolchain", "pr-title"},
+                    {"quick", "toolchain", "pr-title", "sync-database"},
                     set(skips.split(",")) - {""},
                 )
 
@@ -483,6 +485,13 @@ class GatePolicyTest(unittest.TestCase):
         for job in ("static", "tests", "concurrency", "android", "detekt"):
             with self.subTest(job=job):
                 self.assertIn(job, skipped)
+
+    def test_a_sync_pull_request_cannot_skip_the_database_job(self):
+        for build, sync_database in (("true", "false"), ("false", "true"), ("false", "")):
+            with self.subTest(build=build, sync_database=sync_database):
+                result, skips = _run_policy(build=build, sync_database=sync_database)
+                self._assert_passes(result)
+                self.assertNotIn("sync-database", skips.split(","))
 
     def test_the_release_critical_lanes_of_a_push_to_main_are_never_skipped(self):
         # The post-merge gate of a push to main is the release-critical one:
@@ -558,6 +567,7 @@ class GateAggregationTest(unittest.TestCase):
             "detekt",
             "toolchain",
             "pr-title",
+            "sync-database",
         ):
             with self.subTest(job=job):
                 self.assertIn(job, needs)

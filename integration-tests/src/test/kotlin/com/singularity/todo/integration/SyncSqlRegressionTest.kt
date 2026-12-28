@@ -1,0 +1,80 @@
+package com.singularity.todo.integration
+
+import org.junit.jupiter.api.DynamicTest
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.TestFactory
+import org.testcontainers.utility.MountableFile
+import java.nio.file.Files
+import java.nio.file.Path
+import kotlin.test.assertEquals
+
+@Tag("sync-sql")
+@SupabaseIntegrationTest
+class SyncSqlRegressionTest {
+    @TestFactory
+    fun `all sync SQL scenarios run against Supabase`(environment: SupabaseEnvironment): List<DynamicTest> =
+        syncSqlScripts().map { script ->
+            DynamicTest.dynamicTest(script.fileName.toString()) { runSyncSqlScript(environment, script) }
+        }
+}
+
+internal fun syncSqlScripts(): List<Path> {
+    val root = Migrations.repositoryRoot
+    val regressionDirectory = root.resolve("infra/supabase/tests")
+    val scripts =
+        Files.list(regressionDirectory).use { paths ->
+            paths.filter { Files.isRegularFile(it) && it.fileName.toString().endsWith(".sql") }.sorted().toList()
+        }
+    check(scripts.isNotEmpty()) { "No SQL regression scenarios found in $regressionDirectory" }
+    return listOf(root.resolve("docs/sync-server-integration-test.sql")) + scripts
+}
+
+internal fun runSyncSqlScript(
+    environment: SupabaseEnvironment,
+    script: Path,
+) {
+    if (script.fileName.toString() == LEGACY_PROFILE_MIGRATION) {
+        // The upgrade case must seed the legacy column layout before migrating it.
+        SupabaseEnvironment().use { legacy ->
+            legacy.start()
+            runScript(legacy.container as SupabasePostgres, script, migrated = false)
+        }
+    } else {
+        runScript(environment.container as SupabasePostgres, script, migrated = true)
+    }
+}
+
+private fun runScript(
+    postgres: SupabasePostgres,
+    script: Path,
+    migrated: Boolean,
+) {
+    val remote = "/tmp/sync-sql"
+    val destination = "$remote/${script.fileName}"
+    val prepared = postgres.execInContainer("mkdir", "-p", "$remote/infra/supabase/migrations")
+    assertEquals(0, prepared.exitCode, prepared.stderr)
+    postgres.copyFileToContainer(MountableFile.forHostPath(script), destination)
+    if (!migrated) {
+        Migrations.files.forEach { migration ->
+            postgres.copyFileToContainer(
+                MountableFile.forHostPath(migration),
+                "$remote/${Migrations.repositoryRoot.relativize(migration)}",
+            )
+        }
+    }
+    val result =
+        postgres.execInContainer(
+            "sh",
+            "-ec",
+            "cd /tmp/sync-sql; export PGPASSWORD=\$POSTGRES_PASSWORD; " +
+                "export PGOPTIONS='-c statement_timeout=60s -c lock_timeout=20s'; " +
+                "exec psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 \"\$@\"",
+            "sync-sql",
+            if (migrated) "-vmigrated=1" else "-vstandalone=1",
+            "-f",
+            destination,
+        )
+    assertEquals(0, result.exitCode, "${script.fileName}\n${result.stdout}\n${result.stderr}")
+}
+
+private const val LEGACY_PROFILE_MIGRATION = "2026-12-16-profile-migration-regression.sql"

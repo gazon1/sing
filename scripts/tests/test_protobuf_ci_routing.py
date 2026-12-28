@@ -121,6 +121,20 @@ class ProtobufRoutingTest(unittest.TestCase):
         self.assertIn(':sync-proto:jvmTest', self.workflow_text)
         self.assertIn(':sync-proto:testAndroidHostTest', self.workflow_text)
 
+    def test_ingress_and_sync_contract_reach_the_affected_test_lane(self):
+        for path in (
+            'sync-ingress/src/test/kotlin/SyncIngressTest.kt',
+            'sync-proto/src/commonTest/kotlin/SyncContractTest.kt',
+            'proto/sync/v1/sync.proto',
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(self._selects('sync_database', path))
+        steps = self.document['jobs']['quick']['steps']
+        step = next(step for step in steps if step.get('name') == 'Run the sync contract and ingress tests')
+        self.assertIn("needs.changes.outputs.sync_database == 'true'", step['if'])
+        for task in (':sync-proto:jvmTest', ':sync-proto:testAndroidHostTest', ':sync-ingress:test'):
+            self.assertIn(task, step['run'])
+
     def test_the_spike_reaches_the_gradle_lane(self):
         """The spike is compiled and tested like any other module."""
         for path in (

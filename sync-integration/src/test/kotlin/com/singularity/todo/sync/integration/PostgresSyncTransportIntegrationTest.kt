@@ -176,6 +176,41 @@ class PostgresSyncTransportIntegrationTest {
         }
 
     @Test
+    fun `accepted conflicts and refusals agree across the JSON and Protobuf wires`() =
+        runTest {
+            val json = SupabaseSyncApiClient(JdbcSyncBackend(dsn, jsonOwner))
+            val protobuf = protobufClient(JdbcSyncBackend(dsn, null), protobufOwner)
+
+            fun mixed(suffix: String): BatchPushRequest {
+                val accepted = patch("accepted", entity("accepted-$suffix"))
+                val stale = patch("stale", entity("seed-$suffix")).patches.single().copy(hlc = Hlc("1:0:before-seed"))
+                val refused =
+                    patch("refused", entity("refused-$suffix")).patches.single().copy(
+                        ops = listOf(FieldChange("owner_id", FieldOp.SET, JsonPrimitive("unwritable"))),
+                    )
+                return accepted.copy(patches = accepted.patches + listOf(stale, refused))
+            }
+
+            json.batchPush(patch("seed", entity("seed-json")))
+            protobuf.batchPush(patch("seed", entity("seed-proto")))
+
+            val jsonResult = json.batchPush(mixed("json"))
+            val protobufResult = protobuf.batchPush(mixed("proto"))
+
+            assertEquals(jsonResult, protobufResult)
+            val (accepted, conflict, refused) = jsonResult.results
+            assertTrue(accepted.ok)
+            assertTrue(conflict.ok && conflict.lost)
+            assertEquals("field_not_writable", refused.error)
+            assertEquals(1L, eventCount(entity("accepted-json")))
+            assertEquals(1L, eventCount(entity("accepted-proto")))
+            assertEquals(1L, eventCount(entity("seed-json")))
+            assertEquals(1L, eventCount(entity("seed-proto")))
+            assertEquals(0L, eventCount(entity("refused-json")))
+            assertEquals(0L, eventCount(entity("refused-proto")))
+        }
+
+    @Test
     fun `the idempotency cache is one cache on both wires`() =
         runTest {
             val json = SupabaseSyncApiClient(JdbcSyncBackend(dsn, jsonOwner))

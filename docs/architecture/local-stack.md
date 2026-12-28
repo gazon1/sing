@@ -199,64 +199,31 @@ docker exec supabase-db psql -U postgres -d postgres -tAc \
 
 ## SQL-тесты сети синхронизации
 
-После применения миграций можно прогнать серверные проверки:
+Из корня этого репозитория запустите:
 
 ```bash
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -f docs/sync-server-integration-test.sql
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -f infra/supabase/tests/2026-12-16-profile-migration-regression.sql
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -f infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -f infra/supabase/tests/2026-12-18-sync-cursor-hold-replay-regression.sql
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -f infra/supabase/tests/2026-12-18-sync-unknown-field-preserved.sql
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -v dblink_connstr='host=/var/run/postgresql dbname=postgres user=supabase_admin password=postgres' \
-  -f infra/supabase/tests/2026-12-21-profile-tombstone-refusal-regression.sql
+bash scripts/test-sync-database.sh
 ```
 
-Первый файл проверяет RPC синхронизации (включая capabilities и реестр устройств) на
-подготовленных пользователях из своего заголовка; второй создаёт legacy-строку
-`sync_profiles`, применяет миграцию документов и проверяет перенос данных, после чего
-откатывает транзакцию; третий проверяет, что snapshot профилей называет границу
-(`boundaryLsn`) и что фильтр capabilities ничего не удаляет с сервера; четвёртый
-проверяет, что сервер отдаёт событие, которое клиент не может прочитать, и что отказ
-клиента его не расходует: следующий pull с той же позиции отдаёт его снова. Запускать
-их следует на базе без пользовательских данных или в обёртке `begin; … rollback;`.
+Набор поднимает временный Supabase PostgreSQL, GoTrue v2.186.0 и PostgREST v14.8.
+GoTrue применяет штатные миграции auth, включая поддержку JWT claims в `auth.uid()`.
+База запускается тем же кодом, что и тесты миграций. Версии образа PostgreSQL 15
+и Supabase CLI закреплены в таблице выше. CLI применяет полную цепочку перед запуском `docs/sync-server-integration-test.sql`
+и сценариев из `infra/supabase/tests/`. Тест обновления legacy-профиля
+использует отдельный чистый контейнер, чтобы создать строку в старой схеме.
+У сценариев на `dblink` отдельные соединения с той же временной базой.
 
-Пятый файл проверяет, что правка старого клиента не удаляет поле, которого этот
-клиент не знает: в строке лежит поле, написанное более новой сборкой, и патч старого
-клиента (он называет только известное ему поле) оставляет его на месте. Там же
-показано, что `unset` этого поля сервер принимает и значение удаляет — поэтому правило
-живёт на клиенте, а не на сервере.
+Для прогона нужны локальный Docker и JDK 21 или новее. Контейнеры создаются
+заново при каждом запуске, используют тестовые данные и удаляются после
+прогона. Статус каждого SQL-файла печатается в журнале. Тесты двух транспортов
+(`:sync-integration:integrationTest` и `:sync-integration:postgrestIntegrationTest`)
+используют ту же базу. Их отчёты лежат в `sync-integration/build/reports/tests/`.
+Только SQL можно проверить командой
+`./gw :integration-tests:syncSqlTest -Pcoverage.enabled=false`.
 
-Шестой файл проверяет отказ сервера воскресить удалённый профиль: отказ по патчу
-(не по батчу), правило «чистка» (операция удаления должна быть `set` поля
-`deletedAt` со значением, которое сервер читает как дату — пустое или нечитаемое
-значение отклоняется и не оставляет строки; пустой набор операций чисткой не
-является), авторитетный tombstone в snapshot (документ не может его спрятать),
-owner-lock (запись и snapshot сериализованы) и права на `sync_protocol_policy()`. Он применяет **всю** цепочку миграций — включая
-миграцию совместимости протокола, которая когда-то сняла owner-lock с
-`sync_batch_apply`, — и поэтому проверяет восстановление блокировки на той цепочке,
-которая есть сейчас. Конкурентные сценарии настоящие: независимые соединения и
-транзакции через `dblink`, а ожидание читается из `pg_locks` и `pg_stat_activity`, а
-не выводится из задержки. Ему нужен `dblink_connstr` — как и файлу границы snapshot.
-
-Третий файл (граница snapshot) — исключение из правила выше: он применяет миграции
-**закоммиченными** (другие соединения должны видеть схему) и проверяет гонку
-конкурентно — через `dblink`, независимыми соединениями и транзакциями. Соединение
-передаётся параметром `dblink_connstr`:
-
-```bash
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1   -v dblink_connstr='host=/var/run/postgresql dbname=postgres user=postgres password=postgres'   -f infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql
-```
-
-Проверяет он ровно то, что ломалось: snapshot ждёт начатую ранее запись, запись ждёт
-snapshot, разные владельцы не блокируют друг друга, граница покрывает только то, что
-snapshot действительно несёт, tombstone в snapshot есть, а фильтр capabilities ничего
-не теряет.
+В CI задание `Sync database` входит в обязательный `CI gate` для PR в
+`main` и для PR в `dev`, которые меняют синхронизацию, SQL или сборку.
+Гейт миграций и статические проверки работают отдельно.
 
 ## Приложение — на этот стек
 

@@ -34,6 +34,19 @@ filters: Mapping<String, Listing<String>> = new {
     // them.
     "infra/supabase/migrations/**"
   }
+  ["sync_database"] = new Listing {
+    "infra/supabase/migrations/**"
+    "infra/supabase/tests/**"
+    "docs/sync-server-integration-test.sql"
+    "scripts/test-sync-database.sh"
+    "integration-tests/**"
+    "sync-integration/**"
+    "sync-ingress/**"
+    "sync-proto/**"
+    "proto/sync/**"
+    "shared/src/commonMain/kotlin/com/singularity/todo/core/sync/**"
+    ".github/**"
+  }
   ["android"] = new Listing {
     "androidApp/**"
     "shared/src/android*/**"

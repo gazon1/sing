@@ -25,11 +25,7 @@ import kotlin.test.assertTrue
 class CleanInstallTest {
     @Test
     fun `every migration in the repository was applied`(environment: SupabaseEnvironment) {
-        val applied =
-            environment.database
-                .rows(
-                    "select version from supabase_migrations.schema_migrations order by version",
-                ).map { it.first() }
+        val applied = environment.appliedMigrationVersions()
 
         // The WHOLE list, in order — not the number of rows and not the
         // first migration. A count is a comparison with the files the suite

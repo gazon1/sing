@@ -157,6 +157,9 @@ class SupabaseEnvironment(private val addPublicBucketColumn: Boolean = false) : 
         withWorkDirectory { root -> cli.reset(cliUrl, root) }
     }
 
+    fun appliedMigrationVersions(): List<String?> =
+        database.rows("select version from supabase_migrations.schema_migrations order by version").map { it.first() }
+
     /**
      * A fresh work directory for the CLI, holding every migration — and the
      * removal of it when the work is done.

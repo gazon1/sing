@@ -38,12 +38,12 @@ end;
 $$;
 
 insert into auth.users (
-    id, aud, role, email, encrypted_password, email_confirmed_at,
+    id, aud, role, email, encrypted_password,
     raw_app_meta_data, raw_user_meta_data, created_at, updated_at, instance_id
 )
 values (
     '11111111-1111-1111-1111-111111111111', 'authenticated', 'authenticated',
-    'profile-migration-test@example.com', '', now(),
+    'profile-migration-test@example.com', '',
     '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb,
     now(), now(), '00000000-0000-0000-0000-000000000000'
 )

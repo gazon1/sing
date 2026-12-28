@@ -103,6 +103,30 @@ tasks.withType<Test>().configureEach {
     // chain — and the tag is documentation here, not a filter.
 }
 
+tasks.named<Test>("test") {
+    useJUnitPlatform { excludeTags("sync-sql") }
+}
+
+tasks.register<Test>("syncSqlTest") {
+    group = "verification"
+    description = "Runs sync RPC and SQL regression scenarios on the pinned Supabase image."
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("sync-sql") }
+    inputs.dir(rootProject.file("infra/supabase/tests")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(rootProject.file("docs/sync-server-integration-test.sql")).withPathSensitivity(PathSensitivity.RELATIVE)
+    outputs.upToDateWhen { false }
+    outputs.doNotCacheIf("Requires a running database for every invocation") { true }
+    testLogging { events("passed", "failed", "skipped") }
+}
+
+// A standalone runner keeps the database alive across the two Gradle Test tasks.
+tasks.register<Sync>("prepareSyncDatabaseRunner") {
+    into(layout.buildDirectory.dir("sync-database-runner"))
+    from(sourceSets["test"].output) { into("classes") }
+    from(configurations["testRuntimeClasspath"]) { into("lib") }
+}
+
 detekt {
     // The minimal configuration, not the application's: the custom rule sets
     // are application policies (every ViewModel has a crash reporter, no Koin

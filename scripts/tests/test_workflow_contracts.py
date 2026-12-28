@@ -254,6 +254,7 @@ class RoutingContractTest(unittest.TestCase):
             [
                 "scripts",
                 "gates",
+                "sync_database",
                 "android",
                 "shared",
                 "build",
