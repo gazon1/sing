@@ -13,7 +13,7 @@ import com.singularity.todo.core.commands.ScreenOrder
 import com.singularity.todo.core.commands.commandAction
 import com.singularity.todo.feature.tasks.presentation.commands.TaskCommandKeys
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -37,7 +37,7 @@ class DesktopKeymapTest {
         DesktopKeymap(
             dispatcher = dispatcher,
             onQuit = { quit = true },
-            scope = CoroutineScope(Dispatchers.Unconfined),
+            scope = CoroutineScope(UnconfinedTestDispatcher()),
         )
     private val publisher = Any()
 

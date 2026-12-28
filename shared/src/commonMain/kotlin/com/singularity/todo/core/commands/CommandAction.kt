@@ -69,7 +69,7 @@ class CommandAction<P : Any> internal constructor(
      * the payload is. The dispatcher is that caller.
      */
     @Suppress("UNCHECKED_CAST")
-    internal fun executeWith(payload: Any?): Boolean {
+    internal fun executeWith(payload: Any): Boolean {
         if (!isAvailable) return false
         handler.handle(payload as P)
         return true
