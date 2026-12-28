@@ -168,14 +168,17 @@ scope of the window — the scope that is in force in every context — and the
 keymap resolves it before the shell is asked; it is not a command, so it has no
 id and no palette row.
 
-**Every field of the task screen says that it owns the keyboard.** The rule
-that a field owns the keyboard is only as good as the fields that claim it,
-and a field that forgot to claim it lost the keys it should have kept: the
+**Every field of the app says that it owns the keyboard.** The rule that a
+field owns the keyboard is only as good as the fields that claim it, and a
+field that forgot to claim it lost the keys it should have kept: the
 checklist's "Add item…" field, the subtask's "Add subtask…" field, the
 estimate sheet's minutes field, the two fields of the recurrence sheet and the
-project picker's search field all carry the modifier now. The alternative was
-a field where `Ctrl+Backspace` — the delete-the-task command — deleted the task
-the person was writing a checklist item for.
+project picker's search field all carry the modifier now, and so does every
+other field of the app — the notes title, the search fields, the pickers, the
+chat input, the project editor, the tag dialog. The alternative was a field
+where `Ctrl+Backspace` — the delete-the-task command — deleted the task the
+person was writing a checklist item for, or where `Ctrl+F` navigated away from
+the note that was being written and took the text with it.
 
 **`Ctrl+Q` does not ask whether a field owns the keyboard.** Quitting is the
 window's own business and it is not a command, so it does not go through the
