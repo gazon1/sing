@@ -49,6 +49,20 @@ room = "3.0.3"
 sqlite = "2.7.0"
 sqliteJdbc = "3.55.0.0"
 
+# Sync Engine — the reusable sync core, published from gazon1/sync-engine through
+# JitPack (#4004).
+#
+# ONE number for the whole library: `:sync-contract` and `:sync-engine` are
+# released together and are only compatible as a pair, so the version lives in
+# the catalogue once and both aliases read it. The version is the RELEASE TAG,
+# including its `v` — JitPack publishes the coordinate under the tag, and
+# `1.0.0` without the `v` is a coordinate that does not exist.
+#
+# The API of the library is pre-stable: a published version is a distribution
+# coordinate, not a promise of API stability. See
+# `docs/architecture/sync-engine-dependency.md` for the bump procedure.
+sync-engine = "v1.0.0"
+
 # Networking / Ktor
 ktor = "3.6.3"
 
@@ -303,6 +317,15 @@ androidx-room3-compiler = { module = "androidx.room3:room3-compiler", version.re
 androidx-room3-testing = { module = "androidx.room3:room3-testing", version.ref = "room" }
 androidx-sqlite = { module = "androidx.sqlite:sqlite", version.ref = "sqlite" }
 androidx-sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.ref = "sqlite" }
+
+# Sync Engine — the published reusable sync core (#4004).
+#
+# `:sync-contract` holds the ports and the value types; `:sync-engine` holds the
+# orchestration and depends on the contract. `:core-database` implements the
+# contract's storage ports, so it declares the CONTRACT; `:shared` is the
+# composition root and owns the runtime, so it declares the ENGINE.
+sync-contract = { module = "com.github.gazon1.sync-engine:sync-contract", version.ref = "sync-engine" }
+sync-engine = { module = "com.github.gazon1.sync-engine:sync-engine", version.ref = "sync-engine" }
 
 # SQLite JDBC for JVM tests
 postgrest-kt = { module = "io.github.jan-tennert.supabase:postgrest-kt", version.ref = "postgrestKt" }

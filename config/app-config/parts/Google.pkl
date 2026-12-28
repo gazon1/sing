@@ -15,9 +15,10 @@
 // that carried the debug client id would fail the sign-in with an error
 // that names no cause.
 //
-// The values are NOT declared here: they come from the environment, through
-// the allow-list (`config/app-config/approved-environment.tsv`), and the
-// build passes them to the evaluator explicitly. The properties that carry
+// The values are NOT declared here: they come from the environment, and the
+// build declares the environment variables the evaluation may read — the
+// declaration is `appConfigEnvironmentInputs` in `shared/build.gradle.kts` —
+// and passes them to the evaluator explicitly. The properties that carry
 // them are `hidden`, so the raw values are neither rendered nor generated:
 // what the application reads is the client id, and only the client id.
 //

@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.tasks.domain.port
 
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.repository.NamespaceBoundDeletable
 import com.singularity.todo.core.repository.SoftDeletable
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tags.domain.model.TagEditActor
@@ -21,7 +22,9 @@ import kotlinx.datetime.LocalDate
  * Extends [SoftDeletable]: soft-delete + restore are supported.
  * All observation variants automatically re-subscribe when the active user changes.
  */
-interface TaskRepository : SoftDeletable<Task, TaskId> {
+interface TaskRepository :
+    SoftDeletable<Task, TaskId>,
+    NamespaceBoundDeletable<Task, TaskId> {
     // ── GenericUserScopedRepository contract ─────────────────────────────────────
 
     /** Returns the ambient userId for this repository's scope. */

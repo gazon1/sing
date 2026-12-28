@@ -174,6 +174,29 @@ class TimeTrackingRepositoryImpl(
         }
 
     /**
+     * Deletes the entry of [entryId] in the namespace of [owner].
+     *
+     * The owner is named rather than read: the ordinary delete resolves the
+     * namespace from the ambient identity at the moment of the call, and the profile
+     * can change between the moment the caller decided which namespace it was
+     * talking about and the moment the row is found. Here the row is found by
+     * [owner] itself, so the delete either takes the row of the namespace it names
+     * or changes nothing.
+     */
+    override suspend fun deleteInNamespace(
+        entryId: TimeEntryId,
+        owner: UserId,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            val now = clock.now().toEpochMilliseconds()
+            unitOfWork.write {
+                currentUser.assertScopeAlive(owner)
+                val rows = dao.softDelete(entryId.value, now, owner.value)
+                require(rows > 0) { "Entry $entryId not found or not owned by $owner" }
+            }
+        }
+
+    /**
      * The sync apply path's write. See the port for why it is not a command.
      *
      * The entry's `userId` comes from the document. The liveness check uses this

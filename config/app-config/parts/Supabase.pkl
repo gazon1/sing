@@ -18,15 +18,17 @@
 // single pair could not carry that: it would be one value that both variants
 // share, and the variant that must not have it would have it anyway.
 //
-// The values are NOT declared here: they come from the environment, through
-// the allow-list (`config/app-config/approved-environment.tsv`), and the
-// build passes them to the evaluator explicitly. The properties that carry
+// The values are NOT declared here: they come from the environment, and the
+// build declares the environment variables the evaluation may read — the
+// declaration is `appConfigEnvironmentInputs` in `shared/build.gradle.kts` —
+// and passes them to the evaluator explicitly. The properties that carry
 // them are `hidden`, so the raw values are neither rendered nor generated:
 // what the application reads is the pair, and only the pair.
 //
 // The anon key is a PUBLISHABLE identifier: it ships inside every copy of
-// the application and is meant to be read. The service-role key is a
-// secret, and the policy refuses it before the evaluation starts.
+// the application and is meant to be read. The service-role key is a secret,
+// and the evaluation refuses a value that has the shape of one — whatever the
+// variable it comes from is called.
 
 module com.singularity.todo.core.config.Supabase
 

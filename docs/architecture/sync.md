@@ -26,6 +26,11 @@ moving towards — two modules, a contract and an engine — is written down in
 `2026-12-18-the-sync-core-is-two-modules.md`); nothing in the code has moved
 yet.
 
+The reusable core itself is NOT code of this repository: it is consumed as a
+published artifact (`com.github.gazon1.sync-engine`, through JitPack). The
+coordinates, the pinned version and the procedure that moves the version are
+in [The published Sync Engine](#the-published-sync-engine) below.
+
 Offline-first sync using Hybrid Logical Clock (HLC) timestamps + a Room-backed outbox + conflict resolution on merge. Supabase is the backend (PostgREST + Auth).
 
 ```
@@ -735,6 +740,443 @@ test applies the migrations committed (other connections must see the schema)
 and cleans up its own accounts. The commands are in
 `docs/architecture/local-stack.md`.
 
+## The published Sync Engine
+
+> The Sync Engine is not code of this repository. It is a separately maintained and
+> published Kotlin Multiplatform library — [gazon1/sync-engine](https://github.com/gazon1/sync-engine)
+> — that this application consumes as an ordinary Gradle dependency, the way it
+> consumes any other library. There is no copy of it here, no composite build that
+> builds it from a checkout, and no module of this repository that shadows its names.
+>
+> Issue #4004 introduced the dependency. Issues #3750 and #4019 are its first
+> consumers inside the application.
+
+### What is consumed, and from where
+
+Two artifacts are published, and they are published as a pair:
+
+| Coordinate | Holds | Consumed by |
+|---|---|---|
+| `com.github.gazon1.sync-engine:sync-contract` | the vocabulary and the ports | `:core-database` |
+| `com.github.gazon1.sync-engine:sync-engine` | the orchestration | `:shared` |
+
+They are distributed through [JitPack](https://jitpack.io/), which builds the
+library's Git tags on demand. The repository that publishes them is added to
+the build in the narrow form — `exclusiveContent` for the one group — so that
+the build cannot resolve an artifact from an arbitrary GitHub repository:
+
+```kotlin
+// settings.gradle.kts
+exclusiveContent {
+    forRepository {
+        maven {
+            name = "JitPack"
+            url = uri("https://jitpack.io")
+        }
+    }
+    filter {
+        includeGroup("com.github.gazon1.sync-engine")
+    }
+}
+```
+
+The dependency direction is the one the sync-core ADR asks for:
+
+```text
+:shared ───────────────> :sync-engine ──> :sync-contract
+   │
+   └──> :core-database ────────────────> :sync-contract
+```
+
+`:core-database` implements the contract's storage ports, so it declares the
+CONTRACT with `api` — the contract's types are part of its public API, and a
+consumer that holds a `SyncStorage` has to be able to implement it. `:shared` is
+the composition root of the application and owns the runtime, so it declares the
+ENGINE with `implementation`: the engine's types are the composition root's
+business, and neither application shell has a use for them.
+
+The modules of this repository that are named `:sync-proto`, `:sync-ingress`
+and `:sync-integration` are NOT the published library and are not aliases of
+it. They are the application's own Protobuf contract, the binary ingress
+service and the PostgreSQL proof of the transport. The name `:sync-contract`
+is reserved for the published contract of the reusable library — see ADR
+`2026-12-18-the-sync-core-is-two-modules.md`.
+
+### The version
+
+One number, in one place: the `sync-engine` entry of the `[versions]` table of
+`gradle/libs.versions.toml`. Both library aliases read it with `version.ref`, so
+there is no second copy of the number to drift.
+
+The version is the release TAG, `v` included — JitPack publishes the
+coordinate under the tag, and `1.0.0` without the `v` names a coordinate that
+does not exist.
+
+The API of the library is **pre-stable**. A published version is a distribution
+coordinate, not a promise of API stability: the versions below `1.0.0` carry no
+compatibility guarantee, and the `1.0.0` version number alone does not declare
+the API stable. A bump is therefore a change that has to be read, not a
+routine dependency update.
+
+#### The bump procedure
+
+1. **Read the release notes of the tag.** The upstream CHANGELOG lists what
+   changed, and the upstream README names the coordinate of the latest release.
+   A bump is a change of the contract the application compiles against, so the
+   diff of the contract's public API is part of the change, not an
+   afterthought.
+2. **Check that the release builds.** JitPack publishes the build log of a
+   release at
+   `https://jitpack.io/com/github/gazon1/sync-engine/<tag>/build.log`, and the
+   state of the builds is at `https://jitpack.io/api/builds/com.github.gazon1.sync-engine`.
+   A tag whose build failed is not a coordinate to pin.
+3. **Change the one number** in `gradle/libs.versions.toml`:
+
+   ```toml
+   sync-engine = "v1.0.0"   # -> "v1.0.1"
+   ```
+
+4. **Run the resolution gate**:
+
+   ```bash
+   python3 scripts/check-sync-engine-resolution.py
+   ```
+
+   It resolves the JVM and the Android runtime graph of `:core-database` and of
+   `:shared`, and it fails when the contract or the engine does not resolve, when
+   the wrong platform variant was selected, or when the transitive contract
+   dependency is missing.
+5. **Compile both targets**: `./gw :core-database:compileKotlinJvm
+   :shared:compileKotlinJvm` and the Android variants.
+6. **Update this file** when the version, the coordinates or the reasons change.
+
+#### What happens when the coordinate is wrong
+
+The build fails; it does not fall back to anything local. There is nothing to
+fall back to: this repository carries no copy of the library, no module named
+after it, and no composite build that would produce one. A coordinate that does
+not exist fails the resolution of the graph that names it, and the gate above
+fails on the report of a graph that does not resolve.
+
+The two failure modes are different, and both are failures:
+
+| What is wrong | What happens |
+|---|---|
+| the version names a tag that was never published | the graph does not resolve; the build stops |
+| the version names a tag whose JitPack build failed | the graph resolves to nothing usable; the build stops |
+| the alias carries a version of its own | the resolution gate fails — there is a second source of truth about one number |
+
+### The gate
+
+`scripts/check-sync-engine-resolution.py` is the consumer-resolution check. It
+reads the runtime graphs the build produces and proves that the contract and
+the engine resolve on both targets, that the contract reaches the application
+through the engine, and that every coordinate carries the pinned version. The
+version it checks is read from the catalogue, so the check cannot hold a second
+copy of the number it checks.
+
+It runs in the local loop (`hk.pkl`) and in CI (`.github/pkl/workflows/ci.pkl`,
+which generates `.github/workflows/ci.yml`).
+
+### The Room adapter in `:core-database`
+
+The engine's storage ports are implemented by the application, not by the library. The adapter
+lives in `com.singularity.todo.core.sync.engine` inside `:core-database`, next to the DAOs it calls:
+
+| Port | Implementation | Backed by |
+|---|---|---|
+| `SyncStorage` | `RoomSyncStorage` | `sync_outbox`, `sync_shadow`, `sync_dead_letter` |
+| `SyncCursorStore` | `RoomSyncCursorStore` | `sync_state` |
+
+Three things about that adapter are worth knowing before reading the code:
+
+- **The lease is the incarnation token.** A scope lease is the account's `sync_owner_incarnations`
+  token together with the profile's `profile_incarnations` token. It is a value, so two
+  representations of one incarnation compare equal, and it is verified inside the write transaction
+  it guards. A lease built only from the scope would compare equal for a profile that was deleted
+  and recreated — the one case the lease exists to catch.
+- **The engine's payloads are enveloped.** The adapter writes a JSON envelope with a marker key
+  (`syncEnginePatch`, `syncEngineFields`, `syncEngineValue`) into the columns the app's own sync
+  path also writes, and it reads a column without the marker as absent rather than as its own
+  payload. The two paths therefore do not read each other's rows until #3751 decides which one owns
+  the tables.
+- **A pulled document is confirmed conditionally.** The confirmed state is written only when the
+  stored `server_version` is not newer than the incoming one, and the write touches the confirmed
+  columns only — the in-flight marker and the in-flight fields survive. The compare and the write
+  are one statement, so a delayed pull cannot overwrite a newer confirmed state.
+
+No table, column, index or migration changed for this: the exported schema of version 61 is the
+schema the adapter runs on. The adapter is deliberately not wired into the application yet — the
+transport, the auth binding and the composition belong to #4001, #3988 and #3751 — so the two
+classes carry an exemption row in `scripts/find-unwired-surfaces-baseline.txt`, scoped to their
+file. ADR `2026-12-26-the-room-sync-engine-adapter-reuses-the-apps-tables.md` has the full
+rationale.
+
+### The Supabase transport adapter in `:shared`
+
+The engine's transport port is implemented by the application, because the library may
+not know what a server is. The adapter lives in `com.singularity.todo.core.sync.engine`
+inside `:shared` and speaks the wire the application has always spoken:
+
+| Piece | What it is |
+|---|---|
+| `SupabaseSyncTransport` | the engine's `SyncTransport`: push and pull over two RPCs |
+| `SyncEngineWireMapper` | the translation between the contract's types and the application's own |
+| `SyncEngineValues` | the translation between the contract's value algebra and JSON |
+| `SyncSessionRpc` | the RPC seam that takes the token as an argument instead of reading it |
+| `SyncSessionSource` | the seam that answers "which session belongs to this lease" |
+
+Four decisions are worth knowing before reading the code:
+
+- **The wire stays the application's wire.** The push is `sync_batch_apply` with the
+  application's own `p_patches` payload, and the pull is `sync_events_since` with the
+  application's own page. The request builders and the readers are the same functions
+  the app's own sync path uses, so the two paths cannot drift into two dialects of the
+  same protocol.
+- **Every patch settles on its own outcome.** The answer is read patch by patch:
+  `ok` is an acceptance, `ok` together with `lost` is a lost race (a conflict, not an
+  acceptance), a code in `SyncProtocol.TERMINAL_ERRORS` is a terminal rejection, and any
+  other code is a retryable failure. A refused batch is a failure, not a batch of zero
+  results: the transport throws, and the engine turns that into a delivery-unknown
+  outcome per patch, which is the truth about a request whose answer never came.
+- **The request is bound to the session the lease speaks for.** The transport asks the
+  `SyncSessionSource` for the session of the lease and sends that session's token — it
+  never reads the current session at the moment of the request. A lease that is stale,
+  and a session that belongs to another account, are both refusals, and a refusal is a
+  request that never went out.
+- **The cursor is the log position.** The engine carries the cursor text unchanged; the
+  adapter reads it as the decimal LSN the server understands. A page that advances
+  nothing carries no cursor — the engine validates the page and holds the cursor at the
+  last safe checkpoint, which keeps the position and offers the events again.
+
+The profile snapshot, the device registry, the connectivity probe and the remote config
+are **not** part of this transport: they are the application's own surfaces, and the
+engine's port has no room for them.
+
+The adapter is not in the production graph yet — the composition root is #3751 — so the
+composition is what reaches it today.
+
+One defect was fixed on the way, because the adapter could not be correct without it:
+`SyncWire.toPatchResult()` did not read the server's `lost` flag, so a lost race arrived
+as a plain acceptance. The flag is now read, and the mapper turns `ok` + `lost` into a
+conflict.
+
+### The session of a lease, and the credentials a request carries
+
+The transport's port asks one question: *which session belongs to this lease?* The answer is
+`AccountBoundSyncSessionSource`, and it is the place where the account switch is made harmless.
+
+| Piece | What it is |
+|---|---|
+| `AccountBoundSyncSessionSource` | captures the session of a lease: read, validate, compare |
+| `LeaseLiveness` | the narrow door: "is this lease still the live lease of its scope" |
+| `RoomLeaseLiveness` | the answer, from the incarnation rows the database already keeps |
+| `KtorSyncSessionRpc` | the RPC over PostgREST, with the captured token as a header |
+
+The capture has three steps, in this order:
+
+1. **the session is read once, without suspending.** The app publishes the session as one value,
+   and a value read whole cannot be seen half-applied;
+2. **the lease is validated.** `RoomLeaseLiveness` asks `SyncScopeLeaseIssuer`, which compares the
+   lease with the account's and the profile's incarnation rows — the rows an account switch, a
+   recreated profile and a deleted profile each move;
+3. **the accounts are compared.** The session's user id and the lease's owner id have to be the
+   same account, or nothing is captured.
+
+The order is what makes a switch safe, and there are only two outcomes:
+
+- **A switch before the capture** is seen by the read or by the validation, and the capture returns
+  nothing. A refusal is a request that never went out.
+- **A switch after the capture** leaves the captured token in the request, and the request is the
+  old account's — which is what the lease says it is. It is never re-authenticated as the new
+  account.
+
+There is no third outcome because the credentials are resolved once and never again.
+
+The wire itself is spoken over the project's own HTTP client rather than through the Supabase SDK:
+the SDK's `rpc` takes no token and puts the bearer of its **current** session on every request,
+which is the answer to "whoever is signed in now" and not to "the account of this lease".
+`KtorSyncSessionRpc` posts to `{project}/rest/v1/rpc/{function}` with the `apikey` header and the
+captured bearer token, so no plugin can replace it. The RPC names and the payload builders are the
+application's own, so the two sync paths speak one protocol. ADR
+`2026-12-27-the-request-carries-the-token-the-lease-was-captured-with.md` has the full rationale.
+
+No lock is held across the network: the capture is atomic with respect to the account switch because
+the credentials are resolved once, and holding a lock across a request would block the sign-out of
+the very account the request belongs to.
+
+### The composition root, and the app's own answers
+
+The published engine is put together in one place, and that place is the application:
+`SyncEngineComposition` in `com.singularity.todo.core.sync.engine` inside `:shared`. It builds the
+storage, the cursor store, the transport, the applier, the two phases and the engine,
+and it is the only place that meets them — a second composition would be a second
+engine, and two engines writing one outbox is the one thing the cutover must never do.
+
+The four ports the library cannot answer for itself are answered by the application, in
+the application's vocabulary:
+
+| Port | Answer | What it knows |
+|---|---|---|
+| `SyncScopeProvider` | `AppSyncScopeProvider` | the signed-in account and the active profile |
+| `SyncEventApplier` | `AppSyncEventApplier` | the document types and the app's write path |
+| `SyncDiagnostics` | `AppSyncDiagnostics` | the app's log |
+| `WallClock`, `MonotonicClock` | `AppWallClock`, `AppMonotonicClock` | the app's clocks |
+
+Four things about them are worth knowing before reading the code:
+
+- **The scope is asked for, the lease is captured.** The engine asks the scope more
+  than once per cycle — three times in v1.0.0 — and compares the later answers with
+  the first, so a profile that changes under a running cycle ends that cycle instead
+  of being adopted by it. The application answers honestly every time it is asked,
+  and the guarantee it owns is that every write of the cycle carries the scope the
+  cycle was started with: the write path never resolves the active profile for
+  itself. The lease is the other half of the capture: it is minted once by the cursor
+  store, together with the cursor, and it is never re-minted.
+- **A delete is bound to the scope of its event.** The lease and the namespace of a
+  delete are two different questions: the lease says that the incarnation of the scope
+  is still live, and it says nothing about *which* namespace a delete lands in. The
+  repositories resolve the owner of a row themselves, and the owner they resolve is
+  the profile the device works in *now*. The ordinary documents are saved by their own
+  guard - the repositories delete with the current user id in the where clause and
+  refuse a delete that matched no row - but a **profile** document has none: a profile
+  is deleted by its id, and the content of the profile goes with it. So the delete of a
+  pulled document carries the scope of the event, the write path compares the namespace
+  that scope names with the namespace it writes into, and a delete that would land in
+  another one is refused: nothing is deleted, the outcome is a `RetryableFailure`, and
+  the event is offered again in the cycle of the scope it belongs to. The legacy
+  runtime's own delete path is untouched by this: it reads its scope from the coroutine
+  context it installs and has none to hand over.
+- **The check reads the identity of the device live.** The comparison above asks a
+  question about *now*: does this device write into the namespace of the scope, at the
+  moment the event is applied? The cached identity cannot answer it - the app's
+  `scopedUserId` and `CurrentUser.userId` are `StateFlow`s that are seeded at
+  construction and corrected by a collector that runs asynchronously, so right after a
+  profile or account switch they still report the *previous* identity, up to one
+  dispatch late. That lag is harmless for a write driven by a UI action and it is not
+  harmless inside a sync cycle: a stale read would let the delete of an old scope go
+  ahead while the device has already moved on. So the check reads the live
+  derivations - `liveScopedUserId` for an ordinary document, `liveLocalUserId` for an
+  account-scoped one - which answer with the truth at the moment they are read. A live
+  read is not an atomic one: the identity lives in the process, not in the database, so
+  no flow reading makes the check and the mutation one thing. That is why the
+  namespace-bound mutation below stays the guarantee, and the check stays what it is -
+  the early refusal of a delete this device has no business making.
+- **The namespace of a delete is in the mutation, and not only in the check.** The check
+  above compares the scope with the identity of the device, and a comparison is a
+  *reading*: between it and the mutation, the profile can change - and the mutation then
+  lands in the namespace the device works in *now*, which takes a row of another profile
+  away while the event is reported as applied. Neither the transaction nor the lease
+  closes that window: a transaction is about the database, and the identity that
+  decides the namespace lives in the process; the lease says the incarnation of the
+  scope is still live, which a profile switch does not have to invalidate. So the delete
+  names the owner its scope resolves to - the scoped id of the profile, or the account
+  for a profile document - and the row is found by that owner in the where clause: the
+  delete either takes the row of the namespace it names or changes nothing, and a delete
+  that matched no row is refused rather than reported as applied. The check that is left
+  is the early refusal - this device does not write into that namespace at all - and it
+  refuses, it never redirects.
+- **The lease check and the write are one transaction.** The applier opens one Room write
+  transaction, verifies the lease inside it, and writes through the app's own
+  `SyncDocumentWriter` — whose nested unit of work joins the transaction that is already
+  open. A lease that no longer holds leaves the state exactly as it was.
+- **A failed write rolls the event back.** The write path answers with a `Result`, and a
+  `Result` that leaves the transaction block as a value commits whatever the write had
+  already stored — a document the user can see and the server never learns about. So a
+  failed write leaves the transaction as an exception, Room rolls it back, and only then
+  does the applier decide what the failure means. `Applied` means the change is
+  committed; `RetryableFailure` means it is not committed at all and the event can be
+  offered again. A cancellation is not a failed write: it leaves as a cancellation.
+- **What this build cannot read holds the cursor.** A newer protocol version, an unknown
+  document type and an unknown event kind are `Unsupported`; a payload that is not a
+  document is `Corrupt`. The server still holds the change and nobody will send it
+  again, so advancing the cursor would lose it.
+- **The write path is behind a narrow port.** `PulledDocumentSink` is the app's write path
+  reduced to what an applier needs, so that a test of the applier does not have to build
+  seven repositories to find out what the applier decided.
+
+The facade is the other half of the composition: `SingSyncFacade` is the only thing
+feature code may talk to, and it answers in the app's words — whether a cycle found a
+scope, was absorbed by a running cycle, or ran, and the summaries the app already
+speaks. The library's types stop at the facade, so a feature screen never learns the
+vocabulary of a published artifact the app does not own. The composition publishes the
+facade and nothing else — the engine behind it is a private detail of the composition
+root, so the library cannot be reached around the facade. The summaries the facade
+answers with are the engine's counts in the app's words: `accepted`, `retried` and
+`deadLettered` become `succeeded`, `failed` and `discarded`, and a claim released
+without a settlement would be counted the way a retried record is counted, because it
+keeps its identity and stays queued. Two counts stay at zero on purpose - `lost` and
+`superseded` describe facts the engine's summary does not report; the engine settles a
+conflict and records it in the diagnostics, and a number the library cannot speak is
+not invented at the facade. The pull summary carries the counts of the pull and not its
+status, because the app's summary has no field for a status; the status of a pull that
+was held or that lost its scope lives in the diagnostics. One composition holds one
+engine, one facade and one coordinator, built lazily and kept for its lifetime: the
+engine's cycle ids are unique within one engine, so a second engine over one outbox
+would mint the same ids and two cycles would look like one. The lazy build is safe
+under a parallel first call, so callers that arrive together are answered with one
+engine and one facade. The ownership is per composition: two compositions hold two
+engines, and there is no global engine the app could reach around the composition
+root.
+
+The pull's status is a fact the facade deliberately does not carry, and the reason is a
+checked one rather than a guess. The engine's pull result does carry a status - `COMMITTED`,
+`HELD`, `SCOPE_GONE` or `FAILED` - together with a reason code, and the facade translates
+the counts and leaves the status behind. The app's `PullSummary` has three count fields
+and no more, and that shape is pinned by a gate (`ApplyOutcomeArmsTest` reads the
+declaration and fails when a field the pull path cannot produce comes back); the legacy
+runtime speaks the same type, so a status field would change a contract the legacy
+runtime owns. Nothing in the app branches on the status today: the composition is not in
+the production graph, so the facade's outcome has no production caller at all, and the
+app's own sync path asks its legacy result whether the pull *failed* - never which state
+the pull ended in. The status is not lost: the engine reports the pull as a typed
+diagnostic - stage `PULL`, an outcome and a reason code - and `AppSyncDiagnostics` writes
+it down. When the cutover comes, the caller that today reads `outcome.pull.isFailure` will
+need the engine's `FAILED` in the app's words, because with the engine a failed pull is a
+pull result that carries the status rather than an exception; that is a change of the
+app's own contract, and it belongs to the cutover (#3752, #4023), where it is decided
+together with the caller that reads it.
+
+The count of released claims is a fact of the same kind, and it is checked rather than
+assumed. The engine's summary carries a field for it - `releasedClaims`, "the number of
+claims that were released without a settlement, for example because the cycle was
+cancelled or the scope was lost" (`io.github.gazon1.syncengine.engine.PushSummary`,
+v1.0.0) - and in v1.0.0 that field is **not a measurement**: every construction site of
+the engine's summary sets it to zero, including the paths that lose the scope and
+release the claims in the `finally` of the lease-guarded run. So the engine says "zero"
+where the truth is "the claims of that batch were released without a settlement", and
+the engine's API cannot say "not measured" either: the field is a non-null `Int`, and
+no value of it means "the engine does not count this". The app therefore cannot tell
+the two apart, and it claims neither: the app's summary carries no count of released
+claims of its own (a gate pins that absence), and the facade does not count the
+released claims here - a number the library does not report is not invented at the
+facade, the same rule that keeps `lost` and `superseded` at zero. What the app reports
+is the engine's own arithmetic: `failed` and `pending` are the engine's `retried` plus
+the engine's `releasedClaims`, which is zero today and contributes nothing. The
+minimal change is on the library's side and is not this PR's to make: the engine has to
+make the absence expressible - a nullable `releasedClaims`, where null means "not
+measured", or a count that is true - and only then can the app carry an unknown value
+of its own, as a nullable field on the app's `PushSummary`, at the cutover that gives
+it a reader.
+
+The composition is **not in the production graph yet**: the production entry point still
+runs the app's own runtime, because the pre-cutover parity gate (#3752) has not passed.
+Until the switch, the composition root carries an exemption row in
+`scripts/find-unwired-surfaces-baseline.txt` — the adapters it builds are reached by it, and
+the root itself is reached by nothing the app runs. ADR
+`2026-12-27-the-app-composes-the-published-sync-engine.md` has the full rationale.
+
+### Links
+
+- #4004 — consume the published artifacts
+- #3750 — implement the storage ports in `:core-database`
+- #4019 — implement `confirmPulledDocument` in the Room adapter
+- #4001 — implement the Supabase transport adapter in `:shared`
+- #3988 — bind the transport requests to the captured lease and session
+- [gazon1/sync-engine](https://github.com/gazon1/sync-engine) — the library
+- ADR `2026-12-18-the-sync-core-is-two-modules.md` — the boundary this dependency crosses
+- `docs/architecture/sync-module-boundary.md` — the audited state and the target graph
+
 ## Key Files
 
 | File | Purpose |
@@ -754,6 +1196,37 @@ and cleans up its own accounts. The commands are in
 | `core/sync/binary/RoutingSyncApiClient.kt` | Picks the wire per request: Protobuf when the project has an ingress, JSON otherwise |
 | `core/sync/binary/SyncIngressProvider.kt` | Where the project's ingress address comes from |
 | `scripts/check-sync-json-removal.py` | The gate: the JSON client may go only with measured numbers behind it |
+| `scripts/check-sync-engine-resolution.py` | The gate: the published contract and the engine resolve on both targets |
+| `core/sync/engine/RoomSyncStorage.kt` | The engine's `SyncStorage` port over the app's outbox, shadow and shelf |
+| `core/sync/engine/RoomSyncSettlement.kt` | What happens to a row after the server answered: promoted, retried, shelved |
+| `core/sync/engine/RoomSyncCursorStore.kt` | The engine's `SyncCursorStore` port over the app's `sync_state` position |
+| `core/sync/engine/SyncScopeLeaseIssuer.kt` | Mints and verifies the lease: the owner and profile incarnation tokens |
+| `core/sync/engine/RoomSyncScopeLease.kt` | The lease value the engine compares by value |
+| `core/sync/engine/SyncEngineCodec.kt` | The envelope with a marker key, so the two sync paths do not read each other's rows |
+| `core/sync/engine/SyncDocumentScopeResolver.kt` | Which scope a document's confirmed state belongs to |
+| `core/sync/engine/SupabaseSyncTransport.kt` | The engine's `SyncTransport` over the application's own RPCs |
+| `core/sync/engine/SyncEngineWireMapper.kt` | The contract's types on the application's wire, in one place |
+| `core/sync/engine/SyncEngineValues.kt` | The contract's value algebra as JSON, without losing a number's text |
+| `core/sync/engine/SyncSession.kt` | The session a lease speaks for, and the seam that captures it |
+| `core/sync/engine/SyncSessionRpc.kt` | The RPC seam that takes the token as an argument |
+| `core/sync/engine/AccountBoundSyncSessionSource.kt` | The session of a lease: read once, validated, compared with the lease's owner |
+| `core/sync/engine/RoomLeaseLiveness.kt` | The liveness of a lease, answered from the incarnation rows |
+| `core/sync/engine/KtorSyncSessionRpc.kt` | The RPC over PostgREST, with the captured token as a header |
+| `core/sync/SyncShadowPull.kt` | The two statements a pulled document writes into the shadow |
+| `shared/src/jvmTest/.../core/sync/engine/RoomSyncStorageTest.kt` | The storage port against a real Room database |
+| `shared/src/jvmTest/.../core/sync/engine/RoomSyncConfirmPulledDocumentTest.kt` | The inbound confirmation: conditional write, lease, no in-flight loss |
+| `shared/src/commonTest/.../core/sync/engine/SupabaseSyncTransportTest.kt` | The transport: the wire it speaks, the per-patch outcomes, the refusals |
+| `shared/src/commonTest/.../core/sync/engine/AccountBoundSyncSessionSourceTest.kt` | The session of a lease: the switch, the races, and the token the client received |
+| `shared/src/jvmTest/.../core/sync/engine/KtorSyncSessionRpcTest.kt` | The RPC over PostgREST: the address, the headers, the failures |
+| `shared/src/jvmTest/.../core/sync/engine/RoomLeaseLivenessTest.kt` | The liveness of a lease against a real Room database |
+| `core/sync/engine/SyncEngineComposition.kt` | The one place the published engine is put together |
+| `core/sync/engine/AppSyncScopeProvider.kt` | The scope the engine may work on: the account and the active profile |
+| `core/sync/engine/AppSyncEventApplier.kt` | The applier: the app's document types, the app's write path, the lease in the same transaction, and the rollback of a failed write |
+| `core/sync/engine/AppSyncDiagnostics.kt` | The engine's typed events, written down; the app's wall and monotonic clocks |
+| `core/sync/engine/SingSyncFacade.kt` | The app's face of the engine: the only thing feature code may talk to |
+| `shared/src/commonTest/.../core/sync/engine/AppSyncScopeProviderTest.kt` | The scope handed to the engine: the account, the profile, and nothing at all |
+| `shared/src/commonTest/.../core/sync/engine/SingSyncFacadeTest.kt` | The facade: no scope, a coalesced cycle, a cycle that ran |
+| `shared/src/jvmTest/.../core/sync/engine/AppSyncEventApplierTest.kt` | The applier against a real Room database: applied, deleted, stale, refused, and the rollback of a failed write |
 | `core/refresh/RefreshCoordinator.kt` | The one owner of a refresh: archive first, then one sync cycle |
 | `core/refresh/RefreshableContent.kt` | The gesture every screen wraps its content in |
 | `core/database/Entities.kt` | TaskEntity, NoteEntity, ProjectEntity, TagEntity (with sync columns) |

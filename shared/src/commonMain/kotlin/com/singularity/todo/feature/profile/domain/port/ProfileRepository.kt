@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.profile.domain.port
 
 import com.singularity.todo.core.repository.GenericUserScopedRepository
+import com.singularity.todo.core.repository.NamespaceBoundDeletable
 import com.singularity.todo.core.sync.DEFAULT_PROFILE_ID
 import com.singularity.todo.core.sync.SyncScope
 import com.singularity.todo.feature.profile.Profile
@@ -56,7 +57,9 @@ sealed interface ProfileDeleteOutcome {
  * Profile records live in Room (durable, syncable), while the active-profile
  * key lives in DataStore (survives DB resets and wipes).
  */
-interface ProfileRepository : GenericUserScopedRepository<Profile, ProfileId> {
+interface ProfileRepository :
+    GenericUserScopedRepository<Profile, ProfileId>,
+    NamespaceBoundDeletable<Profile, ProfileId> {
     suspend fun isScopeAlive(scope: SyncScope): Boolean =
         scope.isAccountScoped || scope.profileId == DEFAULT_PROFILE_ID ||
             get(ProfileId.fromString(scope.profileId)) != null

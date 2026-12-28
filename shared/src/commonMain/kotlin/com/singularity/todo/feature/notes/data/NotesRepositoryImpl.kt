@@ -133,6 +133,41 @@ class NotesRepositoryImpl(
             }
         }
 
+    /**
+     * Deletes the note of [id] in the namespace of [owner].
+     *
+     * The owner is the namespace, and it is named rather than read: the ordinary
+     * delete reads the ambient identity at the moment of the call, and the profile
+     * can change between the moment a caller decided which namespace it was talking
+     * about and the moment the row is found. The row is then found in the namespace
+     * the device works in *now*, which is another profile's row.
+     *
+     * Here the row is found by [owner] itself, so the delete either takes the row of
+     * the namespace it names or changes nothing.
+     */
+    override suspend fun deleteInNamespace(
+        id: NoteId,
+        owner: UserId,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                currentUser.assertScopeAlive(owner)
+                val rows =
+                    noteDao.softDeleteForUser(
+                        id.value,
+                        clock.now().toEpochMilliseconds(),
+                        owner.value,
+                    )
+                require(rows > 0) { "Note $id not found or not owned by $owner" }
+                val row = noteDao.getByIdForUser(id.value, owner.value) ?: return@write
+                // The patch is queued in the namespace the note was deleted from,
+                // and not in the active one: the note belongs to [owner], and a
+                // patch that says otherwise would offer another profile's delete
+                // to the server.
+                syncRepository.enqueue(row.toNote(), syncScopeForScopedUserId(owner)).getOrThrow()
+            }
+        }
+
     // ─── SoftDeletable ────────────────────────────────────────────────────────
 
     /**
