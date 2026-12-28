@@ -168,4 +168,157 @@ class CommandEntryTest {
         assertSame(secondKey, entries[1].key)
         assertNotSame(entries[0].key, entries[1].key, "the two commands keep their own identity")
     }
+
+    @Test
+    fun the_screen_action_replaces_the_global_entry_for_the_same_key() {
+        var appWide = false
+        var onScreen = false
+        var screenAvailable = true
+        // The same key offered by the app and by the screen on top: the key
+        // is the identity of the command, so the two offers are one command
+        // — and the command is the one of the screen on top, because that is
+        // the one that carries what the command acts on.
+        val key = CommandKey<NoPayload>(CommandId("task.toggleComplete"))
+        val scope = CommandScopeHolder()
+        scope.publishGlobal(
+            listOf(
+                commandAction(
+                    key = key,
+                    title = "Complete task",
+                    availability = { false },
+                    handler = { appWide = true },
+                ),
+            ),
+        )
+        scope.publish(
+            Any(),
+            listOf(
+                commandAction(
+                    key = key,
+                    title = "Complete this task",
+                    availability = { screenAvailable },
+                    handler = { onScreen = true },
+                ),
+            ),
+            ScreenOrder(listOf(0)),
+        )
+
+        val entries = scope.entries
+
+        assertEquals(1, entries.size, "one key is one command, and one command is one row")
+        assertEquals("Complete this task", entries.single().title, "the row shows the command of the screen on top")
+        assertTrue(
+            entries.single().isAvailable,
+            "the row asks the action of the screen on top, and not the one of the app",
+        )
+
+        val dispatcher = CommandDispatcher(scope)
+        assertTrue(dispatcher.execute(key))
+        assertTrue(onScreen, "the handler of the screen on top runs")
+        assertFalse(appWide, "the app-wide handler of the same key does not run")
+
+        // The availability is still a question, and it is the question of the
+        // action that is on offer: the task the command acts on is gone.
+        screenAvailable = false
+        assertFalse(scope.entries.single().isAvailable)
+    }
+
+    @Test
+    fun the_global_entry_returns_when_the_screen_releases_the_same_key() {
+        val publisher = Any()
+        val key = CommandKey<NoPayload>(CommandId("task.toggleComplete"))
+        val scope = CommandScopeHolder()
+        scope.publishGlobal(
+            listOf(
+                commandAction(
+                    key = key,
+                    title = "Complete task",
+                    handler = {},
+                ),
+            ),
+        )
+        scope.publish(
+            publisher,
+            listOf(
+                commandAction(
+                    key = key,
+                    title = "Complete this task",
+                    handler = {},
+                ),
+            ),
+            ScreenOrder(listOf(0)),
+        )
+        assertEquals("Complete this task", scope.entries.single().title)
+
+        scope.release(publisher)
+
+        val entries = scope.entries
+        assertEquals(1, entries.size)
+        assertEquals("Complete task", entries.single().title, "the command of the app is on offer again")
+    }
+
+    @Test
+    fun different_keys_with_the_same_command_id_remain_separate_entries() {
+        val firstKey = CommandKey<NoPayload>(CommandId("task.toggleComplete"))
+        val secondKey = CommandKey<NoPayload>(CommandId("task.toggleComplete"))
+        val scope = CommandScopeHolder()
+        scope.publishGlobal(
+            listOf(
+                commandAction(
+                    key = firstKey,
+                    title = "Complete task",
+                    handler = {},
+                ),
+            ),
+        )
+        scope.publish(
+            Any(),
+            listOf(
+                commandAction(
+                    key = secondKey,
+                    title = "Complete this task",
+                    handler = {},
+                ),
+            ),
+            ScreenOrder(listOf(0)),
+        )
+
+        val entries = scope.entries
+
+        assertEquals(2, entries.size, "two keys are two commands, even when they go by the same name")
+        assertSame(firstKey, entries[0].key)
+        assertSame(secondKey, entries[1].key)
+    }
+
+    @Test
+    fun duplicate_keys_from_screen_publishers_produce_one_effective_entry() {
+        val key = CommandKey<NoPayload>(CommandId("task.toggleComplete"))
+        val scope = CommandScopeHolder()
+        // Two publishers at the same place of the navigation: they are one
+        // screen publishing in two places, and they offer the same key.
+        scope.publish(
+            Any(),
+            listOf(
+                commandAction(
+                    key = key,
+                    title = "Complete this task",
+                    handler = {},
+                ),
+            ),
+            ScreenOrder(listOf(0)),
+        )
+        scope.publish(
+            Any(),
+            listOf(
+                commandAction(
+                    key = key,
+                    title = "Complete this task",
+                    handler = {},
+                ),
+            ),
+            ScreenOrder(listOf(0)),
+        )
+
+        assertEquals(1, scope.entries.size, "one key is one row, however many publishers offer it")
+    }
 }

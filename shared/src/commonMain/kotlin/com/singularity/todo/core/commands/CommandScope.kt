@@ -131,9 +131,42 @@ class CommandScopeHolder {
      * run through the dispatcher. It carries the *key* of the command — the
      * identity, and not the name — so that a palette that offers two
      * commands of the same name still runs the one the person picked.
+     *
+     * A key may be offered by more than one publisher, and the two offers
+     * are one command: the key is the identity, and a command that is listed
+     * twice is one command that a person sees twice. The list shows one row
+     * for it — the row of the action that would run, which is the action of
+     * the screen on top, because that is the one that carries what the
+     * command acts on.
      */
     val entries: ImmutableList<CommandEntry>
-        get() = actions.map { it.toEntry() }.toImmutableList()
+        get() = effectiveActions().map { it.toEntry() }.toImmutableList()
+
+    /**
+     * The actions the list of commands is made of.
+     *
+     * One key is one command, and one command is one row: of the actions that
+     * offer the same key, the one that runs is kept — the action of the
+     * screen on top, as [actionFor] answers it. The place of the row is the
+     * place the key was offered first, so a command that is offered twice
+     * does not move the rows that follow it, and the order of the list stays
+     * the order it was in.
+     *
+     * The keys are compared by their identity and not by their name: two keys
+     * that go by the same name are two commands, and a list that merged them
+     * would offer one of them twice and run the other one's handler.
+     */
+    private fun effectiveActions(): List<CommandAction<*>> {
+        val effective = mutableListOf<CommandAction<*>>()
+        val seen = mutableListOf<CommandKey<*>>()
+        for (action in actions) {
+            val key = action.key
+            if (seen.any { it === key }) continue
+            seen.add(key)
+            effective.add(actionFor(key) ?: action)
+        }
+        return effective
+    }
 
     /** Publishes the app-wide commands. Called once by the shell. */
     fun publishGlobal(actions: List<CommandAction<*>>) {
