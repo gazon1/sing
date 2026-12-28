@@ -364,18 +364,25 @@ class SupabaseEnvironment(private val addPublicBucketColumn: Boolean = false) : 
                     return
                 }
             } catch (failure: Exception) {
-                if (failure is SQLException && failure.sqlState == "28P01") throw failure
+                val terminalFailure =
+                    when {
+                        failure is SQLException && failure.sqlState == "28P01" -> {
+                            failure
+                        }
+
+                        !container.isAlive() -> {
+                            IllegalStateException(
+                                "the PostgreSQL container stopped before it answered:\n" + container.diagnostics(),
+                                failure,
+                            )
+                        }
+
+                        else -> {
+                            null
+                        }
+                    }
+                if (terminalFailure != null) throw terminalFailure
                 lastFailure = failure
-                if (!container.isAlive()) {
-                    // The container died — the image's own init failed, and
-                    // its log says why. Without the log the failure reads as
-                    // "connection refused", which names no cause at all.
-                    throw IllegalStateException(
-                        "the PostgreSQL container stopped before it answered:\n" +
-                            container.diagnostics(),
-                        failure,
-                    )
-                }
                 Thread.sleep(500)
             }
         }
