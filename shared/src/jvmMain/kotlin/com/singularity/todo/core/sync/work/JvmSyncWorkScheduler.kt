@@ -28,7 +28,7 @@ import kotlin.time.Duration
  * They are not independent resources on Desktop, and pretending otherwise would hide a
  * real coupling.
  *
- * ### Who calls what, and why the coupling is tolerated
+ * ### Who calls what, and where the coupling bites
  *
  * There are exactly two production callers on this side:
  *
@@ -42,10 +42,15 @@ import kotlin.time.Duration
  * periodic schedule is re-armed when the session becomes active again, because the scope
  * the runner watches is derived from that same session.
  *
- * The reverse direction is the same trade: [cancelPeriodic] — which fires when the scope
- * goes away or when the user turns auto-sync off — also drops a pending immediate push.
- * With auto-sync off, the user asked for no background sync, so a pending push is dropped
- * with it; the next local change enqueues a new one.
+ * The reverse direction is not safe, and it was measured rather than argued:
+ * [cancelPeriodic] — which fires when the scope goes away or when the user turns
+ * auto-sync off — also drops a pending immediate push. The case that hurts is the
+ * sign-in with auto-sync off: the session arrives, the bridge asks for the push, and
+ * the runner cancels the whole job because the settings say "no background sync", so the
+ * push of the sign-in never runs. Android does not do this — its push and its periodic
+ * are two unique work names — so the desktop and Android disagree about what a sign-in
+ * with auto-sync off does. `SyncLifecycleAgainstTheDurableBackendTest` measures it
+ * against the real backend.
  *
  * The remedy, when the coupling has to go, is a second catalogue entry with its own worker
  * id (and the matching unique-work name on Android): one job for the immediate push and
