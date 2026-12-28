@@ -1,0 +1,3 @@
++0.00s  awaitContentDescriptionDisplayed(Menu)    OK    0.00s
++0.27s  openDrawer    OK    0.27s
++0.41s  tapTab(Upcoming)    OK    0.41s

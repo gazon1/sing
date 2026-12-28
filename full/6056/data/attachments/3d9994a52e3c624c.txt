@@ -1,0 +1,60 @@
+Semantic nodes with testTag (22 total)
+Highlighted: null [NOTE: 2 semantics roots; overlay roots appended]
+
+  projects_list_empty
+    bounds=(323,491) w=378 h=19
+  shell_bar_title
+    text=Projects
+    bounds=(16,66) w=87 h=28
+  projects_create_button
+    bounds=(976,60) w=40 h=40
+  projects_search_input
+    bounds=(16,116) w=992 h=56
+  projects_notification_host
+    bounds=(0,48) w=1024 h=720
+  nav_menu_button
+    bounds=(4,4) w=40 h=40
+  shell_back_button
+    bounds=(52,4) w=40 h=40
+  desktop_drawer
+    bounds=(0,0) w=0 h=0
+  menu_statistics
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_notes
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_aichat
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_proposals
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_search
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_archive
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_pomodoro
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_profiles
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_settings
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_ai_usage
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_attach_account
+    selected=false
+    bounds=(0,0) w=0 h=0
+  menu_projects_header
+    bounds=(0,0) w=0 h=0
+  menu_projects_expand
+    bounds=(0,0) w=0 h=0
+  menu_all_projects
+    selected=false
+    bounds=(0,0) w=0 h=0

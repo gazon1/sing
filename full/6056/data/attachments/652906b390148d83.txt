@@ -1,0 +1,6 @@
++0.00s  awaitContentDescriptionDisplayed(Menu)    OK    0.00s
++0.19s  openDrawer    OK    0.19s
++0.26s  tapTab(Today)    OK    0.27s
++0.27s  awaitContentDescriptionDisplayed(Menu)    OK    0.00s
++0.45s  openDrawer    OK    0.19s
++0.70s  openAllProjects    OK    0.44s

@@ -1,0 +1,4 @@
++0.00s  awaitContentDescriptionDisplayed(Menu)    OK    0.00s
++0.19s  openDrawer    OK    0.19s
++0.42s  openAllProjects    OK    0.42s
++0.42s  awaitTag(projects_search_input)    OK    0.00s
