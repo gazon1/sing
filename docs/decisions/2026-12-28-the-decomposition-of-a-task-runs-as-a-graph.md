@@ -48,12 +48,25 @@ a priority the app cannot read means the plan is refused.
 | `write_task_proposal`, `update_task` | a read, a decision, a write | one step with a condition inside it; the condition is a value, not a route |
 | `decompose_and_create` | ask the model for a plan, then propose every sub-task of it | **two ordered steps and a decision between them**: the second step depends on what the first one found |
 | the chat loop itself | one turn, one agent | not an operation the user names; it is the surface the operations are reached through |
+| the proposal-first intake of #4124 | a natural-language request turned into a typed proposal | **not yet in the repository**: the scenario is an issue, not a flow, so there is no code to read the shape from |
 
 The decomposition is also the only operation of that shape whose body is a
 chain *and* a conditional today: the tool's own body carried "ask the model",
 "read the answer", "read the priority", "propose each sub-task", "say nothing
 when there is no plan". Moving that body into a graph is a move, not a
 rewrite.
+
+The intake scenario of #4124 was weighed against this pick and did not take
+it. The rule #3903 set is the evidence of the repository, and the repository
+has no intake flow yet -- the issue names one, and a named scenario is not a
+shape a graph can be chosen by. What #4124 does say settles it anyway: it is
+to reuse the existing decomposition and proposal use cases where they exist,
+and its own acceptance criteria ask that a graph be kept only where it adds
+material value over one tool or use case. The decomposition of a task is that
+operation today, and #4124 is the scenario that will want a graph of this
+shape once it exists -- a chain with a decision in it, and the same proposal
+lifecycle underneath. The port this decision names is where that scenario
+will land.
 
 ### The shape
 
@@ -165,6 +178,8 @@ failure to work around, and the run that was stopped answers nothing at all.
 ## Links
 
 - #3903 — the issue this ADR answers
+- #4123, #4124 — the user-facing scenarios; the intake of #4124 was weighed
+  against this pick and did not take it
 - #3895 — the spike that proved the shape
 - #3896 — the write safety a graph's ports obey
 - #3897 — the policy of a node: timeouts, retries and the budget of a run
