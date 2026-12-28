@@ -155,6 +155,74 @@ class KmpWorkManagerGenerationHistoryContractTest {
             )
         }
 
+    @Test
+    fun theHistoryOfTheGenerationsIsStillThereAfterARestart() =
+        runBlocking {
+            // The generation is read from the registrations of the job, so it is only
+            // durable if the registrations that are *over* survive the restart of the
+            // application. A backend that kept only the armed ones would answer "which
+            // generation is the newest?" with a number that goes back in time, and the
+            // chain that is armed next would take a generation the history already used.
+            val fixture = DatabaseTestFixture.onDisk().also { fixtures += it }
+            val database = fixture.database()
+            val scope = newScope()
+            val job = HistoryJob("sync-push")
+            val catalog = HistoryCatalog(listOf(job))
+            val scheduler =
+                KmpWorkManagerBackgroundWorkScheduler(
+                    catalog = catalog,
+                    database = database,
+                    clock = clock,
+                    scope = scope,
+                    crashReporter = crashReporter,
+                    zone = TimeZone.UTC,
+                ).also { schedulers += it }
+
+            // The first chain runs and ends in SUCCEEDED.
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+            val first = scheduler.registrationsOf(job.id).single { it.id.endsWith(FIRST_PARENT) }
+            clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { job.finished.await() }
+            awaitState(scheduler, job.id, first.id, TaskState.Kind.SUCCEEDED)
+
+            // The application is closed and started again over the same file.
+            scheduler.close()
+            database.close()
+            val reopened = fixture.reopen()
+            val restarted =
+                KmpWorkManagerBackgroundWorkScheduler(
+                    catalog = catalog,
+                    database = reopened,
+                    clock = clock,
+                    scope = scope,
+                    crashReporter = crashReporter,
+                    zone = TimeZone.UTC,
+                ).also { schedulers += it }
+
+            // The registration that ran is still in the answer of the query.
+            val rows = restarted.registrationsOf(job.id)
+            val finished = rows.firstOrNull { it.id == first.id }
+            assertNotNull(finished, "the registration that ran is gone after the restart: $rows")
+            assertEquals(
+                TaskState.Kind.SUCCEEDED,
+                finished.state.kind,
+                "the registration that ran did not survive the restart: $rows",
+            )
+
+            // And the chain that is armed next does not take the generation of the
+            // history: only one chain of a job is current at a time.
+            restarted.schedule(job.id, JobSchedule.Periodic(TWO_HOURS))
+            restarted.awaitIdle()
+            val armed = restarted.registrationsOf(job.id).filter { it.state.kind == TaskState.Kind.ENQUEUED }
+            assertEquals(1, armed.size, "the schedule was not armed exactly once: $armed")
+            assertEquals(
+                SECOND_GENERATION,
+                plan.generationOfRegistration(job.id, armed.single().id),
+                "the chain took a generation the history already used: " + armed.single().id,
+            )
+        }
+
     @AfterEach
     fun tearDown() =
         runBlocking {
