@@ -522,6 +522,81 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         }
 
     @Test
+    fun aReplacementOfAPendingChainLeavesTheNewChainArmed() =
+        runBlocking {
+            // The replacement is armed with the backend's *keep* policy: a registration
+            // that is already there is left alone rather than armed twice. The policy
+            // is only safe because the id of a registration names the generation it
+            // belongs to — the new chain has an id of its own, so the keep policy keeps
+            // the old chain's timer and arms the new one instead of swallowing it.
+            //
+            // This is the state the crash between the two operations of a replacement
+            // leaves behind, and the state the generation fencing has to survive: the
+            // old chain is still there, and it must neither do the work nor continue
+            // itself.
+            //
+            // The database is a file: the schedule has to survive the application, not
+            // only the scheduler.
+            val fixture = newFixture(onDisk = true)
+            val job = TestJob("sync-push")
+            val probe = TestJob("probe")
+            val scheduler = scheduler(TestCatalog(listOf(job, probe)), fixture.database(), newScope())
+
+            // The chain of the first generation is armed and waiting.
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.schedule(probe.id, JobSchedule.Daily(2, 0))
+            scheduler.awaitIdle()
+            val old = scheduler.registrationsOf(job.id).single()
+            assertEquals(FIRST_CHAIN_ID, old.id, "the chain that was armed is not the one of the first generation")
+            assertEquals(TaskState.Kind.ENQUEUED, old.state.kind, "the chain was not pending")
+
+            // The replacement arrives before the chain fires.
+            scheduler.schedule(job.id, JobSchedule.Daily(3, 0))
+            scheduler.awaitIdle()
+
+            val registrations = scheduler.registrationsOf(job.id)
+            assertEquals(
+                2,
+                registrations.size,
+                "the replacement left neither the old chain nor the new one behind: $registrations",
+            )
+            assertEquals(
+                TaskState.Kind.CANCELLED,
+                registrations.first { it.id == old.id }.state.kind,
+                "the old chain can still run",
+            )
+            val fresh = registrations.first { it.id != old.id }
+            assertEquals(
+                TaskState.Kind.ENQUEUED,
+                fresh.state.kind,
+                "the new chain is not armed: $registrations",
+            )
+
+            // The deadline of the old chain passes. The probe is due after it and before
+            // the deadline of the new chain, so the probe running is the proof that the
+            // engine polled past the deadline of the old chain without picking it up.
+            clock.setNow(Instant.parse("2026-03-01T02:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { probe.finished.await() }
+            assertFalse(job.finished.isCompleted, "the replaced chain did the work")
+
+            // The new chain fires on its own boundary: it exists, and it can do the work.
+            clock.setNow(Instant.parse("2026-03-01T03:00:00Z"))
+            withTimeout(RUN_TIMEOUT) { job.finished.await() }
+
+            // The chain that continued itself is the new one. The old generation has no
+            // successor: a replaced chain may not come back.
+            val after = scheduler.registrationsOf(job.id)
+            assertTrue(
+                after.none { it.id.startsWith(SUCCESSOR_PREFIX) && it.id != FIRST_CHAIN_ID },
+                "the replaced chain continued itself: $after",
+            )
+            assertTrue(
+                after.any { it.id.startsWith(NEW_CHAIN_PREFIX) },
+                "the new chain did not continue itself: $after",
+            )
+        }
+
+    @Test
     fun aPendingPushDoesNotCancelThePeriodicSchedule() =
         runBlocking {
             // The sync scheduler's push and its periodic schedule are one job. The push
@@ -1113,9 +1188,10 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
     fun aBackendThatRefusesTheSuccessorForGoodDoesNotRunTheWork() =
         runBlocking {
             // A refusal the backend will not take back is not worth another attempt: the
-            // attempt is terminal. The work does not run either — a work that runs
-            // without a successor ends the schedule silently — and the refusal is
-            // reported, so the application hears that the schedule is not there.
+            // adapter answers it as a failure that is not to be retried. The work does
+            // not run either — a work that runs without a successor ends the schedule
+            // silently — and the refusal is reported, so the application hears that the
+            // schedule is not there.
             val fixture = newFixture()
             val job = TestJob("sync-push")
             val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
@@ -1149,6 +1225,80 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
                 TaskState.Kind.SUCCEEDED,
                 chain.state.kind,
                 "the chain succeeded without doing the work",
+            )
+
+            // The chain is over: the backend spends the budget of its own on the
+            // refusal and ends the registration, so the chain does not stay armed.
+            val settled = awaitTheEndOfTheChain(scheduler, job.id)
+            assertTrue(
+                settled == TaskState.Kind.FAILED.name || settled == "gone",
+                "the chain is still armed: $settled",
+            )
+
+            // The refusals were reported once per attempt, and the attempts are the
+            // budget of the backend: the adapter adds none of its own.
+            assertEquals(
+                MAX_ATTEMPTS,
+                armFailures(),
+                "the adapter added attempts of its own to the budget of the backend",
+            )
+        }
+
+    @Test
+    fun theBackendEndsTheChainWhenItsRetryBudgetIsSpent() =
+        runBlocking {
+            // A backend that cannot arm the successor answers a failure that may pass,
+            // and the *backend* owns the retry budget: the adapter answers with a retry
+            // and adds no attempt of its own. The chain therefore ends when the budget
+            // is spent — and the work never runs, because a work that runs without a
+            // successor ends the schedule silently.
+            //
+            // The budget is the backend's, and the backend retries on its own backoff.
+            // The fake clock is the engine's clock, so the backoff is a deadline the
+            // test moves past — the attempts are made by the engine, not by the test.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            scheduler.armAnswers.answer(
+                matches = { id -> id.startsWith(SUCCESSOR_PREFIX) && id != FIRST_CHAIN_ID },
+                outcome = ArmOutcome.Transient("the storage is busy"),
+                times = Int.MAX_VALUE,
+            )
+            scheduler.schedule(job.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+
+            // The first attempt: the chain fires and its successor cannot be armed.
+            clock.setNow(Instant.parse("2026-03-01T01:00:00Z"))
+            awaitArmFailures(1)
+
+            // The attempts that follow: the backend waits out its backoff, which is a
+            // deadline on the engine's clock, and tries again — until the budget is
+            // spent.
+            val settled = awaitTheEndOfTheChain(scheduler, job.id)
+
+            // The budget is spent and the chain is over. The work never ran: it was
+            // never registered to run without a successor.
+            assertEquals(0, job.runs.get(), "the work ran without a successor")
+            assertTrue(
+                settled == TaskState.Kind.FAILED.name || settled == "gone",
+                "the chain is still armed: $settled",
+            )
+
+            // The adapter adds no attempt of its own: the number of refusals is the
+            // budget of the backend, and not one more.
+            assertEquals(
+                MAX_ATTEMPTS,
+                armFailures(),
+                "the adapter added attempts of its own to the budget of the backend",
+            )
+
+            // The chain never continued itself: the successor was armed under no id at
+            // all, and the registration of the chain was not armed a second time.
+            val ids = scheduler.registrationsOf(job.id).map { it.id }.toSet()
+            assertTrue(
+                ids.none { it != FIRST_CHAIN_ID },
+                "the chain continued itself, or it was armed twice: $ids",
             )
         }
 
@@ -1325,6 +1475,110 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             state
         }
 
+    /** Waits until the backend has refused to arm a successor [times] times. */
+    private suspend fun awaitArmFailures(times: Int) =
+        withTimeout(RUN_TIMEOUT) {
+            while (armFailures() < times) {
+                delay(POLL_MILLIS)
+            }
+        }
+
+    /** How often the backend refused to arm a successor. */
+    private fun armFailures(): Int = reported.count { it.second == "background_job.arm_failed" }
+
+    /**
+     * Waits for the next attempt of the backend: either it refused the successor once
+     * more, or the chain ended.
+     *
+     * The attempt is the backend's own: the test only moves the clock past the backoff
+     * and asks what the backend says afterwards.
+     */
+    private suspend fun awaitAnotherAttemptOrEnd(
+        scheduler: KmpWorkManagerBackgroundWorkScheduler,
+        jobId: String,
+        before: Int,
+    ) {
+        withTimeout(RUN_TIMEOUT) {
+            while (armFailures() == before && settledStateOf(scheduler, jobId).isEmpty()) {
+                delay(POLL_MILLIS)
+            }
+        }
+    }
+
+    /**
+     * Drives the chain of [jobId] to its end and answers the state it ended in.
+     *
+     * The backend retries on its own backoff, and that backoff is a deadline on the
+     * engine's clock — which is the clock of the test. Every step of this moves the
+     * clock past the backoff and waits for the attempt the backend makes then; the
+     * chain ends when the budget of the backend is spent.
+     *
+     * The attempts are the backend's own: the test moves the clock and asks what the
+     * backend says afterwards.
+     */
+    private suspend fun awaitTheEndOfTheChain(
+        scheduler: KmpWorkManagerBackgroundWorkScheduler,
+        jobId: String,
+    ): String {
+        var now = clock.now()
+        var settled = settledStateOf(scheduler, jobId)
+        repeat(END_OF_CHAIN_STEPS) {
+            if (settled.isNotEmpty()) return settled
+            // The attempt has to be over before the clock moves: a clock that jumps
+            // while the engine still holds the claim makes the claim look expired.
+            awaitTheEndOfTheClaim(scheduler, jobId)
+            // The count is taken before the clock moves: the attempt the move makes
+            // possible may happen right away, and a count taken afterwards would miss
+            // it and wait for an attempt that is not due.
+            val before = armFailures()
+            now += BACKOFF_STEP
+            clock.setNow(now)
+            awaitAnotherAttemptOrEnd(scheduler, jobId, before)
+            settled = settledStateOf(scheduler, jobId)
+        }
+        return settled
+    }
+
+    /** Waits until the engine has given the claim of the chain back. */
+    private suspend fun awaitTheEndOfTheClaim(
+        scheduler: KmpWorkManagerBackgroundWorkScheduler,
+        jobId: String,
+    ) {
+        withTimeout(RUN_TIMEOUT) {
+            while (stateOfTheChain(scheduler, jobId) == TaskState.Kind.RUNNING) {
+                delay(POLL_MILLIS)
+            }
+        }
+    }
+
+    /** The kind of the state of the first chain of [jobId], or null when it is gone. */
+    private suspend fun stateOfTheChain(
+        scheduler: KmpWorkManagerBackgroundWorkScheduler,
+        jobId: String,
+    ): TaskState.Kind? {
+        val registration = scheduler.registrationsOf(jobId).firstOrNull { it.id == FIRST_CHAIN_ID }
+        return registration?.state?.kind
+    }
+
+    /**
+     * The state of the chain of [jobId] when it is over, and an empty string when it is
+     * not.
+     *
+     * A registration that is gone is over as well: the library deletes the registration
+     * of a work item that failed for good.
+     */
+    private suspend fun settledStateOf(
+        scheduler: KmpWorkManagerBackgroundWorkScheduler,
+        jobId: String,
+    ): String {
+        val row = scheduler.registrationsOf(jobId).firstOrNull { it.id == FIRST_CHAIN_ID }
+        return when {
+            row == null -> "gone"
+            row.state.kind in TERMINAL_STATES -> row.state.kind.name
+            else -> ""
+        }
+    }
+
     /**
      * A job that records that it ran.
      *
@@ -1467,6 +1721,26 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
 
         /** The prefix every registration of the chain of the `sync-push` job carries. */
         const val SUCCESSOR_PREFIX: String = "bg-sync-push@p3600000@1@"
+
+        /** The prefix every registration of the chain the replacement arms carries. */
+        const val NEW_CHAIN_PREFIX: String = "bg-sync-push@d3:0@2@"
+
+        /**
+         * How far the clock moves past the backoff of the backend between two attempts.
+         *
+         * The backoff of the backend grows with every attempt, and the clock of the test
+         * is the clock of the engine: moving it past the backoff is what makes the next
+         * attempt due. The step is longer than the longest backoff, so one step is
+         * enough whatever the attempt is.
+         */
+        val BACKOFF_STEP: Duration = Duration.parse("5m")
+
+        /**
+         * How many times the clock is moved past the backoff before the chain is given
+         * up on: the budget of the backend is four attempts, and every attempt but the
+         * first one waits for a backoff.
+         */
+        const val END_OF_CHAIN_STEPS: Int = 6
 
         /** The id of the immediate run of the `sync-push` job. */
         const val IMMEDIATE_ID: String = "bg-sync-push@ondemand@0@first"
