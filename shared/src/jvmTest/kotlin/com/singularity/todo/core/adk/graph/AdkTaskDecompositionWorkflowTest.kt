@@ -1,0 +1,306 @@
+package com.singularity.todo.core.adk.graph
+
+import com.singularity.todo.core.ids.ProposalId
+import com.singularity.todo.core.ids.ProposalItemId
+import com.singularity.todo.core.llm.LlmFailure
+import com.singularity.todo.feature.ai.decomposition.TaskDecompositionOutcome
+import com.singularity.todo.feature.ai.decomposition.TaskPlanSource
+import com.singularity.todo.feature.proposals.domain.model.ProposalItemStatus
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Tag
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+
+/**
+ * The decomposition, run as a graph of typed nodes.
+ *
+ * ## What is under test
+ *
+ * The operation the app runs -- ask the model for a plan of sub-tasks, propose every sub-task of
+ * it in one proposal the user decides about -- is a graph of five nodes. These tests drive the
+ * real graph, with the real ports behind it, and assert on what the user's data holds after the
+ * run:
+ *
+ * - the plan is proposed and nothing is created;
+ * - the branch that found nothing proposes nothing;
+ * - a failure of the model leaves nothing behind;
+ * - a transient failure is tried again, and only a transient one is;
+ * - a cancelled run is neither retried nor answered;
+ * - a node that runs too long is stopped;
+ * - the proposal is offered once, whatever the model did before it.
+ *
+ * ## Why this lane is the JVM's
+ *
+ * The graph is the runtime's, and the runtime runs on the JVM and on Android alike. The claims
+ * are about the runtime's own behaviour -- retrying, timing out, cancelling -- and running them
+ * on a phone would run the same claims on a slower machine. The phone's part of the claim is
+ * that the app builds and starts, which the Android build answers.
+ */
+@Tag("fast")
+class AdkTaskDecompositionWorkflowTest {
+    /** The world the decomposition runs in: the user's data and the ports behind it. */
+    private val world = DecompositionWorld()
+
+    private val proposals get() = world.proposals
+
+    private val tasks get() = world.tasks
+
+    private val apply get() = world.apply
+
+    private val user get() = world.user
+
+    // ─── The proposal ─────────────────────────────────────────────────────────────
+
+    @Test
+    fun `the plan is proposed and nothing is created`() =
+        runTest {
+            val outcome = world.workflow().decompose(world.request())
+
+            assertTrue(outcome.proposalCreated, "the plan was proposed: ${outcome.error}")
+            assertTrue(outcome.proposalId.isNotBlank(), "the proposal is named, so the user can find it")
+            assertEquals(2, outcome.proposedTaskCount, "the plan holds two sub-tasks")
+            assertEquals(TaskPlanSource.MODEL, outcome.planSource, "the plan came from the model")
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+
+            val stored = proposals.watchProposal(ProposalId(outcome.proposalId)).first()
+            assertNotNull(stored, "the proposal is in the store")
+            assertEquals(2, stored.items.size, "one change per sub-task")
+            assertTrue(
+                stored.items.all { it.status == ProposalItemStatus.Pending },
+                "every sub-task waits for the user",
+            )
+        }
+
+    @Test
+    fun `confirming the proposal creates the planned tasks`() =
+        runTest {
+            val outcome = world.workflow().decompose(world.request())
+
+            itemIds(outcome.proposalId).forEach { itemId ->
+                val result = apply.confirm(itemId, user)
+                assertTrue(result.isSuccess, "the confirmation succeeded: ${result.exceptionOrNull()?.message}")
+            }
+
+            val titles =
+                tasks.tasks.value.values
+                    .map { it.title }
+                    .sorted()
+            assertEquals(listOf("Buy bread", "Buy milk"), titles, "the planned tasks are in the user's list")
+            assertTrue(
+                tasks.tasks.value.values
+                    .all { it.userId == user },
+                "the tasks belong to the user who confirmed them",
+            )
+        }
+
+    @Test
+    fun `declining the proposal creates nothing`() =
+        runTest {
+            val outcome = world.workflow().decompose(world.request())
+
+            val ids = itemIds(outcome.proposalId)
+            ids.forEach { itemId ->
+                val result = apply.reject(itemId, user, reason = "too many tasks")
+                assertTrue(result.isSuccess, "the refusal succeeded: ${result.exceptionOrNull()?.message}")
+            }
+
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+            assertTrue(
+                ids.all { proposals.getItem(it)?.status == ProposalItemStatus.Rejected },
+                "every sub-task was refused, not left pending",
+            )
+        }
+
+    // ─── The branches ─────────────────────────────────────────────────────────────
+
+    @Test
+    fun `the branch that found nothing proposes nothing`() =
+        runTest {
+            val completion = ScriptedCompletion(answer = """{"subTasks":[]}""")
+
+            val outcome = world.workflow(completion).decompose(world.request())
+
+            assertFalse(outcome.proposalCreated, "there was nothing to propose")
+            assertEquals(TaskPlanSource.EMPTY, outcome.planSource, "the plan named no sub-task")
+            assertEquals(0, outcome.proposedTaskCount, "there is no plan, so there is nothing to propose")
+            assertEquals(
+                "The plan was empty, so there is nothing to propose.",
+                outcome.error,
+                "the tool says why there is nothing",
+            )
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+        }
+
+    @Test
+    fun `a plan of more than twenty sub-tasks is cut and the cut is reported`() =
+        runTest {
+            val plan = (1..25).joinToString(",") { """"Sub-task $it"""" }
+            val completion = ScriptedCompletion(answer = """{"subTasks":[$plan]}""")
+
+            val outcome = world.workflow(completion).decompose(world.request())
+
+            assertEquals(20, outcome.proposedTaskCount, "the plan is cut at twenty sub-tasks")
+            assertEquals("Dropped 5 subtasks (cap 20).", outcome.error, "the cut is reported")
+            assertTrue(outcome.proposalCreated, "the rest of the plan is proposed: ${outcome.error}")
+        }
+
+    @Test
+    fun `a priority that does not read is refused and nothing is proposed`() =
+        runTest {
+            val outcome =
+                world.workflow().decompose(
+                    world.request().copy(priority = "urgent-ish"),
+                )
+
+            assertFalse(outcome.proposalCreated, "nothing was proposed: ${outcome.error}")
+            assertNotNull(outcome.error, "the tool says why: ${outcome.error}")
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+        }
+
+    // ─── The failures ─────────────────────────────────────────────────────────────
+
+    @Test
+    fun `a model that cannot be reached proposes nothing`() =
+        runTest {
+            val completion =
+                ScriptedCompletion(
+                    failure = LlmFailure(LlmFailure.Kind.UNAUTHORIZED, message = "no api key"),
+                    failures = Int.MAX_VALUE,
+                )
+
+            val outcome = world.workflow(completion).decompose(world.request())
+
+            assertFalse(outcome.proposalCreated, "no proposal was made: ${outcome.error}")
+            assertEquals(TaskPlanSource.EMPTY, outcome.planSource, "the tool says where the plan did not come from")
+            assertEquals(0, outcome.proposedTaskCount, "there is no plan, so there is nothing to propose")
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+        }
+
+    @Test
+    fun `a transient failure is tried again and the second attempt answers`() =
+        runTest {
+            val completion =
+                ScriptedCompletion(
+                    failure = LlmFailure(LlmFailure.Kind.NETWORK, message = "the endpoint is unreachable"),
+                    failures = 1,
+                )
+
+            val outcome = world.workflow(completion).decompose(world.request())
+
+            assertEquals(2, completion.calls.get(), "the node was tried twice: once, and once more")
+            assertTrue(outcome.proposalCreated, "the second attempt answered: ${outcome.error}")
+            assertEquals(2, outcome.proposedTaskCount, "the plan holds two sub-tasks")
+        }
+
+    @Test
+    fun `a transient failure that never stops ends the run within the attempts it is allowed`() =
+        runTest {
+            val completion =
+                ScriptedCompletion(
+                    failure = LlmFailure(LlmFailure.Kind.NETWORK, message = "the endpoint is unreachable"),
+                    failures = Int.MAX_VALUE,
+                )
+
+            val outcome = world.workflow(completion).decompose(world.request())
+
+            assertEquals(2, completion.calls.get(), "the node was tried twice and not once more")
+            assertFalse(outcome.proposalCreated, "no proposal was made: ${outcome.error}")
+            assertEquals(TaskPlanSource.EMPTY, outcome.planSource, "there was no plan")
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+        }
+
+    @Test
+    fun `a failure that means not ever is not tried again`() =
+        runTest {
+            val completion =
+                ScriptedCompletion(
+                    failure = LlmFailure(LlmFailure.Kind.UNAUTHORIZED, message = "the key was refused"),
+                    failures = Int.MAX_VALUE,
+                )
+
+            world.workflow(completion).decompose(world.request())
+
+            assertEquals(1, completion.calls.get(), "the node was tried once: a refused key stays refused")
+        }
+
+    @Test
+    fun `a node that runs too long is stopped`() =
+        runTest {
+            val completion = ScriptedCompletion(wait = true)
+            val policies =
+                NodePolicies.Default.copy(
+                    model = NodePolicies.Default.model.copy(timeout = 300.milliseconds),
+                )
+
+            val outcome = world.workflow(completion, policies).decompose(world.request())
+
+            assertFalse(outcome.proposalCreated, "a node that ran out of time proposes nothing")
+            assertEquals(2, completion.calls.get(), "the timed-out attempt was tried once more, and no more")
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+        }
+
+    @Test
+    fun `a cancelled run is neither retried nor answered`() =
+        runTest {
+            val completion = ScriptedCompletion(wait = true)
+            val job = launch { world.workflow(completion).decompose(world.request()) }
+
+            completion.started.await()
+            job.cancelAndJoin()
+
+            assertEquals(1, completion.calls.get(), "the cancelled attempt was not tried again")
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+        }
+
+    @Test
+    fun `a cancellation is not an empty plan`() =
+        runTest {
+            val completion = ScriptedCompletion(wait = true)
+            var outcome: TaskDecompositionOutcome? = null
+
+            val job = launch { outcome = world.workflow(completion).decompose(world.request()) }
+            completion.started.await()
+            job.cancelAndJoin()
+
+            assertEquals(null, outcome, "the cancelled run answered nothing: a stop is not an empty plan")
+        }
+
+    @Test
+    fun `the proposal is offered once, whatever the model did before it`() =
+        runTest {
+            var saves = 0
+            proposals.beforeSave = {
+                saves++
+                error("the store is closed")
+            }
+
+            val outcome = world.workflow().decompose(world.request())
+
+            assertEquals(1, saves, "the proposal was offered once")
+            assertFalse(outcome.proposalCreated, "the proposal was not stored")
+            assertEquals("the store is closed", outcome.error, "the tool says why")
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+        }
+
+    @Test
+    fun `the same request runs the same way every time`() =
+        runTest {
+            val first = world.workflow().decompose(world.request())
+            val second = world.workflow().decompose(world.request())
+
+            assertEquals(first.proposedTaskCount, second.proposedTaskCount, "the same plan both times")
+            assertEquals(first.planSource, second.planSource, "the same source both times")
+        }
+
+    private suspend fun itemIds(proposalId: String): List<ProposalItemId> =
+        requireNotNull(
+            proposals.watchProposal(ProposalId(proposalId)).first()?.items,
+        ).map { it.id }
+}

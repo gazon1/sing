@@ -4,8 +4,10 @@ import co.touchlab.kermit.Logger
 import com.singularity.todo.core.adk.AdkCompletionPort
 import com.singularity.todo.core.adk.AdkModelCatalog
 import com.singularity.todo.core.adk.AdkProvider
+import com.singularity.todo.core.adk.AdkRunAssembly
 import com.singularity.todo.core.adk.AdkSessionService
 import com.singularity.todo.core.adk.AdkTextGen
+import com.singularity.todo.core.adk.graph.AdkTaskDecompositionWorkflow
 import com.singularity.todo.core.ai.AppTool
 import com.singularity.todo.core.llm.ModelCatalogPort
 import com.singularity.todo.core.llm.ModelResolver
@@ -17,6 +19,7 @@ import com.singularity.todo.core.settings.SettingsRepository
 import com.singularity.todo.feature.ai.TextGenPort
 import com.singularity.todo.feature.ai.chat.ChatViewModel
 import com.singularity.todo.feature.ai.chat.UsageRecordingTextGen
+import com.singularity.todo.feature.ai.decomposition.TaskDecompositionWorkflow
 import com.singularity.todo.feature.ai.tools.AdrStorage
 import com.singularity.todo.feature.ai.tools.ClusterNotesTool
 import com.singularity.todo.feature.ai.tools.ClusterTasksTool
@@ -323,6 +326,20 @@ actual fun aiToolsModule(): Module =
 
         // The runtime's memory of the conversations: one store for the whole app.
         single { AdkSessionService(conversations = get(), scope = get()) }
+
+        // The compound operation that breaks a task up. It runs as a graph of typed nodes
+        // behind the runtime, and the tool is only the edge the model reaches it through.
+        single<TaskDecompositionWorkflow> {
+            AdkTaskDecompositionWorkflow(
+                completion = get(),
+                models = get(),
+                proposals = get(),
+                currentUser = get(),
+                clock = get(),
+                // The graph's run belongs to no conversation, so it needs no session store.
+                runs = AdkRunAssembly(),
+            )
+        }
 
         // ─── Android-specific bindings ───────────────────────────────────────────
     }
