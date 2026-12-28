@@ -54,6 +54,10 @@
 -- re-created `sync_batch_apply` without the owner advisory lock, so a file
 -- that stops before it cannot see the lock at all -- the lock has to be proved
 -- against the chain as it stands, not against the chain as it was.
+-- Standalone runs can bootstrap their original schema. The CI gate has
+-- already applied the complete migration chain with the Supabase CLI.
+\if :{?migrated}
+\else
 \i infra/supabase/migrations/2026-10-07-sync_schema.sql
 \i infra/supabase/migrations/2026-12-16-sync_profile_documents.sql
 \i infra/supabase/migrations/2026-12-17-sync-capabilities-devices.sql
@@ -63,6 +67,7 @@
 \i infra/supabase/migrations/2026-12-18-sync-protocol-compatibility.sql
 \i infra/supabase/migrations/2026-12-21-profile-tombstone-refusal.sql
 \i infra/supabase/migrations/2026-12-21-sync-protocol-policy-acl.sql
+\endif
 
 create or replace function pg_temp.assert_eq(
     p_label    text,
@@ -747,14 +752,15 @@ $$;
 -- Whether the server says that the session named p_conn is waiting for a lock.
 --
 -- This is the server's own answer, not an inference from a delay: the session
--- is running, it is blocked in the lock manager, and 'pg_locks' holds an
--- advisory lock for it that is not granted. The window is the time the answer
+-- is running, it is blocked in the lock manager, and 'pg_locks' holds a
+-- request for the expected lock type that has not been granted. The window is the time the answer
 -- may take to appear -- the query has to reach the other backend first -- and
 -- the answer is read as soon as it is there, so a slow machine makes this wait
 -- longer, not the assertion weaker.
 create or replace function pg_temp.waiting_on_lock(
     p_conn    text,
-    p_seconds numeric
+    p_seconds numeric,
+    p_lock_type text default 'advisory'
 ) returns boolean
 language plpgsql
 as $$
@@ -773,7 +779,7 @@ begin
               and exists (
                   select 1
                   from pg_locks l
-                  where l.locktype = 'advisory'
+                  where l.locktype = p_lock_type
                     and not l.granted
                     and l.pid = a.pid
               )
@@ -884,30 +890,38 @@ $$;
 -- is taken when the patch is built, so a run of this file never meets its own
 -- previous run: a patch whose clock is not newer than the one already stored is
 -- lost, and a lost patch writes nothing.
+create or replace function pg_temp.patch_document(
+    p_patch_id text,
+    p_type     text,
+    p_entity   text,
+    p_profile  text,
+    p_ops      jsonb,
+    p_clock    bigint default (extract(epoch from clock_timestamp()) * 1000)::bigint
+) returns jsonb language sql as $$
+    select jsonb_build_object(
+        'patchId', p_patch_id,
+        'entityType', p_type,
+        'entityId', p_entity,
+        'profileId', p_profile,
+        'ops', p_ops,
+        'hlc', jsonb_build_object('p', p_clock, 'c', 0, 'n', 'a')
+    );
+$$;
+
+create or replace function pg_temp.push_batch(variadic p_patches jsonb[])
+returns text language sql as $$
+    select format('select sync_batch_apply(%L::jsonb)', to_jsonb(p_patches)::text);
+$$;
+
 create or replace function pg_temp.patch(
     p_patch_id text,
     p_type     text,
     p_entity   text,
     p_profile  text,
-    p_ops      jsonb
-) returns text
-language plpgsql
-as $$
-declare
-    v_clock bigint := (extract(epoch from clock_timestamp()) * 1000)::bigint;
-begin
-    return format(
-        'select sync_batch_apply(%L::jsonb)',
-        jsonb_build_array(jsonb_build_object(
-            'patchId', p_patch_id,
-            'entityType', p_type,
-            'entityId', p_entity,
-            'profileId', p_profile,
-            'ops', p_ops,
-            'hlc', jsonb_build_object('p', v_clock, 'c', 0, 'n', 'a')
-        ))::text
-    );
-end;
+    p_ops      jsonb,
+    p_clock    bigint default (extract(epoch from clock_timestamp()) * 1000)::bigint
+) returns text language sql as $$
+    select pg_temp.push_batch(pg_temp.patch_document(p_patch_id, p_type, p_entity, p_profile, p_ops, p_clock));
 $$;
 
 -- The two accounts the scenarios use. They are deleted at the end of the file.
@@ -1056,6 +1070,138 @@ begin
         (v_answer ->> 'failed')::int, 1);
     perform pg_temp.assert_eq('the refusal names the profile',
         v_answer #>> '{results,0,error}', 'profile_deleted');
+end;
+$$;
+
+-- ═══ 3.5 Overlapping batches serialize before reading the patch ledger ═══
+-- Distinct rows ensure a document row lock cannot hide a race on the patch keys.
+-- The replay orders the keys in reverse and presents a different payload for each.
+select pg_temp.open_session('dup_first', '66666666-6666-6666-6666-666666666666', :'dblink_connstr');
+select pg_temp.open_session('dup_replay', '66666666-6666-6666-6666-666666666666', :'dblink_connstr');
+select dblink_exec('dup_first', 'set role authenticated');
+select dblink_exec('dup_replay', 'set role authenticated');
+select dblink_exec('dup_first', 'begin');
+create temp table duplicate_original as
+select pg_temp.run_jsonb('dup_first', pg_temp.push_batch(
+    pg_temp.patch_document('duplicate-a', 'task', 'duplicate-original-a', 'prof-tr-dup',
+        '[{"field":"title","op":"set","value":"Original A"}]'),
+    pg_temp.patch_document('duplicate-b', 'task', 'duplicate-original-b', 'prof-tr-dup',
+        '[{"field":"title","op":"set","value":"Original B"}]')
+)) -> 'results' as answers;
+select pg_temp.assert_eq('the first batch applies both patches',
+    (select answers #>> '{0,ok}' = 'true' and answers #>> '{1,ok}' = 'true' from duplicate_original), true);
+
+select pg_temp.assert_eq('the replay was dispatched',
+    dblink_send_query('dup_replay', pg_temp.push_batch(
+        pg_temp.patch_document('duplicate-b', 'task', 'duplicate-alternate-b', 'prof-tr-dup-other',
+            '[{"field":"title","op":"set","value":"Alternate B"}]'),
+        pg_temp.patch_document('duplicate-a', 'task', 'duplicate-alternate-a', 'prof-tr-dup-other',
+            '[{"field":"title","op":"set","value":"Alternate A"}]')
+    )), 1);
+select pg_temp.assert_eq('the replay waits on the owner lock before reading the ledger',
+    pg_temp.waiting_on_lock('dup_replay', 5), true);
+select dblink_exec('dup_first', 'commit');
+select pg_temp.assert_eq('the replay answers once the original commits',
+    pg_temp.wait_idle('dup_replay', 30), true);
+
+do $$
+declare
+    replay jsonb;
+    original jsonb;
+begin
+    select result -> 'results' into strict replay
+    from dblink_get_result('dup_replay') as t(result jsonb);
+    select answers into strict original from duplicate_original;
+    perform pg_temp.assert_eq('the replay returns the original cached results in request order',
+        replay, jsonb_build_array(
+            (original -> 1) || '{"cached":true}'::jsonb,
+            (original -> 0) || '{"cached":true}'::jsonb
+        ));
+    perform pg_temp.assert_eq('the alternate payloads never create rows',
+        (select count(*) from sync_tasks where id in ('duplicate-alternate-a', 'duplicate-alternate-b')), 0::bigint);
+    perform pg_temp.assert_eq('only the original writes produce events',
+        (select count(*) from sync_events where entity_id in
+            ('duplicate-original-a', 'duplicate-original-b', 'duplicate-alternate-a', 'duplicate-alternate-b')),
+        2::bigint);
+    perform pg_temp.assert_eq('both original rows keep their values',
+        (select array_agg(doc ->> 'title' order by id)
+         from sync_tasks where id in ('duplicate-original-a', 'duplicate-original-b')),
+        array['Original A', 'Original B']);
+    perform pg_temp.assert_eq('one canonical ledger entry per key',
+        (select count(*) from sync_applied_patches
+         where owner_id = '66666666-6666-6666-6666-666666666666' and patch_id in ('duplicate-a', 'duplicate-b')), 2::bigint);
+end;
+$$;
+
+-- ═══ 3.6 A global entity ID collision across owners fails closed ═══
+select pg_temp.open_session('collision_a', '66666666-6666-6666-6666-666666666666', :'dblink_connstr');
+select pg_temp.open_session('collision_b', '77777777-7777-7777-7777-777777777777', :'dblink_connstr');
+select dblink_exec('collision_a', 'set role authenticated');
+select dblink_exec('collision_b', 'set role authenticated');
+select dblink_exec('collision_a', 'begin');
+select pg_temp.assert_eq('owner A creates the colliding row',
+    pg_temp.run_jsonb('collision_a',
+        pg_temp.patch('collision-first', 'task', 'collision-id', 'collision-profile',
+            '[{"field":"title","op":"set","value":"Private"}]', 1000)) #>> '{results,0,ok}', 'true');
+select dblink_send_query('collision_b',
+    pg_temp.patch('collision-second', 'task', 'collision-id', 'collision-profile',
+        '[{"field":"title","op":"set","value":"Attempted replacement"}]', 9000));
+select pg_temp.assert_eq('the other owner reaches the unique index and waits for the row',
+    pg_temp.waiting_on_lock('collision_b', 5, 'transactionid'), true);
+select dblink_exec('collision_a', 'commit');
+select pg_temp.assert_eq('the collision is resolved once the row is committed',
+    pg_temp.wait_idle('collision_b', 30), true);
+
+do $$
+declare
+    collision jsonb;
+begin
+    select body #> '{results,0}' into strict collision
+    from dblink_get_result('collision_b') as t(body jsonb);
+    perform count(*) from dblink_get_result('collision_b') as t(body jsonb);
+    perform pg_temp.assert_eq('collision only returns the refusal and caller patch identity', collision,
+        '{"patchId":"collision-second","ok":false,"cached":false,"conflict":false,"error":"row_unavailable"}'::jsonb);
+    perform pg_temp.assert_eq('owner B cannot see the collision row event',
+        pg_temp.run_jsonb('collision_b', 'select sync_events_since(0, 50, ''collision-profile'')'), '[]'::jsonb);
+    perform pg_temp.assert_eq('the original owner is retained',
+        (select owner_id::text from sync_tasks where id = 'collision-id'), '66666666-6666-6666-6666-666666666666');
+    perform pg_temp.assert_eq('the original document is retained',
+        (select doc from sync_tasks where id = 'collision-id'), '{"title":"Private"}'::jsonb);
+    perform pg_temp.assert_eq('the original field clock is retained',
+        (select field_versions from sync_tasks where id = 'collision-id'),
+        '{"title":{"p":1000,"c":0,"n":"a"}}'::jsonb);
+end;
+$$;
+
+-- ═══ 3.7 An older HLC arriving during a newer write preserves both winners ═══
+select pg_temp.open_session('clock_high', '66666666-6666-6666-6666-666666666666', :'dblink_connstr');
+select pg_temp.open_session('clock_low', '66666666-6666-6666-6666-666666666666', :'dblink_connstr');
+select dblink_exec('clock_high', 'set role authenticated');
+select dblink_exec('clock_low', 'set role authenticated');
+select dblink_exec('clock_high', 'begin');
+select pg_temp.run_jsonb('clock_high', pg_temp.patch('hlc-high', 'task', 'hlc-id', 'hlc-profile',
+    '[{"field":"title","op":"set","value":"High clock"}]', 9000));
+select dblink_send_query('clock_low', pg_temp.patch('hlc-low', 'task', 'hlc-id', 'hlc-profile',
+    '[{"field":"title","op":"set","value":"Low clock"},{"field":"description","op":"set","value":"Independent field"}]', 1000));
+select pg_temp.assert_eq('the older patch waits for the newer patch transaction',
+    pg_temp.waiting_on_lock('clock_low', 5), true);
+select dblink_exec('clock_high', 'commit');
+select pg_temp.assert_eq('the older patch finishes after the newer one commits',
+    pg_temp.wait_idle('clock_low', 30), true);
+
+do $$
+declare
+    low_result jsonb;
+begin
+    select body #> '{results,0}' into strict low_result
+    from dblink_get_result('clock_low') as t(body jsonb);
+    perform pg_temp.assert_eq('older patch can still write an untouched field', low_result ->> 'ok', 'true');
+    perform pg_temp.assert_eq('independent fields follow their own clocks',
+        (select doc from sync_tasks where id = 'hlc-id'),
+        '{"title":"High clock","description":"Independent field"}'::jsonb);
+    perform pg_temp.assert_eq('the merged document preserves both field clocks',
+        (select field_versions from sync_tasks where id = 'hlc-id'),
+        '{"title":{"p":9000,"c":0,"n":"a"},"description":{"p":1000,"c":0,"n":"a"}}'::jsonb);
 end;
 $$;
 
