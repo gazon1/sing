@@ -166,6 +166,20 @@ composition root puts the answers and the library together — once.
   would land somewhere else is refused: nothing is deleted, the outcome is a
   `RetryableFailure`, and the event is offered again in the cycle of the scope it
   belongs to.
+- **Which identity does that check compare against?** The live one. The app's cached
+  identity (`ProfileAwareCurrentUser.scopedUserId`, `CurrentUser.userId`) is a
+  `StateFlow` that is seeded at construction and corrected by a collector that runs
+  asynchronously, so right after a profile or account switch it still reports the
+  *previous* identity - up to one dispatch late (ADR `2026-10-04-derived-identity-flows`).
+  A sync cycle is exactly where that lag matters: the check would otherwise compare the
+  scope with a namespace the device has already left, and let the delete of an old
+  scope go ahead. So the check reads the live derivations - `liveScopedUserId` for an
+  ordinary document and `liveLocalUserId` for an account-scoped one - which answer with
+  the truth at the moment they are read. That read is not an atomic one: the identity
+  lives in the process and not in the database, which is the very reason the namespace
+  has to travel into the mutation as well. The check stays what it is - the early
+  refusal of a delete this device has no business making - and the mutation stays the
+  guarantee.
 - **Why does the namespace travel into the mutation, and not only into the check?**
   Because a check is a *reading*, and a reading is a moment: between the comparison of
   the scope with the identity of the device and the mutation that follows it, the

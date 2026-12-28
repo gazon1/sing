@@ -31,6 +31,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.feature.timetracking.domain.TimeEntry
 import com.singularity.todo.feature.timetracking.domain.port.TimeTrackingRepository
+import kotlinx.coroutines.flow.first
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.serializer
@@ -516,8 +517,35 @@ internal class SyncDocumentWriter(
      * An ordinary document belongs to the profile of the scope, and a profile
      * document belongs to the account of the scope — the same two namespaces the
      * repositories write into.
+     *
+     * ## The identity is read live, and not from the cache
+     *
+     * The check asks a question about *now*: does this device write into the
+     * namespace of the scope, at the moment the event is applied? The cached
+     * identity (`currentUser.scopedUserId` / `currentUser.userId`) cannot answer
+     * it: those are `StateFlow`s that are seeded at construction and corrected by
+     * a collector that runs asynchronously, so right after a profile or account
+     * switch they still report the **previous** identity — up to one dispatch
+     * late. That window is harmless for a write driven by a UI action and it is
+     * not harmless here: the check runs inside an asynchronous sync cycle, which
+     * is exactly where a stale read decides that a delete of an old scope may go
+     * ahead. So the identity is read from the live derivations
+     * (`liveScopedUserId` / `liveLocalUserId`), which answer with the truth at
+     * subscription time.
+     *
+     * ## What this reading does not promise
+     *
+     * A live read is not an atomic one: the identity can change between this
+     * check and the mutation that follows it, and no reading of a flow closes
+     * that window — the identity lives in the process, not in the database, so a
+     * Room transaction cannot make the two one thing. This check is therefore the
+     * *early refusal*, and the namespace-bound mutation (`deleteInNamespace` with
+     * the owner the scope resolves to) is what actually keeps the delete inside
+     * the namespace of the event. Neither of the two replaces the other: the check
+     * refuses a delete this device has no business making, and the mutation
+     * cannot be redirected into another namespace.
      */
-    private fun writesInto(
+    private suspend fun writesInto(
         type: DocType,
         scope: SyncScope,
     ): Boolean {
@@ -533,9 +561,9 @@ internal class SyncDocumentWriter(
             }
         val active =
             if (type.isAccountScoped) {
-                currentUser.userId.value
+                currentUser.liveLocalUserId.first()
             } else {
-                currentUser.scopedUserId.value
+                currentUser.liveScopedUserId.first()
             }
         return target == active
     }

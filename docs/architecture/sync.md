@@ -1047,6 +1047,21 @@ Four things about them are worth knowing before reading the code:
   the event is offered again in the cycle of the scope it belongs to. The legacy
   runtime's own delete path is untouched by this: it reads its scope from the coroutine
   context it installs and has none to hand over.
+- **The check reads the identity of the device live.** The comparison above asks a
+  question about *now*: does this device write into the namespace of the scope, at the
+  moment the event is applied? The cached identity cannot answer it - the app's
+  `scopedUserId` and `CurrentUser.userId` are `StateFlow`s that are seeded at
+  construction and corrected by a collector that runs asynchronously, so right after a
+  profile or account switch they still report the *previous* identity, up to one
+  dispatch late. That lag is harmless for a write driven by a UI action and it is not
+  harmless inside a sync cycle: a stale read would let the delete of an old scope go
+  ahead while the device has already moved on. So the check reads the live
+  derivations - `liveScopedUserId` for an ordinary document, `liveLocalUserId` for an
+  account-scoped one - which answer with the truth at the moment they are read. A live
+  read is not an atomic one: the identity lives in the process, not in the database, so
+  no flow reading makes the check and the mutation one thing. That is why the
+  namespace-bound mutation below stays the guarantee, and the check stays what it is -
+  the early refusal of a delete this device has no business making.
 - **The namespace of a delete is in the mutation, and not only in the check.** The check
   above compares the scope with the identity of the device, and a comparison is a
   *reading*: between it and the mutation, the profile can change - and the mutation then

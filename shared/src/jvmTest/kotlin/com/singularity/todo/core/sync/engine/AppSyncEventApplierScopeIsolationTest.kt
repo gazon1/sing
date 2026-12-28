@@ -24,13 +24,15 @@ import io.github.gazon1.syncengine.contract.HlcTimestamp
 import io.github.gazon1.syncengine.contract.SyncEvent
 import io.github.gazon1.syncengine.contract.SyncEventKind
 import io.github.gazon1.syncengine.contract.SyncScopeLease
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
+import java.util.concurrent.ConcurrentLinkedQueue
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -72,6 +74,8 @@ class AppSyncEventApplierScopeIsolationTest {
     private lateinit var issuer: SyncScopeLeaseIssuer
     private lateinit var identity: SwitchableCurrentUser
     private lateinit var profiles: FakeProfileRepository
+    private lateinit var auth: FakeAuthRepository
+    private lateinit var dispatcher: HeldDispatcher
 
     @BeforeTest
     fun setUp() {
@@ -79,6 +83,7 @@ class AppSyncEventApplierScopeIsolationTest {
         db = fixture.database()
         issuer = SyncScopeLeaseIssuer(db.syncStateDao())
         profiles = FakeProfileRepository()
+        auth = FakeAuthRepository(Session.Anonymous(UserId(OWNER)))
     }
 
     @AfterTest
@@ -323,21 +328,104 @@ class AppSyncEventApplierScopeIsolationTest {
             )
         }
 
+    @Test
+    fun `the delete of a scope the device has already left is refused`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            // The cycle is about the first profile, and the device works in it.
+            identity.workIn(ProfileId(PROFILE))
+            db.noteDao().upsert(note(NOTE_ID, namespace(PROFILE)))
+            db.noteDao().upsert(note(OTHER_NOTE_ID, namespace(OTHER_PROFILE)))
+
+            // The upstream has moved to the other profile, and the cached identity
+            // has not caught up yet — that lag of one dispatch is what the app's own
+            // identity has after a switch, and the check of the namespace used to
+            // read that cache. A check that reads a stale identity allows a delete
+            // of a scope the device has already left.
+            identity.upstreamMovesTo(ProfileId(OTHER_PROFILE))
+
+            val outcome = apply(engineScope(OWNER, PROFILE), deleteEvent(NOTE_ID))
+
+            assertTrue(
+                outcome is ApplyOutcome.RetryableFailure,
+                "the delete of a scope the device has left must not be reported as " +
+                    "applied: $outcome",
+            )
+            assertNull(
+                db.noteDao().getByIdForUser(NOTE_ID, namespace(PROFILE))?.deletedAt,
+                "the row of the scope the device has left was deleted",
+            )
+            assertNull(
+                db.noteDao().getByIdForUser(OTHER_NOTE_ID, namespace(OTHER_PROFILE))?.deletedAt,
+                "the delete of a scope the device has left took a row of the profile the " +
+                    "device works in now away",
+            )
+        }
+
+    @Test
+    fun `the delete of a scope of an account the device has already left is refused`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            identity.workIn(ProfileId(PROFILE))
+
+            // The session has moved to another account, and the cached identity has
+            // not caught up yet. A profile is a namespace of its account, so a delete
+            // of the profile of the account the device has left is a delete of another
+            // account's namespace.
+            identity.switchAccountTo(UserId(OTHER_OWNER))
+
+            val outcome =
+                apply(
+                    engineScope(OWNER, PROFILE),
+                    deleteEvent(PROFILE, documentType = "profile"),
+                )
+
+            assertTrue(
+                outcome is ApplyOutcome.RetryableFailure,
+                "the delete of a profile of an account the device has left must not be " +
+                    "reported as applied: $outcome",
+            )
+            assertNotNull(
+                profiles.get(ProfileId(PROFILE)),
+                "the profile of the account the device has left was deleted",
+            )
+        }
+
     // ── the fixtures ──────────────────────────────────────────────────────────
 
     /**
      * The identity of the device, with a profile that can be switched under it.
      *
-     * It lives in the scope of the test, so that the collector the production
-     * identity starts runs on the test's dispatcher and not on a thread of its own.
+     * The identity of the app holds two answers to the same question, and the
+     * difference between them is what these tests are about:
+     *
+     * - the **cached** one ([scopedUserId], [CurrentUser.userId]) is what the
+     *   repositories read. The app corrects it by a collector that runs
+     *   asynchronously, so right after a switch it still reports the previous
+     *   identity — up to one dispatch late;
+     * - the **live** one ([ProfileAwareCurrentUser.liveScopedUserId] and
+     *   [ProfileAwareCurrentUser.liveLocalUserId]) is derived from the session and
+     *   the active profile, and answers with the truth at the moment it is read.
+     *
+     * [workIn] moves both of them, and [upstreamMovesTo] and [switchAccountTo] move
+     * only the upstream — the shape of a switch the cache has not caught up with yet.
      */
-    private fun TestScope.givenIdentity() {
+    private fun givenIdentity() {
+        dispatcher = HeldDispatcher()
         identity =
             SwitchableCurrentUser(
                 owner = UserId(OWNER),
-                scope = backgroundScope,
+                auth = auth,
                 profiles = profiles,
+                scope = CoroutineScope(dispatcher),
+                dispatcher = dispatcher,
             )
+        // The cached identity is corrected by a collector; it is released once here,
+        // so that the cache holds the identity of the session — as it does in the app
+        // once the collector has run.
+        identity.settle()
     }
 
     /**
@@ -479,23 +567,85 @@ class AppSyncEventApplierScopeIsolationTest {
      * profile; the shared fake follows the session alone, which would make every
      * profile look like the same namespace. This one follows the profile, because the
      * profile is what a delete of a pulled document is bound to.
+     *
+     * The cached identity is held apart from the upstream on purpose: the cache is
+     * what the repositories read, and it is the one that lags a switch by a dispatch
+     * in the app. [upstreamMovesTo] and [switchAccountTo] move the upstream alone, so
+     * a test can be sure that the cache is stale rather than hoping that it is.
      */
     private class SwitchableCurrentUser(
         private val owner: UserId,
-        scope: CoroutineScope,
+        private val auth: FakeAuthRepository,
         profiles: FakeProfileRepository,
+        scope: CoroutineScope,
+        private val dispatcher: HeldDispatcher,
     ) : ProfileAwareCurrentUser(
-            currentUser = CurrentUser(FakeAuthRepository(Session.Anonymous(owner)), scope),
+            currentUser = CurrentUser(auth, scope),
             profileRepository = profiles,
             scope = scope,
         ) {
         private val scoped = MutableStateFlow(owner)
 
+        /** The profile store the upstream identity is derived from. */
+        private val activeProfiles = profiles
+
         override val scopedUserId: StateFlow<UserId> = scoped.asStateFlow()
 
-        /** The profile this device works in, from now on. */
+        /** The profile this device works in, from now on — the cache and the upstream agree. */
         fun workIn(profileId: ProfileId) {
             scoped.value = scopedUserIdFor(profileId, owner)
+            activeProfiles.setActiveProfile(profileId)
+        }
+
+        /**
+         * The upstream moves on, and the cached identity has not caught up yet.
+         *
+         * This is the shape the app's own identity has after a switch: the active
+         * profile is already the new one, and the cached scoped id still reports the
+         * previous profile until its collector runs.
+         */
+        fun upstreamMovesTo(profileId: ProfileId) {
+            activeProfiles.setActiveProfile(profileId)
+        }
+
+        /** The session moves to another account, and the cached identity has not caught up yet. */
+        fun switchAccountTo(userId: UserId) {
+            auth.setUserId(userId)
+        }
+
+        /** Lets the collectors of the identity run, so that the cache catches up. */
+        fun settle() {
+            dispatcher.release()
+        }
+    }
+
+    /**
+     * A dispatcher that holds its work until the test releases it.
+     *
+     * The cached identity of the app is corrected by a collector, and the collector
+     * runs on a dispatcher. To hold the cache stale — the upstream has moved and the
+     * cache has not caught up — the collector must not run between the switch and the
+     * read. So its work waits here, and the test decides when it runs.
+     *
+     * No sleep and no thread: the work is queued, and [release] runs it on the test's
+     * own thread.
+     */
+    private class HeldDispatcher : CoroutineDispatcher() {
+        private val held = ConcurrentLinkedQueue<Runnable>()
+
+        override fun dispatch(
+            context: CoroutineContext,
+            block: Runnable,
+        ) {
+            held.add(block)
+        }
+
+        /** Runs everything that was held, and whatever that work asks for in turn. */
+        fun release() {
+            while (true) {
+                val next = held.poll() ?: return
+                next.run()
+            }
         }
     }
 
