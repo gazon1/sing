@@ -36,7 +36,7 @@ class CommandEntryTest {
 
         val entry = scope.entries.single()
 
-        assertEquals(CommandId("task.create"), entry.id)
+        assertEquals(CommandId("task.create"), entry.key.id)
         assertEquals("New Task", entry.title)
         assertEquals(listOf("add", "создать"), entry.keywords)
     }
@@ -92,7 +92,7 @@ class CommandEntryTest {
 
         assertEquals(
             listOf("palette.open", "task.toggleComplete"),
-            scope.entries.map { it.id.value },
+            scope.entries.map { it.key.id.value },
             "the palette lists the commands of the app and the commands of the screen on top",
         )
     }
@@ -113,7 +113,7 @@ class CommandEntryTest {
 
         assertEquals(
             listOf("top"),
-            scope.entries.map { it.id.value },
+            scope.entries.map { it.key.id.value },
             "the palette lists the commands of the screen on top",
         )
     }
@@ -136,7 +136,7 @@ class CommandEntryTest {
         val entry = scope.entries.single()
 
         assertSame(key, entry.key, "the entry names the command by its key")
-        assertEquals(CommandId("task.schedule"), entry.id, "the name is still what a person reads")
+        assertEquals(CommandId("task.schedule"), entry.key.id, "the name is still what a person reads")
     }
 
     @Test

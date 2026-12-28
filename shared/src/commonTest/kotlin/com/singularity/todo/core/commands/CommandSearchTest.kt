@@ -37,7 +37,7 @@ class CommandSearchTest {
 
         val ranked = CommandSearch.rank(actions, "")
 
-        assertEquals(listOf("b", "a"), ranked.map { it.id.value })
+        assertEquals(listOf("b", "a"), ranked.map { it.key.id.value })
     }
 
     @Test
@@ -50,7 +50,9 @@ class CommandSearchTest {
 
         val ranked = CommandSearch.rank(actions, "com")
 
-        assertEquals("complete", ranked.first().id.value)
+        val top = ranked.first()
+
+        assertEquals("complete", top.key.id.value)
     }
 
     @Test
@@ -63,7 +65,9 @@ class CommandSearchTest {
 
         val ranked = CommandSearch.rank(actions, "done")
 
-        assertEquals("complete", ranked.first().id.value)
+        val top = ranked.first()
+
+        assertEquals("complete", top.key.id.value)
     }
 
     @Test
@@ -76,7 +80,7 @@ class CommandSearchTest {
 
         val ranked = CommandSearch.rank(actions, "complete")
 
-        assertEquals(listOf("complete"), ranked.map { it.id.value })
+        assertEquals(listOf("complete"), ranked.map { it.key.id.value })
     }
 
     @Test
@@ -88,8 +92,8 @@ class CommandSearchTest {
                 command("c", "Schedule a task"),
             )
 
-        val first = CommandSearch.rank(actions, "schedule").map { it.id.value }
-        val second = CommandSearch.rank(actions, "schedule").map { it.id.value }
+        val first = CommandSearch.rank(actions, "schedule").map { it.key.id.value }
+        val second = CommandSearch.rank(actions, "schedule").map { it.key.id.value }
 
         assertEquals(first, second)
     }
@@ -107,6 +111,8 @@ class CommandSearchTest {
 
         val ranked = CommandSearch.rank(actions, "cplt")
 
-        assertEquals("complete", ranked.single().id.value)
+        val only = ranked.single()
+
+        assertEquals("complete", only.key.id.value)
     }
 }

@@ -65,7 +65,7 @@ object CommandSearch {
                     .thenBy {
                         it.first.title
                             .lowercase()
-                    }.thenBy { it.first.id.value },
+                    }.thenBy { it.first.key.id.value },
             ).map { it.first }
     }
 

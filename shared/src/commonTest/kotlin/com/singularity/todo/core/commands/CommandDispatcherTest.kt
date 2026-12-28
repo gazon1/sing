@@ -208,7 +208,7 @@ class CommandDispatcherTest {
             ScreenOrder(listOf(1)),
         )
 
-        assertEquals(listOf("top"), scope.surface.map { it.id.value })
+        assertEquals(listOf("top"), scope.surface.map { it.key.id.value })
     }
 
     @Test
@@ -229,7 +229,7 @@ class CommandDispatcherTest {
         )
         scope.release(onScreen)
 
-        assertEquals(listOf("under"), scope.surface.map { it.id.value })
+        assertEquals(listOf("under"), scope.surface.map { it.key.id.value })
     }
 
     @Test

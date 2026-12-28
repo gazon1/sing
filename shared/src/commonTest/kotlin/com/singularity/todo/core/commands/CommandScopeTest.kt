@@ -35,7 +35,7 @@ class CommandScopeTest {
 
         assertEquals(
             listOf("above"),
-            scope.surface.map { it.id.value },
+            scope.surface.map { it.key.id.value },
             "the commands on offer must belong to the screen on top — the order in " +
                 "which the screens published is not the order of the navigation",
         )
@@ -53,7 +53,7 @@ class CommandScopeTest {
 
         assertEquals(
             listOf("below"),
-            scope.surface.map { it.id.value },
+            scope.surface.map { it.key.id.value },
             "the screen under the one that left must take the commands back",
         )
     }
@@ -74,7 +74,7 @@ class CommandScopeTest {
 
         assertEquals(
             listOf("above.new"),
-            scope.surface.map { it.id.value },
+            scope.surface.map { it.key.id.value },
             "the commands on offer must be the ones the screen offers now, and they " +
                 "must belong to the screen that is still on top",
         )
@@ -92,7 +92,7 @@ class CommandScopeTest {
 
         assertEquals(
             listOf("above"),
-            scope.surface.map { it.id.value },
+            scope.surface.map { it.key.id.value },
             "a screen that left must not take the commands of the screen on top with it",
         )
 
@@ -175,7 +175,7 @@ class CommandScopeTest {
 
         assertEquals(
             listOf("below"),
-            scope.surface.map { it.id.value },
+            scope.surface.map { it.key.id.value },
             "the only screen that publishes is the screen on top",
         )
     }
@@ -193,7 +193,7 @@ class CommandScopeTest {
 
         assertEquals(
             listOf("inner"),
-            scope.surface.map { it.id.value },
+            scope.surface.map { it.key.id.value },
             "a screen of a nested graph is drawn over the screen that holds it",
         )
     }

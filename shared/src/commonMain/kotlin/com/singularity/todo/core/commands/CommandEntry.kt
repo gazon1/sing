@@ -38,17 +38,8 @@ class CommandEntry internal constructor(
     val keywords: ImmutableList<String> = persistentListOf(),
     private val availability: () -> Boolean,
 ) {
-    /**
-     * The name of the command.
-     *
-     * The name is what a person reads and what the docs and the tests write
-     * down; it is not the identity of the command, and two commands may carry
-     * the same name. The identity is the [key].
-     */
-    val id: CommandId get() = key.id
-
     /** Whether the command can run right now. */
     val isAvailable: Boolean get() = availability()
 
-    override fun toString(): String = id.value
+    override fun toString(): String = key.id.value
 }
