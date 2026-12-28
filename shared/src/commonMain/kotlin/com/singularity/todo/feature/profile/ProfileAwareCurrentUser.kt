@@ -116,7 +116,24 @@ open class ProfileAwareCurrentUser(
      * not the active one. Does not touch the active-profile store.
      */
     fun switchToProfileNow(profileId: ProfileId) {
-        _scopedUserId.value = scopedUserIdFor(profileId, userId.value)
+        switchToProfileNow(profileId, userId.value)
+    }
+
+    /**
+     * Synchronously retargets the scoped userId to [profileId] of [owner].
+     *
+     * The owner is named rather than read, and the difference matters where the
+     * namespace of the operation is known: a delete that belongs to a scope is
+     * about the namespace of that scope, and the account the device happens to be
+     * signed in to is not it. The scoped id of [profileId] under [owner] is the
+     * namespace of that profile in that account, and the content under it is what
+     * the operation is about.
+     */
+    fun switchToProfileNow(
+        profileId: ProfileId,
+        owner: UserId,
+    ) {
+        _scopedUserId.value = scopedUserIdFor(profileId, owner)
     }
 
     init {

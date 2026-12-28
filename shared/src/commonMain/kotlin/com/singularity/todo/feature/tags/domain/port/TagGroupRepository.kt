@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.tags.domain.port
 
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.repository.NamespaceBoundDeletable
 import com.singularity.todo.feature.tags.domain.model.CreateTagGroupInput
 import com.singularity.todo.feature.tags.domain.model.TagGroup
 import com.singularity.todo.feature.tags.domain.model.TagGroupId
@@ -12,7 +13,7 @@ import kotlinx.coroutines.flow.Flow
  *
  * All observation variants automatically re-subscribe when the active user changes.
  */
-interface TagGroupRepository {
+interface TagGroupRepository : NamespaceBoundDeletable<TagGroup, TagGroupId> {
     /** Emits all tag groups for the current user. */
     fun observeAll(): Flow<List<TagGroup>>
 

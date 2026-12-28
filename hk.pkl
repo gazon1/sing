@@ -316,6 +316,16 @@ hooks {
         check = "python3 scripts/check-app-config-runtime-deps.py"
       }
 
+      // The published Sync Engine (#4004) is consumed as an artifact, so the
+      // coordinate has to resolve — on the JVM and on Android, for the
+      // contract and for the engine. A coordinate that does not resolve is a
+      // build that stops; a coordinate that resolves to the wrong version is
+      // a build that goes on, and this is the gate that says so.
+      ["gate: the published Sync Engine resolves"] {
+        exclusive = true
+        check = "python3 scripts/check-sync-engine-resolution.py"
+      }
+
       ["gate: the mobile build carries no external-agent code"] {
         exclusive = true
         check = "python3 scripts/check-mobile-isolation.py --check"

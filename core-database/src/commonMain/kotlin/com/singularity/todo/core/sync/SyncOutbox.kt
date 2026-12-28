@@ -242,6 +242,86 @@ interface SyncOutboxDao {
     @Query("SELECT * FROM sync_outbox WHERE patch_id = :id")
     suspend fun getByPatchId(id: String): SyncOutboxEntity?
 
+    /**
+     * The row of one patch **inside one scope**.
+     *
+     * The unscoped [getByPatchId] answers "which row carries this patch id", and a
+     * patch id is a uuid, so the answer is almost always the right row. "Almost
+     * always" is not a scope: the adapter that settles a batch has to find the row
+     * *it* claimed, in the scope *it* claimed it in, and a row of another account
+     * that happens to carry the same id must not be settled, claimed or released.
+     *
+     * Both halves of the key are named, because the account scope is a scope like any
+     * other: the empty profile is a value, not an absence.
+     */
+    @Query(
+        "SELECT * FROM sync_outbox WHERE patch_id = :patchId " +
+            "AND owner_id = :ownerId AND profile_id = :profileId",
+    )
+    suspend fun getByPatchIdInScope(
+        patchId: String,
+        ownerId: String,
+        profileId: String,
+    ): SyncOutboxEntity?
+
+    /**
+     * The rows claimed under one claim token, oldest first.
+     *
+     * The claim token names the lease that took the rows, so the answer is "the rows
+     * this cycle holds" — the rows a release has to give back and the rows a
+     * settlement has to find.
+     */
+    @Query(
+        "SELECT * FROM sync_outbox WHERE owner_id = :ownerId AND claim_token = :claimToken " +
+            "ORDER BY created_at ASC",
+    )
+    suspend fun getClaimed(
+        ownerId: String,
+        claimToken: String,
+    ): List<SyncOutboxEntity>
+
+    /**
+     * Removes one patch of one scope.
+     *
+     * The scoped form of [delete]. A patch that was accepted is gone from the queue,
+     * and the queue holds several accounts' work at once: the removal has to name the
+     * scope the row was recorded in, or it removes a row of another account that
+     * carries the same patch id.
+     */
+    @Query(
+        "DELETE FROM sync_outbox WHERE patch_id = :patchId " +
+            "AND owner_id = :ownerId AND profile_id = :profileId",
+    )
+    suspend fun deleteInScope(
+        patchId: String,
+        ownerId: String,
+        profileId: String,
+    ): Int
+
+    /**
+     * Counts one failed delivery of a patch and gives its claim back.
+     *
+     * The increment is in SQL, like [markFailed]'s, so two cycles that overlap cannot
+     * both read the same count and write the same increment. The claim is given back
+     * here, because the delivery is over: the patch stays on the queue with its
+     * identity and its budget, and it is offered again.
+     *
+     * The claim token is part of the condition: a row another cycle has taken over is
+     * not this cycle's row to count, and counting it would spend the user's retry
+     * budget without a delivery of theirs having failed.
+     */
+    @Query(
+        "UPDATE sync_outbox SET attempts = attempts + 1, claim_token = NULL " +
+            "WHERE patch_id = :patchId AND owner_id = :ownerId AND profile_id = :profileId " +
+            "AND claim_token = :claimToken",
+    )
+    suspend fun bumpAttempt(
+        patchId: String,
+        ownerId: String,
+        profileId: String,
+        claimToken: String,
+    ): Int
+
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertIfAbsent(entity: SyncOutboxEntity): Long
 

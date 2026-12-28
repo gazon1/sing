@@ -142,6 +142,44 @@ class TagGroupRepositoryImpl(
             }
         }
 
+    /**
+     * Deletes the tag group of [id] in the namespace of [owner].
+     *
+     * The owner is named rather than read: the ordinary delete resolves the
+     * namespace from the ambient identity at the moment of the call, and the profile
+     * can change between the moment the caller decided which namespace it was
+     * talking about and the moment the row is found. Here every row the delete
+     * touches is found by [owner] itself, so the delete either takes the rows of
+     * the namespace it names or changes nothing.
+     *
+     * The members are released in that namespace too: a tag of another profile must
+     * not lose its group because of a delete that belongs to this one.
+     */
+    override suspend fun deleteInNamespace(
+        id: TagGroupId,
+        owner: UserId,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                currentUser.assertScopeAlive(owner)
+                val ts = clock.now().toEpochMillis()
+                val rows = tagGroupDao.softDeleteForUser(id.value, ts, owner.value)
+                require(rows > 0) { "TagGroup $id not found or not owned by $owner" }
+
+                val releasedTags = tagDao.listByGroupForUser(id.value, owner.value)
+                tagDao.clearGroupForUser(id.value, ts, owner.value)
+                val scope = syncScopeForScopedUserId(owner)
+                releasedTags.forEach { tag -> syncRepository.enqueue(tag.toTag(), scope).getOrThrow() }
+
+                inheritedTagGroupDao.deleteByGroupForUser(id.value, owner.value)
+
+                val row =
+                    tagGroupDao.getByIdForUser(id.value, owner.value)
+                        ?: throw IllegalStateException("TagGroup $id vanished between soft delete and sync")
+                syncRepository.enqueue(row.toTagGroup(), scope).getOrThrow()
+            }
+        }
+
     // ─── Inheritance ────────────────────────────────────────────────────────────
 
     override fun observeInheritedByProject(projectId: ProjectId): Flow<Set<TagGroupId>> =
