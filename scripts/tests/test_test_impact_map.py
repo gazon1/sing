@@ -687,18 +687,10 @@ class AppConfigRoutingTest(unittest.TestCase):
 
         self.assertIn('com.singularity.todo.core.config.AppConfigValuesTest', selected)
 
-    def test_the_allowlist_of_the_evaluation_selects_the_same_coverage(self):
-        selected, _ = impact.map_tests(
-            ['config/app-config/approved-environment.tsv'], self._tests()
-        )
-
-        self.assertIn('com.singularity.todo.core.config.AppConfigValuesTest', selected)
-
     def test_the_selection_is_never_empty_for_a_configuration_change(self):
         for path in (
             'config/app-config/AppConfig.pkl',
             'config/app-config/parts/Deep.pkl',
-            'config/app-config/approved-environment.tsv',
         ):
             with self.subTest(path=path):
                 selected, _ = impact.map_tests([path], self._tests())
@@ -1849,14 +1841,11 @@ class RepositoryTestSourceSetsTest(unittest.TestCase):
 
     #: The directories that are not the repository's modules.
     #:
-    #: `build-logic` holds an INCLUDED build — the Pkl codegen plugin (#3798)
-    #: is a Gradle build of its own, and the root build reaches its tests
-    #: through the bridge task `:pklPluginTest`. That task is not a test task
-    #: of this build: it takes no `--tests` filter, and the filter is how this
-    #: map narrows a run. The map cannot place the plugin's classes, and it
-    #: does not have to: a change under `build-logic/` is a change to the BUILD
-    #: (`BUILD_AREAS`), and the plugin's tests run in their own CI lane on
-    #: every change that touches the build.
+    #: `build-logic` holds the REFERENCE convention plugins, and they are not
+    #: wired into the build: nothing compiles them, so a change there is a
+    #: change to the BUILD (`BUILD_AREAS`) and not a change to a module of
+    #: it. The Pkl codegen plugin that used to live there is EXTERNAL since
+    #: #4102, and its own suite lives in its own repository.
     NOT_A_MODULE = ('build-investigation', 'build-logic', 'scripts')
 
     #: The instrumented source sets — they run on a device, in their own lane.

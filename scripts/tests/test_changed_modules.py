@@ -172,22 +172,20 @@ class PlanTest(unittest.TestCase):
         self.assertIn(':detekt-rules:test', tasks)
         self.assertIn(changed.GATE_LANE, tasks)
 
-    def test_a_change_in_the_pkl_codegen_plugin_runs_its_tests(self):
-        """The plugin is applied by `:shared` — its own tests are the guarantee.
+    def test_a_change_of_the_plugin_coordinate_runs_everything(self):
+        """The Pkl codegen plugin is EXTERNAL since #4102.
 
-        The plugin is an INCLUDED build, so its test task is not addressable
-        as `:pkl:test`; the root build holds a bridge task, and the bridge is
-        the name the plan names.
+        Its version is a property of the build, and the coordinate it is
+        resolved under is declared in the settings of the build. A change of
+        either is a change of the build itself, and the plan for it is the
+        whole tree: the plugin is applied by `:shared`, and what it generates
+        is compiled by every module that depends on it.
         """
-        tasks, reasons = changed.plan([
-            'build-logic/pkl/src/main/kotlin/com/singularity/todo/pkl/PklCodegenPlugin.kt',
-        ])
+        tasks, _reasons = changed.plan(['settings.gradle.kts'])
 
-        self.assertIn(':pklPluginTest', tasks)
-        self.assertTrue(
-            any('Pkl codegen plugin' in reason for reason in reasons),
-            'the plan has to say why the plugin tests run',
-        )
+        self.assertIn(':shared:jvmTest', tasks)
+        self.assertIn(':desktopApp:test', tasks)
+        self.assertIn(changed.GATE_LANE, tasks)
 
     def test_a_path_no_module_owns_runs_nothing(self):
         tasks, reasons = changed.plan(['README.md'])
@@ -221,8 +219,6 @@ class AppConfigRoutingTest(unittest.TestCase):
         tasks, _reasons = changed.plan(['config/app-config/AppConfig.pkl'])
 
         self.assertIn(':shared:generateAppConfig', tasks)
-        self.assertIn(':shared:evaluateAppConfig', tasks)
-        self.assertIn(':shared:generateAppConfigValues', tasks)
         self.assertIn(':shared:jvmTest', tasks)
 
     def test_adding_an_imported_module_selects_the_same_coverage(self):
@@ -260,11 +256,15 @@ class AppConfigRoutingTest(unittest.TestCase):
         self.assertIn(':shared:generateAppConfig', tasks)
         self.assertIn(':shared:jvmTest', tasks)
 
-    def test_the_allowlist_of_the_evaluation_selects_the_same_coverage(self):
-        """The allowlist decides what the evaluation may read — it is an input of it."""
-        tasks, _reasons = changed.plan(['config/app-config/approved-environment.tsv'])
+    def test_the_declaration_of_the_environment_selects_the_same_coverage(self):
+        """The declaration of the environment inputs is an input of the generation.
 
-        self.assertIn(':shared:generateAppConfig', tasks)
+        The declaration lives in the build script of the module that owns the
+        configuration, so a change of it is a change of the module — and the
+        coverage of the module is the coverage of the declaration.
+        """
+        tasks, _reasons = changed.plan(['shared/build.gradle.kts'])
+
         self.assertIn(':shared:jvmTest', tasks)
 
     def test_the_gate_suite_still_runs_for_a_configuration_change(self):
@@ -278,7 +278,6 @@ class AppConfigRoutingTest(unittest.TestCase):
         for path in (
             'config/app-config/AppConfig.pkl',
             'config/app-config/parts/Deep.pkl',
-            'config/app-config/approved-environment.tsv',
         ):
             with self.subTest(path=path):
                 tasks, _reasons = changed.plan([path])
@@ -303,7 +302,6 @@ class AppConfigRoutingTest(unittest.TestCase):
         for path in (
             'config/app-config/AppConfig.pkl',
             'config/app-config/parts/Llm.pkl',
-            'config/app-config/approved-environment.tsv',
         ):
             with self.subTest(path=path):
                 self.assertEqual('shared', changed.path_owner(changed.MODULES, path))

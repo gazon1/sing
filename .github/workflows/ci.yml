@@ -545,8 +545,6 @@ jobs:
         done < selection.txt
     - name: The application configuration policy holds
       run: ./gradlew :shared:checkAppConfigPolicy
-    - name: The fingerprint of the approved environment holds
-      run: python3 scripts/check-app-config-env-fingerprint.py --gradle ./gradlew
     - name: The checkout's own file is read as a properties file
       run: APP_CONFIG_LOCAL_PROPERTIES_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_app_config_local_properties.py' -t scripts/tests -v
     - name: The schema of the application configuration holds
@@ -557,6 +555,8 @@ jobs:
       run: APP_CONFIG_PRODUCTION_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_production_app_config.py' -t scripts/tests -v
     - name: No Pkl artifact reaches a runtime
       run: python3 scripts/check-app-config-runtime-deps.py --gradle ./gradlew
+    - name: The published Sync Engine resolves
+      run: python3 scripts/check-sync-engine-resolution.py --gradle ./gradlew
   tests:
     name: JVM tests
     if: |
@@ -618,8 +618,6 @@ jobs:
           2>&1 | tee build.log
     - name: The application configuration policy holds
       run: ./gradlew :shared:checkAppConfigPolicy
-    - name: The fingerprint of the approved environment holds
-      run: python3 scripts/check-app-config-env-fingerprint.py --gradle ./gradlew
     - name: The checkout's own file is read as a properties file
       run: APP_CONFIG_LOCAL_PROPERTIES_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_app_config_local_properties.py' -t scripts/tests -v
     - name: The schema of the application configuration holds
@@ -630,6 +628,8 @@ jobs:
       run: APP_CONFIG_PRODUCTION_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_production_app_config.py' -t scripts/tests -v
     - name: No Pkl artifact reaches a runtime
       run: python3 scripts/check-app-config-runtime-deps.py --gradle ./gradlew
+    - name: The published Sync Engine resolves
+      run: python3 scripts/check-sync-engine-resolution.py --gradle ./gradlew
     - name: MVI library boundaries
       run: |
         set -o pipefail
@@ -984,8 +984,6 @@ jobs:
           exit 1
         fi
         ./gradlew --continue --no-parallel "${COMPILE_TASKS[@]}" -Pcoverage.enabled=false 2>&1 | tee build.log
-    - name: The tests of the Pkl codegen plugin
-      run: ./gradlew :pklPluginTest -Pcoverage.enabled=false
     - name: detekt
       run: |
         set -o pipefail

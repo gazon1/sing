@@ -449,11 +449,11 @@
     <ID>TooGenericExceptionCaught:SummarizeNoteTool.kt:SummarizeNoteTool$e: Exception</ID>
     <ID>TooGenericExceptionCaught:SyncOutboxWorker.kt:SyncOutboxWorker$e: Exception</ID>
     <ID>TooGenericExceptionCaught:SyncViewModel.kt:SyncViewModel$e: Throwable</ID>
-    <ID>TooManyFunctions:NotesRepository.kt:NotesRepository : GenericUserScopedRepositorySoftDeletable</ID>
+    <ID>TooManyFunctions:NotesRepository.kt:NotesRepository : GenericUserScopedRepositoryNamespaceBoundDeletableSoftDeletable</ID>
     <ID>TooManyFunctions:ProjectDetailActions.kt:ProjectDetailActions</ID>
     <ID>TooManyFunctions:ProjectsRepositoryImpl.kt:ProjectsRepositoryImpl : ProjectsRepository</ID>
     <ID>TooManyFunctions:Prompts.kt:Prompts</ID>
-    <ID>TooManyFunctions:TaskRepository.kt:TaskRepository : SoftDeletable</ID>
+    <ID>TooManyFunctions:TaskRepository.kt:TaskRepository : SoftDeletableNamespaceBoundDeletable</ID>
     <ID>TooManyFunctions:TaskRepositoryImpl.kt:TaskRepositoryImpl : TaskRepository</ID>
     <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeAgendaViewDao$filter { it.userId == userId }</ID>
     <ID>UnnecessaryFilter:FakeAppDatabase.kt:FakeAttachmentAnnotationDao$filter { it.userId == userId }</ID>
@@ -746,7 +746,7 @@
     <ID>UnusedPrivateProperty:GoogleCredentialStore.kt:SecureStorageGoogleCredentialStore$private val json: Json = DEFAULT_JSON</ID>
     <ID>UnusedPrivateProperty:HlcFactory.kt:HlcFactory$val</ID>
     <ID>UnusedPrivateProperty:JvmPomodoroTimer.kt:JvmPomodoroTimer$private val taskListProvider: PomodoroTaskListProvider</ID>
-    <ID>UnusedPrivateProperty:LinkPreviewSlot.kt:LinkPreviewSlot$/** * The card follows the address the text names. * * Started as a field, not from an `init` block: a coroutine launched from `init` can * observe the object before it is finished, and the rule that forbids it is the one * this field exists to satisfy. */ private val collector = scope.launch { urls .distinctUntilChanged() .flatMapLatest { url -&gt; previews.observe(url) } .collect { state -&gt; _state.value = state } }</ID>
+    <ID>UnusedPrivateProperty:LinkPreviewSlot.kt:LinkPreviewSlot$/** * The card follows the address the text names. * * Started as a field, not from an `init` block: a coroutine launched from `init` can * observe the object before it is finished, and the rule that forbids it is the one * this field exists to satisfy. */ private val collector = scope.launch { urls .distinctUntilChanged() .onEach { cancelObsoleteRefresh() } .flatMapLatest { url -&gt; val key = url?.let(PreviewUrls::keyOf) previews.observe(url).map { key to it } }.collect { (key, state) -&gt; slotState.withLock { if (isCurrent(key)) _state.value = state } } }</ID>
     <ID>UnusedPrivateProperty:NoteProposalsViewModel.kt:NoteProposalsViewModel$val</ID>
     <ID>UnusedPrivateProperty:OutboxService.kt:OutboxService$private val log: Logger = Logger.withTag("OutboxService")</ID>
     <ID>UnusedPrivateProperty:ProfileRepositoryImpl.kt:ProfileRepositoryImpl$val</ID>
@@ -765,8 +765,6 @@
     <ID>UnusedPrivateProperty:SurfaceTurn.kt:SurfaceTurn$val</ID>
     <ID>UnusedPrivateProperty:SyncAuthBridge.kt:SyncAuthBridge$private val log: Logger = Logger.withTag("SyncAuthBridge")</ID>
     <ID>UnusedPrivateProperty:SyncAuthBridge.kt:SyncAuthBridge$val</ID>
-    <ID>UnusedPrivateProperty:SyncEngine.kt:SyncEngine$/** * Bootstraps pull handlers for all DocTypes. * * Nullable here (a no-op placeholder) because Koin only instantiates a bean * when it is first resolved. The real `SyncBootstrapper` is created in a * separate `single {}` block in `CoreDiModule` — after the engine is cached — * so that its `init {}` (which registers the handlers) runs with a valid engine. */ @Suppress("UNUSED_PARAMETER") // side-effect only: init {} in real Bootstrapper private val bootstrapper: SyncBootstrapper? = null</ID>
-    <ID>UnusedPrivateProperty:SyncEngine.kt:SyncEngine$private val scheduler: SyncWorkScheduler</ID>
     <ID>UnusedPrivateProperty:SyncEngine.kt:SyncEngine$val</ID>
     <ID>UnusedPrivateProperty:SyncEngineFakes.kt:ThrowingSyncScopeProvider$val</ID>
     <ID>UnusedPrivateProperty:SyncRepositoryImpl.kt:SyncRepositoryImpl$private val log: Logger = Logger.withTag("SyncRepository")</ID>
@@ -777,7 +775,8 @@
     <ID>UnusedPrivateProperty:TaskCompletionSlot.kt:TaskCompletionSlot$private val context: TaskContextDeps</ID>
     <ID>UnusedPrivateProperty:TaskDetailCoordinator.kt:TaskDetailCoordinator$val</ID>
     <ID>UnusedPrivateProperty:TaskEntitySlot.kt:TaskEntitySlot$private val taskId: TaskId</ID>
-    <ID>UnusedPrivateProperty:TaskLinkPreviewSlot.kt:TaskLinkPreviewSlot$val</ID>
+    <ID>UnusedPrivateProperty:TaskLinkPreviewSlot.kt:TaskLinkPreviewSlot$private val observation = scope.launch { active .flatMapLatest { entries -&gt; if (entries.isEmpty()) { flowOf(persistentListOf()) } else { combine(entries.map { it.slot.state }) { states -&gt; entries .mapIndexed { index, entry -&gt; entry.item(states[index]) } .toImmutableList() } } }.buffer(0) .collect { shown.value = it } }</ID>
+    <ID>UnusedPrivateProperty:TaskLinkPreviewSlot.kt:TaskLinkPreviewSlot$private val selection = scope.launch { draftFlow .map { it.title.value to it.description.value } .distinctUntilChanged() .map { (title, description) -&gt; selectPreviewUrls(title, description) } .distinctUntilChanged() .collect { urls -&gt; val retained = active.value.associateBy { it.key } val keys = urls.mapTo(mutableSetOf(), PreviewUrls::keyOf) retained.values.filter { it.key !in keys }.forEach { it.owner.cancel() } active.value = urls.map { url -&gt; retained[PreviewUrls.keyOf(url)]?.copy(url = url) ?: start(url) } } }</ID>
     <ID>UnusedPrivateProperty:TaskRepositoryImpl.kt:TaskRepositoryImpl$val</ID>
     <ID>UnusedPrivateProperty:TestAuthStubs.kt:StubAuthRepository$/** * The restore, started as soon as the stub is built. * * A property initializer rather than a `launch` in an `init` block: both * start during construction, but the initializer runs after the fields * above are assigned, so the restore can never observe a half-built stub. * The job is held so the restore can be reasoned about from the field. */ private val restoreJob = scope.launch { restoreSession() }</ID>
     <ID>UnusedPrivateProperty:TestAuthStubs.kt:StubAuthRepository$val</ID>
@@ -967,7 +966,6 @@
     <ID>UseOrEmpty:GoogleTokenClient.kt:GoogleTokenClient$error?.let { " ($it)" } ?: ""</ID>
     <ID>UseOrEmpty:JvmFileSystem.kt:JvmFileSystem$f.listFiles()?.map { it.absolutePath } ?: emptyList()</ID>
     <ID>UseOrEmpty:Nav3State.kt:Nav3State$decoratedEntries[it] ?: emptyList()</ID>
-    <ID>UseOrEmpty:Nav3State.kt:Nav3State$decoratedEntries[startRoute] ?: emptyList()</ID>
     <ID>UseOrEmpty:NoteEditor.kt:NoteEditor$note.bodyHtml ?: note.bodyMarkdown?.let { NoteContentMapper.toHtml(it) } ?: ""</ID>
     <ID>UseOrEmpty:NoteEditorScreen.kt:searchNotesForLink?.invoke(q) ?: emptyList()</ID>
     <ID>UseOrEmpty:NoteEditorScreen.kt:searchTasksForLink?.invoke(q) ?: emptyList()</ID>

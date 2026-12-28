@@ -73,7 +73,9 @@ data class SyncShadowEntity(
  * never be sent — a silent loss that no counter would show.
  */
 @Dao
-interface SyncShadowDao : SyncLifetimeQueries {
+interface SyncShadowDao :
+    SyncLifetimeQueries,
+    SyncShadowPullQueries {
     /**
      * Whether the profile a scope names is still there.
      *

@@ -1,3 +1,4 @@
+import dev.gazon1.pkl.PklEnvironmentVariable
 import org.gradle.api.file.RegularFile
 import org.gradle.api.tasks.PathSensitive
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -16,10 +17,13 @@ plugins {
     // No @Single/@Factory annotations needed; koin-annotations 4.x is incompatible (see AGENTS.md).
     id("io.insert-koin.compiler.plugin")
     alias(libs.plugins.detekt)
-    // The Pkl codegen plugin (#3798) — the Pkl-to-Kotlin generation and its
-    // registration in `commonMain`. It is an included build of this
-    // repository (`build-logic/pkl`), not a published artifact.
-    id("singularity.pkl")
+    // The reusable Pkl KMP plugin (#4101, #4102) — the Pkl-to-Kotlin
+    // generation and its registration in `commonMain`. It is the EXTERNAL
+    // plugin from gazon1/pkl-kotlin-gradle-plugin: the reusable Gradle/Pkl
+    // integration is its business, and the AppConfig schema, the declared
+    // environment inputs, the fixtures and the release gate are this
+    // repository's.
+    id("dev.gazon1.pkl-kmp")
 }
 
 koinCompiler {
@@ -53,21 +57,23 @@ koinCompiler {
 // Kotlin, and plain Kotlin is what `commonMain` compiles — for the Android
 // target and for the JVM Desktop one, out of ONE generated directory.
 //
-// What is left is a plugin of THIS repository: `singularity.pkl`, built in
-// `build-logic/pkl`. It owns the tasks that run the official generator over
-// the configuration modules, the declaration of their inputs and outputs, the
-// sanitized environment the evaluation may read, and the registration of the
-// generated directory as a source directory of `commonMain`. Nothing of Pkl
-// reaches an application artifact — the tools sit on the classpath of the
-// TASK, not of a compilation.
+// What is left is a PLUGIN, and it is not a plugin of THIS repository: it is
+// the external `dev.gazon1.pkl-kmp` (#4101, ADR
+// `2026-12-28-the-pkl-codegen-is-an-external-plugin.md`). It owns the tasks
+// that run the official generator over the configuration modules, the
+// declaration of their inputs and outputs, the sanitized environment the
+// evaluation may read, and the registration of the generated directory as a
+// source directory of `commonMain`. Nothing of Pkl reaches an application
+// artifact — the tools sit on the classpath of the TASK, not of a
+// compilation.
 //
-// The POLICY of the evaluation — what it may read, and what it must refuse —
-// lives in the plugin, and the plugin is the ONLY thing the pipeline runs:
-// the official Pkl CLI evaluates the modules and generates the Kotlin, and
-// everything else — the allowlist, the secret scan, the value channel and
-// the check of the generated tree — is Kotlin of the plugin. A pipeline that
-// runs a script and a plugin that runs another copy of the same rules is a
-// pipeline with two answers to the question "what may this read".
+// The POLICY of the APPLICATION stays here — what the evaluation may read
+// (the declared environment inputs) and what the evaluation is judged by
+// (the policy fixtures) — and the plugin owns the SHAPE of the policy: the
+// official Pkl CLI evaluates the modules and generates the Kotlin, and
+// nothing else runs. A pipeline that runs a script and a plugin that runs
+// another copy of the same rules is a pipeline with two answers to the
+// question "what may this read".
 
 // The configuration modules of the application, and the three artifacts the
 // pipeline produces. All of them are under `build/` — nothing generated is
@@ -80,14 +86,10 @@ koinCompiler {
 //   values/  the Kotlin that carries the values: the CHANNEL between them.
 //
 // The directory and the output root can be pointed elsewhere by a build
-// property, and the reason is the FINGERPRINT check: the contract of the
-// environment allowlist is that a changed approved value re-runs the
-// evaluation, and a contract that can only be checked against the PRODUCTION
-// allowlist is not checkable at all — the production allowlist is empty on
-// purpose. The check therefore runs the real tasks against a temporary
-// configuration and a temporary allowlist, and the properties are how it
-// points the build at them. The defaults are the production paths, so a
-// build that says nothing about them is the production build.
+// property: a check that has to prove what the build does with the
+// configuration points the build at a temporary one, and the properties are
+// how it says so. The defaults are the production paths, so a build that
+// says nothing about them is the production build.
 val appConfigConfigDir =
     providers.gradleProperty("appConfig.configDir").orNull
         ?: rootProject.layout.projectDirectory
@@ -99,23 +101,49 @@ val appConfigOutput =
         providers.gradleProperty("appConfig.outputDir").orNull ?: "generated/pkl/appConfig",
     )
 
-// The approved environment variables. The list is DECLARED in the repository
-// and not in a build property: a name nobody reviewed is a name nobody read.
-val appConfigAllowlist =
-    rootProject.layout.projectDirectory.file(
-        providers.gradleProperty("appConfig.allowlist").orNull
-            ?: "config/app-config/approved-environment.tsv",
+// The environment inputs of the generation — the EXPLICIT contract.
+//
+// These six names are the only environment variables the evaluation may
+// read: the plugin reads the declared names and nothing else, and the
+// environment of the evaluator is REPLACED by them — no `PATH`, no `HOME`,
+// no variable of the shell that started the build. A name that is not
+// declared here is not readable by a module.
+//
+// The declaration is a literal in this build script, and it is not a build
+// property: a name nobody read is a name nobody declared, and a declaration
+// in a property is a declaration nobody reviews. The safety of the inputs
+// comes from this explicit contract and not from a classification of the
+// variables — there is no `secret` here, and no policy to enforce: the
+// plugin refuses a value that has the SHAPE of a secret, whatever it is
+// called, and the fixtures prove that it does.
+//
+// The key is the one the checkout's own `local.properties` uses for the
+// variable: the environment wins, and the file answers for an absent or an
+// empty variable.
+//
+// The VALUES are read by the plugin when it snapshots its inputs, and they
+// are an `@Input` of the generation task: a changed value invalidates the
+// task and the build cache key, and the configuration cache cannot carry the
+// value of an earlier build.
+val appConfigEnvironmentInputs: Map<String, String> =
+    mapOf(
+        "SUPABASE_URL" to "supabase.url",
+        "SUPABASE_ANON_KEY" to "supabase.anonKey",
+        "SUPABASE_PRODUCTION_URL" to "supabase.production.url",
+        "SUPABASE_PRODUCTION_ANON_KEY" to "supabase.production.anonKey",
+        "GOOGLE_CLIENT_ID" to "google.client.id",
+        "GOOGLE_PRODUCTION_CLIENT_ID" to "google.production.clientId",
     )
 
 // The declaration of the configuration.
 //
 // The name is `AppConfig` because the TASKS are named after it —
-// `generateAppConfig`, `evaluateAppConfig`, `generateAppConfigValues` and
-// `checkAppConfigPolicy` — and those names are what the CI, the hooks and
-// the scripts of the repository know. The source set is `commonMain` on
-// purpose: the generated Kotlin is plain Kotlin, and both targets — Android
-// and JVM Desktop — must compile the same configuration. A platform-specific
-// registration would compile it once per platform and let the two drift.
+// `generateAppConfig` and `checkAppConfigPolicy` — and those names are what
+// the CI, the hooks and the scripts of the repository know. The source set is
+// `commonMain` on purpose: the generated Kotlin is plain Kotlin, and both
+// targets — Android and JVM Desktop — must compile the same configuration. A
+// platform-specific registration would compile it once per platform and let
+// the two drift.
 // The checkout's own `local.properties`: the per-checkout channel of the
 // build-time values. A developer puts the project their build talks to
 // there, and CI puts it in the environment instead; the environment wins.
@@ -125,22 +153,53 @@ val appConfigAllowlist =
 // check that has to prove what the channel reads cannot use the developer's
 // own file: it would have to write to it, and a check that writes to a
 // developer's file is a check that breaks their checkout.
-val appConfigLocalPropertiesFile: Provider<RegularFile> =
+//
+// The file is resolved EAGERLY, and not through a provider that maps one: the
+// plugin keeps the file as an input of its environment, and a provider that
+// captured this build script would travel into the configuration cache with
+// it — and the configuration cache refuses to store a reference to a build
+// script. The property itself is read through the provider API, so a build
+// that names another file is a build with another input.
+val appConfigLocalPropertiesFile: RegularFile =
     providers
         .gradleProperty("appConfig.localProperties")
-        .map { rootProject.layout.projectDirectory.file(it) }
-        .orElse(rootProject.layout.projectDirectory.file("local.properties"))
+        .orNull
+        ?.let { rootProject.layout.projectDirectory.file(it) }
+        ?: rootProject.layout.projectDirectory.file("local.properties")
 
-pklCodegen {
-    name.set("AppConfig")
-    modules.set(appConfigModules)
-    rootModule.set("AppConfig.pkl")
-    rootClass.set("AppConfig")
-    allowlist.set(appConfigAllowlist)
-    localProperties.set(appConfigLocalPropertiesFile)
-    fixtures.set(rootProject.layout.projectDirectory.dir("config/test-fixtures/app-config"))
-    outputDir.set(appConfigOutput)
-    sourceSets.add("commonMain")
+//
+// The declared inputs, as the external plugin takes them: a name and the
+// key its checkout-local fallback has. The plugin reads the names and
+// nothing else — the environment of the evaluator is replaced by them — so
+// the declaration IS the boundary of what the configuration may read.
+val appConfigEnvironment: Map<String, PklEnvironmentVariable> =
+    appConfigEnvironmentInputs.mapValues { (_, key) ->
+        PklEnvironmentVariable(propertyKey = key)
+    }
+
+pklCodegens {
+    register("AppConfig") {
+        modules.set(appConfigModules)
+        rootModule.set("AppConfig.pkl")
+        rootClass.set("AppConfig")
+        outputDir.set(appConfigOutput)
+        sourceSets.add("commonMain")
+        environment.set(appConfigEnvironment)
+        propertiesFile.set(appConfigLocalPropertiesFile)
+    }
+}
+
+// The policy fixtures, and the check task they prove.
+//
+// The SUITE is this repository's: the fixture modules and the expectations
+// are the AppConfig policy, and the plugin only runs them. The manifest is
+// `scenarios.json` next to the fixtures — the format the plugin's fixture
+// runner reads.
+pklCodegens.named("AppConfig") {
+    fixtures {
+        directory.set(rootProject.layout.projectDirectory.dir("config/test-fixtures/app-config"))
+        manifest.set("scenarios.json")
+    }
 }
 
 //
@@ -345,7 +404,11 @@ val checkProductionAppConfig =
         description =
             "Refuses a release build that names the development values, and one that names a " +
             "development project and no production one."
-        dependsOn("evaluateAppConfig")
+        // The EVALUATED configuration is published by the generation task of
+        // the external plugin: it evaluates the module, writes the JSON and
+        // publishes it next to the generated Kotlin. The gate reads that
+        // file, so it depends on the task that writes it.
+        dependsOn("generateAppConfig")
         evaluated.set(appConfigOutput.map { it.file("AppConfig.json") })
         requireProduction.set(
             providers
@@ -581,6 +644,20 @@ kotlin {
             // them. Nothing of the application's features may import them -
             // `SyncProtobufTypesStayOutOfFeaturesTest` holds that line.
             api(project(":sync-proto"))
+
+            // The published Sync Engine (#4004).
+            //
+            // `:shared` is the composition root of the application: it owns the
+            // runtime, so it is the module that declares the ENGINE. The engine
+            // depends on the contract, and the contract reaches this module
+            // through `:core-database`'s `api` declaration — the adapter in
+            // `:core-database` implements the contract's storage ports, so the
+            // contract's types are on this module's compile classpath already.
+            //
+            // `implementation`, not `api`: the engine's types are the
+            // composition root's business, and a consumer of `:shared` (the
+            // Android shell, the desktop shell) has no use for them.
+            implementation(libs.sync.engine)
 
             // Room/KSP and the persistence layer. The feature data implementations and
             // the DI graph use the AppDatabase/DAOs; KSP runs only in :core-database.

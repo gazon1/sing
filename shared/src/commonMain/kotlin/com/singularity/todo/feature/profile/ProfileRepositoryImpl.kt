@@ -83,7 +83,13 @@ data class ProfileRepositoryCollaborators(
  *   to move the key out of it. Null when there is nothing to move.
  * @param collaborators the collaborators the repository reaches but that a process
  *   may not have. See [ProfileRepositoryCollaborators].
+ *
+ * The profile surface is the whole contract of a profile — identity, the namespace
+ * of a profile, its queue, the switch between them — and the namespace-bound delete
+ * is one more answer of it, not a new surface of its own. The count of functions is
+ * what the suppression below is about.
  */
+@Suppress("TooManyFunctions")
 class ProfileRepositoryImpl(
     private val profileDao: ProfileDao,
     private val profileStateStore: DataStore<Preferences>?,
@@ -301,6 +307,15 @@ class ProfileRepositoryImpl(
             if (fixedProfileId != null && profileId == fixedProfileId) {
                 error("Cannot delete the profile this process works as")
             }
+            val owner =
+                collaborators
+                    .currentUserProvider()
+                    ?.userId
+                    ?.value
+                    ?.value
+                    ?: error(
+                        "No current user is available to count the unsent changes of ${profileId.value}",
+                    )
             val unitOfWork =
                 collaborators.unitOfWorkProvider()
                     ?: error(
@@ -311,76 +326,35 @@ class ProfileRepositoryImpl(
                     ?: error(
                         "No sync queue is available to count the unsent changes of ${profileId.value}",
                     )
-            val owner =
-                collaborators
-                    .currentUserProvider()
-                    ?.userId
-                    ?.value
-                    ?.value
-                    ?: error(
-                        "No current user is available to count the unsent changes of ${profileId.value}",
-                    )
             val outcome =
                 try {
                     unitOfWork.writeWithAfterCommit { registerAfterCommit ->
-                        if (!profileDao.acceptsInbound(SyncScope.account(owner))) {
-                            throw ProfileScopeGoneException("The owner was erased")
-                        }
-                        val profile = profileDao.getById(profileId.value)
-                        if (profile == null) {
-                            // The profile is already gone: there is nothing to delete and
-                            // nothing to wipe. A repeated request must not turn into a
-                            // second destructive run over content that is not there. The
-                            // process still has to stop working as a profile that is not
-                            // there, so the switch waits for the commit here too.
-                            registerAfterCommit { switchToTheDefaultProfileAfterCommit(profileId) }
-                            ProfileDeleteOutcome.Deleted
-                        } else if (profile.isDefault || profile.id == ProfileId.default.value) {
-                            // The default profile is the account's own namespace: its
-                            // scoped id is the account id, with no profile in front of
-                            // it, so every row the account owns lives under it. Deleting
-                            // it would empty the account itself and leave the process
-                            // working as a scope that no longer exists.
-                            //
-                            // The screen hides the delete button for it, but a screen is
-                            // not a guarantee: the rule lives here, where every caller
-                            // passes — the button, a deep link, a test, another feature.
-                            error("Cannot delete the default profile")
-                        } else if (profileDao.count() <= 1) {
-                            error("Cannot delete the last remaining profile")
-                        } else {
-                            val unsent =
-                                outbox.countForScope(owner, profileId.value) +
-                                    profileDao.countOutboundShelf(owner, profileId.value)
-                            if (unsent != expectedUnsentChanges) {
-                                // The queue moved since the caller counted it: the profile stays,
-                                // and the caller is told what the queue holds now.
-                                ProfileDeleteOutcome.UnsentChangesChanged(unsent)
-                            } else {
-                                // The switch is registered **before** the wipe, so it is the
-                                // first thing that waits for the commit: the profile is gone
-                                // from the moment the transaction commits, and the work that
-                                // follows it — the files, the drafts — may fail or be
-                                // cancelled. The process must not go on working as a profile
-                                // the database has already forgotten, so the switch cannot be
-                                // the thing that a later failure takes away.
-                                registerAfterCommit { switchToTheDefaultProfileAfterCommit(profileId) }
-                                wipeProfile(profileId, registerAfterCommit)
+                        when (
+                            val preparation =
+                                prepareProfileDelete(
+                                    profileId = profileId,
+                                    expectedUnsentChanges = expectedUnsentChanges,
+                                    owner = owner,
+                                    expectedProfileOwner = null,
+                                    outbox = outbox,
+                                    registerAfterCommit = registerAfterCommit,
+                                )
+                        ) {
+                            is ProfileDeletePreparation.Gone -> {
+                                ProfileDeleteOutcome.Deleted
+                            }
+
+                            is ProfileDeletePreparation.UnsentChangesChanged -> {
+                                ProfileDeleteOutcome.UnsentChangesChanged(preparation.unsentChanges)
+                            }
+
+                            is ProfileDeletePreparation.Deleted -> {
                                 // The row and the tombstone that describes it are written
                                 // in the delete's own transaction: the row's removal and
                                 // the document that announces it are one step, so a crash
                                 // between them cannot leave a deleted profile alive on
                                 // every other device.
-                                profileDao.eraseSyncHistory(owner, profileId.value)
-                                profileDao.deleteById(profileId.value)
-                                val tombstone =
-                                    ProfileDocument.tombstoneOf(
-                                        profile = profile.toDomain(),
-                                        owner = UserId.fromString(owner),
-                                        deletedAt = clock.now(),
-                                    )
-                                val scope = SyncScope.account(owner)
-                                syncRepository.enqueue(tombstone, scope).getOrThrow()
+                                syncRepository.enqueue(preparation.tombstone, SyncScope.account(owner)).getOrThrow()
                                 ProfileDeleteOutcome.Deleted
                             }
                         }
@@ -403,14 +377,268 @@ class ProfileRepositoryImpl(
         }
 
     /**
-     * Points the process at the default profile, waiting for the commit first.
+     * Deletes the profile of [profileId], in the account of [owner].
      *
-     * The switch is not allowed to be lost to the cancellation of the caller: the
-     * profile is gone from the moment the transaction commits, and a caller that
-     * stops listening must not leave the process working as a profile the database
-     * has forgotten. So the switch runs outside the cancellation of the caller — the
-     * one thing that has to happen after the commit whatever else does not.
+     * ## Why the account is named
+     *
+     * A profile is a namespace of an **account**, so the account is the namespace its
+     * delete belongs to. The ordinary delete reads the account from the session at the
+     * moment of the call, and the session can change under a cycle that is still
+     * running: the delete of a profile the *other* account announced would then take
+     * the profile of *this* account — the profile whose id happens to be the same.
+     * The account is therefore the one the caller names, and every step of the delete
+     * uses it: the liveness check, the count of the queue, the history that is erased,
+     * the tombstone that is queued and the namespace whose content is wiped.
      */
+    override suspend fun deleteInNamespace(
+        profileId: ProfileId,
+        owner: UserId,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            val unitOfWork =
+                collaborators.unitOfWorkProvider()
+                    ?: error(
+                        "No unit of work is available to delete the profile ${profileId.value} safely",
+                    )
+            val outbox =
+                collaborators.syncOutboxDaoProvider()
+                    ?: error(
+                        "No sync queue is available to count the unsent changes of ${profileId.value}",
+                    )
+            val outcome =
+                try {
+                    unitOfWork.writeWithAfterCommit { registerAfterCommit ->
+                        when (
+                            val preparation =
+                                prepareProfileDelete(
+                                    profileId = profileId,
+                                    expectedUnsentChanges = 0,
+                                    owner = owner.value,
+                                    // The account is the namespace of a profile, and it is
+                                    // checked against the row itself: the profile row is
+                                    // found by its id, and the id alone does not say whose
+                                    // profile it is. A profile of another account that
+                                    // happens to carry the id of the event would go away
+                                    // otherwise.
+                                    expectedProfileOwner = owner,
+                                    outbox = outbox,
+                                    registerAfterCommit = registerAfterCommit,
+                                )
+                        ) {
+                            is ProfileDeletePreparation.Gone -> {
+                                ProfileDeleteOutcome.Deleted
+                            }
+
+                            is ProfileDeletePreparation.UnsentChangesChanged -> {
+                                error(
+                                    "The profile ${profileId.value} still holds " +
+                                        "${preparation.unsentChanges} unsent changes",
+                                )
+                            }
+
+                            is ProfileDeletePreparation.Deleted -> {
+                                // Nothing is queued here. This is the apply of a
+                                // delete that **arrived**: the server's own event,
+                                // and not the user's action. The server already holds
+                                // the tombstone, so a tombstone queued here would
+                                // travel back as an echo of it under a new identity.
+                                // The user's own delete queues its tombstone in the
+                                // account it belongs to, exactly as it always did.
+                                ProfileDeleteOutcome.Deleted
+                            }
+                        }
+                    }
+                } catch (cancelled: CancellationException) {
+                    // The cancellation is the caller's, and it travels on as it is: a
+                    // cancellation is not a failure of the delete, and swallowing it
+                    // would keep the coroutine running past the boundary that was
+                    // supposed to stop it.
+                    throw cancelled
+                } catch (committed: AfterCommitFailure) {
+                    // The transaction committed: the profile is gone. What failed is the
+                    // work that waits for the commit — the files, the drafts — and it is
+                    // still owed; the journal keeps it. This is not a rollback, and it
+                    // must not be reported as one: the profile is gone, the process has
+                    // to stop working as it, and the caller has to be told the truth.
+                    ProfileDeleteOutcome.DeletedWithPendingCleanup(committed)
+                }
+            when (outcome) {
+                is ProfileDeleteOutcome.Deleted -> {
+                    Unit
+                }
+
+                is ProfileDeleteOutcome.DeletedWithPendingCleanup -> {
+                    // The delete committed — the profile is gone. The work that
+                    // waits for the commit is still owed and the journal keeps
+                    // it, but the answer to "is the profile deleted" is yes.
+                    Unit
+                }
+
+                is ProfileDeleteOutcome.UnsentChangesChanged -> {
+                    error(
+                        "The profile ${profileId.value} still holds " +
+                            "${outcome.unsentChanges} unsent changes",
+                    )
+                }
+            }
+        }
+
+    /**
+     * The work of the delete of a profile: the checks, the wipe, the row — all of it
+     * inside the transaction the caller opened.
+     *
+     * The work does not queue the tombstone: the caller queues it, inside its own
+     * transaction, because the row of the profile and the document that announces it
+     * are one step. A helper that queued it would leave the caller outside the write
+     * that carries the patch, which is the split `SyncWriteIsAtomicTest` exists to
+     * catch.
+     *
+     * @param owner the account the delete belongs to.
+     * @param expectedProfileOwner the account the row has to belong to, or null when
+     *   the caller does not name one (the delete of the app's own runtime).
+     */
+    private suspend fun prepareProfileDelete(
+        profileId: ProfileId,
+        expectedUnsentChanges: Int,
+        owner: String,
+        expectedProfileOwner: UserId?,
+        outbox: SyncOutboxDao,
+        registerAfterCommit: (suspend () -> Unit) -> Unit,
+    ): ProfileDeletePreparation {
+        if (!profileDao.acceptsInbound(SyncScope.account(owner))) {
+            throw ProfileScopeGoneException("The owner was erased")
+        }
+        val profile = profileDao.getById(profileId.value)
+        if (profile != null && expectedProfileOwner != null) {
+            // The row is found by its id, and the id does not say whose
+            // profile it is. The delete names the account it belongs to, so
+            // the row has to belong to that account too — otherwise the
+            // delete of a profile of one account takes the profile of
+            // another one away.
+            //
+            // The row has to *confirm* its owner, and a row that does not know
+            // its owner (`user_id` is null) confirms nothing: an unknown owner
+            // is not a confirmation of the one the delete names. Such a row is
+            // refused as well — the delete may be of a profile of another
+            // account, and the row cannot say that it is not. The refusal
+            // happens before the wipe, so nothing of the profile is touched.
+            requireProfileOwner(profile, profileId, expectedProfileOwner)
+        }
+        return when {
+            profile == null -> {
+                // The profile is already gone: there is nothing to delete and
+                // nothing to wipe. A repeated request must not turn into a
+                // second destructive run over content that is not there. The
+                // process still has to stop working as a profile that is not
+                // there, so the switch waits for the commit here too.
+                registerAfterCommit { switchToTheDefaultProfileAfterCommit(profileId) }
+                ProfileDeletePreparation.Gone
+            }
+
+            profile.isDefault || profile.id == ProfileId.default.value -> {
+                // The default profile is the account's own namespace: its
+                // scoped id is the account id, with no profile in front of
+                // it, so every row the account owns lives under it. Deleting
+                // it would empty the account itself and leave the process
+                // working as a scope that no longer exists.
+                //
+                // The screen hides the delete button for it, but a screen is
+                // not a guarantee: the rule lives here, where every caller
+                // passes — the button, a deep link, a test, another feature.
+                error("Cannot delete the default profile")
+            }
+
+            profileDao.count() <= 1 -> {
+                // The last remaining profile is the namespace the process works
+                // in, and deleting it would leave the process working as a scope
+                // that no longer exists.
+                error("Cannot delete the last remaining profile")
+            }
+
+            else -> {
+                val unsent =
+                    outbox.countForScope(owner, profileId.value) +
+                        profileDao.countOutboundShelf(owner, profileId.value)
+                if (unsent != expectedUnsentChanges) {
+                    // The queue moved since the caller counted it: the profile stays,
+                    // and the caller is told what the queue holds now.
+                    ProfileDeletePreparation.UnsentChangesChanged(unsent)
+                } else {
+                    // The switch is registered **before** the wipe, so it is the
+                    // first thing that waits for the commit: the profile is gone
+                    // from the moment the transaction commits, and the work that
+                    // follows it — the files, the drafts — may fail or be
+                    // cancelled. The process must not go on working as a profile
+                    // the database has already forgotten, so the switch cannot be
+                    // the thing that a later failure takes away.
+                    registerAfterCommit { switchToTheDefaultProfileAfterCommit(profileId) }
+                    wipeProfile(profileId, registerAfterCommit, UserId.fromString(owner))
+                    // The row is written in the delete's own transaction: the row's
+                    // removal and the document that announces it are one step, so a
+                    // crash between them cannot leave a deleted profile alive on
+                    // every other device.
+                    profileDao.eraseSyncHistory(owner, profileId.value)
+                    profileDao.deleteById(profileId.value)
+                    ProfileDeletePreparation.Deleted(
+                        ProfileDocument.tombstoneOf(
+                            profile = profile.toDomain(),
+                            owner = UserId.fromString(owner),
+                            deletedAt = clock.now(),
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * The owner of the row of a profile, checked against the account the delete names.
+     *
+     * The row has to confirm its owner: a row that names another account is refused,
+     * and so is a row that names none (`user_id` is null) — an unknown owner is not
+     * a confirmation. The refusal happens before anything of the profile is touched.
+     *
+     * @param profile the row the delete found.
+     * @param profileId the id of that row.
+     * @param expectedProfileOwner the account the row has to belong to.
+     */
+    private fun requireProfileOwner(
+        profile: ProfileEntity,
+        profileId: ProfileId,
+        expectedProfileOwner: UserId,
+    ) {
+        if (profile.userId == null) {
+            throw ProfileOwnerUnknownException(
+                profileId = profileId.value,
+                owner = expectedProfileOwner.value,
+            )
+        }
+        if (profile.userId != expectedProfileOwner.value) {
+            throw ProfileOwnedByAnotherAccountException(
+                profileId = profileId.value,
+                owner = expectedProfileOwner.value,
+            )
+        }
+    }
+
+    /**
+     * What the preparation of a delete of a profile found.
+     *
+     * The preparation does the work of the delete and stops before the tombstone is
+     * queued: the queueing belongs to the transaction the caller opened, because the
+     * row of the profile and the document that announces it are one step.
+     */
+    private sealed interface ProfileDeletePreparation {
+        /** The profile is already gone: there is nothing to wipe and nothing to queue. */
+        data object Gone : ProfileDeletePreparation
+
+        /** The profile is deleted, and the tombstone that announces it is ready. */
+        data class Deleted(val tombstone: ProfileDocument) : ProfileDeletePreparation
+
+        /** The queue moved since the caller counted it: the profile stays. */
+        data class UnsentChangesChanged(val unsentChanges: Int) : ProfileDeletePreparation
+    }
+
     private suspend fun switchToTheDefaultProfileAfterCommit(id: ProfileId) {
         withContext(NonCancellable) {
             if (_activeProfileId.value == id && activeProfileState != null) {
@@ -441,11 +669,18 @@ class ProfileRepositoryImpl(
     private suspend fun wipeProfile(
         id: ProfileId,
         registerAfterCommit: (suspend () -> Unit) -> Unit,
+        owner: UserId,
     ) {
         val currentUser = collaborators.currentUserProvider()
         val previousProfileId = currentUser?.profileId?.value
         try {
-            currentUser?.switchToProfileNow(id)
+            // The content that goes belongs to the profile of [owner] — and the
+            // resetter is active-profile scoped, so the identity is pointed at that
+            // namespace for the duration of the wipe. The account is named rather
+            // than read: the wipe is about the namespace of the account the delete
+            // belongs to, and the account the device is signed in to now may be
+            // another one.
+            currentUser?.switchToProfileNow(id, owner)
             collaborators.contentResetterProvider()?.resetContent(registerAfterCommit)
         } finally {
             if (previousProfileId != null && previousProfileId != id) {
@@ -547,7 +782,9 @@ class ProfileRepositoryImpl(
         runCatchingCancellable {
             documentSync.apply(document) { id, registerAfterCommit ->
                 registerAfterCommit { switchToTheDefaultProfileAfterCommit(id) }
-                wipeProfile(id, registerAfterCommit)
+                // The wipe is about the namespace of the account the document names,
+                // and not about the account the device is signed in to now.
+                wipeProfile(id, registerAfterCommit, document.userId)
             }
         }
 
@@ -614,3 +851,38 @@ private fun Profile.toEntity(): ProfileEntity =
     )
 
 private fun instantToEpochMillis(instant: Instant): Long = instant.toEpochMilliseconds()
+
+// ─── The refusal ─────────────────────────────────────────────────────────────
+
+/**
+ * A profile of another account, named by a delete that belongs to this one.
+ *
+ * A profile row is found by its id, and the id alone does not say whose profile
+ * it is. The delete of a profile belongs to an **account** — a profile is a
+ * namespace of an account — so the row has to belong to that account too. When it
+ * does not, the delete is refused: it changes nothing, and the caller — the sync
+ * path — turns the refusal into a retryable failure, which holds the cursor where
+ * it is and offers the event again in the cycle of the account it belongs to.
+ */
+class ProfileOwnedByAnotherAccountException(profileId: String, owner: String) :
+    IllegalStateException(
+        "The profile $profileId does not belong to the account $owner: the delete of a " +
+            "namespace must not take the profile of another account away",
+    )
+
+/**
+ * A profile row that does not say whose profile it is.
+ *
+ * The row of a profile carries the account it belongs to, and a row whose owner is
+ * not known carries nothing: it cannot confirm that it belongs to the account the
+ * delete names, and a missing confirmation is not a confirmation. The delete of a
+ * namespace is therefore refused — the profile stays, and the caller — the sync
+ * path — turns the refusal into a retryable failure, which holds the cursor where
+ * it is and offers the event again in the cycle of the account it belongs to.
+ */
+class ProfileOwnerUnknownException(profileId: String, owner: String) :
+    IllegalStateException(
+        "The profile $profileId does not say whose profile it is: a delete of the " +
+            "namespace of the account $owner must not take a profile whose owner is " +
+            "unknown away",
+    )

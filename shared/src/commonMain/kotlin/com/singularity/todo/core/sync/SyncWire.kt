@@ -204,6 +204,12 @@ internal fun JsonObject.toPatchResult(): PatchResult =
         newState = this["newState"],
         serverState = this["serverState"],
         error = optionalString("error"),
+        // The server reports a lost race as `ok: true` plus this flag: it took the
+        // request, understood it, and its own merge kept newer values for every
+        // field the patch carried. Without the flag the answer reads as an
+        // acceptance, and a client that believes it landed promotes a state the
+        // server never took.
+        lost = optionalBoolean("lost") ?: false,
     )
 
 /**

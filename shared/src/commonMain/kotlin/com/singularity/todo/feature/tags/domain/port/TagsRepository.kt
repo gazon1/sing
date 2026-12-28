@@ -2,6 +2,7 @@ package com.singularity.todo.feature.tags
 
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.GenericUserScopedRepository
+import com.singularity.todo.core.repository.NamespaceBoundDeletable
 import com.singularity.todo.core.repository.SoftDeletable
 import kotlinx.coroutines.flow.Flow
 
@@ -10,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
  */
 interface TagsRepository :
     GenericUserScopedRepository<Tag, TagId>,
+    NamespaceBoundDeletable<Tag, TagId>,
     SoftDeletable<Tag, TagId> {
     /**
      * Upserts a tag from a remote sync event.

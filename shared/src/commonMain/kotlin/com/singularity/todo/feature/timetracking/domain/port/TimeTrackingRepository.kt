@@ -2,6 +2,7 @@ package com.singularity.todo.feature.timetracking.domain.port
 
 import com.singularity.todo.core.ids.TimeEntryId
 import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.core.repository.NamespaceBoundDeletable
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.timetracking.domain.TimeEntry
 import com.singularity.todo.feature.timetracking.domain.TimeEntryKind
@@ -14,7 +15,7 @@ import kotlinx.coroutines.flow.Flow
  * so domain-layer classes (like [com.singularity.todo.feature.tasks.domain.model.TaskDetailDeps])
  * can reference it without violating the architecture rule that domain must not depend on data.
  */
-interface TimeTrackingRepository {
+interface TimeTrackingRepository : NamespaceBoundDeletable<TimeEntry, TimeEntryId> {
     /**
      * Watch all time entries for [taskId], ordered by [startedAt] descending.
      * Soft-deleted entries are excluded.
