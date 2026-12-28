@@ -209,7 +209,10 @@ rollback;
 \set dblink_connstr 'host=/var/run/postgresql dbname=postgres user=supabase_admin password=postgres'
 \endif
 
-create extension if not exists dblink;
+select not exists (select from pg_extension where extname = 'dblink') as install_dblink \gset
+\if :install_dblink
+create extension dblink;
+\endif
 
 -- Opens one of the connections and tells it who it is. 'auth.uid()' reads the
 -- subject out of the session's settings, so a connection has to be told which
@@ -741,6 +744,8 @@ $$;
 -- documents are there for the account, and 'auth.users' owns them.
 -- Only the tables with a foreign key on 'auth.users' go with the account. The
 -- task table has no such key, so its rows are removed here.
+select pg_temp.close_sessions();
+
 delete from sync_tasks
 where owner_id in ('22222222-2222-2222-2222-222222222222',
                    '33333333-3333-3333-3333-333333333333');
@@ -748,3 +753,7 @@ where owner_id in ('22222222-2222-2222-2222-222222222222',
 delete from auth.users
 where id in ('22222222-2222-2222-2222-222222222222',
             '33333333-3333-3333-3333-333333333333');
+
+\if :install_dblink
+drop extension dblink;
+\endif

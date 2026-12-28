@@ -673,7 +673,10 @@ rollback;
 \set dblink_connstr 'host=/var/run/postgresql dbname=postgres user=supabase_admin password=postgres'
 \endif
 
-create extension if not exists dblink;
+select not exists (select from pg_extension where extname = 'dblink') as install_dblink \gset
+\if :install_dblink
+create extension dblink;
+\endif
 
 -- Opens one of the connections and tells it who it is. 'auth.uid()' reads the
 -- subject out of the session's settings, so a connection has to be told which
@@ -1252,3 +1255,7 @@ delete from auth.users
 where id in ('55555555-5555-5555-5555-555555555555',
             '66666666-6666-6666-6666-666666666666',
             '77777777-7777-7777-7777-777777777777');
+
+\if :install_dblink
+drop extension dblink;
+\endif

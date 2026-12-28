@@ -43,7 +43,14 @@ internal fun runSyncSqlScript(
             runScript(legacyPostgres, script, migrated = false)
         }
     } else {
+        val extensions = "select string_agg(extname, ',' order by extname) from pg_extension"
+        val installed = environment.database.scalar(extensions)
         runScript(postgres, script, migrated = true)
+        assertEquals(
+            installed,
+            environment.database.scalar(extensions),
+            "${script.fileName} changed installed extensions",
+        )
     }
 }
 
