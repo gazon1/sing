@@ -3,6 +3,7 @@ package com.singularity.todo.feature.projects.domain.port
 import com.singularity.todo.core.database.ProjectWithCountRow
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.GenericUserScopedRepository
+import com.singularity.todo.core.repository.NamespaceBoundDeletable
 import com.singularity.todo.core.repository.SoftDeletable
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectDocument
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.Flow
 @Suppress("TooManyFunctions")
 interface ProjectsRepository :
     GenericUserScopedRepository<Project, ProjectId>,
+    NamespaceBoundDeletable<Project, ProjectId>,
     SoftDeletable<Project, ProjectId> {
     /**
      * Upserts a project from a remote sync event.

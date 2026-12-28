@@ -11,6 +11,7 @@ import com.singularity.todo.core.serialization.StableJson
 import com.singularity.todo.core.sync.SyncRepository
 import com.singularity.todo.core.text.TaskDescriptionHtml
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.profile.syncScopeForScopedUserId
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tags.domain.model.TagEditActor
 import com.singularity.todo.feature.tasks.domain.logic.TaskCrossRefDecisions
@@ -655,11 +656,27 @@ internal class TaskWriter(
      * the transaction the caller is already in, so the row and the patch still
      * commit together — and the enqueue sits inside a transaction whatever the
      * caller does, which is the property `SyncWriteIsAtomicTest` watches for.
+     *
+     * The patch is queued in the namespace of [owner] — or in the namespace this
+     * device works in, when no owner is named.
+     *
+     * Without an owner the row is read by the ambient identity, and the row it reads
+     * is the row of the profile the device works in *now*. A delete that belongs to a
+     * scope is not about that profile: it is about the scope it was accepted for,
+     * and the patch that describes it has to be queued in that scope — a patch in
+     * another scope would offer another profile's delete to the server.
      */
-    suspend fun enqueueFresh(id: TaskId) {
-        val task = taskDao.freshTask(id.value, currentUser.scopedUserId.value) ?: return
+    suspend fun enqueueFresh(
+        id: TaskId,
+        owner: UserId? = null,
+    ) {
+        val task = taskDao.freshTask(id.value, owner ?: currentUser.scopedUserId.value) ?: return
         unitOfWork.write {
-            syncRepository.enqueue(task).getOrThrow()
+            if (owner == null) {
+                syncRepository.enqueue(task).getOrThrow()
+            } else {
+                syncRepository.enqueue(task, syncScopeForScopedUserId(owner)).getOrThrow()
+            }
         }
     }
 

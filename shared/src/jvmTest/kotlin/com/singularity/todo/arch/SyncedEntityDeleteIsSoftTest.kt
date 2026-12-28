@@ -325,6 +325,67 @@ class SyncedEntityDeleteIsSoftTest {
         }
     }
 
+    /**
+     * The delete of a **scope** is soft as well.
+     *
+     * The pull handler of the published engine does not delete the row of the
+     * profile the device works in — it deletes the row of the namespace its event
+     * belongs to, and it names that namespace in the delete. That is a second
+     * delete path in every repository, and a path the gate above does not read: it
+     * reads the body of `delete`. A repository whose namespace-bound delete was a
+     * real one would take the row — and the trash item — away on every receiving
+     * device, and every check would still pass, because the check looks
+     * elsewhere.
+     */
+    @Test
+    fun every_repository_the_namespace_bound_delete_calls_deletes_softly() {
+        val source = dispatchSource()
+        val dispatched = dispatchedDeletes(source)
+        val types = repositoryTypes(source)
+        val root = commonMainRoot()
+
+        val hardDeleted = mutableListOf<String>()
+        val checked = mutableListOf<String>()
+
+        dispatched.forEach { (docType, field) ->
+            // A profile deletes hard by design — the same exception, the same
+            // reason: a namespace has no trash.
+            if (HARD_DELETE_BY_DESIGN.containsKey(docType)) return@forEach
+            val interfaceName = types.getValue(field)
+            val impl =
+                File(root, "com/singularity/todo")
+                    .walkTopDown()
+                    .filter { it.isFile && it.name == "$interfaceName" + "Impl.kt" }
+                    .firstOrNull()
+            if (impl == null) {
+                hardDeleted += "$docType -> $field ($interfaceName): no $interfaceName" +
+                    "Impl.kt under commonMain, so the namespace-bound delete is unchecked"
+                return@forEach
+            }
+            val body = deleteBody(impl.readText(), NAMESPACE_DELETE_SIGNATURE)
+            if (body == null || !isSoftDelete(body)) {
+                hardDeleted += "$docType -> $field (${impl.name})"
+            } else {
+                checked += "${impl.name} (via $field)"
+            }
+        }
+
+        if (hardDeleted.isNotEmpty()) {
+            fail(
+                buildString {
+                    appendLine(
+                        "A repository the namespace-bound delete reaches does not delete " +
+                            "softly. A hard delete removes the row — and the trash item — " +
+                            "on every receiving device, irreversibly:",
+                    )
+                    hardDeleted.forEach { appendLine("  - $it") }
+                    appendLine()
+                    appendLine("Checked and soft today: ${checked.joinToString(", ")}.")
+                },
+            )
+        }
+    }
+
     @Test
     fun `the exception is a namespace and not a document`() {
         // The exception is a statement about the *kind* of thing, and a statement
@@ -396,10 +457,11 @@ class SyncedEntityDeleteIsSoftTest {
      * A reader that takes the line right after the `=` reads an empty string there and
      * reports five soft deletes as hard ones.
      */
-    private fun deleteBody(source: String): String? {
-        val signature =
-            Regex("""override\s+suspend\s+fun\s+delete\s*\(""")
-                .find(source) ?: return null
+    private fun deleteBody(
+        source: String,
+        signaturePattern: Regex = DELETE_SIGNATURE,
+    ): String? {
+        val signature = signaturePattern.find(source) ?: return null
         val afterSignature = source.substring(signature.range.last + 1)
         // No `=` means no expression body to read.
         val afterEquals = afterSignature.substringAfter('=', missingDelimiterValue = "")
@@ -470,6 +532,16 @@ class SyncedEntityDeleteIsSoftTest {
 
     private companion object {
         val SOFT_DELETE_CALL = Regex("""\bsoftDelete\w*\s*\(""")
+
+        /** The signature of the ambient delete — the one the pull handler used. */
+        val DELETE_SIGNATURE = Regex("""override\s+suspend\s+fun\s+delete\s*\(""")
+
+        /**
+         * The signature of the namespace-bound delete — the one the pull handler
+         * uses for a scope's event.
+         */
+        val NAMESPACE_DELETE_SIGNATURE =
+            Regex("""override\s+suspend\s+fun\s+deleteInNamespace\s*\(""")
 
         /**
          * The types whose delete is a **real** one, and why.

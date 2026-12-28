@@ -38,6 +38,16 @@ kotlin {
         commonMain.dependencies {
             api(project(":core-domain"))
             api(libs.androidx.room3.runtime)
+            // The published Sync Engine CONTRACT (#4004, #3750).
+            //
+            // `api`, not `implementation`: this module implements the contract's
+            // storage ports, so the contract's types are part of its public API.
+            // A consumer that holds a `SyncStorage` needs them to implement it, and
+            // hiding them would push every consumer into copying the types.
+            //
+            // The contract is the reusable vocabulary and knows nothing about Room;
+            // the dependency points INWARD, from the adapter to the contract.
+            api(libs.sync.contract)
             implementation(libs.androidx.sqlite)
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.kotlinx.datetime)

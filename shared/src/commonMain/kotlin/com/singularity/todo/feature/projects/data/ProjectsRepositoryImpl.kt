@@ -156,6 +156,39 @@ class ProjectsRepositoryImpl(
             }
         }
 
+    /**
+     * Deletes the project of [id] in the namespace of [owner].
+     *
+     * The owner is named rather than read: the ordinary delete resolves the
+     * namespace from the ambient identity at the moment of the call, and the profile
+     * can change between the moment the caller decided which namespace it was
+     * talking about and the moment the row is found. Here the row is found by
+     * [owner] itself, so the delete either takes the row of the namespace it names
+     * or changes nothing.
+     */
+    override suspend fun deleteInNamespace(
+        id: ProjectId,
+        owner: UserId,
+    ): Result<Unit> =
+        runCatchingCancellable {
+            unitOfWork.write {
+                currentUser.assertScopeAlive(owner)
+                val ts = clock.now().toEpochMilliseconds()
+                val rows = projectDao.softDeleteForUser(id.value, ts, owner.value)
+                require(rows > 0) { "Project $id not found or not owned by $owner" }
+                val project =
+                    projectWithInheritance(
+                        projectDao,
+                        inheritedTagGroupDao,
+                        id.value,
+                        owner.value,
+                    ) ?: return@write
+                // The patch is queued in the namespace the project was deleted
+                // from, and not in the active one.
+                syncRepository.enqueue(project, syncScopeForScopedUserId(owner)).getOrThrow()
+            }
+        }
+
     // ── SoftDeletable ─────────────────────────────────────────────────────────
 
     /**

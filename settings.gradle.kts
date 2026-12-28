@@ -162,6 +162,30 @@ dependencyResolutionManagement {
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
         }
         mavenCentral()
+        // The published Sync Engine (#4004).
+        //
+        // `com.github.gazon1.sync-engine` is published through JitPack, and the
+        // repository that publishes it is NOT a general-purpose one: JitPack
+        // builds any GitHub repository on demand, so an unscoped `maven(...)`
+        // entry would let this build resolve an artefact from a repository that
+        // happens to be on GitHub — which is not a supply chain this project
+        // wants.
+        //
+        // `exclusiveContent` is the narrow form: the group is served from JitPack
+        // and from nowhere else, and every other group keeps the repositories
+        // above. The ordering of those is untouched — JitPack is added last and
+        // takes only the one group it owns.
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = "JitPack"
+                    url = uri("https://jitpack.io")
+                }
+            }
+            filter {
+                includeGroup("com.github.gazon1.sync-engine")
+            }
+        }
     }
 }
 

@@ -3912,6 +3912,27 @@ class FakeProfileRepository : ProfileRepository {
     }
 
     /**
+     * Deletes the profile of [id], in the account of [owner].
+     *
+     * The fake holds the profiles of one account, so the account of the delete is not
+     * a fact it can check: the namespace of a profile in this fake is the account it
+     * models. The delete itself is the same one the ordinary delete makes, and a
+     * profile that is not there is a refusal rather than a silent success — the same
+     * answer the real repository gives.
+     */
+    override suspend fun deleteInNamespace(
+        id: ProfileId,
+        owner: UserId,
+    ): Result<Unit> {
+        if (_profiles.value.none { it.id == id }) {
+            return Result.failure(
+                IllegalStateException("The profile ${id.value} is not there to be deleted"),
+            )
+        }
+        return delete(id)
+    }
+
+    /**
      * Deletes the profile only while its queue still holds what the caller expected.
      *
      * The check happens here, where the delete happens — the same place the real

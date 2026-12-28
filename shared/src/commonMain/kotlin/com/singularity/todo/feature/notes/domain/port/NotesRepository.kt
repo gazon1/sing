@@ -2,6 +2,7 @@ package com.singularity.todo.feature.notes.domain.port
 
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.repository.GenericUserScopedRepository
+import com.singularity.todo.core.repository.NamespaceBoundDeletable
 import com.singularity.todo.core.repository.SoftDeletable
 import com.singularity.todo.core.search.SearchMode
 import com.singularity.todo.feature.notes.Note
@@ -19,6 +20,7 @@ import kotlinx.coroutines.flow.Flow
  */
 interface NotesRepository :
     GenericUserScopedRepository<Note, NoteId>,
+    NamespaceBoundDeletable<Note, NoteId>,
     SoftDeletable<Note, NoteId> {
     /**
      * Upserts a note from a remote sync event.

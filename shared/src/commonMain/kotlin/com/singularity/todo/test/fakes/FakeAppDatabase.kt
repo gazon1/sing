@@ -2212,6 +2212,46 @@ private class FakeSyncOutboxDao(
 
     override suspend fun getByPatchId(id: String): SyncOutboxEntity? = store.value[id]
 
+    override suspend fun getByPatchIdInScope(
+        patchId: String,
+        ownerId: String,
+        profileId: String,
+    ): SyncOutboxEntity? = store.value[patchId]?.takeIf { it.ownerId == ownerId && it.profileId == profileId }
+
+    override suspend fun getClaimed(
+        ownerId: String,
+        claimToken: String,
+    ): List<SyncOutboxEntity> =
+        store.value.values
+            .filter { it.ownerId == ownerId && it.claimToken == claimToken }
+            .sortedBy { it.createdAt }
+
+    override suspend fun deleteInScope(
+        patchId: String,
+        ownerId: String,
+        profileId: String,
+    ): Int {
+        val row = store.value[patchId] ?: return 0
+        if (row.ownerId != ownerId || row.profileId != profileId) return 0
+        store.update { it - patchId }
+        return 1
+    }
+
+    override suspend fun bumpAttempt(
+        patchId: String,
+        ownerId: String,
+        profileId: String,
+        claimToken: String,
+    ): Int {
+        val row = store.value[patchId] ?: return 0
+        if (row.ownerId != ownerId || row.profileId != profileId || row.claimToken != claimToken) return 0
+        store.update { current ->
+            val existing = current.getValue(patchId)
+            current + (patchId to existing.copy(attempts = existing.attempts + 1, claimToken = null))
+        }
+        return 1
+    }
+
     override suspend fun insertIfAbsent(entity: SyncOutboxEntity): Long {
         if (getByPatchId(entity.patchId) != null) return -1
         insert(entity)
@@ -2717,6 +2757,30 @@ private class FakeSyncShadowDao(
     override suspend fun upsert(entity: SyncShadowEntity) {
         val k = key(entity.ownerId, entity.profileId, entity.entityType, entity.entityId)
         store.value = store.value + (k to entity)
+    }
+
+    override suspend fun insertIfAbsent(entity: SyncShadowEntity): Long {
+        val k = key(entity.ownerId, entity.profileId, entity.entityType, entity.entityId)
+        if (store.value.containsKey(k)) return -1
+        store.value = store.value + (k to entity)
+        return 1
+    }
+
+    override suspend fun confirmPulled(
+        ownerId: String,
+        profileId: String,
+        entityType: String,
+        entityId: String,
+        json: String,
+        version: Long,
+    ): Int {
+        val k = key(ownerId, profileId, entityType, entityId)
+        val row = store.value[k] ?: return 0
+        // The guard of the real statement: a shadow that holds a newer confirmed
+        // version is not written over.
+        if (row.serverVersion > version) return 0
+        store.value = store.value + (k to row.copy(confirmedJson = json, serverVersion = version))
+        return 1
     }
 
     override suspend fun getAll(
