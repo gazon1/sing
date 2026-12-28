@@ -200,11 +200,19 @@ fun DesktopShellNav3Root(
     val keyboardOwner = remember { KeyboardOwnerHolder() }
     val focusRegistry = remember { FocusRestoreRegistry() }
     val dispatcher = remember(commandScope) { CommandDispatcher(commandScope) }
+    // The table of the chords of the commands. There is one table, and the
+    // keyboard, the window menu and the palette all read it: a chord that
+    // the menu prints and the keyboard does not resolve would be a second
+    // spelling of one key.
+    val keymapBindings = remember { DesktopKeymapBindings.Default }
     // The keyboard of the window. The chords of the commands are resolved by
     // the keymap runtime of the library, and the command a chord resolves to
     // is run through the dispatcher: a chord and a palette row are the same
     // command and go through the same path.
-    val keymap = remember { DesktopKeymap(dispatcher, onQuit = { exitProcess(0) }, scope) }
+    val keymap =
+        remember {
+            DesktopKeymap(dispatcher, onQuit = { exitProcess(0) }, scope, bindings = keymapBindings)
+        }
     // The window's shortcut seam. The window reads every key, and the
     // app-wide shortcuts are read there — a person who has just clicked a
     // task in a list has moved the pointer and not the focus, and a key
@@ -340,14 +348,14 @@ fun DesktopShellNav3Root(
                             item(
                                 "new_task",
                                 "New Task",
-                                shortcut = DesktopKeymapBindings.Default.chord(DesktopCommandKeys.TaskCreate),
+                                shortcut = keymapBindings.chord(DesktopCommandKeys.TaskCreate),
                             ) {
                                 dispatcher.execute(DesktopCommandKeys.TaskCreate)
                             }
                             item(
                                 "settings",
                                 "Settings…",
-                                shortcut = DesktopKeymapBindings.Default.chord(DesktopCommandKeys.SettingsOpen),
+                                shortcut = keymapBindings.chord(DesktopCommandKeys.SettingsOpen),
                             ) {
                                 dispatcher.execute(DesktopCommandKeys.SettingsOpen)
                             }
@@ -365,7 +373,7 @@ fun DesktopShellNav3Root(
                             item(
                                 "find",
                                 "Find",
-                                shortcut = DesktopKeymapBindings.Default.chord(DesktopCommandKeys.SearchOpen),
+                                shortcut = keymapBindings.chord(DesktopCommandKeys.SearchOpen),
                             ) {
                                 dispatcher.execute(DesktopCommandKeys.SearchOpen)
                             }
@@ -648,6 +656,7 @@ fun DesktopShellNav3Root(
                 // them: the identity, the words and whether the command can
                 // run. It never sees a payload and never sees a handler.
                 entries = commandScope.entries,
+                bindings = keymapBindings,
                 onExecute = { key -> runPaletteCommand(key, dispatcher, closePalette) },
                 onDismiss = { closePalette(true) },
             )

@@ -75,6 +75,7 @@ import singularity_todo.shared.generated.resources.command_palette_title
 @Composable
 internal fun CommandPaletteOverlay(
     entries: ImmutableList<CommandEntry>,
+    bindings: DesktopKeymapBindings,
     onExecute: (CommandKey<*>) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
@@ -138,6 +139,7 @@ internal fun CommandPaletteOverlay(
             results = results,
             selected = selected,
             searchFocus = searchFocus,
+            bindings = bindings,
             onExecute = onExecute,
         )
     }
@@ -155,6 +157,7 @@ private fun PalettePanel(
     results: ImmutableList<CommandEntry>,
     selected: Int,
     searchFocus: FocusRequester,
+    bindings: DesktopKeymapBindings,
     onExecute: (CommandKey<*>) -> Unit,
 ) {
     Surface(
@@ -206,6 +209,7 @@ private fun PalettePanel(
                         PaletteRow(
                             entry = entry,
                             highlighted = index == selected,
+                            bindings = bindings,
                             onExecute = onExecute,
                         )
                     }
@@ -222,6 +226,7 @@ private fun PalettePanel(
 private fun PaletteRow(
     entry: CommandEntry,
     highlighted: Boolean,
+    bindings: DesktopKeymapBindings,
     onExecute: (CommandKey<*>) -> Unit,
 ) {
     Row(
@@ -236,7 +241,7 @@ private fun PaletteRow(
                         Color.Transparent
                     },
                 ).padding(horizontal = PALETTE_PADDING.dp, vertical = PALETTE_ROW_PADDING.dp)
-                .testTag(TestTags.commandPaletteRow(entry.id.value)),
+                .testTag(TestTags.commandPaletteRow(entry.key.id.value)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
@@ -247,7 +252,7 @@ private fun PaletteRow(
         // The chord comes from the table of the desktop layer, the same table
         // the keyboard resolves the chords against: a palette row that showed
         // a chord of its own would be a second spelling of one key.
-        val shortcut = DesktopKeymapBindings.Default.chord(entry.key)
+        val shortcut = bindings.chord(entry.key)
         if (shortcut != null) {
             Text(
                 text = shortcut,
