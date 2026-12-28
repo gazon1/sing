@@ -97,9 +97,25 @@ disposable, because it was never persisted.
 2. **Pending work at the cutover.** A legacy pending schedule was a coroutine inside
    a live process; it did not survive the process, and nothing re-armed it after a
    restart. The user-visible consequence of the cutover is therefore an
-   *improvement*, stated plainly: a wall-clock schedule that was missed while the
-   application was closed now runs when the application comes back (the backend's
-   own missed-run policy decides how), instead of not running at all. Work that was
+   *improvement*, stated precisely, because two different things are easy to confuse
+   here:
+
+   - **The schedule survives.** The chain is a row in the application's own database,
+     so a restart finds it armed and the chain continues where it left off.
+   - **The missed run is caught up, not replayed.** The desktop has no operating
+     system behind it that could wake the process at the boundary, so nothing runs
+     *at* the instant that was missed. The adapter arms one-shot registrations, and
+     the backend claims a registration whose due has passed — the claim is
+     `due_at_ms <= now` — so the registration that was due is executed *late*, when
+     the application is running again, and it is executed **once**: the successor of
+     the generation that fired is the next boundary after that moment, so the
+     boundaries that were missed in between are not replayed one after another. (The
+     library's own missed-run policy governs the periodic triggers it schedules
+     itself; this adapter arms none, so it has no part in this.)
+
+   Neither half promises more than that. A closed application runs nothing at all,
+   and the catch-up run happens only if the application is started again; what is
+   guaranteed is that the schedule is still there to catch up with. Work that was
    pending is not lost at the cutover — it was never stored anywhere to be lost.
 
 3. **Work that was executing at the cutover.** It died with the process, and there is
@@ -197,9 +213,9 @@ published backend of v4.2.1.
 
 | State category | In the old implementation | In the new backend | Disposition |
 |---|---|---|---|
-| Pending / enqueued work | A live coroutine in `scheduled: MutableMap<String, Job>` — process memory, gone with the process | A row in `kmp_scheduler_task` (`status = ENQUEUED`) and its state in `kmp_work_meta` | **Nothing to migrate** — there was no durable copy. The new build arms its own rows from the catalogue at start-up |
+| Pending / enqueued work | A live coroutine in `scheduled: MutableMap<String, Job>` — process memory, gone with the process | A row in `kmp_scheduler_task` (`status = ENQUEUED`) and its state in `kmp_work_meta` | **Nothing to migrate** — there was no durable copy. The new build finds the rows it armed earlier in the same file; it arms new rows when the application asks for a schedule, and it cancels the chains a newer generation replaced |
 | Stable work ids | The job id was the map key; a registration had no id of its own | `work_id` = `bg-<jobId>@<tag>@<generation>@<parentDue>`, the primary key of the task row; the generation tells the chains of a job apart, and a successor's id is fixed by the due of the generation that armed it | **No identity to preserve.** The ids are derived, not inherited; a retry keeps the same id and moves `attempt` instead |
-| Due times, recurrence anchors, triggers | `delay(interval)` inside the loop; a wall-clock boundary recomputed after each run — nothing stored | `due_at_ms` in the task row, the trigger and the boundary in `payload_json`, the phase in the id | **Nothing to migrate.** The old anchor had no stored origin, so it could not be carried over; the new one re-derives its boundary from the clock at start-up |
+| Due times, recurrence anchors, triggers | `delay(interval)` inside the loop; a wall-clock boundary recomputed after each run — nothing stored | `due_at_ms` in the task row, the trigger and the boundary in `payload_json`, the phase in the id | **Nothing to migrate.** The old anchor had no stored origin, so it could not be carried over; the new one keeps the boundary in the row and in the payload, and the successor's boundary is derived from that boundary and the clock — not re-derived from the clock at start-up |
 | Attempts, retry metadata, terminal states | None. A throw killed the loop, an outcome was logged and reported; there was no attempt counter, no back-off and no terminal marker | `kmp_work_meta.attempt` / `last_error` / `terminal`, the `kmp_work_execution` rows, and the adapter's `Constraints(maxRetries = 3, backoffDelayMs = 30 s)` — four attempts in total | **Nothing to migrate; the semantics are new.** The old scheduler had no retry budget, so no budget can be weakened by the cutover |
 | Claimed / running work, lease, owner | `inFlight: MutableSet<String>` — ids in memory, released when the coroutine ended | `kmp_scheduler_task.status` / `claim_owner` / `lease_expires_at_ms`, and `kmp_scheduler_owner` for the database's single owner | **Nothing to migrate.** A run in flight at the cutover died with the process; there is no lease to inherit. A claimed row is recovered by letting its lease expire (fencing), never by replaying a side effect |
 | Chain progress / checkpoints | None — a loop had no steps | `kmp_work_meta.completed_step_index`, `current_execution_id`, the deferred columns | **Nothing to migrate.** The desktop's jobs are single-step; the checkpoint machinery belongs to the library's own chains and stays unused here |
@@ -249,6 +265,11 @@ database survives a restart; a schedule that lived in a coroutine did not. The
 honest way to present that is as a change in the guarantee — not as a silent
 upgrade, and not as a migration of state that never existed.
 
+What the cutover does not buy is an operating system. The schedule survives the
+restart; the run that was missed while the application was closed is caught up when
+the application runs again — never at the instant it was missed, and never once per
+missed boundary.
+
 Point 4 is the one most likely to be re-litigated, because "downgrade is safe" is
 usually a claim nobody wants to make. Here it is safe in the only sense that
 matters: the application still opens, still reads its own data, and still works. It
@@ -263,8 +284,9 @@ silent one.
   a matrix of *pre-states*, not of migration steps: it says what the new build does
   with each file it can meet.
 - The desktop's background work gains durability it never had: a schedule survives a
-  restart of the application, and a missed wall-clock boundary runs when the
-  application comes back.
+  restart of the application, and a boundary that was missed while the application
+  was closed is caught up by one late run when the application comes back — not at
+  the instant it was missed, and not once per missed boundary.
 - The old guarantee is *not* kept as a fallback. There is no dual scheduler, no
   flag and no compatibility window — the desktop has exactly one scheduler owner.
 - A downgrade leaves scheduler rows behind that the old build ignores. They are

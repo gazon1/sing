@@ -26,10 +26,12 @@ import kotlin.time.Duration
  * KMP WorkManager backend, over the application's own database — so the *schedule* is
  * persisted and **survives a restart of the application**. What the desktop does not have
  * is an operating system behind it: there is no mechanism that wakes a closed application
- * up, so the work runs in the application process, and a boundary that passed while the
- * application was closed is **not replayed at the moment it passed** — the chain stays
- * armed and the next boundary is the one that runs. Jobs that must not be missed have to
- * re-arm themselves on start; `RescheduleRemindersJob` is the pattern.
+ * up, so the work runs in the application process. A boundary that passed while the
+ * application was closed is **not run at the moment it passed**: the chain stays armed,
+ * and the registration that was due is caught up by **one** late run when the application
+ * runs again — not once per missed boundary, and the successor of that run is the next
+ * boundary after it. Jobs that must not be missed have to re-arm themselves on start;
+ * `RescheduleRemindersJob` is the pattern.
  *
  * Callers should not depend on the difference. Schedule by intent and let each platform do
  * what it can.

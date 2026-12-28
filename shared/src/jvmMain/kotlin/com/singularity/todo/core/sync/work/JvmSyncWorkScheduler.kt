@@ -59,8 +59,10 @@ import kotlin.time.Duration
  * application: the next start finds the chain armed and the work runs at its boundary.
  *
  * The schedule still only runs while the application is open: the desktop has no operating
- * system behind it to wake the process up. The boundary is kept, not replayed — a cycle
- * missed because the app was closed is not run late, it is run at the next boundary.
+ * system behind it to wake the process up, so nothing runs *at* a boundary that passes
+ * while the app is closed. The boundary is kept, and the cycle that was missed is caught
+ * up by **one** late run when the app comes back — not once per missed boundary: the
+ * successor of the cycle that ran is the next boundary after that moment.
  */
 class JvmSyncWorkScheduler(private val background: BackgroundWorkScheduler) : SyncWorkScheduler {
     override fun enqueuePush() {

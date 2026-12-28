@@ -266,8 +266,10 @@ scheduler's own close needs it — the lease is released *in* it.
   is **not** met on the desktop, and nothing here claims that it is.
 - **Durability** differs in the other direction too: the desktop's guarantee is that
   the *schedule* survives a restart; the work itself still runs in the application
-  process, so a cycle missed because the application was closed runs when it comes
-  back, not at the moment it was missed.
+  process, so a cycle missed because the application was closed is caught up by
+  **one** late run when it comes back — not at the moment it was missed, and not
+  once per missed boundary: the successor of the cycle that ran is the next boundary
+  after that moment.
 
 ## What is not claimed
 

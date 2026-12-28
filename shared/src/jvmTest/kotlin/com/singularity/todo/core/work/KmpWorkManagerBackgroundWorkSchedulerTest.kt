@@ -207,6 +207,68 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         }
 
     @Test
+    fun aBoundaryMissedWhileTheApplicationWasClosedIsCaughtUpByOneLateRun() =
+        runBlocking {
+            // The application arms a daily schedule and closes. Two daily boundaries pass
+            // while it is closed: the desktop has nothing behind it that could wake the
+            // process up at them, so nothing runs *at* the moment they pass. What the
+            // next start does is catch the missed registration up — once, and late — and
+            // continue the chain at the next boundary.
+            val fixture = newFixture(onDisk = true)
+            val database = fixture.database()
+            val scope = newScope()
+            val job = TestJob("sync-push")
+            val opener = TestJob("opener")
+            val catalog = TestCatalog(listOf(job, opener))
+
+            val first = scheduler(catalog, database, scope)
+            first.schedule(job.id, JobSchedule.Daily(3, 0))
+            first.awaitIdle()
+            val armed = first.registrationsOf(job.id).single()
+            first.close()
+            database.close()
+
+            // The application was closed for two days: the boundary of the first day and
+            // the one of the second day were both missed.
+            clock.setNow(Instant.parse("2026-03-03T05:00:00Z"))
+
+            val reopened = fixture.reopen()
+            val second = scheduler(catalog, reopened, scope)
+            // Any command opens the backend, and the backend is what runs the work. The
+            // opener is due a minute later, so it is the observation that the engine
+            // polled *after* the catch-up run.
+            second.schedule(opener.id, JobSchedule.Daily(5, 1))
+            second.awaitIdle()
+
+            // The registration that was due is executed — late: the clock stands two
+            // boundaries past the one that was missed.
+            withTimeout(RUN_TIMEOUT) { job.finished.await() }
+            assertEquals(1, job.runs.get(), "the missed boundaries were replayed one by one")
+
+            // The chain continues: the successor of the catch-up run is armed.
+            val successor = second.registrationsOf(job.id).single { it.state.kind == TaskState.Kind.ENQUEUED }
+            assertNotEquals(armed.id, successor.id, "the chain did not continue")
+
+            // The engine polls again, a minute later: the opener runs, and the successor
+            // of the catch-up run is still pending — it is not due, so the boundary that
+            // was missed is not replayed one boundary after another.
+            clock.setNow(Instant.parse("2026-03-03T05:01:00Z"))
+            withTimeout(RUN_TIMEOUT) { opener.finished.await() }
+            val successorRow = second.registrationsOf(job.id).first { it.id == successor.id }
+            assertEquals(
+                TaskState.Kind.ENQUEUED,
+                successorRow.state.kind,
+                "the missed boundary was replayed",
+            )
+            assertEquals(1, job.runs.get(), "the missed boundaries were replayed one by one")
+
+            // And the next boundary is the next day: the chain is alive, one boundary
+            // after the one that was missed.
+            clock.setNow(Instant.parse("2026-03-04T03:00:00Z"))
+            awaitRuns(job, 2)
+        }
+
+    @Test
     fun aCancelledJobNeverRuns() =
         runBlocking {
             val fixture = newFixture()
@@ -1409,6 +1471,19 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             crashReporter = crashReporter,
             zone = TimeZone.UTC,
         ).also { schedulers += it }
+
+    /**
+     * Waits until the job has been run [count] times.
+     *
+     * The counter the job keeps is the observable state here: the wait ends when the
+     * work has happened, not when a fixed time has passed.
+     */
+    private suspend fun awaitRuns(
+        job: TestJob,
+        count: Int,
+    ) = withTimeout(RUN_TIMEOUT) {
+        while (job.runs.get() < count) delay(50)
+    }
 
     /** Waits for a latch without blocking the test's thread for longer than the timeout. */
     @Suppress("InjectDispatcher") // the latch is waited for on a real thread: the worker it guards is on one too
