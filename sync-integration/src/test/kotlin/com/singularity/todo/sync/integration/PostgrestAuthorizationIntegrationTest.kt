@@ -229,6 +229,44 @@ class PostgrestAuthorizationIntegrationTest {
         }
 
     @Test
+    fun `a database exception rolls back the whole batch over both wires`() =
+        runTest {
+            val json = SupabaseSyncApiClient(jsonRpc(token(jsonOwner)))
+            val protobuf = protobufClient(token(protobufOwner))
+            val jsonBatch = rollbackBatch("json")
+            val protobufBatch = rollbackBatch("protobuf")
+            val constraint = "fail_sync_batch_$runTag"
+            val jsonSecond = jsonBatch.patches.last().entityId
+            val protobufSecond = protobufBatch.patches.last().entityId
+            observer.createStatement().use {
+                it.execute(
+                    "alter table sync_tasks add constraint $constraint " +
+                        "check (id not in ('$jsonSecond', '$protobufSecond')) not valid",
+                )
+            }
+            try {
+                val failure = assertFailsWith<AppError> { json.batchPush(jsonBatch) }
+                assertTrue(failure.message.orEmpty().contains(constraint))
+                assertFailsWith<AppError> { protobuf.batchPush(protobufBatch) }
+                for (patch in jsonBatch.patches + protobufBatch.patches) {
+                    assertNull(ownerOf(patch.entityId), "the failed request left ${patch.entityId}")
+                    assertEquals("0", query("select count(*) from sync_events where entity_id = ?", patch.entityId))
+                    assertEquals(
+                        "0",
+                        query("select count(*) from sync_applied_patches where patch_id = ?", patch.patchId),
+                    )
+                }
+            } finally {
+                observer.createStatement().use { it.execute("alter table sync_tasks drop constraint $constraint") }
+            }
+
+            assertTrue(json.batchPush(jsonBatch).results.all { it.ok })
+            assertTrue(protobuf.batchPush(protobufBatch).results.all { it.ok })
+            assertEquals(jsonOwner, ownerOf(jsonSecond))
+            assertEquals(protobufOwner, ownerOf(protobufSecond))
+        }
+
+    @Test
     fun `push and pull expose different version information on the current wire`() =
         runTest {
             val scope = SyncScope(jsonOwner, "profile-1")
@@ -623,6 +661,12 @@ class PostgrestAuthorizationIntegrationTest {
                 timestamp = HlcTimestamp(clock, 0, "device-1"),
             ),
         )
+
+    private fun rollbackBatch(wire: String): BatchPushRequest {
+        val first = patch(entity("$wire-first-patch"), entity("$wire-first-task"))
+        val second = patch(entity("$wire-second-patch"), entity("$wire-second-task"))
+        return first.copy(patches = first.patches + second.patches)
+    }
 
     /** The patch every transport pushes: the same shape, the same clock, the same field. */
     private fun patch(
