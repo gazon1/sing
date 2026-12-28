@@ -207,11 +207,12 @@ that is on screen.
 
 The command scope is: the app's commands, then the screen on top's commands. A
 screen publishes commands that act on what it shows, and the shell publishes the
-commands that are true everywhere. The two sets do not overlap today, and the
-dispatcher resolves a shortcut against the *combined* list in that order, so a
-collision would be resolved by the app's command rather than by a screen's.
-The table above is the audit that keeps them from colliding: no id and no
-shortcut appears twice.
+commands that are true everywhere. The two sets do not overlap today. The
+dispatcher resolves a shortcut against the *combined* list, and there the screen
+on top comes first: the screen the person is on is the one that carries what
+the command acts on, so its action is the one that runs — the same order the
+scope follows when it offers the commands. The table above is the audit that
+keeps the two sets from colliding: no id and no shortcut appears twice.
 
 "The screen on top" is the screen the navigation draws on top, not the screen
 that published last. The navigation hands every screen its *place* — a path of
