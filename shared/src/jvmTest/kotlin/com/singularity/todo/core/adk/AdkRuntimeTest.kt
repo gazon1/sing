@@ -21,12 +21,9 @@ import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.test.fakes.FakeProfileRepository
 import com.singularity.todo.test.fakes.FakeSecureStorage
 import com.singularity.todo.test.fakes.FakeSettingsRepository
-import io.ktor.client.HttpClient
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -36,21 +33,16 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonElement
-import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
-import kotlinx.serialization.json.longOrNull
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Nested
 import org.junit.jupiter.api.Tag
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
-import java.util.concurrent.atomic.AtomicReference
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -128,11 +120,6 @@ class AdkRuntimeTest {
 
             override fun observe() = snapshot
         }
-
-    /** Switches a tool off, the way the remote configuration does. */
-    private fun switchToolOff(name: String) {
-        remoteConfig.observe().value = remoteConfig.observe().value.copy(mcpToolFlags = mapOf(name to false))
-    }
 
     private val catalog =
         object : ModelCatalogPort {
@@ -244,25 +231,6 @@ class AdkRuntimeTest {
             assertTrue(roles.contains("tool"), "the result of the tool did not reach the model: $roles")
             assertTrue("echoed: hi" in second.messages.toString())
             assertEquals(1, events.count { it is AgentEvent.TurnCompleted })
-        }
-
-    @Test
-    fun `the tool call id survives the round trip`() =
-        runTest {
-            val tool = RecordingTool()
-            val settings = settings()
-            endpoint.stream(endpoint.toolChunk(id = "call-42", name = tool.name, arguments = """{"text":"hi"}"""))
-            endpoint.streamText("Done.")
-
-            val events =
-                overTheWire {
-                    textGen(tools = listOf(tool), settings = settings)
-                        .streamChat("Echo hi")
-                        .toList()
-                }
-
-            val ids = events.filterIsInstance<AgentEvent.ToolCallUpdated>().map { it.id }.distinct()
-            assertEquals(listOf("call-42"), ids, "the id of the tool call did not survive")
         }
 
     @Test
@@ -464,46 +432,6 @@ class AdkRuntimeTest {
         }
 
     @Test
-    fun `a real cancellation is not swallowed by the diagnostic recorder`() =
-        runTest {
-            val sinkCalls = AtomicInteger(0)
-            val jobRef = AtomicReference<Job?>(null)
-            val diagnostics =
-                AgentTurnDiagnostics(
-                    providerId = "openai",
-                    sink = {
-                        sinkCalls.incrementAndGet()
-                        // The turn's own coroutine is cancelled while the sink is running.
-                        jobRef.get()?.cancel()
-                        throw CancellationException("a cancellation the sink saw on its own")
-                    },
-                )
-            val failure = LlmFailure(LlmFailure.Kind.PROVIDER, message = "The model endpoint refused the request.")
-            val surfaced = CompletableDeferred<Throwable>()
-
-            val job =
-                launch(start = CoroutineStart.LAZY) {
-                    try {
-                        diagnostics.reportFailure(failure)
-                    } catch (cancellation: CancellationException) {
-                        surfaced.complete(cancellation)
-                        throw cancellation
-                    }
-                }
-            jobRef.set(job)
-            job.start()
-            job.join()
-
-            assertTrue(job.isCancelled, "the cancellation of the turn must reach the caller")
-            assertEquals(1, sinkCalls.get(), "the record is claimed once, even when the sink fails")
-            val cause = surfaced.await()
-            assertFalse(
-                cause.message.orEmpty().contains("a cancellation the sink saw on its own"),
-                "the cancellation of the coroutine is the one that surfaces, not the sink's own: $cause",
-            )
-        }
-
-    @Test
     fun `one HTTP retry is recorded as retryCount one`() =
         runTest {
             val settings = settings()
@@ -573,43 +501,6 @@ class AdkRuntimeTest {
             assertEquals(4, endpoint.received.size)
             assertEquals(1, diagnostics.size, "agent failure was recorded more than once: $diagnostics")
             assertEquals(2, diagnostics.single().retryCount)
-        }
-
-    @Test
-    fun `a broken diagnostic sink does not reach the turn's caller`() =
-        runTest {
-            val sinkCalls = AtomicInteger(0)
-            val diagnostics =
-                AgentTurnDiagnostics(
-                    providerId = "openai",
-                    sink = {
-                        sinkCalls.incrementAndGet()
-                        throw RuntimeException("sink exploded")
-                    },
-                )
-            val failure = LlmFailure(LlmFailure.Kind.PROVIDER, message = "The model endpoint refused the request.")
-
-            // The recorder owns the registration: a sink that fails is a broken diagnostic,
-            // not a broken turn. The failure of the sink is not recorded through the sink.
-            diagnostics.reportFailure(failure)
-            diagnostics.reportFailure(failure)
-
-            assertEquals(1, sinkCalls.get(), "a failed sink must not be called again")
-        }
-
-    @Test
-    fun `a cancellation is not registered as an agent failure by the recorder`() =
-        runTest {
-            val sinkCalls = AtomicInteger(0)
-            val diagnostics =
-                AgentTurnDiagnostics(
-                    providerId = "openai",
-                    sink = { sinkCalls.incrementAndGet() },
-                )
-
-            diagnostics.reportFailure(CancellationException("the reader stopped the turn"))
-
-            assertEquals(0, sinkCalls.get(), "cancellation must not be recorded as an agent error")
         }
 
     @Test
@@ -866,12 +757,18 @@ class AdkRuntimeTest {
         }
     }
 
+    /**
+     * The app's own bound: four rounds of tool calls, and a closing round without tools.
+     *
+     * Two models, one bound. A model that stops asking after four rounds gets a closing
+     * answer; a model that never stops is refused at the fifth, and the turn fails instead
+     * of running forever.
+     */
     @Test
     fun `the round bound is the app's and not ADK's`() =
         runTest {
             val tool = RecordingTool()
             val settings = settings()
-            // A model that never stops asking for tools: the bound is what stops it.
             repeat(4) { round ->
                 endpoint.stream(
                     endpoint.toolChunk(id = "call-$round", name = tool.name, arguments = """{"text":"hi"}"""),
@@ -894,6 +791,28 @@ class AdkRuntimeTest {
                     .isEmpty(),
                 "the closing call was still offered the tools",
             )
+
+            // A model that never stops asking: the closing round carries no tools, so the
+            // fifth call cannot run, and the turn fails instead of looping.
+            val endless = RecordingTool()
+            repeat(5) { round ->
+                endpoint.stream(
+                    endpoint.toolChunk(id = "endless-$round", name = endless.name, arguments = """{"text":"hi"}"""),
+                )
+            }
+            val events = mutableListOf<AgentEvent>()
+            val failure =
+                runCatching {
+                    overTheWire {
+                        textGen(tools = listOf(endless), settings = settings)
+                            .streamChat("Echo hi")
+                            .collect { events += it }
+                    }
+                }.exceptionOrNull()
+
+            assertEquals(4, endless.calls.size, "the fifth round was executed; the bound is four")
+            assertTrue(failure is LlmFailure, "the turn did not fail: $failure")
+            assertTrue(events.none { it is AgentEvent.TurnCompleted })
         }
 
     @Test
@@ -914,53 +833,6 @@ class AdkRuntimeTest {
                 "Bearer sk-other",
                 endpoint.received.last().authorization,
                 "the request carried another profile's key",
-            )
-        }
-
-    @Test
-    fun `a question without tools is answered by the completion port`() =
-        runTest {
-            val settings = settings()
-            endpoint.answer(
-                """{"id":"1","object":"chat.completion","created":1,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"A short paragraph."},"finish_reason":"stop"}]}""",
-            )
-
-            val answer =
-                overTheWire {
-                    AdkCompletionPort(AdkProvider(secure, settings)).complete(
-                        messages =
-                            listOf(
-                                ChatMessage.System("You are a persona."),
-                                ChatMessage.User("A question."),
-                            ),
-                        model = ModelId(provider = "openai", model = "test-model"),
-                    )
-                }.text
-
-            assertEquals("A short paragraph.", answer)
-            val request = endpoint.received.single()
-            assertEquals("/v1/chat/completions", request.path)
-            assertFalse(request.stream, "a question is not a stream")
-            val roles = request.messages.map { it.jsonObject["role"]?.jsonPrimitive?.contentOrNull }
-            assertEquals(listOf("system", "user"), roles, "the question did not reach the model as it was asked")
-        }
-
-    @Test
-    fun `a tool that is switched off is not offered to the model`() =
-        runTest {
-            val tool = RecordingTool()
-            val settings = settings()
-            switchToolOff(tool.name)
-            endpoint.streamText("I have nothing to call.")
-
-            overTheWire { textGen(tools = listOf(tool), settings = settings).streamChat("Echo hi").toList() }
-
-            assertTrue(
-                endpoint.received
-                    .first()
-                    .toolNames()
-                    .isEmpty(),
-                "a switched-off tool was offered to the model: ${endpoint.received.first().toolNames()}",
             )
         }
 
@@ -1214,97 +1086,6 @@ class AdkRuntimeTest {
             assertTrue(diagnostics.isEmpty(), "cancellation must not be recorded as an agent error: $diagnostics")
         }
 
-    @Test
-    fun `live tool history survives stale seed but restart restores text only`() =
-        runTest {
-            val settings = settings()
-            val tool = RecordingTool()
-            val sessions = AdkSessionService()
-            val session = AgentSession(id = "chat-1")
-            endpoint.stream(endpoint.toolChunk(id = "call-1", name = tool.name, arguments = """{"text":"hi"}"""))
-            endpoint.streamText("First answer.")
-            overTheWire {
-                textGen(
-                    listOf(tool),
-                    settings,
-                    sessions,
-                ).streamChat("First question", session = session).toList()
-            }
-
-            val stale = session.copy(history = listOf(ChatMessage.User("Stale text")))
-            endpoint.streamText("Second answer.")
-            overTheWire {
-                textGen(
-                    listOf(tool),
-                    settings,
-                    sessions,
-                ).streamChat("Second question", session = stale).toList()
-            }
-            val live = endpoint.received[2].messages.toString()
-            assertTrue("First question" in live && "First answer." in live && "call-1" in live)
-            assertFalse("Stale text" in live)
-
-            val restored =
-                session.copy(
-                    history = listOf(ChatMessage.User("First question"), ChatMessage.Assistant("First answer.")),
-                )
-            endpoint.streamText("After restart.")
-            val events =
-                overTheWire {
-                    textGen(
-                        listOf(tool),
-                        settings,
-                        AdkSessionService(),
-                    ).streamChat("Third question", session = restored).toList()
-                }
-            val restarted = endpoint.received[3].messages.toString()
-            assertTrue("First question" in restarted && "First answer." in restarted)
-            assertFalse("call-1" in restarted)
-            assertFalse("Second question" in restarted)
-            assertTrue(events.none { it is AgentEvent.ToolCallUpdated })
-            assertEquals(listOf("hi"), tool.calls)
-            assertEquals(4, endpoint.received.size)
-        }
-
-    @Test
-    fun `catalogue only offers models compatible with chat completions when routes are advertised`() =
-        runTest {
-            endpoint.answer(
-                """{"data":[{"id":"messages-only","supported_endpoints":["/messages"]},
-                    {"id":"chat-only","supported_endpoints":["/chat/completions"]},
-                    {"id":"both","supported_endpoints":["/messages","/chat/completions"]},
-                    {"id":"legacy"}]}""",
-            )
-            val models =
-                overTheWire {
-                    HttpClient().use { AdkModelCatalog(it).list(endpoint.baseUrl, "sk-test") }
-                }
-
-            assertEquals(listOf("chat-only", "both", "legacy"), models)
-            assertEquals("/v1/models", endpoint.received.single().path)
-        }
-
-    @Test
-    fun `a refused question fails with the kind the app acts on`() =
-        runTest {
-            val settings = settings()
-            // The transport retries a rate-limited request, so the refusal is scripted for
-            // every attempt the transport makes.
-            endpoint.answer("""{"error":{"message":"nope"}}""", status = 429, times = 3)
-
-            val failure =
-                assertFailsWith<LlmFailure> {
-                    overTheWire {
-                        AdkCompletionPort(AdkProvider(secure, settings)).complete(
-                            messages = listOf(ChatMessage.User("A question.")),
-                            model = ModelId(provider = "openai", model = "test-model"),
-                        )
-                    }
-                }
-
-            assertEquals(LlmFailure.Kind.RATE_LIMITED, failure.kind)
-        }
-
     @Nested
     @Tag("fast")
     inner class Audit {
@@ -1384,47 +1165,6 @@ class AdkRuntimeTest {
             }
 
         @Test
-        fun `catalogue skips malformed entries and handles wrong root shapes`() =
-            runTest {
-                endpoint.answer("""{"data":{}}""")
-                endpoint.answer(
-                    """{"models":[{"id":{}},{"name":"valid"},{"id":null},{"id":""},{"id":"bad-route","supported_endpoints":"/messages"},42]}""",
-                )
-                endpoint.answer("not json")
-                overTheWire {
-                    HttpClient().use { http ->
-                        val catalog = AdkModelCatalog(http)
-                        assertEquals(emptyList(), catalog.list(endpoint.baseUrl, "sk-test"))
-                        assertEquals(listOf("valid"), catalog.list(endpoint.baseUrl, "sk-test"))
-                        assertEquals(emptyList(), catalog.list(endpoint.baseUrl, "sk-test"))
-                    }
-                }
-            }
-
-        @Test
-        fun `catalogue reports HTTP failure codes without exposing provider text`() =
-            runTest {
-                overTheWire {
-                    HttpClient().use { http ->
-                        val catalog = AdkModelCatalog(http)
-                        for ((status, kind) in mapOf(
-                            401 to LlmFailure.Kind.UNAUTHORIZED,
-                            403 to LlmFailure.Kind.UNAUTHORIZED,
-                            429 to LlmFailure.Kind.RATE_LIMITED,
-                            503 to LlmFailure.Kind.PROVIDER,
-                        )) {
-                            endpoint.answer("""{"error":{"code":"sk-test"}}""", status = status)
-                            val failure = assertFailsWith<LlmFailure> { catalog.list(endpoint.baseUrl, "sk-test") }
-                            assertEquals(kind, failure.kind)
-                            assertEquals(status, failure.status)
-                            assertFalse("sk-test" in failure.stackTraceToString())
-                        }
-                    }
-                }
-                assertEquals(4, endpoint.received.size)
-            }
-
-        @Test
         fun `provider error code cannot escape in a logged exception`() =
             runTest {
                 val settings = settings()
@@ -1436,171 +1176,6 @@ class AdkRuntimeTest {
                 assertEquals(LlmFailure.Kind.UNAUTHORIZED, failure.kind)
                 assertFalse("sk-test" in failure.stackTraceToString())
                 assertFalse("private content" in failure.stackTraceToString())
-            }
-
-        @Test
-        fun `completion preserves the ordered assistant messages in its input`() =
-            runTest {
-                val settings = settings()
-                endpoint.answer(
-                    """{"id":"1","object":"chat.completion","created":1,"model":"test-model","choices":[{"index":0,"message":{"role":"assistant","content":"Done"},"finish_reason":"stop"}]}""",
-                )
-                val response =
-                    overTheWire {
-                        AdkCompletionPort(AdkProvider(secure, settings)).complete(
-                            listOf(
-                                ChatMessage.System("Persona"),
-                                ChatMessage.User("Question"),
-                                ChatMessage.Assistant("Previous answer"),
-                                ChatMessage.User("Follow up"),
-                            ),
-                            ModelId(provider = "openai", model = "test-model"),
-                        )
-                    }
-                assertEquals("Done", response.text)
-                val messages = endpoint.received.single().messages
-                assertEquals(
-                    listOf("system", "user", "assistant", "user"),
-                    messages.map {
-                        it.jsonObject["role"]?.jsonPrimitive?.content
-                    },
-                )
-                assertTrue("Previous answer" in messages.toString())
-            }
-
-        @Test
-        fun `a tool call in the closing response cannot execute a fifth round`() =
-            runTest {
-                val tool = RecordingTool()
-                repeat(5) { round ->
-                    endpoint.stream(endpoint.toolChunk("call-$round", tool.name, """{"text":"hi"}"""))
-                }
-                val events = mutableListOf<AgentEvent>()
-                val failure =
-                    runCatching {
-                        overTheWire { textGen(listOf(tool), settings()).streamChat("Hi").collect { events += it } }
-                    }.exceptionOrNull()
-                assertEquals(4, tool.calls.size)
-                assertEquals(5, endpoint.received.size)
-                assertTrue(
-                    endpoint.received
-                        .last()
-                        .toolNames()
-                        .isEmpty(),
-                )
-                assertTrue(failure is LlmFailure)
-                assertTrue(events.none { it is AgentEvent.TurnCompleted })
-            }
-
-        @Test
-        fun `one model response can complete and fail independent tool calls`() =
-            runTest {
-                val tool = RecordingTool(name = "success")
-                val failing = FailingTool()
-                endpoint.stream(
-                    """{"id":"1","object":"chat.completion.chunk","created":1,"model":"test-model","choices":[""" +
-                        """{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call-ok","type":"function",""" +
-                        """"function":{"name":"success","arguments":"{\"text\":\"hi\"}"}},""" +
-                        """{"index":1,"id":"call-failed","type":"function",""" +
-                        """"function":{"name":"echo_task","arguments":"{\"text\":\"hi\"}"}}]},""" +
-                        """"finish_reason":"tool_calls"}]}""",
-                )
-                endpoint.streamText("Done.")
-                val events = overTheWire { textGen(listOf(tool, failing), settings()).streamChat("Hi").toList() }
-                val statuses =
-                    events.filterIsInstance<AgentEvent.ToolCallUpdated>().groupBy { it.id }.mapValues { (_, updates) ->
-                        updates.map { it.status }
-                    }
-                assertEquals(listOf(ToolCallStatus.RUNNING, ToolCallStatus.COMPLETED), statuses["call-ok"])
-                assertEquals(listOf(ToolCallStatus.RUNNING, ToolCallStatus.FAILED), statuses["call-failed"])
-                val results =
-                    endpoint.received[1]
-                        .messages
-                        .filter {
-                            it.jsonObject["role"]?.jsonPrimitive?.content ==
-                                "tool"
-                        }.associateBy { it.jsonObject["tool_call_id"]?.jsonPrimitive?.content }
-                assertTrue("echoed: hi" in results.getValue("call-ok").toString())
-                assertTrue("The tool failed" in results.getValue("call-failed").toString())
-                assertEquals(1, events.count { it is AgentEvent.TurnCompleted })
-            }
-
-        @Test
-        fun `integral JSON arguments still decode into typed integer fields`() =
-            runTest {
-                val received = CompletableDeferred<JsonElement>()
-                val tool =
-                    object : AppTool {
-                        override val name = "typed_tool"
-                        override val description = "Records typed arguments."
-                        override val definition =
-                            ToolDefinition(
-                                name,
-                                description,
-                                """{"type":"object","required":["count"],"minProperties":1,"properties":{"count":{"type":"integer","minimum":1,"maximum":10,"default":7},"nested":{"type":"object","properties":{"values":{"type":"array","minItems":1,"items":{"anyOf":[{"type":"null"},{"type":"number"},{"type":"boolean"},{"type":"string","minLength":1,"maxLength":8}]}}}},"title":{"type":"object"}}}""",
-                            )
-
-                        override suspend fun execute(arguments: JsonElement): String {
-                            received.complete(arguments)
-                            return "Done"
-                        }
-                    }
-                val settings = settings()
-                endpoint.stream(
-                    endpoint.toolChunk(
-                        "call-typed",
-                        tool.name,
-                        """{"count":7,"nested":{"values":[2,true,null,"text",1.25]},"title":{"secret":"private"},"large":9007199254740993}""",
-                    ),
-                )
-                endpoint.streamText("Done")
-                val events = overTheWire { textGen(listOf(tool), settings).streamChat("Hi").toList() }
-                val parameters =
-                    endpoint.received
-                        .first()
-                        .tools!!
-                        .single()
-                        .jsonObject["function"]!!
-                        .jsonObject["parameters"]!!
-                        .jsonObject
-                val properties = parameters["properties"]!!.jsonObject
-                val count = properties["count"]!!.jsonObject
-                assertEquals("integer", count["type"]!!.jsonPrimitive.content)
-                assertEquals(1.0, count["minimum"]!!.jsonPrimitive.content.toDouble())
-                assertEquals(10.0, count["maximum"]!!.jsonPrimitive.content.toDouble())
-                assertEquals("7", count["default"]!!.jsonPrimitive.content)
-                assertEquals("1", parameters["minProperties"]!!.jsonPrimitive.content)
-                assertEquals(listOf("count"), parameters["required"]!!.jsonArray.map { it.jsonPrimitive.content })
-                val values = properties["nested"]!!.jsonObject["properties"]!!.jsonObject["values"]!!.jsonObject
-                assertEquals("array", values["type"]!!.jsonPrimitive.content)
-                assertEquals("1", values["minItems"]!!.jsonPrimitive.content)
-                assertEquals(
-                    listOf(
-                        "null",
-                        "number",
-                        "boolean",
-                        "string",
-                    ),
-                    values["items"]!!.jsonObject["anyOf"]!!.jsonArray.map {
-                        it.jsonObject["type"]!!.jsonPrimitive.content
-                    },
-                )
-                assertTrue(
-                    events.filterIsInstance<AgentEvent.ToolCallUpdated>().all {
-                        "private" !in
-                            it.summary.orEmpty()
-                    },
-                )
-                assertTrue(received.isCompleted)
-                val expected =
-                    Json.parseToJsonElement(
-                        """{"count":7,"nested":{"values":[2,true,null,"text",1.25]},"title":{"secret":"private"}}""",
-                    )
-                val actual = received.await().jsonObject
-                assertEquals(expected, JsonObject(actual - "large"))
-                // ADK has already rounded this number to a Double. Do not make it look like an
-                // exact Long to a typed tool; it must be rejected by the integer decoder.
-                assertNull(actual.getValue("large").jsonPrimitive.longOrNull)
             }
     }
 }

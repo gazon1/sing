@@ -1047,6 +1047,24 @@ Four things about them are worth knowing before reading the code:
   the event is offered again in the cycle of the scope it belongs to. The legacy
   runtime's own delete path is untouched by this: it reads its scope from the coroutine
   context it installs and has none to hand over.
+- **A delete that arrived announces nothing.** The namespace-bound delete is the
+  apply of the server's own event, and not the user's action: the server already
+  holds the delete, so a patch queued on the way in would travel back as an echo of
+  it under a new identity - the account would see a deletion that nobody asked for,
+  and every delivery of the event would make another one. So the namespace-bound
+  delete changes the local state of the namespace it names and queues nothing: no
+  outbox patch for an ordinary document, and no tombstone for a profile. The user's
+  own delete is a different operation - it announces itself to the server, atomically
+  with the change of the row - and it still does. The legacy runtime's own delete
+  path is untouched by this.
+- **A profile's row has to confirm its owner.** A profile is a namespace of an
+  account, and the delete of one names the account it belongs to. The row is found by
+  its id, and an id says nothing about whose profile it is - so the row itself has to
+  confirm the account: the owner of the row must be exactly the account the delete
+  names. A row whose owner is not known (`user_id` is null) confirms nothing, and
+  such a row is refused as well, because an unknown owner is not a confirmation of the
+  one the delete names. The refusal happens before the wipe, so the profile and its
+  content stay where they are.
 - **The check reads the identity of the device live.** The comparison above asks a
   question about *now*: does this device write into the namespace of the scope, at the
   moment the event is applied? The cached identity cannot answer it - the app's
@@ -1103,14 +1121,19 @@ vocabulary of a published artifact the app does not own. The composition publish
 facade and nothing else — the engine behind it is a private detail of the composition
 root, so the library cannot be reached around the facade. The summaries the facade
 answers with are the engine's counts in the app's words: `accepted`, `retried` and
-`deadLettered` become `succeeded`, `failed` and `discarded`, and a claim released
-without a settlement would be counted the way a retried record is counted, because it
-keeps its identity and stays queued. Two counts stay at zero on purpose - `lost` and
-`superseded` describe facts the engine's summary does not report; the engine settles a
-conflict and records it in the diagnostics, and a number the library cannot speak is
-not invented at the facade. The pull summary carries the counts of the pull and not its
-status, because the app's summary has no field for a status; the status of a pull that
-was held or that lost its scope lives in the diagnostics. One composition holds one
+`deadLettered` become `succeeded`, `failed` and `discarded`. The push summary of the
+facade is a type of its own - `SingPushSummary` - because the legacy `PushSummary`
+cannot say that a number is unknown, and the engine does not back three of the numbers
+the legacy type carries: `lost` and `superseded` are facts the engine's summary does
+not report at all (the engine settles a conflict and records it in the diagnostics),
+and the claims it releases are not counted. Those three are `null` in the facade's
+summary, because a missing metric is not a zero: a zero would say 'nothing was lost'
+about a race the engine never counted, and 'nothing is pending' about records that are
+still queued. The legacy `PushSummary` is left exactly as it is - the legacy runtime
+speaks it, and it stays in production until the cutover. The pull summary carries the
+counts of the pull and not its status, because the app's summary has no field for a
+status; the status of a pull that was held or that lost its scope lives in the
+diagnostics. One composition holds one
 engine, one facade and one coordinator, built lazily and kept for its lifetime: the
 engine's cycle ids are unique within one engine, so a second engine over one outbox
 would mint the same ids and two cycles would look like one. The lazy build is safe
@@ -1150,14 +1173,16 @@ no value of it means "the engine does not count this". The app therefore cannot 
 the two apart, and it claims neither: the app's summary carries no count of released
 claims of its own (a gate pins that absence), and the facade does not count the
 released claims here - a number the library does not report is not invented at the
-facade, the same rule that keeps `lost` and `superseded` at zero. What the app reports
-is the engine's own arithmetic: `failed` and `pending` are the engine's `retried` plus
-the engine's `releasedClaims`, which is zero today and contributes nothing. The
-minimal change is on the library's side and is not this PR's to make: the engine has to
-make the absence expressible - a nullable `releasedClaims`, where null means "not
-measured", or a count that is true - and only then can the app carry an unknown value
-of its own, as a nullable field on the app's `PushSummary`, at the cutover that gives
-it a reader.
+facade, the same rule that keeps `lost` and `superseded` unknown. What the app reports
+is the engine's own arithmetic and nothing more: `failed` is the engine's `retried`,
+with no released claims added to it, and the count of the records that are still queued
+is unknown - one of its two sources is not measured, and a number that is not exact
+must not be published as one. So the facade's own push summary carries the unknown as
+an unknown (`SingPushSummary.pending` is `null`), which the legacy `PushSummary`
+cannot do: every count in it is an `Int`, and a zero in it is a claim. The minimal
+change on the library's side - a nullable `releasedClaims`, where null means "not
+measured", or a count that is true - is still not this PR's to make; the app carries
+the unknown in a type of its own instead, and the legacy type stays untouched.
 
 The composition is **not in the production graph yet**: the production entry point still
 runs the app's own runtime, because the pre-cutover parity gate (#3752) has not passed.
