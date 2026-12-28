@@ -965,6 +965,7 @@ class AffectedTestCategoriesTest(unittest.TestCase):
     TEST_CASES = (
         'shared/src/commonTest/kotlin/com/singularity/todo/core/ai/AiToolFiltersTest.kt',
         'mvi/src/commonTest/kotlin/com/singularity/todo/core/ui/mvi/EventBusContractTest.kt',
+        'shared/src/androidHostTest/kotlin/com/singularity/todo/core/adk/AdkToolSetWiringTest.kt',
     )
 
     def setUp(self) -> None:
