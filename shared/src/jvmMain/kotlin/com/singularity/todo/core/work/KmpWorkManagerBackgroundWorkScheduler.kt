@@ -60,12 +60,12 @@ import kotlin.time.Clock
  *
  * ## How a schedule survives a retry
  *
- * The id of a registration names the generation it belongs to: `bg-<job>@<schedule>@<due of
- * the chain that armed it>@<due of the registration that armed it>`. The successor of a
+ * The id of a registration names the generation it belongs to: `bg-<job>@<schedule
+ * tag>@<generation>@<due of the registration that armed it>`. The successor of a
  * generation is therefore always the same registration, whatever the attempt count is — a
  * retry arms the same successor under the same id, and the *keep* policy leaves the armed
- * timer alone instead of adding a second one. The id of the registration that armed it is
- * fixed in its payload, which is what makes the successor's id stable across attempts.
+ * timer alone instead of adding a second one. The due of the registration that armed it
+ * is fixed in its payload, which is what makes the successor's id stable across attempts.
  *
  * ## How a replacement survives a crash
  *
