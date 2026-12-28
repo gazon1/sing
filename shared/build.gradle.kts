@@ -472,8 +472,9 @@ kotlin {
     // The one JDK every target is compiled with and every consumer runs on —
     // the same 21 gradle-daemon-jvm.properties pins the daemon to. Makes the
     // choice explicit instead of inherited from whichever JDK launched Gradle
-    // (the launcher on this host is 25); android's explicit `jvmTarget = 11`
-    // below keeps its bytecode level untouched (#413).
+    // (the launcher on this host is 25); android's explicit `jvmTarget = 17`
+    // below keeps its bytecode level under ADK's, which ships Java 17 bytecode
+    // (ADR 2026-12-23-typed-adk-graph-workflows.md).
     jvmToolchain(21)
 
     jvm {
@@ -502,7 +503,7 @@ kotlin {
                 .toInt()
 
         compilerOptions {
-            jvmTarget = JvmTarget.JVM_11
+            jvmTarget = JvmTarget.JVM_17
             freeCompilerArgs.add("-Xskip-metadata-version-check")
             freeCompilerArgs.add("-Xbinary=allow-kotlin-metadata-version-mismatch=true")
             freeCompilerArgs.add("-Xopt-in=kotlin.time.ExperimentalTime")
@@ -615,9 +616,10 @@ kotlin {
         jvmMain.get().dependsOn(jvmAndroidMain)
         androidMain.get().dependsOn(jvmAndroidMain)
 
-        // The ADK wire tests use the JDK loopback HTTP server. Run the same suite
-        // against both the JVM and the Android host compilation of the adapter.
-        getByName("androidHostTest").kotlin.srcDir("src/jvmTest/kotlin/com/singularity/todo/core/adk")
+        // The Android host lane of the ADK tests owns one thing: the Android wiring
+        // of the production tools (`AdkToolSetWiringTest`). Nothing of the JVM lane
+        // is compiled into it -- the JVM lane's classes carry the JVM lane's doubles,
+        // and a lane that never runs them does not need them on its classpath.
 
         commonMain.dependencies {
             // The MVI runtime (#3270): `MviViewModel`, `EventBus`, the intent/event markers
@@ -2247,7 +2249,12 @@ afterEvaluate {
         // ~2600 tests already covered by :shared:jvmTest. Narrow to this source
         // set's own classes only (Robolectric platform seams).
         include(
-            "com/singularity/todo/core/adk/AdkCancellationAndroidTest.class",
+            // The Android half of the tool-surface parity: the toolbox the agent is
+            // given on Android against the catalogue it declares. The class was in the
+            // tree and in no run -- a check that never runs is not a check, and the
+            // Android list is a file of its own, so a tool wired here and forgotten on
+            // the JVM was invisible to every gate.
+            "com/singularity/todo/core/adk/AdkToolSetWiringTest.class",
             "com/singularity/todo/mcp/ToolSurfaceWiringTest.class",
             "com/singularity/todo/core/di/AndroidGraphResolutionTest.class",
             "com/singularity/todo/core/notifications/AndroidNotifierTest.class",
@@ -2343,6 +2350,13 @@ detekt {
         // anywhere inside the call — including one written inside a comment — and would
         // then read a truncated list and report this source set as unscanned.
         "src/androidHostTest/kotlin",
+        // The device lane holds nothing: the graph prototype's claims are proved in the
+        // JVM lane, and a phone run of the same claims is the same claims, paid for
+        // with a device. The source set is still configured in this build file, so the
+        // first device test that has a contract only a phone can show has a home; when
+        // it arrives, its directory goes back into this list --
+        // `DetektSourceSetsAreAllScannedTest` fails on a source set that holds Kotlin
+        // and is not scanned, and on a listed path that does not exist at all.
     )
 }
 

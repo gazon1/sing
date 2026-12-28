@@ -51,6 +51,15 @@ class FakeProposalRepository(private val clock: Clock) : ProposalRepository {
      */
     var beforeClaim: (suspend () -> Unit)? = null
 
+    /**
+     * Runs just before a proposal is stored, so a test can stand where the write is.
+     *
+     * The seam for a cancellation that arrives while the tool is at its write: the
+     * hook suspends, the test cancels the run that is driving the tool, and the store
+     * never happens. Null by default, so an existing test changes nothing.
+     */
+    var beforeSave: (suspend () -> Unit)? = null
+
     override fun watchProposalsForTask(taskId: TaskId): Flow<List<AiProposal>> =
         withItems().map { list ->
             list
@@ -96,6 +105,7 @@ class FakeProposalRepository(private val clock: Clock) : ProposalRepository {
     override suspend fun save(proposal: AiProposal): Result<Unit> =
         runCatchingCancellable {
             saveOverride?.let { return@runCatchingCancellable it.getOrThrow() }
+            beforeSave?.invoke()
             // The items first. A proposal's status is derived from its items, so a
             // proposal stored before its items would be derived as resolved — the
             // opposite of what a proposal with pending items is. The order is the
