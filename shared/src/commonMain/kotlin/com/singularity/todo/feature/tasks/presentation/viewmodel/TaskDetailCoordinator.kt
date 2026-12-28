@@ -4,7 +4,6 @@ import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.core.linkpreview.LinkPreviewState
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.observability.reportingScope
@@ -47,6 +46,7 @@ import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskRemind
 import com.singularity.todo.feature.tasks.presentation.viewmodel.slot.TaskRemindersState
 import com.singularity.todo.feature.timetracking.domain.model.TaskTimeSlotState
 import com.singularity.todo.feature.timetracking.presentation.slot.TaskTimeSlot
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.collections.immutable.toImmutableSet
@@ -366,7 +366,7 @@ class TaskDetailCoordinator(
                     taskFlow,
                     proposalsCollector?.state ?: flowOf(emptyList<AiProposal>()),
                     proposalDecisions.failures,
-                    linkPreview?.state ?: flowOf(LinkPreviewState.None),
+                    linkPreview?.state ?: flowOf(persistentListOf()),
                 ) { timeState, childrenState, task, proposals, failures, preview ->
                     val firstRun = resolveFirstRun(childrenState, task)
                     TaskDetailExtras.Ready(
@@ -377,7 +377,7 @@ class TaskDetailCoordinator(
                         // their contents.
                         proposals = proposals.toImmutableList(),
                         proposalFailures = failures.toImmutableMap(),
-                        linkPreview = preview,
+                        linkPreviews = preview,
                     )
                 }.collect { sink.value = it }
             }
@@ -612,11 +612,7 @@ class TaskDetailCoordinator(
                 ai.onIntent(intent)
             }
 
-            // No preview repository means no card, and no intent to route: the screen
-            // does not draw one either, so nothing can send these.
-            is TaskDetailIntent.Domain.RefreshLinkPreview,
-            is TaskDetailIntent.Domain.HideLinkPreview,
-            -> {
+            is TaskDetailIntent.Domain.HideLinkPreview -> {
                 linkPreview?.onIntent(intent)
             }
 
