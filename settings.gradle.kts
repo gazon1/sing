@@ -38,6 +38,27 @@ pluginManagement {
         }
         mavenCentral()
         gradlePluginPortal()
+        // The reusable Pkl KMP plugin (#4101) — the EXTERNAL plugin that owns
+        // the reusable Gradle/Pkl integration, published by JitPack under the
+        // `com.github.gazon1` group.
+        //
+        // JitPack serves ONE group, and it serves it from anywhere on the
+        // internet, so it is fenced with `exclusiveContent`: the module of
+        // the plugin is resolved from JitPack and from nowhere else, and
+        // nothing else of this build is ever looked up there. The version is
+        // an immutable release tag, read from `gradle.properties` — one
+        // number, one place (ADR 2026-12-17-one-version-one-place).
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = "JitPack"
+                    url = uri("https://jitpack.io")
+                }
+            }
+            filter {
+                includeModule("com.github.gazon1", "pkl-kotlin-gradle-plugin")
+            }
+        }
     }
     // The DEFAULT version of every plugin this build applies.
     //
@@ -77,6 +98,13 @@ pluginManagement {
         id(
             "com.squareup.wire",
         ).version(providers.gradleProperty("wireVersion").get()).apply(false)
+        // The reusable Pkl KMP plugin (#4101). The id is applied by `:shared`
+        // without a version of its own — the number lives in
+        // `gradle.properties`, and it is the same number the resolution
+        // strategy below turns into the JitPack coordinate.
+        id(
+            "dev.gazon1.pkl-kmp",
+        ).version(providers.gradleProperty("pklKmpPluginVersion").get()).apply(false)
     }
     // Map plugin id "koin" → module "io.insert-koin:koin-gradle-plugin".
     // Koin 4.x publishes the compiler as a plain Gradle plugin JAR without a
@@ -102,21 +130,18 @@ pluginManagement {
                         providers.gradleProperty("koinCompilerPluginVersion").get(),
                 )
             }
+            // The Pkl KMP plugin is published on JitPack as a MODULE and not
+            // as a plugin-marker artifact, so the plugins DSL alone cannot
+            // resolve it: the coordinate is named here, and it carries the
+            // immutable tag from `gradle.properties`.
+            if (requested.id.id == "dev.gazon1.pkl-kmp") {
+                useModule(
+                    "com.github.gazon1:pkl-kotlin-gradle-plugin:" +
+                        providers.gradleProperty("pklKmpPluginVersion").get(),
+                )
+            }
         }
     }
-    // The Pkl codegen plugin (#3798).
-    //
-    // It is an INCLUDED build: a plugin of the repository itself has to be
-    // resolvable by id, and the only way to have an id without publishing an
-    // artifact anywhere is a composite build. The plugin is NOT a module of
-    // this build — a module cannot be applied by a module of the same build,
-    // because the plugin classes would have to be on the buildscript
-    // classpath of a project that does not depend on them.
-    //
-    // The build lives in `build-logic/pkl` and reads the version catalogue of
-    // the root, so that the plugin compiles against the same Kotlin the
-    // application compiles with.
-    includeBuild("build-logic/pkl")
 }
 
 dependencyResolutionManagement {
@@ -137,13 +162,19 @@ dependencyResolutionManagement {
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
         }
         mavenCentral()
-        // JitPack serves the published Room-backed KMP WorkManager backend.
+        // JitPack serves two published artefacts of this project: the
+        // Room-backed KMP WorkManager backend (#3930) and the published Sync
+        // Engine (#4004).
         //
-        // The repository is restricted to the one group it owns: an
-        // unrestricted JitPack entry would let any `com.github.*` coordinate
-        // resolve from a source nobody in this build reviewed, and JitPack
-        // answers such coordinates with whatever the upstream repository
-        // happens to publish.
+        // Neither repository is a general-purpose one: JitPack builds any GitHub
+        // repository on demand, so an unscoped `maven(...)` entry would let this
+        // build resolve an artefact from a repository that happens to be on
+        // GitHub — which is not a supply chain this project wants.
+        //
+        // `exclusiveContent` is the narrow form: the groups are served from
+        // JitPack and from nowhere else, and every other group keeps the
+        // repositories above. The ordering of those is untouched — JitPack is
+        // added last and takes only the groups it owns.
         exclusiveContent {
             forRepository {
                 maven {
@@ -153,6 +184,7 @@ dependencyResolutionManagement {
             }
             filter {
                 includeGroup("com.github.gazon1.kmpworkmanager")
+                includeGroup("com.github.gazon1.sync-engine")
             }
         }
     }
