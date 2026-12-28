@@ -202,6 +202,7 @@ class RoutingContractTest(unittest.TestCase):
             "quick": "Affected tests",
             "tests": "JVM tests",
             "concurrency": "Concurrency tests",
+            "preview-storage": "Preview storage tests",
             "android": "Android (${{ matrix.variant }})",
             "toolchain": "Toolchain build",
             "pr-title": "Conventional Commit title",
