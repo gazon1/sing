@@ -48,8 +48,8 @@ class RoomSyncPullContractTest {
     @Test
     fun `measure pull confirmation statements and transaction time`() =
         runTest {
-            measure(1, confirm = false, concurrentEdits = false)
-            measure(1, confirm = true, concurrentEdits = false)
+            measure(2, confirm = false, concurrentEdits = false)
+            measure(2, confirm = true, concurrentEdits = false)
             for (size in listOf(1, 50, DEFAULT_PULL_PAGE_LIMIT)) {
                 for (concurrentEdits in listOf(false, true)) {
                     val baseline = measure(size, confirm = false, concurrentEdits)
@@ -181,7 +181,18 @@ class RoomSyncPullContractTest {
                 assertEquals(PullStatus.COMMITTED, result.status, result.reasonCode)
                 assertEquals(size, result.applied)
 
-                trace.cost(pullNanos)
+                val cost = trace.cost(pullNanos)
+                if (size == 1 && confirm && !concurrentEdits) {
+                    val statements = trace.confirmationSample()
+                    for (sql in statements) println("Room confirmation SQL: $sql")
+                    fixture.connect().use { connection ->
+                        val update = statements.first { it.startsWith("UPDATE SYNC_SHADOW SET CONFIRMED_JSON") }
+                        connection.prepare("EXPLAIN QUERY PLAN $update").use { plan ->
+                            while (plan.step()) println("Room confirmation plan: ${plan.getText(3)}")
+                        }
+                    }
+                }
+                cost
             }
         }
 
@@ -325,6 +336,16 @@ private class PullSqlTrace(private val delegate: SQLiteDriver) : SQLiteDriver {
     }
 
     fun clear() = executions.clear()
+
+    fun confirmationSample(): List<String> =
+        executions
+            .toList()
+            .groupBy(Execution::connection)
+            .values
+            .flatMap(::committedTransactions)
+            .first(Transaction::confirmsDocument)
+            .body
+            .map(Execution::sql)
 
     fun cost(pullNanos: Long): PullCost {
         val snapshot = executions.toList()

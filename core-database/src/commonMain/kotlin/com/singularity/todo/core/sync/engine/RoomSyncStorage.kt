@@ -292,8 +292,9 @@ class RoomSyncStorage(
         lease: SyncScopeLease,
     ): SyncShadowConfirmationOutcome =
         database.withWriteTransaction {
-            val ours =
-                leases.requireLive(scope, lease) ?: return@withWriteTransaction SyncShadowConfirmationOutcome.ScopeGone
+            if (leases.requireLive(scope, lease) == null) {
+                return@withWriteTransaction SyncShadowConfirmationOutcome.ScopeGone
+            }
             val target = documentScopes.resolve(scope, confirmation.documentType)
             // The scope the shadow is written into has to be one this cycle may write:
             // its own scope, or the account scope of its owner. The resolver answers
@@ -305,10 +306,9 @@ class RoomSyncStorage(
             // was deleted and recreated behind the cycle's back would be written to
             // under a lease that never spoke for it.
             if (!isScopeOfCycle(scope, target)) return@withWriteTransaction SyncShadowConfirmationOutcome.ScopeGone
-            // The scope the shadow lives in has to be live as well: an account-scoped
-            // document is confirmed in the account scope, and that scope can be gone while
-            // the pull's own scope is not.
-            if (!leases.isLive(target, ours)) return@withWriteTransaction SyncShadowConfirmationOutcome.ScopeGone
+            // A permitted target shares the owner incarnation we just checked. The only
+            // permitted profile target is the leased profile, whose token we also checked.
+            // The writer transaction keeps both checks current until the shadow is written.
             writeConfirmedState(target, confirmation)
         }
 

@@ -33,16 +33,16 @@ during the full pull phase.
 
 | Successful lease check | Existing eligible shadow | Newer shadow | Missing shadow |
 |---|---:|---:|---:|
-| Regular profile to itself | 7 | 8 | 9 |
-| Regular profile to its account | 5 | 6 | 7 |
-| Account to itself, or device default profile to itself | 3 | 4 | 5 |
+| Regular profile to itself | 7 → 4 | 8 → 5 | 9 → 6 |
+| Regular profile to its account | 5 → 4 | 6 → 5 | 7 → 6 |
+| Account to itself, or device default profile to itself | 3 → 2 | 4 → 3 | 5 → 4 |
 
 A regular profile lease reads the owner token, profile existence and profile
-incarnation. The check against the resolved target repeats those reads for
-the same profile, or repeats the owner read for account-scoped documents.
-Those repeated reads use the same writer transaction as the first check.
-The scope admission check and the single authoritative incarnation validation
-are required. The repeated in-transaction reads are candidates for removal.
+incarnation. The checks and shadow write share the same writer transaction.
+The table compares the original path to the path after removing the repeated
+checks of the same profile and owner incarnation. The scope admission check
+still limits the resolved target to the leased profile or its account. Both
+targets are covered by the authoritative validation already performed.
 
 After a zero-row update, a keyed read distinguishes a newer version from a
 missing shadow. A conditional upsert could distinguish these outcomes with
@@ -51,10 +51,12 @@ from insertion. The fallback after an ignored insert assumes a second writer
 could insert within the writer transaction. Proving whether Room takes the
 writer lock up front on both platforms is part of the performance audit.
 
-Each confirmation currently adds one writer transaction. Batching would
-change the durable interval between Apply, confirmation and cursor commit.
-Transaction duration, end-to-end Pull latency and contention for
-representative page sizes still require traces from the real Room pipeline.
+Each confirmation adds one transaction containing the shadow update. Room
+also runs an invalidation transaction after most writes in the measured
+pipeline. Batching would change which confirmations are durable at each point
+between Apply and the cursor commit. The measured work is concentrated in
+per-document writes and Room invalidation. A conditional upsert needs its own
+equivalence checks for newer rows, missing rows and preserved in-flight fields.
 
 ## Wire version gap
 
@@ -90,14 +92,73 @@ timing measures the client pull pipeline and its storage, independent of
 network latency. The restart test closes and reopens the local database
 between Apply and confirmation.
 
+## Measured pull cost
+
+The JVM run uses the project's JDK 21 toolchain on x86-64 Linux, an AMD Ryzen
+7 5700G, and the bundled SQLite driver. Each event writes a distinct Note with
+a short title and no preexisting shadow. The contended runs enqueue one local
+edit per inbound event through a separate Room connection pool on the same
+file. The two paths use the same published Pull phase, page and cursor store.
+
+Each pair is one warmed observation of the original confirmation path from
+`16071c4739f27d37ace6a32e469a35e0f7bcede6`. Counts include SQLite transaction control
+and Room invalidation. SQL statements inside a confirmation transaction
+are classified using the guarded shadow update. Timing values are rounded to
+milliseconds. BEGIN time includes SQLite lock acquisition and call overhead.
+
+| Page | Local edits | SQL statements | Transactions | BEGIN time (ms) | Transaction duration (ms) | Pull duration (ms) |
+|---:|:---:|---:|---:|---:|---:|---:|
+| 1 | No | 34 → 55 | 3 → 5 | 0.06 → 0.08 | 2.0 → 2.6 | 37.9 → 26.0 |
+| 1 | Yes | 34 → 55 | 3 → 5 | 1.15 → 0.08 | 3.7 → 8.7 | 21.6 → 19.3 |
+| 50 | No | 555 → 1,617 | 95 → 199 | 2.01 → 1.99 | 57.8 → 64.9 | 136.7 → 124.1 |
+| 50 | Yes | 573 → 1,620 | 101 → 200 | 55.17 → 47.45 | 27.0 → 48.4 | 111.0 → 137.3 |
+| 100 | No | 1,126 → 3,226 | 202 → 402 | 1.63 → 2.87 | 31.8 → 58.3 | 60.0 → 102.2 |
+| 100 | Yes | 1,120 → 3,217 | 200 → 399 | 19.78 → 48.33 | 23.7 → 59.3 | 63.0 → 163.7 |
+
+The trace identifies 1, 50 and 100 confirmation transactions respectively,
+with 16 SQL statements per new shadow inside that transaction. For the
+100-event contended page, confirmation transactions accounted for 27.5 ms
+after acquisition. Invalidation transactions rose from 99 to 198. Pull
+latency varies with contention and scheduling, so these samples describe the
+observed run and the statement counts supply the stable comparison.
+
+After removing the duplicate lease reads, the same measurement produced
+these before/after confirmation counts and timings.
+
+| Page | Local edits | SQL statements | Transactions | BEGIN time (ms) | Transaction duration (ms) | Pull duration (ms) |
+|---:|:---:|---:|---:|---:|---:|---:|
+| 1 | No | 34 → 52 | 3 → 5 | 0.09 → 0.08 | 3.00 → 6.49 | 22.87 → 19.82 |
+| 1 | Yes | 34 → 52 | 3 → 5 | 0.09 → 0.11 | 4.22 → 4.61 | 22.87 → 27.35 |
+| 50 | No | 576 → 1,464 | 102 → 198 | 2.94 → 2.37 | 55.17 → 68.24 | 146.95 → 141.25 |
+| 50 | Yes | 576 → 1,476 | 102 → 202 | 24.80 → 43.26 | 21.27 → 38.56 | 62.85 → 111.89 |
+| 100 | No | 1,126 → 2,926 | 202 → 402 | 1.48 → 2.98 | 27.52 → 60.10 | 51.80 → 106.88 |
+| 100 | Yes | 1,126 → 2,926 | 202 → 402 | 39.34 → 40.88 | 19.47 → 31.98 | 73.17 → 97.54 |
+
+New-shadow confirmations used 13 statements per document. The captured SQL
+contains three lease reads, the guarded `UPDATE`, the keyed `SELECT` and
+`INSERT OR IGNORE`. Room adds seven internal statements for savepoints,
+affected-row counts and the inserted row ID. The live Room query plan selects
+`sqlite_autoindex_sync_shadow_1` using all four primary-key columns and then
+checks the version predicate. There is no need for a version index on this
+lookup. For the contended 100-event page, confirmation took 14 ms inside the
+writer transactions in this run. The confirmation transactions executed 300
+fewer statements for that page after removing the duplicate lease reads.
+
 ## Pre-cutover coverage map
 
 | Legacy scenarios | Consumer proof and cutover follow-up |
 |---|---|
-| Enqueue rollback, claims, marker ownership and late settlement | `RoomSyncStorageTest` and the Android adapter exercise cover Room transactions. Legacy retry, backoff, abandoned claims and outbox restart scenarios remain in the legacy suites pending equivalence against the released engine. |
-| Same document in different scopes, account-level profiles, profile deletion and owner switch | `RoomLeaseLivenessTest`, `RoomSyncConfirmPulledDocumentLeaseTest`, `RoomSyncCursorStoreTest` and `AppSyncEventApplierScopeIsolationTest` exercise the application boundaries. Re-run account-switch, ownership-transfer and profile lifecycle carriers through the new composition during cutover. |
-| Crash before Apply, after Apply or before cursor commit, dirty page and unreadable event | `RoomSyncPullContractTest` closes and reopens the database after the note write and before confirmation. The released pull policy has its own classification tests. Legacy replay, shelf recovery, unknown-field and profile tombstone carriers remain in the post-cutover suite for application data semantics. |
+| Enqueue rollback, claims, marker ownership and late settlement | `RoomSyncStorageTest` and `AndroidRoomSyncAdapterTest` cover Room transactions. Retain the retry, exhausted retry budget, abandoned claim and restart carriers in `SyncEnginePushTest`, `SyncOutboxExhaustionTest` and `SyncOutboxRestartTest` for the post-cutover suite. |
+| Same document in different scopes, account-level profiles, profile deletion and owner switch | `RoomLeaseLivenessTest`, `RoomSyncConfirmPulledDocumentLeaseTest`, `RoomSyncCursorStoreTest` and `AppSyncEventApplierScopeIsolationTest` exercise the application boundaries. Retain `SyncCoordinatorAccountSwitchBarrierTest`, `SyncEngineOutboxOwnershipTest`, `PushPhaseProfileDeletedTest` and `ProfileSnapshotBoundaryTest` as post-cutover carriers. |
+| Crash before Apply, after Apply or before cursor commit, dirty page and unreadable event | `RoomSyncPullContractTest` closes and reopens the database after the note write and before confirmation. Retain `SyncEngineStorageFailureTest`, `PullCursorHoldsAtUnreadableEventTest`, `SyncEnginePullDeadLetterTest`, `SyncShelfReturnTest`, `SyncPatchBuilderUnknownFieldTest` and `PullPhaseProfileTombstoneTest` for application data and recovery semantics. |
 | Request identity, mixed outcomes, malformed responses and transport replay | `AccountBoundSyncSessionSourceTest` uses account-switch barriers. `KtorSyncSessionRpcTest` checks the bearer header. `SupabaseSyncTransportTest` covers malformed patch identities, cancellation and fatal failures. `PostgrestAuthorizationIntegrationTest` exercises JWT-backed writes and uses the released Push phase and Room to retry after losing a response. |
 | Migration history and legacy database contents | `RoomSyncStorageMigrationTest`, the JVM Room migration suite and `AndroidDatabaseUpgradeTest` retain their schema and populated-upgrade checks. |
-| Device registration, capabilities, snapshots, app preferences and periodic scheduling | Keep the existing application suites. Those features remain outside the published storage and transport ports. Re-run the legacy carrier suites after wiring the replacement runtime. |
-| Production DI, navigation and app synchronization triggers | Post-cutover composition and carrier checks belong with the runtime switch. |
+| Device registration, capabilities, snapshots, app preferences and periodic scheduling | Retain the application guarantees in `SyncEngineDeviceRegistrationTest`, `SyncCapabilitiesDeviceRegistryTest`, `ProfileSnapshotBoundaryTest`, `SyncStateMigrationTest` and `DelayLoopSyncPeriodicTriggerTest`. |
+| Production DI, navigation and app synchronization triggers | Retain `SyncEngineCompositionTest`, `SyncBootstrapperDispatchTest`, `SyncCoordinatorCoalescingTest`, `SyncTriggerCodecTest` and `SyncRunnerTest` for the production runtime switch. |
+
+The current SQL RPC emits accepted, lost and terminal per-patch results.
+`RetryableFailure` is the adapter's forward-compatible mapping for an
+unrecognized per-patch error, exercised with a supplied response in
+`SupabaseSyncTransportTest`. The live response-loss case exercises
+`DeliveryUnknown` through the released engine and the database idempotency
+cache.

@@ -11,8 +11,8 @@ import androidx.sqlite.SQLiteDriver
  * literal `":memory:"` name. This is the smallest way to close that gap: the entry point
  * lives beside the seam, in the same package, and hands Room's in-memory builder to the
  * seam's one migration registration ([applyAppMigrations]). [AppDatabaseFactory] stays
- * the production entry point; this is a JVM-only test hook, called only by `:shared`'s
- * jvmTest fixture (`DatabaseTestFixture.inMemory()`).
+ * the production entry point; this is a JVM-only test hook for `:shared`'s jvmTest
+ * fixture and the live transport integration tests in `:sync-integration`.
  *
  * There is no file to tune before opening, so the file-level PRAGMA
  * (`journal_mode = WAL`) does not apply here: an in-memory database uses the `memory`
@@ -20,8 +20,8 @@ import androidx.sqlite.SQLiteDriver
  * connection through the driver (the result of
  * [com.singularity.todo.core.database.contract.createSqlDriver]).
  *
- * JVM tests reach this through `DatabaseTestFixture.inMemory()` in `shared/src/jvmTest`,
- * which also owns closing the database.
+ * The caller owns closing the database. In `:shared`, `DatabaseTestFixture.inMemory()`
+ * handles that lifecycle.
  */
 fun buildInMemoryAppDatabase(driver: SQLiteDriver): AppDatabase =
     Room
