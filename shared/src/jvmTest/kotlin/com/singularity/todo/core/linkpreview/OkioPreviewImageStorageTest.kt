@@ -182,6 +182,61 @@ class OkioPreviewImageStorageTest {
         }
 
     @Test
+    fun `a write that fails with a runtime failure leaves nothing behind`() =
+        runTest {
+            val sut = storage(FaultInjectingFileSystem(failWriteWith = RuntimeException("the write failed")))
+
+            val failure = assertFailsWith<RuntimeException> { sut.write("img-1", byteArrayOf(1, 2, 3)) }
+
+            assertEquals("the write failed", failure.message)
+            assertFalse(sut.exists("img-1"), "a failed write must leave no file behind")
+        }
+
+    @Test
+    fun `a flush that fails with a runtime failure leaves nothing behind`() =
+        runTest {
+            val sut = storage(FaultInjectingFileSystem(failFlushWith = RuntimeException("the flush failed")))
+
+            val failure = assertFailsWith<RuntimeException> { sut.write("img-1", byteArrayOf(1, 2, 3)) }
+
+            assertEquals("the flush failed", failure.message)
+            assertFalse(sut.exists("img-1"), "a failed write must leave no file behind")
+        }
+
+    @Test
+    fun `a close that fails with a runtime failure leaves nothing behind`() =
+        runTest {
+            val sut = storage(FaultInjectingFileSystem(failCloseWith = RuntimeException("the close failed")))
+
+            val failure = assertFailsWith<RuntimeException> { sut.write("img-1", byteArrayOf(1, 2, 3)) }
+
+            assertEquals("the close failed", failure.message)
+            assertFalse(sut.exists("img-1"), "a failed write must leave no file behind")
+        }
+
+    @Test
+    fun `a cleanup that fails does not hide a runtime failure`() =
+        runTest {
+            val sut =
+                storage(
+                    FaultInjectingFileSystem(
+                        failWriteWith = RuntimeException("the write failed"),
+                        failDelete = true,
+                    ),
+                )
+
+            val failure = assertFailsWith<RuntimeException> { sut.write("img-1", byteArrayOf(1, 2, 3)) }
+
+            assertEquals("the write failed", failure.message)
+            assertEquals(
+                listOf("the file could not be deleted"),
+                failure.suppressed.map { it.message },
+                "the cleanup failure belongs to the write failure, not over it",
+            )
+            assertTrue(sut.exists("img-1"), "the file stays for the reconciler to find")
+        }
+
+    @Test
     fun `a cleanup that fails does not hide the cancellation`() =
         runTest {
             val sut =
@@ -244,6 +299,8 @@ private class FaultInjectingFileSystem(
     private val failClose: Boolean = false,
     private val failDelete: Boolean = false,
     private val failCloseWith: Throwable? = null,
+    private val failWriteWith: Throwable? = null,
+    private val failFlushWith: Throwable? = null,
     private val onWrite: (() -> Unit)? = null,
 ) : ForwardingFileSystem(FileSystem.SYSTEM) {
     override fun sink(
@@ -252,8 +309,13 @@ private class FaultInjectingFileSystem(
     ): Sink {
         val sink = super.sink(file, mustCreate)
         val closeFailure = failCloseWith ?: if (failClose) IOException("the sink could not be closed") else null
+        val writeFailure = failWriteWith
+        val flushFailure = failFlushWith
         val onWrite = onWrite
-        if (closeFailure == null && onWrite == null) return sink
+        // The sink is only wrapped when something is going to fail: a sink that is
+        // left alone is the real one, and the file it writes is a real file.
+        val faults = listOfNotNull(closeFailure, writeFailure, flushFailure)
+        if (faults.isEmpty() && onWrite == null) return sink
         return object : ForwardingSink(sink) {
             override fun write(
                 source: Buffer,
@@ -262,7 +324,16 @@ private class FaultInjectingFileSystem(
                 // The write happens, and the world changes under it: the caller
                 // is cancelled while the bytes are on their way to the disk.
                 onWrite?.invoke()
+                // A write that fails with something the disk never says — a
+                // runtime failure — is still a failed write.
+                writeFailure?.let { throw it }
                 super.write(source, byteCount)
+            }
+
+            override fun flush() {
+                super.flush()
+                // The bytes are on the disk, but the flush says no.
+                flushFailure?.let { throw it }
             }
 
             override fun close() {

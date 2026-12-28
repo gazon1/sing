@@ -39,9 +39,10 @@ import okio.Sink
  * not a formality after it: a close that fails means the bytes are not safely on
  * disk, so the write failed and the image may not be published.
  *
- * A write that is cancelled is a failed write as well: the file it left behind
- * belongs to nobody, so it is removed on the way out, and the cancellation reaches
- * the caller as a cancellation rather than as an ordinary error.
+ * A write that fails is a failed write whatever the failure was: the file it left
+ * behind belongs to nobody, so it is removed on the way out. A write that is
+ * cancelled is a failed write as well — and the cancellation reaches the caller as
+ * a cancellation rather than as an ordinary error.
  */
 class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val directory: Path) : PreviewImageStorage {
     private val log: Logger = Logger.withTag("PreviewImageStorage")
@@ -91,6 +92,12 @@ class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val di
      * write itself failed, the close failure is kept beside it and the write's own
      * failure is the one that is reported.
      *
+     * Every failure that can come out of the sink is caught — the file is removed
+     * before the failure goes on its way, so a failed write of any kind leaves no
+     * file of its own behind. A failure that is not an exception (an out-of-memory
+     * error, say) is not caught: the process is in no state to clean anything up,
+     * and the reconciler finds the file on the next start.
+     *
      * [job] is the job of the caller, and it is asked about the cancellation after
      * the bytes are on the disk: a write that was cancelled while the bytes were
      * on their way leaves a file that no entry will ever name.
@@ -115,15 +122,36 @@ class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val di
             // A cancelled write is a failed write. The cancellation is not an
             // ordinary error and it is not swallowed: the caller hears it as a
             // cancellation, after the file it left behind has been removed.
-            cleanupPartial(path, cancelled)
-            throw cancelled
+            failWrite(path, cancelled)
         } catch (failure: IOException) {
             // A file that was not closed cleanly is an orphan with a name nobody
             // will look up. It is removed here rather than left for the reconciler
             // to find later.
-            cleanupPartial(path, failure)
-            throw failure
+            failWrite(path, failure)
+        } catch (failure: RuntimeException) {
+            // A failure that is neither an I/O failure nor a cancellation still
+            // leaves a file behind — the sink was opened, so the file is there.
+            // It is removed here too, and the failure the caller hears is the one
+            // that happened, not the one that happened while cleaning up.
+            failWrite(path, failure)
         }
+    }
+
+    /**
+     * Removes the file a failed write left behind and reports the failure that
+     * caused it.
+     *
+     * One place for every kind of failure, so the cleanup cannot differ from one
+     * failure to the next: the file goes first, and the failure the caller hears
+     * is the one the write had — a cancellation stays a cancellation, because the
+     * very exception that was caught is the one that is thrown on.
+     */
+    private fun failWrite(
+        path: Path,
+        failure: Throwable,
+    ): Nothing {
+        cleanupPartial(path, failure)
+        throw failure
     }
 
     /**
@@ -184,8 +212,15 @@ class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val di
         failure: Throwable,
         cleanupFailure: Throwable,
     ) {
+        // The reason the cleanup failed rides beside the reason the write failed:
+        // the write failure is the one the caller hears, and the cleanup failure
+        // must not take its place — not even by failing to be attached.
+        try {
+            failure.addSuppressed(cleanupFailure)
+        } catch (suppressionFailure: RuntimeException) {
+            log.w(suppressionFailure) { "The cleanup failure could not be attached to the write failure" }
+        }
         log.w(cleanupFailure) { "A partial preview image could not be deleted" }
-        failure.addSuppressed(cleanupFailure)
     }
 
     override suspend fun delete(imageId: String): Boolean {
