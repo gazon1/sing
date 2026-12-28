@@ -55,6 +55,10 @@ interface LinkPreviewRepository {
      * The cache evicts by use, so a use has to be recorded somewhere — and it has to
      * be recorded where a preview is *shown*, not where it is observed: an observer
      * that never shows anything would keep every entry alive.
+     *
+     * The record is bookkeeping, not the card: a failure to write it must not
+     * affect the preview and must not stop the observation that produced it. The
+     * implementation therefore reports such a failure and carries on.
      */
     suspend fun markUsed(url: String)
 }
@@ -223,7 +227,15 @@ class LinkPreviewRepositoryImpl(
     }
 
     override suspend fun markUsed(url: String) {
-        cache.markUsed(PreviewUrls.keyOf(url))
+        // The use is recorded where the card is published, and the publication is
+        // already done by the time this runs. A store that cannot take the stamp
+        // is a bookkeeping failure: it is written down, and the caller — the
+        // collector that publishes the card — carries on. A cancellation is not a
+        // bookkeeping failure and is not swallowed here.
+        runCatchingCancellable { cache.markUsed(PreviewUrls.keyOf(url)) }
+            .onFailure { failure ->
+                log.w(failure) { "The use of the preview could not be recorded" }
+            }
     }
 
     private suspend fun suppressedState(key: String): LinkPreviewState? =

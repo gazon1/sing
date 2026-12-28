@@ -1,0 +1,170 @@
+package com.singularity.todo.core.linkpreview
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.emptyPreferences
+import co.touchlab.kermit.LogWriter
+import co.touchlab.kermit.Logger
+import co.touchlab.kermit.Severity
+import com.singularity.todo.test.fakes.FakeClock
+import com.singularity.todo.test.fakes.FakePreviewImageStorage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Tag
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertTrue
+
+/**
+ * The stamp of a use is bookkeeping, not the card.
+ *
+ * The slot marks a use from the collector that publishes the preview, so a store
+ * that refuses the mark takes the observation down with it unless the failure is
+ * kept where it belongs: reported, and out of the way of the card.
+ */
+@Tag("fast")
+@OptIn(ExperimentalCoroutinesApi::class)
+class LinkPreviewMarkUsedTest {
+    /** A store that can be told to refuse every write. */
+    private class MemoryPreferences : DataStore<Preferences> {
+        private val state = MutableStateFlow(emptyPreferences())
+        override val data = state
+
+        /** When set, every write fails with it. */
+        var failUpdatesWith: Throwable? = null
+
+        override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+            failUpdatesWith?.let { throw it }
+            val next = transform(state.value)
+            state.value = next
+            return next
+        }
+    }
+
+    /** Keeps what was logged, so a test can say that a failure was reported. */
+    private class CapturingLogWriter : LogWriter() {
+        val entries = mutableListOf<Pair<Severity, String>>()
+
+        override fun log(
+            severity: Severity,
+            message: String,
+            tag: String,
+            throwable: Throwable?,
+        ) {
+            entries += severity to message
+        }
+    }
+
+    /** Answers one page, so the cache has an entry to stamp. */
+    private class OnePage(private val html: String) : PageSource {
+        override suspend fun fetch(
+            url: String,
+            maxBytes: Int,
+            kind: FetchKind,
+        ): FetchedPage =
+            FetchedPage(
+                finalUrl = url,
+                bytes = html.encodeToByteArray(),
+                contentType = "text/html",
+            )
+    }
+
+    private val clock = FakeClock(kotlin.time.Instant.parse("2026-02-01T00:00:00Z"))
+    private val url = "https://example.com/post"
+    private val html =
+        """
+        <meta property="og:title" content="The page title">
+        <meta property="og:description" content="The page description">
+        <meta property="og:site_name" content="Example">
+        """.trimIndent()
+
+    private fun repository(
+        store: MemoryPreferences,
+        dispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
+    ): LinkPreviewRepositoryImpl {
+        val cache = LinkPreviewCache(store, FakePreviewImageStorage(), clock)
+        return LinkPreviewRepositoryImpl(
+            source = OnePage(html),
+            cache = cache,
+            linkPreviewsEnabled = MutableStateFlow(true),
+            clock = clock,
+            dispatcher = dispatcher,
+        )
+    }
+
+    @Test
+    fun `a use the store refuses is reported and leaves the preview alone`() =
+        runTest {
+            // The stamp of a use is bookkeeping. A store that cannot take it must
+            // not take the card down with it, and it must not pass silently either.
+            val store = MemoryPreferences()
+            val repo = repository(store)
+            repo.refresh(url)
+
+            // Past the coalescing window, so the stamp is written at all.
+            clock.advance(kotlin.time.Duration.parse("6m"))
+            store.failUpdatesWith = IllegalStateException("the store is unhappy")
+            val writer = CapturingLogWriter()
+            Logger.addLogWriter(writer)
+
+            repo.markUsed(url)
+
+            assertTrue(
+                writer.entries.any { it.first == Severity.Warn && it.second.contains("could not be recorded") },
+                "a use that cannot be recorded must be reported; entries=${writer.entries.map { it.second }}",
+            )
+            val shown = repo.observe(url).first()
+            assertTrue(shown is LinkPreviewState.Ready, "the preview survives a use that could not be recorded")
+        }
+
+    @Test
+    fun `a cancelled use is not swallowed`() =
+        runTest {
+            // A cancellation is not a bookkeeping failure: it is the caller saying
+            // that it is leaving, and it has to reach the caller.
+            val store = MemoryPreferences()
+            val repo = repository(store)
+            repo.refresh(url)
+
+            clock.advance(kotlin.time.Duration.parse("6m"))
+            store.failUpdatesWith = CancellationException("the use was cancelled")
+
+            val failure = assertFailsWith<CancellationException> { repo.markUsed(url) }
+            assertEquals("the use was cancelled", failure.message)
+        }
+
+    @Test
+    fun `the observation survives a use the store refuses`() =
+        runTest {
+            // The slot marks a use from its collector. A store that refuses the mark
+            // must not end the collector: the card keeps being published afterwards.
+            val other = "https://example.com/other"
+            val store = MemoryPreferences()
+            val repo = repository(store)
+            repo.refresh(url)
+            repo.refresh(other)
+
+            clock.advance(kotlin.time.Duration.parse("6m"))
+            store.failUpdatesWith = IllegalStateException("the store is unhappy")
+
+            val urls = MutableStateFlow<String?>(url)
+            val slot = LinkPreviewSlot(repo, backgroundScope, urls) { urls.value }
+            runCurrent()
+            assertTrue(slot.state.value is LinkPreviewState.Ready, "the first card is published")
+
+            urls.value = other
+            runCurrent()
+            val shown = slot.state.value
+            assertTrue(
+                shown is LinkPreviewState.Ready && shown.preview.url == other,
+                "the collector keeps publishing after a use that could not be recorded; shown=$shown",
+            )
+        }
+}
