@@ -172,22 +172,20 @@ class PlanTest(unittest.TestCase):
         self.assertIn(':detekt-rules:test', tasks)
         self.assertIn(changed.GATE_LANE, tasks)
 
-    def test_a_change_in_the_pkl_codegen_plugin_runs_its_tests(self):
-        """The plugin is applied by `:shared` — its own tests are the guarantee.
+    def test_a_change_of_the_plugin_coordinate_runs_everything(self):
+        """The Pkl codegen plugin is EXTERNAL since #4102.
 
-        The plugin is an INCLUDED build, so its test task is not addressable
-        as `:pkl:test`; the root build holds a bridge task, and the bridge is
-        the name the plan names.
+        Its version is a property of the build, and the coordinate it is
+        resolved under is declared in the settings of the build. A change of
+        either is a change of the build itself, and the plan for it is the
+        whole tree: the plugin is applied by `:shared`, and what it generates
+        is compiled by every module that depends on it.
         """
-        tasks, reasons = changed.plan([
-            'build-logic/pkl/src/main/kotlin/com/singularity/todo/pkl/PklCodegenPlugin.kt',
-        ])
+        tasks, _reasons = changed.plan(['settings.gradle.kts'])
 
-        self.assertIn(':pklPluginTest', tasks)
-        self.assertTrue(
-            any('Pkl codegen plugin' in reason for reason in reasons),
-            'the plan has to say why the plugin tests run',
-        )
+        self.assertIn(':shared:jvmTest', tasks)
+        self.assertIn(':desktopApp:test', tasks)
+        self.assertIn(changed.GATE_LANE, tasks)
 
     def test_a_path_no_module_owns_runs_nothing(self):
         tasks, reasons = changed.plan(['README.md'])

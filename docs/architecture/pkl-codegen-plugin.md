@@ -144,6 +144,11 @@ CI, the hooks and the scripts of the repository know:
 | `checkAppConfigPolicy` | Proves the policy against the fixtures. Registered only when `fixtures` is declared. | `verification` |
 | `guardPklOutputs` | The lease that keeps a publication and a `clean` from stepping on each other. | — |
 
+The lease is also what keeps TWO builds in the same checkout apart: the second
+one refuses to publish while the first one holds the lease, and says so. A
+checkout that runs two builds at once waits for the first one instead of
+racing it for the same directory.
+
 The output layout under `outputDir` is the plugin's, and it is the one the
 application configuration has always had:
 

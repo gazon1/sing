@@ -1,7 +1,8 @@
 """The schema of the application configuration, proven by a REAL evaluation.
 
-The suite of the Pkl codegen plugin (`build-logic/pkl`) proves the POLICY of
-the evaluation: what it may read, what it refuses, and what it never prints.
+The suite of the Pkl codegen plugin (`dev.gazon1.pkl-kmp`, in its own
+repository) proves the POLICY of the evaluation: what it may read, what it
+refuses, and what it never prints.
 This file proves the SCHEMA — the constraints the Pkl modules declare — and
 it proves it the only way a constraint can be proven: by evaluating the real
 modules with the real Pkl tools.

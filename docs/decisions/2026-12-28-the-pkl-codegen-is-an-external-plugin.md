@@ -58,7 +58,7 @@ The Pkl codegen plugin of this repository is `dev.gazon1.pkl-kmp`, resolved
 from JitPack under the coordinate
 `com.github.gazon1:pkl-kotlin-gradle-plugin:v0.1.1` — an immutable release
 tag of `gazon1/pkl-kotlin-gradle-plugin` (commit `eb9c3a5`), verified in
-[#4101](https://github.com/gazon1/singularity_cllone_kmp/issues/4101).
+[#4101](https://github.com/gazon1/sing/issues/4101).
 
 The version lives in `gradle.properties` (`pklKmpPluginVersion`), like every
 other build-plugin version of this repository (ADR
@@ -117,16 +117,22 @@ not change.
 - The JitPack repository is reachable from the build. A build that cannot
   reach it cannot resolve the plugin — the same failure mode as any other
   dependency of the build.
+- **The plugin takes a LEASE on the outputs it publishes.** A second Gradle
+  invocation in the same checkout refuses to publish while the first one
+  holds the lease, and says so in the message. The in-repository plugin had
+  no such lease, and two concurrent builds raced for the same directory. A
+  checkout that runs two builds at once now waits for the first one instead
+  of racing it — a refusal with a message, not a corrupted output.
 - Two tasks of the local plugin are gone, and the scripts that named them are
   updated: the fingerprint of the approved environment now reads the outcome
   of the evaluation task of the external plugin.
 
 ## Links
 
-- [#4100](https://github.com/gazon1/singularity_cllone_kmp/issues/4100) — the epic
-- [#4101](https://github.com/gazon1/singularity_cllone_kmp/issues/4101) — the readiness gate of the dependency
-- [#4102](https://github.com/gazon1/singularity_cllone_kmp/issues/4102) — the migration of the consumer
-- [#4103](https://github.com/gazon1/singularity_cllone_kmp/issues/4103) — the removal of the in-repository implementation
+- [#4100](https://github.com/gazon1/sing/issues/4100) — the epic
+- [#4101](https://github.com/gazon1/sing/issues/4101) — the readiness gate of the dependency
+- [#4102](https://github.com/gazon1/sing/issues/4102) — the migration of the consumer
+- [#4103](https://github.com/gazon1/sing/issues/4103) — the removal of the in-repository implementation
 - `gazon1/pkl-kotlin-gradle-plugin` — the external plugin (`v0.1.1`)
 - `docs/architecture/pkl-codegen-plugin.md` — the architecture of the integration
 - `docs/decisions/2026-12-20-the-pkl-codegen-is-a-gradle-plugin.md` — the extraction into a plugin

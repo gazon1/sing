@@ -984,8 +984,6 @@ jobs:
           exit 1
         fi
         ./gradlew --continue --no-parallel "${COMPILE_TASKS[@]}" -Pcoverage.enabled=false 2>&1 | tee build.log
-    - name: The tests of the Pkl codegen plugin
-      run: ./gradlew :pklPluginTest -Pcoverage.enabled=false
     - name: detekt
       run: |
         set -o pipefail
