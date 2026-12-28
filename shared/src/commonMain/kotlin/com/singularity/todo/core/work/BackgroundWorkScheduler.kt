@@ -19,9 +19,16 @@ import kotlin.time.Duration
  *
  * ## Platform behaviour is deliberately not symmetric
  *
- * Android runs work through WorkManager and it survives process death. The JVM
- * implementation runs it in-process, so **work does not survive the app exiting** and a job
- * missed while the app was closed is not replayed. Jobs that must not be missed have to
+ * Android runs work through WorkManager, which the operating system owns: the work
+ * survives process death, and the system wakes the process up to do it.
+ *
+ * The desktop runs work through a durable backend of its own — the published Room-backed
+ * KMP WorkManager backend, over the application's own database — so the *schedule* is
+ * persisted and **survives a restart of the application**. What the desktop does not have
+ * is an operating system behind it: there is no mechanism that wakes a closed application
+ * up, so the work runs in the application process, and a boundary that passed while the
+ * application was closed is **not replayed at the moment it passed** — the chain stays
+ * armed and the next boundary is the one that runs. Jobs that must not be missed have to
  * re-arm themselves on start; `RescheduleRemindersJob` is the pattern.
  *
  * Callers should not depend on the difference. Schedule by intent and let each platform do

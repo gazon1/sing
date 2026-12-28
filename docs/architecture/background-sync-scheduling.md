@@ -70,10 +70,11 @@ keeps one scope from being synced twice at once.
 The desktop's immediate run is a registration of its own under the *keep* policy, and
 the port's promise is what decides: a request that arrives while the immediate run is
 still pending is coalesced into it, and a request that arrives while the work is
-running is satisfied by that work — it does not become a second execution. The
-library's *one follow-up* policy keeps a second execution for the request that came
-while the first one was running; that is a run the caller did not ask for, and the
-port does not promise it.
+running is satisfied by that work — it does not become a second execution. The adapter
+passes `ExistingPolicy.KEEP` and **not** the library's *one follow-up* policy: that one
+keeps a second execution for the request that came while the first one was running, and
+that is a run the caller did not ask for and the port does not promise. Android and the
+desktop coalesce the same way, and the port's promise is the source of truth for both.
 
 ## What the desktop adapter decides, and what it refuses to decide
 
@@ -198,18 +199,36 @@ worker: both are `SyncPushJob.ID`. The consequences are stated rather than hidde
 - `cancelPush` cancels the whole job, so it cancels the periodic chain with it.
 - `cancelPeriodic` cancels the whole job too, so a pending push goes with it.
 
-The callers make this safe. A push is cancelled only when the session is not signed in
-(`SyncAuthBridge`), and in that state the periodic sync must not run either; the
-periodic schedule is re-armed when the session becomes active again, because the scope
-`SyncRunner` watches is derived from that same session. The periodic trigger is stopped
-when the scope goes away or when the user turns auto-sync off — in both cases the user
-asked for no background sync.
+The callers make this safe *in the direction they can*. A push is cancelled only when the
+session is not signed in (`SyncAuthBridge`), and in that state the periodic sync must not
+run either; the periodic schedule is re-armed when the session becomes active again,
+because the scope `SyncRunner` watches is derived from that same session. The periodic
+trigger is stopped when the scope goes away or when the user turns auto-sync off — in
+both cases the user asked for no background sync.
+
+The other direction is not safe, and it is not a matter of opinion: it was measured
+against the real backend, over a file-backed database
+(`SyncLifecycleAgainstTheDurableBackendTest`). **Signing in with auto-sync off drops the
+sign-in push.** The session arrives, `SyncAuthBridge` asks for the immediate run, and the
+runner — which sees the same session and reads the same settings — cancels the whole job
+because the settings say "no background sync". The immediate registration ends in
+`CANCELLED` and the sync cycle the sign-in asked for never runs. The test that says so is
+in the same file as the tests that pin the chain that does have to be there; it fails when
+the coupling is broken, because the remedy is a decision of its own.
+
+Android does not have this asymmetry: its push and its periodic are two different unique
+work names (`SyncOutboxWorker.WORK_NAME` and `SyncOutboxWorker.PERIODIC_WORK_NAME`), so
+cancelling the periodic leaves the push alone and the sign-in syncs on Android with
+auto-sync off. The desktop's answer is the shared worker id, and the port has one method
+to cancel with: `cancel(jobId)`, which cancels everything the job holds.
 
 The remedy, when the coupling has to go, is a second catalogue entry with its own worker
-id (and the matching unique-work name on Android). That is a change to the *worker
-identity*, which the cutover decided; it is not a change this adapter may take on its
-own. `JvmSyncWorkSchedulerTest` pins the coupling so that a change which breaks it
-fails there rather than in a desktop that silently stops syncing.
+id (and the matching unique-work name on Android) — or a port that can cancel one kind of
+work without the other. Both are a change to the *worker identity* or to the *public
+contract*, which the cutover decided and this adapter may not take on its own. Until that
+decision is made, the desktop keeps the coupling: `JvmSyncWorkSchedulerTest` pins it so
+that a change which breaks it fails there rather than in a desktop that silently stops
+syncing, and `SyncLifecycleAgainstTheDurableBackendTest` pins what it costs.
 
 ## The scheduler is closed when the application is
 
