@@ -137,3 +137,24 @@ not change.
 - `docs/architecture/pkl-codegen-plugin.md` — the architecture of the integration
 - `docs/decisions/2026-12-20-the-pkl-codegen-is-a-gradle-plugin.md` — the extraction into a plugin
 - `docs/decisions/2026-12-16-the-pkl-app-config-boundary.md` — the boundary of the configuration
+
+## Supplement (2026-12-28) — the allowlist is gone
+
+The decision above translated the allowlist of the approved environment into
+the plugin's `environment` map, and kept the classification of the variables
+here, in this repository. That half is no longer the decision: the allowlist
+(`config/app-config/approved-environment.tsv`), its parser, its fingerprint and
+its gate are deleted, and the environment inputs are declared explicitly — the
+six names and the key of the checkout's own file each of them falls back to,
+in the build script of the module that owns the configuration.
+
+The ownership split is unchanged: the plugin owns the reusable integration and
+the guards it has (the sanitized environment, the refusal of a secret-shaped
+value, the redacted diagnostics, the values as inputs of the task), and this
+repository owns the schema and the declaration of the inputs. What is gone is
+the second policy: the safety of the inputs comes from the explicit contract
+of what is passed, and not from a homemade classification of the environment
+variables.
+
+The decision that says so is ADR
+[`2026-12-28-the-appconfig-environment-inputs-are-declared-explicitly.md`](2026-12-28-the-appconfig-environment-inputs-are-declared-explicitly.md).

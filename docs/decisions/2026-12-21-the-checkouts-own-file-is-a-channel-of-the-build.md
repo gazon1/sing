@@ -101,3 +101,18 @@ that says everything about a variable is one file to read.
 - ADR `2026-12-21-the-pkl-pipeline-runs-no-python.md`
 - `docs/architecture/pkl-codegen-plugin.md`
 - Issue #3668, #3832
+
+## Supplement (2026-12-28) — the allow-list is gone, the mapping is in the build script
+
+The four-column allow-list is no longer there: the file, its parser and its
+classification are deleted, and the mapping of every variable to the key of the
+checkout's own file is a literal map in `shared/build.gradle.kts`
+(`appConfigEnvironmentInputs`). The choice this decision made — that the
+build script is the second answer to "what may this read" — is the choice the
+repository makes now, and the file is not.
+
+Everything else of this decision stands: the environment wins over the file,
+the file answers for an absent or an empty variable, the values are trimmed,
+and a check points the channel at a fixture with the `appConfig.localProperties`
+build property. The decision that says so is ADR
+[`2026-12-28-the-appconfig-environment-inputs-are-declared-explicitly.md`](2026-12-28-the-appconfig-environment-inputs-are-declared-explicitly.md).

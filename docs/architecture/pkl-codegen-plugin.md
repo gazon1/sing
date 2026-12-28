@@ -17,7 +17,7 @@ Two owners, one boundary:
 | Owner | Contract |
 |---|---|
 | The external plugin | The reusable Gradle/Pkl integration: the tasks, the lifecycle of the tools, the sanitized environment, the flags of the official CLI, the secret scan, the output publication and the registration of the generated Kotlin in the Kotlin Multiplatform source sets. |
-| This repository | The AppConfig schema, the approved inputs (the allowlist and the checkout's own file), the policy fixtures and their expectations, and the release gate that refuses a release that names the wrong project. |
+| This repository | The AppConfig schema, the declared inputs (the environment variables the generation reads and the checkout's own file), the policy fixtures and their expectations, and the release gate that refuses a release that names the wrong project. |
 
 Nothing of the plugin is copied into this repository, and nothing of the
 application policy is pushed into the plugin: a second implementation of the
@@ -102,35 +102,45 @@ pklCodegens {
 | `rootClass` | The class the root module generates, as the value channel writes it. |
 | `outputDir` | Where the generated Kotlin lands. Under `build/`, always. |
 | `sourceSets` | The Kotlin Multiplatform source sets that compile the generated Kotlin. |
-| `environment` | The approved environment names, and the key of the properties file each of them falls back to. |
+| `environment` | The declared environment names, and the key of the properties file each of them falls back to. |
 | `propertiesFile` | The checkout's own `local.properties`. The fallback of the environment. **Optional** — a checkout without one is a supported checkout. |
 | `javaVersion` | The version of the JVM the Pkl tools run with. Optional, `21` by default. |
 | `fixtures { … }` | The fixtures the policy check is judged by, and the manifest that declares the scenarios. **Optional** — it decides whether the check task exists. |
 
 The plugin does **not** decide what the configuration contains — the Pkl modules
 do that. What the evaluation **may read** is declared by the consumer, and the
-consumer of this repository declares it in the **allowlist**:
-`config/app-config/approved-environment.tsv`.
+consumer of this repository declares it in the build script of the module that
+owns the configuration.
 
-## The allowlist of the approved environment
+## The declaration of the environment inputs
 
-The allowlist is the declaration of what the evaluation may read: a name that
-is not in the file is not readable, and the file is what a reviewer reads.
-The file is tab-separated, and every line carries four fields — the name of
-the environment variable, its classification, what the value is, and the key
-of `local.properties` the variable falls back to. The last field is optional: a
-variable without one is read from the environment and from nowhere else.
+The declaration is the answer to the question "what may this read": a name
+that is not declared is not readable by a module, and the declaration is what
+a reviewer reads. It is a literal map in `shared/build.gradle.kts`:
 
-The classification is **this repository's** policy, and it is enforced here,
-in the build script that translates the file into the plugin's `environment`
-map: a variable classified as a `secret` is refused before it reaches the
-plugin, so the plugin never learns that the name exists. The plugin's own
-guard against secret-shaped **values** stays in force as well — the two are
-different guards, and the policy check proves both.
+```kotlin
+val appConfigEnvironmentInputs: Map<String, String> =
+    mapOf(
+        "SUPABASE_URL" to "supabase.url",
+        // … the six variables of the configuration
+    )
+```
 
-The file is read through `providers.fileContents`, so it is tracked as an
-input of the build: a change of the allowlist invalidates the configuration
-cache entry and re-runs the evaluation.
+The key is the one the checkout's own `local.properties` uses for the
+variable: the environment wins, and the file answers for an absent or an empty
+variable. The map is handed to the plugin through the `environment` property
+of the registration — the contract of the plugin, unchanged.
+
+There is **no classification** of the variables here, and there is no file to
+read: a variable is either declared or not declared. The safety of the inputs
+comes from that explicit contract and not from a homemade classification of
+the names — the plugin refuses a value that has the **shape** of a secret,
+whatever the variable is called, and the policy fixtures prove that it does.
+
+The **values** are read when the plugin snapshots its inputs, and they are an
+`@Input` of the generation task: a changed value invalidates the task and the
+build cache key, and the configuration cache cannot carry the value of an
+earlier build.
 
 ## The tasks
 
@@ -166,13 +176,14 @@ the plugin keeps that touch small:
 - the process that evaluates the configuration starts with an environment that
   holds the **approved variables and nothing else** — no `PATH`, no `HOME`, no
   variable of the shell that started the build;
-- the approved names are **declared in the repository** (the allowlist), and a
-  name nobody reviewed is a name nobody read;
+- the names are **declared in the repository** (in the build script of the
+  module that owns the configuration), and a name nobody read is a name
+  nobody declared;
 - the flags of the official CLI refuse everything else:
   `--no-project`, `--allowed-modules=file:` and
   `--allowed-resources=env:,prop:pkl.outputFormat`;
-- a value classified as a `secret` is refused, and so is a value that has the
-  **shape** of a secret — whatever it is called;
+- a value that has the **shape** of a secret is refused, whatever it is
+  called;
 - a declaration that is named like a secret is refused **before** the evaluator
   runs, and the evaluated configuration is checked the same way, recursively: a
   value that is *computed* is exactly the value the application reads;
@@ -191,7 +202,7 @@ The consumer says WHICH file it is, and the plugin owns the channel:
 propertiesFile.set(rootProject.layout.projectDirectory.file("local.properties"))
 ```
 
-The file is OPTIONAL, and only the keys the allowlist names are read: the file
+The file is OPTIONAL, and only the keys the declaration names are read: the file
 holds the keys of the whole checkout — the path of the SDK among them — and a
 value that no approved variable names is neither configuration nor an input of
 the build.
@@ -244,20 +255,20 @@ leaves no output that could be mistaken for a complete one.
   carries no dependency, and a compilation that ran before the generation would
   compile the previous generation — or nothing at all on a clean checkout.
 - **The evaluation is cacheable, and the check is not.** The evaluation is a
-  pure function of the Pkl modules, of the tools, of the approved environment
+  pure function of the Pkl modules, of the tools, of the declared environment
   and of the JVM the tools run with, so the bundle task is cacheable. A check
   that a build cache can restore is a check that stops running, so the policy
   check is not cacheable.
 - **Every value that changes the result is an input.** The modules, the root
-  module, the tools, the approved environment and the **identity of the JVM**
+  module, the tools, the declared environment and the **identity of the JVM**
   are declared inputs of the tasks that run the tools. The **path** of the JVM
   is not one: a path is a property of the machine, and a build cache entry that
   carries it does not travel. The identity — the vendor and the version — is
   what says whether the result of a build may be reused.
-- **The approved environment is an input, and it is read late.** The names come
+- **The declared environment is an input, and it is read late.** The names come
   from the declaration and the values from the environment of the build, read
   when the task snapshots its inputs — so the value is never captured by the
-  configuration cache at configuration time. A variable that is **not** approved
+  configuration cache at configuration time. A variable that is **not** declared
   is not an input of anything.
 - **Nothing is published half-written, and a failed publication destroys
   nothing.** The result is prepared in a staging place **next to** the place it
@@ -325,21 +336,18 @@ own half:
 
 - `./gw :shared:checkAppConfigPolicy` — the policy of the AppConfig
   evaluation, against the fixtures of this repository;
-- `python3 scripts/check-app-config-env-fingerprint.py --gradle ./gw` — the
-  fingerprint of the approved environment: a value that is approved is an
-  INPUT of the evaluation, and a build that ran with another value must not
-  reuse the result of the build before it;
 - `python3 scripts/check-app-config-runtime-deps.py` — no Pkl artifact reaches
   a runtime classpath.
 
 ## Links
 
 - `gazon1/pkl-kotlin-gradle-plugin` — the plugin, its documentation and its suite
-- `config/app-config/` — the AppConfig modules and the allowlist of the approved environment
+- `config/app-config/` — the AppConfig modules; the declaration of the environment inputs is in `shared/build.gradle.kts`
 - `config/test-fixtures/app-config/` — the policy fixtures and their expectations
 - `docs/decisions/2026-12-28-the-pkl-codegen-is-an-external-plugin.md` — the ownership
 - `docs/decisions/2026-12-21-the-pkl-pipeline-runs-no-python.md` — the decision
 - `docs/decisions/2026-12-21-the-checkouts-own-file-is-a-channel-of-the-build.md` — the channel of the checkout's own file
 - `docs/decisions/2026-12-20-the-pkl-codegen-is-a-gradle-plugin.md` — the extraction
 - `docs/decisions/2026-12-16-the-pkl-app-config-boundary.md` — the boundary of the configuration
+- `docs/decisions/2026-12-28-the-appconfig-environment-inputs-are-declared-explicitly.md` — the declaration of the environment inputs
 - `shared/build.gradle.kts` — the consumer of the plugin
