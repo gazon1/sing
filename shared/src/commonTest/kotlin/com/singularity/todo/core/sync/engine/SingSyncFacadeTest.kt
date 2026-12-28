@@ -98,17 +98,22 @@ class SingSyncFacadeTest {
         }
 
     /**
-     * A claim released without a settlement keeps its identity and stays queued, so
-     * the facade counts it the way it counts a record that is retried: it is not
-     * done, and it is still waiting.
+     * A released claim is not a counter.
      *
-     * The engine of today reports no released claim at all - it always settles or
-     * releases before it counts - but the field is part of its summary, and a
-     * translation that dropped it would say "nothing was left behind" about records
-     * that were left behind.
+     * The engine's `releasedClaims` is not a measurement: every construction site
+     * of the engine's summary sets it to zero, including the paths that lose the
+     * scope and release the claims in the `finally` of the lease-guarded run. So a
+     * non-zero value in the field says nothing about how many claims were released -
+     * and the facade may not read it as a number.
+     *
+     * Reading it as one would say that records failed that the server never
+     * refused, and it would say that a number of pending records is exact when one
+     * of its two sources is not measured at all. So the field is not counted: the
+     * failure count is the count the engine measures, and the number of the records
+     * that are still queued stays unknown.
      */
     @Test
-    fun `a released claim is neither done nor gone`() =
+    fun `a released claim is not counted as a failure`() =
         runTest {
             val facade =
                 SingSyncFacade {
@@ -131,17 +136,25 @@ class SingSyncFacadeTest {
             val ran = outcome as SingSyncOutcome.Ran
             assertEquals(3, ran.push?.processed)
             assertEquals(1, ran.push?.succeeded)
-            assertEquals(2, ran.push?.failed)
-            assertEquals(2, ran.push?.pending)
+            assertEquals(
+                1,
+                ran.push?.failed,
+                "the facade counted the claims the engine does not report as failures",
+            )
             assertEquals(0, ran.push?.discarded)
+            assertNull(
+                ran.push?.pending,
+                "the facade answered with an exact number of pending records while one of " +
+                    "its two sources is not measured",
+            )
         }
 
     /**
-     * A zero the engine reports is a zero the facade passes on: it adds nothing of
-     * its own to the counts, and the counts are the engine's own arithmetic.
+     * The counts the engine measures are the counts the facade passes on: it adds
+     * nothing of its own to them, and they are the engine's own arithmetic.
      */
     @Test
-    fun `a measured zero of released claims changes nothing`() =
+    fun `the counts the engine measures are passed on`() =
         runTest {
             val facade =
                 SingSyncFacade {
@@ -163,7 +176,8 @@ class SingSyncFacadeTest {
 
             val ran = outcome as SingSyncOutcome.Ran
             assertEquals(1, ran.push?.failed)
-            assertEquals(1, ran.push?.pending)
+            assertEquals(2, ran.push?.succeeded)
+            assertEquals(3, ran.push?.processed)
         }
 
     /**
@@ -204,20 +218,21 @@ class SingSyncFacadeTest {
                 ran.push?.failed,
                 "the facade counted the claims the engine does not report",
             )
-            assertEquals(
-                0,
+            assertNull(
                 ran.push?.pending,
-                "the facade counted the claims the engine does not report",
+                "the facade answered with an exact number of pending records while one of " +
+                    "its two sources is not measured",
             )
         }
 
     /**
      * The engine's summary reports no lost race and no superseded patch, and the
      * facade does not invent them: a conflict the engine settles is visible in the
-     * diagnostics, not as a number the app made up.
+     * diagnostics, not as a number the app made up. A missing number is not a zero -
+     * a zero would say that nothing was lost, and the engine never said that.
      */
     @Test
-    fun `the counts the engine does not report stay at zero`() =
+    fun `the counts the engine does not report stay unknown`() =
         runTest {
             val facade =
                 SingSyncFacade {
@@ -231,8 +246,8 @@ class SingSyncFacadeTest {
             val outcome = facade.syncOnce()
 
             val ran = outcome as SingSyncOutcome.Ran
-            assertEquals(0, ran.push?.lost)
-            assertEquals(0, ran.push?.superseded)
+            assertNull(ran.push?.lost)
+            assertNull(ran.push?.superseded)
         }
 
     /**

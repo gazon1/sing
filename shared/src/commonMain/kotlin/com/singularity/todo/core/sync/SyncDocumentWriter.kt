@@ -485,6 +485,18 @@ internal class SyncDocumentWriter(
      * that namespace at all — and it is a refusal, not a redirection: it never sends
      * a delete to another namespace.
      *
+     * ## The delete of an event queues nothing
+     *
+     * This is the apply of a delete that **arrived**: the server's own event, and
+     * not the user's action. The server already holds the delete, so a patch queued
+     * on the way in would travel back as an echo of it under a new identity — the
+     * account would see a change that nobody asked for, and every delivery of the
+     * event would make another one. The namespace-bound delete therefore changes the
+     * local state of the namespace and stops there.
+     *
+     * The user's own delete is a different operation: it announces itself to the
+     * server, and it queues its patch exactly as it always did.
+     *
      * @param scope the scope the event was accepted for.
      */
     suspend fun deleteInScope(
