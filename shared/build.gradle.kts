@@ -585,7 +585,22 @@ kotlin {
 
         // The ADK wire tests use the JDK loopback HTTP server. Run the same suite
         // against both the JVM and the Android host compilation of the adapter.
-        getByName("androidHostTest").kotlin.srcDir("src/jvmTest/kotlin/com/singularity/todo/core/adk")
+        //
+        // The four classes below are excluded: they are the JVM lane's unit and
+        // component classes, and the Android lane owns only the contracts of the
+        // Android artifact. Compiling them here would put the JVM lane's doubles
+        // (the mock HTTP engine of `AdkModelCatalogTest`) on the Android classpath
+        // for a lane that never runs them -- the include list below does not name
+        // them -- and would say that the Android artifact is what they check.
+        getByName("androidHostTest").kotlin.apply {
+            srcDir("src/jvmTest/kotlin/com/singularity/todo/core/adk")
+            exclude(
+                "**/AdkToolSetTest.kt",
+                "**/AgentTurnDiagnosticsTest.kt",
+                "**/AdkModelCatalogTest.kt",
+                "**/AdkCompletionPortTest.kt",
+            )
+        }
 
         // The graph prototype's scenarios, on the phone. The graph lives in
         // `jvmAndroidMain`, so the phone's device-test compilation cannot see a copy of it

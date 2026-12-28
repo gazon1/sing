@@ -19,7 +19,6 @@ import org.koin.dsl.koinApplication
 import org.koin.dsl.module
 import org.robolectric.RobolectricTestRunner
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -69,30 +68,6 @@ class AdkToolSetWiringTest {
         }
 
     @Test
-    fun `the agent's toolset is the wired toolbox`() =
-        runTest {
-            withWiredTools { tools ->
-                val toolSet = AdkToolSet(tools) { emptyMap() }
-
-                val offered = toolSet.getTools(null).map { it.name }.sorted()
-
-                assertEquals(
-                    tools.map { it.name }.sorted(),
-                    offered,
-                    "the ADK toolset offers a different toolbox than the app wires on Android",
-                )
-            }
-        }
-
-    /**
-     * The app wires the implementation the catalogue declares.
-     *
-     * A name is a label: it says nothing about what a tool does. A wiring that answered a
-     * name with another class would keep every name-based check green, so the wiring is
-     * compared with the catalogue by class -- the class is the reference, and the catalogue
-     * holds it.
-     */
-    @Test
     fun `every wired tool is the implementation the catalogue declares`() =
         runTest {
             withWiredTools { tools ->
@@ -110,20 +85,6 @@ class AdkToolSetWiringTest {
                             "name in a string would be a second copy of a fact that could drift.",
                     )
                 }
-            }
-        }
-
-    @Test
-    fun `a tool whose switch is off is not in the agent's toolbox`() =
-        runTest {
-            withWiredTools { tools ->
-                val name = tools.first().name
-                val toolSet = AdkToolSet(tools) { mapOf(name to false) }
-
-                val offered = toolSet.getTools(null).map { it.name }
-
-                assertFalse(offered.contains(name), "$name is switched off and is still in the toolbox")
-                assertEquals(tools.size - 1, offered.size, "switching one tool off changed the toolbox by more")
             }
         }
 

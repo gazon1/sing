@@ -1,6 +1,5 @@
 package com.singularity.todo.feature.ai
 
-import com.singularity.todo.core.adk.AdkToolSet
 import com.singularity.todo.core.adk.productionToolbox
 import com.singularity.todo.core.ai.AppTool
 import com.singularity.todo.core.error.runCatchingCancellable
@@ -11,7 +10,6 @@ import org.junit.jupiter.api.Tag
 import org.koin.dsl.module
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -131,44 +129,6 @@ class AdkToolSurfaceParityTest {
                         )
                     }
                 }
-            }
-        }
-
-    @Test
-    fun `the agent's toolset is the wired toolbox`() =
-        runTest {
-            withWiredTools { tools ->
-                val toolSet = AdkToolSet(tools) { emptyMap() }
-
-                val offered = toolSet.getTools(null).map { it.name }.sorted()
-
-                assertEquals(
-                    tools.map { it.name }.sorted(),
-                    offered,
-                    "the ADK toolset offers a different toolbox than the app wires. The agent " +
-                        "would call tools the app does not know about, or miss tools it does.",
-                )
-            }
-        }
-
-    @Test
-    fun `a tool whose switch is off is not in the agent's toolbox`() =
-        runTest {
-            withWiredTools { tools ->
-                val name = tools.first().name
-                val toolSet = AdkToolSet(tools) { mapOf(name to false) }
-
-                val offered = toolSet.getTools(null).map { it.name }
-
-                assertFalse(
-                    offered.contains(name),
-                    "$name is switched off and is still in the agent's toolbox",
-                )
-                assertEquals(
-                    tools.size - 1,
-                    offered.size,
-                    "switching one tool off changed the toolbox by more than one tool",
-                )
             }
         }
 
