@@ -1,7 +1,10 @@
 package com.singularity.todo.core.linkpreview
 
 import co.touchlab.kermit.Logger
-import com.singularity.todo.core.error.runCatchingCancellable
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import okio.Buffer
 import okio.FileSystem
 import okio.IOException
@@ -35,6 +38,10 @@ import okio.Sink
  * A write is finished only when the file is closed. The close is part of the write,
  * not a formality after it: a close that fails means the bytes are not safely on
  * disk, so the write failed and the image may not be published.
+ *
+ * A write that is cancelled is a failed write as well: the file it left behind
+ * belongs to nobody, so it is removed on the way out, and the cancellation reaches
+ * the caller as a cancellation rather than as an ordinary error.
  */
 class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val directory: Path) : PreviewImageStorage {
     private val log: Logger = Logger.withTag("PreviewImageStorage")
@@ -54,26 +61,62 @@ class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val di
      * @return `false` when the id was already taken: nothing was written, and the
      *   file that is there was not touched.
      *
-     * Not a suspending function on purpose: it suspends nothing, and a function that
-     * catches an [IOException] without the ceremony of a cancellation rethrow is one
-     * the house rule about swallowed cancellation has no reason to touch.
+     * A write that is cancelled is a write that failed: the file it left behind
+     * belongs to nobody, and it is removed before the cancellation goes on its way.
+     * The cancellation itself is the failure the caller hears — it is not turned
+     * into an ordinary error, and it is not swallowed by the cleanup.
      */
-    private fun writeTo(
+    private suspend fun writeTo(
         path: Path,
         bytes: ByteArray,
     ): Boolean {
+        // A write that is cancelled before it starts must not start: the file it
+        // would leave behind is a file nobody publishes and nobody cleans up.
+        currentCoroutineContext().ensureActive()
         val sink = openSink(path) ?: return false
+        // The write itself, with the cleanup that belongs to it, lives in a
+        // function that is not a suspend function: a cancellation that ends the
+        // write is a failed write, and the file it left behind is removed there
+        // — before the cancellation goes on its way to the caller.
+        writeBytes(sink, path, bytes, currentCoroutineContext()[Job])
+        return true
+    }
+
+    /**
+     * Writes the bytes into [sink], closes it, and leaves nothing behind when the
+     * write failed.
+     *
+     * The sink is closed by `use`, and a close that fails is a failed write: the
+     * bytes are not safely on disk, so the image may not be published. When the
+     * write itself failed, the close failure is kept beside it and the write's own
+     * failure is the one that is reported.
+     *
+     * [job] is the job of the caller, and it is asked about the cancellation after
+     * the bytes are on the disk: a write that was cancelled while the bytes were
+     * on their way leaves a file that no entry will ever name.
+     */
+    private fun writeBytes(
+        sink: Sink,
+        path: Path,
+        bytes: ByteArray,
+        job: Job?,
+    ) {
         try {
-            // The sink is closed by `use`, and a close that fails is a failed
-            // write: the bytes are not safely on disk, so the image may not be
-            // published. When the write itself failed, the close failure is kept
-            // beside it and the write's own failure is the one that is reported.
             sink.use { target ->
                 // Okio's `Sink` writes from a `Buffer`; the bytes are put in one first.
                 val buffer = Buffer().apply { write(bytes) }
                 target.write(buffer, buffer.size)
                 target.flush()
             }
+            // The bytes are on the disk, but nobody is there to publish them: a
+            // cancelled write leaves a file that no entry will ever name.
+            job?.ensureActive()
+        } catch (cancelled: CancellationException) {
+            // A cancelled write is a failed write. The cancellation is not an
+            // ordinary error and it is not swallowed: the caller hears it as a
+            // cancellation, after the file it left behind has been removed.
+            cleanupPartial(path, cancelled)
+            throw cancelled
         } catch (failure: IOException) {
             // A file that was not closed cleanly is an orphan with a name nobody
             // will look up. It is removed here rather than left for the reconciler
@@ -81,7 +124,6 @@ class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val di
             cleanupPartial(path, failure)
             throw failure
         }
-        return true
     }
 
     /**
@@ -108,19 +150,42 @@ class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val di
      * well is written down and attached to that failure — the file stays for the
      * reconciler to find on the next start, and the reason the write failed is not
      * lost under the reason the cleanup failed.
+     *
+     * The cleanup never replaces the failure it is cleaning up after: the caller
+     * hears why the write failed, and the reason the cleanup failed rides beside it.
+     *
+     * The delete is a blocking call on a file that is already closed, so a
+     * cancellation cannot interrupt it: the attempt is made even when the failure
+     * that got us here is a cancellation.
      */
     private fun cleanupPartial(
         path: Path,
         failure: Throwable,
     ) {
-        runCatchingCancellable { fileSystem.delete(path, mustExist = false) }
-            .onFailure { cleanupFailure ->
-                // The partial file stays; the reconciler finds it by name on the
-                // next start. The failure is written down rather than dropped —
-                // a file nobody cleans up is a file nobody knows about.
-                log.w(cleanupFailure) { "A partial preview image could not be deleted" }
-                failure.addSuppressed(cleanupFailure)
-            }
+        try {
+            fileSystem.delete(path, mustExist = false)
+        } catch (cleanupFailure: IOException) {
+            reportCleanupFailure(failure, cleanupFailure)
+        } catch (cleanupFailure: RuntimeException) {
+            reportCleanupFailure(failure, cleanupFailure)
+        }
+    }
+
+    /**
+     * Writes down a cleanup that failed and hangs it beside the failure it was
+     * cleaning up after.
+     *
+     * The partial file stays; the reconciler finds it by name on the next start.
+     * The failure is written down rather than dropped — a file nobody cleans up is
+     * a file nobody knows about — and it rides beside the write failure rather than
+     * replacing it.
+     */
+    private fun reportCleanupFailure(
+        failure: Throwable,
+        cleanupFailure: Throwable,
+    ) {
+        log.w(cleanupFailure) { "A partial preview image could not be deleted" }
+        failure.addSuppressed(cleanupFailure)
     }
 
     override suspend fun delete(imageId: String): Boolean {

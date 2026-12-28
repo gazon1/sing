@@ -2,7 +2,12 @@
 
 package com.singularity.todo.core.linkpreview
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
+import okio.Buffer
 import okio.FileSystem
 import okio.ForwardingFileSystem
 import okio.ForwardingSink
@@ -163,6 +168,67 @@ class OkioPreviewImageStorageTest {
                 "the refused write changed the file",
             )
         }
+
+    @Test
+    fun `a write that is cancelled is a failed write and leaves nothing behind`() =
+        runTest {
+            val sut =
+                storage(FaultInjectingFileSystem(failCloseWith = CancellationException("the write was cancelled")))
+
+            val failure = assertFailsWith<CancellationException> { sut.write("img-1", byteArrayOf(1, 2, 3)) }
+
+            assertEquals("the write was cancelled", failure.message)
+            assertFalse(sut.exists("img-1"), "a cancelled write must leave no file behind")
+        }
+
+    @Test
+    fun `a cleanup that fails does not hide the cancellation`() =
+        runTest {
+            val sut =
+                storage(
+                    FaultInjectingFileSystem(
+                        failCloseWith = CancellationException("the write was cancelled"),
+                        failDelete = true,
+                    ),
+                )
+
+            val failure = assertFailsWith<CancellationException> { sut.write("img-1", byteArrayOf(1, 2, 3)) }
+
+            assertEquals("the write was cancelled", failure.message, "the cancellation is the failure the caller hears")
+            assertEquals(
+                listOf("the file could not be deleted"),
+                failure.suppressed.map { it.message },
+                "the cleanup failure belongs to the write failure, not over it",
+            )
+            assertTrue(sut.exists("img-1"), "the file stays for the reconciler to find")
+        }
+
+    @Test
+    fun `a write whose coroutine is cancelled mid-write leaves nothing behind`() =
+        runTest {
+            val job = Job()
+            val scope = CoroutineScope(coroutineContext + job)
+            val sut =
+                storage(
+                    FaultInjectingFileSystem(
+                        onWrite = { job.cancel(CancellationException("the write was cancelled")) },
+                    ),
+                )
+
+            val failure =
+                assertFailsWith<CancellationException> {
+                    scope
+                        .async {
+                            sut.write(
+                                "img-1",
+                                byteArrayOf(1, 2, 3),
+                            )
+                        }.await()
+                }
+
+            assertEquals("the write was cancelled", failure.message, "the cancellation is the failure the caller hears")
+            assertFalse(sut.exists("img-1"), "a cancelled write must leave no file behind")
+        }
 }
 
 /**
@@ -177,19 +243,34 @@ class OkioPreviewImageStorageTest {
 private class FaultInjectingFileSystem(
     private val failClose: Boolean = false,
     private val failDelete: Boolean = false,
+    private val failCloseWith: Throwable? = null,
+    private val onWrite: (() -> Unit)? = null,
 ) : ForwardingFileSystem(FileSystem.SYSTEM) {
     override fun sink(
         file: Path,
         mustCreate: Boolean,
     ): Sink {
         val sink = super.sink(file, mustCreate)
-        if (!failClose) return sink
+        val closeFailure = failCloseWith ?: if (failClose) IOException("the sink could not be closed") else null
+        val onWrite = onWrite
+        if (closeFailure == null && onWrite == null) return sink
         return object : ForwardingSink(sink) {
+            override fun write(
+                source: Buffer,
+                byteCount: Long,
+            ) {
+                // The write happens, and the world changes under it: the caller
+                // is cancelled while the bytes are on their way to the disk.
+                onWrite?.invoke()
+                super.write(source, byteCount)
+            }
+
             override fun close() {
                 // The bytes are on disk and the file is closed; the close is what
                 // says no, and the caller has to hear it.
                 super.close()
-                throw IOException("the sink could not be closed")
+                val failure = closeFailure ?: return
+                throw failure
             }
         }
     }
