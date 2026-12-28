@@ -1,11 +1,16 @@
 package com.singularity.todo.core.sync.engine
 
+import androidx.room3.withWriteTransaction
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.ObservingDriver
+import com.singularity.todo.core.database.WriteTransactionProbe
 import com.singularity.todo.core.sync.SyncShadowEntity
 import io.github.gazon1.syncengine.contract.SyncShadowConfirmation
 import io.github.gazon1.syncengine.contract.SyncShadowConfirmationOutcome
 import io.github.gazon1.syncengine.contract.SyncValue
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.AfterTest
@@ -15,6 +20,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * What a pull confirmation does to the confirmed state of a shadow.
@@ -242,6 +249,58 @@ class RoomSyncConfirmPulledDocumentTest {
 
             assertEquals(3L, storage.loadShadow(mine, "task", "doc-1")?.confirmedVersion)
             assertEquals(8L, storage.loadShadow(theirs, "task", "doc-1")?.confirmedVersion)
+        }
+
+    @Test
+    fun `a competing confirmation keeps the version and pending mutation committed by the first writer`() =
+        runTest {
+            DatabaseTestFixture.onDisk().use { disk ->
+                val firstDatabase = disk.database()
+                firstDatabase.profileDao().upsert(profileRow(PROFILE))
+                val firstLeases = SyncScopeLeaseIssuer(firstDatabase.syncStateDao())
+                val scope = engineScope()
+                val lease = assertNotNull(firstLeases.mint(scope))
+                val firstStorage = RoomSyncStorage(firstDatabase, firstLeases)
+                val probe = WriteTransactionProbe()
+                val otherDatabase = disk.anotherInstance(driver = ObservingDriver(disk.driver(), probe))
+                assertNotNull(otherDatabase.profileDao().getById(PROFILE))
+                probe.arm()
+                val otherStorage = RoomSyncStorage(otherDatabase, SyncScopeLeaseIssuer(otherDatabase.syncStateDao()))
+                val pendingFields = mapOf("title" to SyncValue.Text("uncommitted local edit"))
+
+                val delayed =
+                    firstDatabase.withWriteTransaction {
+                        firstStorage.enqueueWithShadow(
+                            engineOutbox(scope, enginePatch("new-marker")),
+                            engineShadow(scope, inFlightPatchId = "new-marker", inFlightFields = pendingFields),
+                        )
+                        assertEquals(
+                            SyncShadowConfirmationOutcome.Confirmed,
+                            firstStorage.confirmPulledDocument(
+                                scope,
+                                confirmation(version = 9, title = "newer"),
+                                lease,
+                            ),
+                        )
+                        async(start = CoroutineStart.UNDISPATCHED) {
+                            otherStorage.confirmPulledDocument(
+                                scope,
+                                confirmation(version = 3, title = "older"),
+                                lease,
+                            )
+                        }.also {
+                            probe.await()
+                            assertTrue(probe.awaitNativeStep(2.seconds, 10.milliseconds), probe.contentionDiagnostic())
+                        }
+                    }
+
+                assertEquals(SyncShadowConfirmationOutcome.Superseded, delayed.await())
+                val confirmed = assertNotNull(otherStorage.loadShadow(scope, "task", "doc-1"))
+                assertEquals(9L, confirmed.confirmedVersion)
+                assertEquals(mapOf("title" to SyncValue.Text("newer")), confirmed.confirmedFields)
+                assertEquals("new-marker", confirmed.inFlightPatchId)
+                assertEquals(pendingFields, confirmed.inFlightFields)
+            }
         }
 
     private fun confirmation(
