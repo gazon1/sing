@@ -107,6 +107,23 @@ class CommandScopeHolder {
         get() = (global + surface).toImmutableList()
 
     /**
+     * The action of this key, the screen on top first.
+     *
+     * A key may be offered by more than one publisher: the app offers a
+     * command of its own, and the screen on top may offer the same key with
+     * its own payload bound to it. The screen on top is the screen the person
+     * is on, and its action is the one that carries what the command acts
+     * on — so the action of the screen on top is the one that runs. This is
+     * the rule the holder already follows for the commands it offers: the
+     * screen on top wins over the app-wide command.
+     *
+     * The key is the identity of the command, and it is matched by its
+     * identity and not by its name: two keys that carry the same name are
+     * two commands, and only the key says which of them is meant.
+     */
+    internal fun actionFor(key: CommandKey<*>): CommandAction<*>? = (surface + global).firstOrNull { it.key === key }
+
+    /**
      * Every command that can be run right now, as a list of commands sees it.
      *
      * The palette draws this and searches in it. The projection carries no

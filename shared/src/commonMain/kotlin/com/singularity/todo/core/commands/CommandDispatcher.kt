@@ -21,9 +21,12 @@ class CommandDispatcher(private val scope: CommandScopeHolder) {
      *
      * The key is the identity of the command, so the command is found by the
      * key itself and not by its name: two commands that carry the same name
-     * are two commands, and only the key tells them apart.
+     * are two commands, and only the key tells them apart. A key that is
+     * offered by more than one publisher is offered by the screen on top
+     * first — the screen the person is on wins over the app-wide command,
+     * the way it wins in the list of commands that are on offer.
      */
-    fun find(key: CommandKey<*>): CommandAction<*>? = scope.actions.firstOrNull { it.key === key }
+    fun find(key: CommandKey<*>): CommandAction<*>? = scope.actionFor(key)
 
     /**
      * Runs the command of this key with the payload the screen bound to it.
@@ -54,7 +57,7 @@ class CommandDispatcher(private val scope: CommandScopeHolder) {
         key: CommandKey<P>,
         payload: P,
     ): Boolean {
-        val action = scope.actions.firstOrNull { it.key === key } ?: return false
+        val action = scope.actionFor(key) ?: return false
         return action.executeWith(payload)
     }
 }

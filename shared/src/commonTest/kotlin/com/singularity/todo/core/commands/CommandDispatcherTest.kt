@@ -192,6 +192,44 @@ class CommandDispatcherTest {
     }
 
     @Test
+    fun the_action_of_the_screen_on_top_runs_when_the_key_is_offered_twice() {
+        var appWide = false
+        var onScreen = false
+        // The same key offered by the app and by the screen on top: the
+        // screen the person is on is the one that carries what the command
+        // acts on, so its action is the one that runs — the same rule the
+        // holder follows for the commands it offers.
+        val key = CommandKey<NoPayload>(CommandId("task.toggleComplete"))
+        val scope = CommandScopeHolder()
+        scope.publishGlobal(
+            listOf(
+                commandAction(
+                    key = key,
+                    title = "Complete task",
+                    handler = { appWide = true },
+                ),
+            ),
+        )
+        scope.publish(
+            Any(),
+            listOf(
+                commandAction(
+                    key = key,
+                    title = "Complete task",
+                    handler = { onScreen = true },
+                ),
+            ),
+            ScreenOrder(listOf(0)),
+        )
+        val dispatcher = CommandDispatcher(scope)
+
+        assertTrue(dispatcher.execute(key))
+
+        assertTrue(onScreen, "the action of the screen on top runs")
+        assertFalse(appWide, "the app-wide action of the same key does not run")
+    }
+
+    @Test
     fun the_screen_on_top_answers_for_the_one_underneath_it() {
         val scope = CommandScopeHolder()
         val under = Any()
