@@ -13,9 +13,13 @@ import com.singularity.todo.core.sync.engine.RoomSyncStorage
 import com.singularity.todo.core.sync.engine.SyncDocumentScopeResolver
 import com.singularity.todo.core.sync.engine.SyncScopeLeaseIssuer
 import com.singularity.todo.testing.InstrumentedTestBase
+import io.github.gazon1.syncengine.contract.DeadLetterKind
 import io.github.gazon1.syncengine.contract.HlcTimestamp
 import io.github.gazon1.syncengine.contract.PatchOperation
+import io.github.gazon1.syncengine.contract.PushOutcome
 import io.github.gazon1.syncengine.contract.SyncCursor
+import io.github.gazon1.syncengine.contract.SyncDeadLetterRecord
+import io.github.gazon1.syncengine.contract.SyncInFlightMarker
 import io.github.gazon1.syncengine.contract.SyncOutboxRecord
 import io.github.gazon1.syncengine.contract.SyncPatch
 import io.github.gazon1.syncengine.contract.SyncScope
@@ -118,6 +122,76 @@ class AndroidRoomSyncAdapterTest : InstrumentedTestBase() {
             }
         }
 
+    @Test
+    fun profileCycleSettlesOnlyItsClaimedRowsAndShelvesInTheirOriginalScope() =
+        runBlocking {
+            withDatabase { db ->
+                val leases = SyncScopeLeaseIssuer(db.syncStateDao())
+                val storage = RoomSyncStorage(db, leases)
+                val foreignScope = accountScope.copy(ownerId = "another-owner")
+                val foreignPatch = "foreign-patch"
+                val replacementPatch = "replacement-patch"
+                storage.enqueueWithShadow(outbox(accountScope), shadow(accountScope))
+                storage.enqueueWithShadow(
+                    outbox(foreignScope, foreignPatch),
+                    shadow(foreignScope, patchId = foreignPatch),
+                )
+                val lease = checkNotNull(leases.mint(profileScope))
+                val claimed = storage.claimOutbox(profileScope, 10, 1000L, true, lease).single()
+                assertEquals(accountScope, claimed.scope)
+                assertEquals(PATCH, claimed.patch.patchId)
+                val rejected =
+                    SyncDeadLetterRecord(
+                        accountScope,
+                        PATCH,
+                        DeadLetterKind.TERMINAL_OUTBOUND_REJECTION,
+                        "field_not_writable",
+                        1000L,
+                        "profile",
+                        DOCUMENT,
+                        1,
+                    )
+                assertTrue(storage.shelve(profileScope, rejected, lease))
+                val shelved = checkNotNull(db.syncDeadLetterDao().getByPatchId(PATCH))
+                assertEquals(accountScope.ownerId, shelved.ownerId)
+                assertEquals(accountScope.profileId, shelved.profileId)
+                assertNull(db.syncOutboxDao().getByPatchId(PATCH))
+
+                val profilePatch = "profile-patch"
+                storage.enqueueWithShadow(
+                    outbox(profileScope, profilePatch),
+                    shadow(profileScope, patchId = profilePatch),
+                )
+                assertEquals(
+                    profilePatch,
+                    storage
+                        .claimOutbox(profileScope, 10, 1000L, true, lease)
+                        .single()
+                        .patch.patchId,
+                )
+                val replacementFields = mapOf("name" to SyncValue.Text("later local edit"))
+                storage.enqueueWithShadow(
+                    outbox(profileScope, replacementPatch),
+                    shadow(profileScope, patchId = replacementPatch).copy(inFlightFields = replacementFields),
+                )
+                storage.settlePushOutcomes(
+                    profileScope,
+                    listOf(PushOutcome.Accepted(profilePatch, serverVersion = 7L)),
+                    mapOf(profilePatch to SyncInFlightMarker(profilePatch)),
+                    mapOf(profilePatch to profileScope),
+                    lease,
+                )
+
+                val shadow = checkNotNull(storage.loadShadow(profileScope, "profile", DOCUMENT))
+                assertEquals(replacementPatch, shadow.inFlightPatchId)
+                assertEquals(replacementFields, shadow.inFlightFields)
+                assertEquals(emptyMap<String, SyncValue>(), shadow.confirmedFields)
+                assertEquals(replacementPatch, db.syncOutboxDao().getByPatchId(replacementPatch)?.patchId)
+                assertEquals(foreignPatch, storage.loadShadow(foreignScope, "profile", DOCUMENT)?.inFlightPatchId)
+                assertNull(db.syncOutboxDao().getByPatchId(foreignPatch)?.claimToken)
+            }
+        }
+
     private suspend fun withDatabase(block: suspend (AppDatabase) -> Unit) {
         val context: Context = ApplicationProvider.getApplicationContext()
         val file = File.createTempFile("room-sync-", ".db", context.cacheDir)
@@ -152,14 +226,18 @@ class AndroidRoomSyncAdapterTest : InstrumentedTestBase() {
     private fun shadow(
         scope: SyncScope,
         version: Long? = null,
-    ): SyncShadowRecord = SyncShadowRecord(scope, "profile", DOCUMENT, version, emptyMap(), PATCH, pendingFields)
+        patchId: String = PATCH,
+    ): SyncShadowRecord = SyncShadowRecord(scope, "profile", DOCUMENT, version, emptyMap(), patchId, pendingFields)
 
-    private fun outbox(scope: SyncScope): SyncOutboxRecord =
+    private fun outbox(
+        scope: SyncScope,
+        patchId: String = PATCH,
+    ): SyncOutboxRecord =
         SyncOutboxRecord(
             scope = scope,
             patch =
                 SyncPatch(
-                    patchId = PATCH,
+                    patchId = patchId,
                     documentType = "profile",
                     documentId = DOCUMENT,
                     baseVersion = null,
