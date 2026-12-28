@@ -124,8 +124,7 @@ internal class AdkBoundaryWorld(val user: UserId = TestUsers.DEFAULT) {
      *
      * One entity at a time, and the rows as the domain holds them: the title, the
      * priority, the tags, the timestamps -- every field there is, without a snapshot
-     * of its own. A test that wants to know that a tool wrote nothing asks for the
-     * rows of the entity the tool could have written to, before and after.
+     * of its own.
      */
     suspend fun rows(entity: Entity): Map<String, Any> =
         when (entity) {
@@ -146,6 +145,17 @@ internal class AdkBoundaryWorld(val user: UserId = TestUsers.DEFAULT) {
                 tags.observeAll().first().associateBy { it.id.value }
             }
         }
+
+    /**
+     * The user's data as a whole: every row of every entity, matched by id.
+     *
+     * The promise a proposal-gated tool makes is about all of the user's data, not
+     * about the one kind of row the tool was asked to change: a tool that proposes a
+     * task and writes a note has written. So the whole of it is what a test compares,
+     * before and after the call -- the rows as the domain holds them, without a
+     * serialization of their own.
+     */
+    suspend fun snapshot(): Map<Entity, Map<String, Any>> = Entity.entries.associateWith { rows(it) }
 
     /** The titles of the tasks the user has. */
     fun taskTitles(): List<String> =
@@ -199,7 +209,7 @@ internal class AdkBoundaryWorld(val user: UserId = TestUsers.DEFAULT) {
  * The entities the tools write to.
  *
  * A tool proposes a change of one kind of row; these are the kinds of row there
- * are. A test names the one a tool could have touched, and looks at that one.
+ * are. A test that asks "did this tool write anything?" looks at all of them.
  */
 internal enum class Entity {
     TASKS,

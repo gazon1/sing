@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.reflect.KClass
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 
 /**
@@ -45,16 +46,13 @@ class AdkToolProposalBoundaryTest {
     /**
      * One proposal-gated tool of the catalogue, and the call that makes it propose.
      *
-     * @property entity the kind of row the tool can write to. It is the only kind this
-     *   test looks at: a tool that proposes a change of tasks and writes a note instead
-     *   would write a row of another kind, and the check has to be about the row the
-     *   tool is about.
+     * The tool writes nothing, so the kind of row it is about is not named here: the
+     * check is about the whole of the user's data.
      */
     private class Scenario(
         val name: String,
         val args: (AdkBoundaryWorld) -> Map<String, Any?>,
         val kind: KClass<out ProposalItemKind>,
-        val entity: Entity,
         val items: Int = 1,
         val summary: String? = null,
     )
@@ -75,21 +73,18 @@ class AdkToolProposalBoundaryTest {
                 name = "create_task",
                 args = { mapOf("title" to "Buy milk") },
                 kind = ProposalItemKind.CreateTask::class,
-                entity = Entity.TASKS,
                 summary = "Buy milk",
             ),
             Scenario(
                 name = "update_task",
                 args = { mapOf("taskId" to it.task.id.value, "title" to "Renamed task") },
                 kind = ProposalItemKind.SetTaskField::class,
-                entity = Entity.TASKS,
                 summary = "Renamed task",
             ),
             Scenario(
                 name = "delete_task",
                 args = { mapOf("taskId" to it.task.id.value) },
                 kind = ProposalItemKind.DeleteTask::class,
-                entity = Entity.TASKS,
             ),
             Scenario(
                 name = "write_task_proposal",
@@ -101,14 +96,12 @@ class AdkToolProposalBoundaryTest {
                     )
                 },
                 kind = ProposalItemKind.SetTaskField::class,
-                entity = Entity.TASKS,
                 summary = "Renamed task",
             ),
             Scenario(
                 name = "decompose_and_create",
                 args = { mapOf("title" to "Plan the week") },
                 kind = ProposalItemKind.CreateTask::class,
-                entity = Entity.TASKS,
                 items = 2,
                 summary = "Buy milk",
             ),
@@ -121,21 +114,18 @@ class AdkToolProposalBoundaryTest {
                 name = "create_project",
                 args = { mapOf("name" to "Kitchen") },
                 kind = ProposalItemKind.CreateProject::class,
-                entity = Entity.PROJECTS,
                 summary = "Kitchen",
             ),
             Scenario(
                 name = "update_project",
                 args = { mapOf("projectId" to it.project.id.value, "name" to "Renamed project") },
                 kind = ProposalItemKind.SetProjectField::class,
-                entity = Entity.PROJECTS,
                 summary = "Renamed project",
             ),
             Scenario(
                 name = "delete_project",
                 args = { mapOf("projectId" to it.project.id.value) },
                 kind = ProposalItemKind.DeleteProject::class,
-                entity = Entity.PROJECTS,
             ),
         )
 
@@ -146,21 +136,18 @@ class AdkToolProposalBoundaryTest {
                 name = "create_note",
                 args = { mapOf("title" to "Agenda") },
                 kind = ProposalItemKind.CreateNote::class,
-                entity = Entity.NOTES,
                 summary = "Agenda",
             ),
             Scenario(
                 name = "update_note",
                 args = { mapOf("noteId" to it.note.id.value, "title" to "Renamed note") },
                 kind = ProposalItemKind.SetNoteFields::class,
-                entity = Entity.NOTES,
                 summary = "Renamed note",
             ),
             Scenario(
                 name = "delete_note",
                 args = { mapOf("noteId" to it.note.id.value) },
                 kind = ProposalItemKind.DeleteNote::class,
-                entity = Entity.NOTES,
             ),
         )
 
@@ -171,14 +158,12 @@ class AdkToolProposalBoundaryTest {
                 name = "create_tag",
                 args = { mapOf("name" to "errand") },
                 kind = ProposalItemKind.CreateTag::class,
-                entity = Entity.TAGS,
                 summary = "errand",
             ),
             Scenario(
                 name = "delete_tag",
                 args = { mapOf("tagId" to it.tag.id.value) },
                 kind = ProposalItemKind.DeleteTag::class,
-                entity = Entity.TAGS,
             ),
         )
 
@@ -219,7 +204,7 @@ class AdkToolProposalBoundaryTest {
      * - the change waits for the user -- a tool that decides by itself has taken the
      *   decision away from the person whose data it is;
      * - the user's data is whole and unchanged -- a change nobody agreed to is a write,
-     *   and the rows of the entity the tool is about are what say that it did not happen.
+     *   and every row of the user's data is what says that it did not happen.
      */
     @Test
     fun `every proposal-gated tool proposes its change and writes nothing`() =
@@ -229,7 +214,7 @@ class AdkToolProposalBoundaryTest {
                 world.seed()
                 withProductionToolbox(world) { toolbox ->
                     val tool = toolbox.tool(scenario.name)
-                    val before = world.rows(scenario.entity)
+                    val before = world.snapshot()
                     val beforeIds =
                         world.proposals
                             .watchWaitingProposals()
@@ -284,11 +269,57 @@ class AdkToolProposalBoundaryTest {
                     )
                     assertEquals(
                         before,
-                        world.rows(scenario.entity),
-                        "${scenario.name} changed the ${scenario.entity} of the user. A change " +
-                            "nobody agreed to is not a proposal, it is a write.",
+                        world.snapshot(),
+                        "${scenario.name} changed the data of the user. A change nobody " +
+                            "agreed to is not a proposal, it is a write -- and it counts " +
+                            "whatever kind of row it touched.",
                     )
                 }
+            }
+        }
+
+    /**
+     * The comparison is over the whole of the user's data, so a write into any kind of
+     * row is seen.
+     *
+     * The promise is not about the one kind of row a tool was asked to change: a tool
+     * that proposes a task and writes a note has written, and a comparison that looked
+     * at the tasks alone would have stayed green. This test writes into each kind of
+     * row in turn and asks the comparison to see it -- so the promise cannot be narrowed
+     * back to one entity without this test saying so.
+     */
+    @Test
+    fun `a write into any kind of row is seen`() =
+        runTest {
+            val writes: List<Pair<Entity, suspend (AdkBoundaryWorld) -> Unit>> =
+                listOf(
+                    Entity.TASKS to { world: AdkBoundaryWorld ->
+                        world.tasks.seed(world.task.copy(title = "Written behind the proposal's back"))
+                    },
+                    Entity.NOTES to { world: AdkBoundaryWorld ->
+                        world.notes.add(world.note.copy(title = "Written behind the proposal's back"))
+                    },
+                    Entity.PROJECTS to { world: AdkBoundaryWorld ->
+                        world.projects.add(world.project.copy(name = "Written behind the proposal's back"))
+                    },
+                    Entity.TAGS to { world: AdkBoundaryWorld ->
+                        world.tags.add(world.tag.copy(name = "Written behind the proposal's back"))
+                    },
+                )
+
+            for ((entity, write) in writes) {
+                val world = AdkBoundaryWorld()
+                world.seed()
+                val before = world.snapshot()
+
+                write(world)
+
+                assertNotEquals(
+                    before,
+                    world.snapshot(),
+                    "the comparison did not see the write into the $entity of the user. A " +
+                        "write that the comparison cannot see is a write that ships.",
+                )
             }
         }
 }
