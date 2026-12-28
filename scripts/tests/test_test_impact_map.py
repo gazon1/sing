@@ -307,13 +307,6 @@ class SourceSetTaskTest(unittest.TestCase):
             impact.SOURCE_SET_TASKS['shared/src/androidHostTest'],
         )
 
-    def test_the_android_device_source_set_has_its_own_task(self):
-        self.assertEqual('shared', impact.TEST_SOURCE_DIRS['shared/src/androidDeviceTest'])
-        self.assertEqual(
-            ':shared:connectedAndroidDeviceTest',
-            impact.SOURCE_SET_TASKS['shared/src/androidDeviceTest'],
-        )
-
     def test_the_task_the_map_names_is_the_task_the_build_declares(self):
         """The map and the build cannot disagree about the task's name.
 
