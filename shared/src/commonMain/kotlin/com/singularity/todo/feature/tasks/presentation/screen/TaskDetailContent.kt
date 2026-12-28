@@ -38,7 +38,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.singularity.todo.core.platform.localTimeAt
 import com.singularity.todo.core.refresh.RefreshableContent
 import com.singularity.todo.core.ui.components.BlockedCompletionDialog
 import com.singularity.todo.core.ui.components.ImeAwareNavigationBackHandler
@@ -68,6 +67,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
 import org.jetbrains.compose.resources.ResourceEnvironment
 import kotlin.time.Instant
 
@@ -93,6 +93,7 @@ fun TaskDetailContent(
     coordinator: TaskDetailCoordinator,
     modifier: Modifier = Modifier,
     now: Instant,
+    today: () -> LocalDate,
 ) {
     val state by coordinator.stateFlow.collectAsStateWithLifecycle()
     val navigator = LocalTasksNavigator.current
@@ -184,6 +185,7 @@ fun TaskDetailContent(
             snackbarHostState = snackbarHostState,
             savedPill = savedPill,
             now = now,
+            today = today,
         )
     val overlays =
         TaskDetailOverlays(
@@ -238,6 +240,8 @@ internal data class TaskDetailContext(
     val snackbarHostState: SnackbarHostState,
     val savedPill: SavedPillState,
     val now: Instant,
+    /** The local date of the moment a command runs. */
+    val today: () -> LocalDate,
 )
 
 /**
@@ -378,13 +382,12 @@ private fun TaskDetailLoadedContent(
     // The commands of this task. The screen publishes them, and the keyboard
     // and the command palette run the same ones: there is one action per
     // command, and the task is written by the coordinator's own intents.
-    val today = remember(context.now) { localTimeAt(context.now).date }
     PublishTaskCommands(
         state = state,
         coordinator = context.coordinator,
         sheets = context.sheets,
         onEditTitle = context.titleEdit::request,
-        today = today,
+        today = context.today,
     )
 
     // The offers the screen makes to the person: the first-run banner and the

@@ -31,13 +31,25 @@ import singularity_todo.shared.generated.resources.command_task_schedule_today
 import singularity_todo.shared.generated.resources.command_task_schedule_tomorrow
 
 /**
- * The due date a scheduling command writes.
+ * The day a scheduling command writes.
  *
- * The date is the payload of the command, and it is typed: a handler of a
- * scheduling command cannot be handed a task id, and a handler of another kind
- * of command cannot be handed a date.
+ * The payload of a scheduling command is the day the command *means*, and not
+ * the date that day happens to be: "today" is the day the command runs on,
+ * and a command that carried a date would carry the date of the day it was
+ * built on. A task detail that stays open across the local midnight would
+ * then write yesterday's date.
+ *
+ * The payload is typed all the same: a handler of a scheduling command cannot
+ * be handed a task id, and a handler of another kind of command cannot be
+ * handed a day.
  */
-data class ScheduleDate(val date: LocalDate)
+enum class ScheduleDay {
+    /** The local date of the moment the command runs. */
+    Today,
+
+    /** The local date after the one the command runs on. */
+    Tomorrow,
+}
 
 /**
  * The keys of the commands of the task on screen.
@@ -55,10 +67,10 @@ object TaskCommandKeys {
     val EditTitle: CommandKey<NoPayload> = CommandKey(CommandId("task.title.edit"))
 
     /** The command that writes today's due date. */
-    val ScheduleToday: CommandKey<ScheduleDate> = CommandKey(CommandId("task.schedule.today"))
+    val ScheduleToday: CommandKey<ScheduleDay> = CommandKey(CommandId("task.schedule.today"))
 
     /** The command that writes tomorrow's due date. */
-    val ScheduleTomorrow: CommandKey<ScheduleDate> = CommandKey(CommandId("task.schedule.tomorrow"))
+    val ScheduleTomorrow: CommandKey<ScheduleDay> = CommandKey(CommandId("task.schedule.tomorrow"))
 
     /** The command that opens the date picker of the editor. */
     val ScheduleOpen: CommandKey<NoPayload> = CommandKey(CommandId("task.schedule.open"))
@@ -99,7 +111,9 @@ object TaskCommandKeys {
  *   way the editor opens them.
  * @param onEditTitle asks the title to become a field, the way a tap on it
  *   does — the keyboard's way of editing the task that is on screen.
- * @param today the date "schedule for today" means.
+ * @param today the local date of the moment a command runs — a question and not
+ *   a value: the command that writes a date asks for it when it runs, so a
+ *   screen that stays open across the local midnight writes the right day.
  */
 @Composable
 fun PublishTaskCommands(
@@ -107,7 +121,7 @@ fun PublishTaskCommands(
     coordinator: TaskDetailCoordinator,
     sheets: OverlayState<TaskEditorSheet>,
     onEditTitle: () -> Unit,
-    today: LocalDate,
+    today: () -> LocalDate,
 ) {
     val completeTitle = stringResource(Res.string.command_task_complete)
     val reopenTitle = stringResource(Res.string.command_task_reopen)
@@ -228,21 +242,32 @@ private fun completionCommand(
 /**
  * The commands that write the due date without opening the editor.
  *
- * The date is the payload of both commands: the two commands differ in the
- * day they write, and the handler that writes it is the same one.
+ * The day is the payload of both commands: the two commands differ in the day
+ * they mean, and the handler that writes it is the same one. The date itself
+ * is read when the command runs — the day the command means is only known
+ * then.
  */
 private fun scheduleCommands(
     todayTitle: String,
     tomorrowTitle: String,
-    today: LocalDate,
+    today: () -> LocalDate,
     available: () -> Boolean,
     coordinator: TaskDetailCoordinator,
 ): List<CommandAction<*>> {
     val writeDate =
-        CommandHandler<ScheduleDate> { payload ->
+        CommandHandler<ScheduleDay> { day ->
+            // The date is read here, at the moment the command runs, and not
+            // when the command was built: a task detail that stays open
+            // across the local midnight would otherwise write the day it was
+            // opened on.
+            val date =
+                when (day) {
+                    ScheduleDay.Today -> today()
+                    ScheduleDay.Tomorrow -> today().plus(1, DateTimeUnit.DAY)
+                }
             coordinator.onIntent(
                 TaskDetailIntent.Domain.SetSchedule(
-                    dueDate = ScheduleChange.Value(payload.date),
+                    dueDate = ScheduleChange.Value(date),
                 ),
             )
         }
@@ -251,7 +276,7 @@ private fun scheduleCommands(
             key = TaskCommandKeys.ScheduleToday,
             title = todayTitle,
             keywords = listOf("due", "today", "сегодня").toImmutableList(),
-            payload = ScheduleDate(today),
+            payload = ScheduleDay.Today,
             availability = available,
             handler = writeDate,
         ),
@@ -259,7 +284,7 @@ private fun scheduleCommands(
             key = TaskCommandKeys.ScheduleTomorrow,
             title = tomorrowTitle,
             keywords = listOf("due", "tomorrow", "завтра").toImmutableList(),
-            payload = ScheduleDate(today.plus(1, DateTimeUnit.DAY)),
+            payload = ScheduleDay.Tomorrow,
             availability = available,
             handler = writeDate,
         ),
@@ -269,6 +294,12 @@ private fun scheduleCommands(
 /**
  * The commands that open a sheet of the editor, and the one that deletes the
  * task.
+ *
+ * The two sheets take the focus for themselves: a sheet is a surface of its
+ * own, and on the Desktop it is a window of its own that owns the focus while
+ * it is up. A palette that handed the focus back to the control it was opened
+ * from would take the focus out of the sheet — or try to, against a window
+ * that is not the one the focus is in.
  */
 private fun sheetCommands(
     scheduleOpenTitle: String,
@@ -284,6 +315,7 @@ private fun sheetCommands(
             title = scheduleOpenTitle,
             keywords = listOf("date", "calendar", "дата", "календарь").toImmutableList(),
             availability = available,
+            takesFocus = true,
             handler = { sheets.show(TaskEditorSheet.Date) },
         ),
         commandAction(
@@ -291,6 +323,7 @@ private fun sheetCommands(
             title = priorityTitle,
             keywords = listOf("importance", "urgent", "приоритет").toImmutableList(),
             availability = available,
+            takesFocus = true,
             handler = { sheets.show(TaskEditorSheet.Priority) },
         ),
         commandAction(

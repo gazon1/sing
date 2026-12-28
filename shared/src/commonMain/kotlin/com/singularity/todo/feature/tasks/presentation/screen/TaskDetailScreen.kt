@@ -1,7 +1,10 @@
 package com.singularity.todo.feature.tasks.presentation.screen
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import com.singularity.todo.core.platform.TimeZoneProvider
+import com.singularity.todo.core.platform.todayAt
 import com.singularity.todo.feature.nav.TasksRoute
 import com.singularity.todo.feature.tasks.presentation.viewmodel.TaskDetailCoordinator
 import org.koin.compose.koinInject
@@ -24,9 +27,20 @@ fun TaskDetailScreen(
     // the editor nested inside it must agree about what "now" is, and reading the
     // clock in each of them would leave two independent answers (#91).
     val clock: Clock = koinInject()
+    // The zone the days are counted in: the app's own, so that the date a
+    // command writes is the date the person reads on their own clock.
+    val timeZone: TimeZoneProvider = koinInject()
+    // The date "schedule for today" means is the date of the moment the
+    // command runs, and not the date the screen was opened on: a task detail
+    // that stays open across the local midnight would otherwise write
+    // yesterday's date. The provider is remembered — the commands are not
+    // rebuilt on every recomposition — and it reads the clock when it is
+    // asked.
+    val today = remember(clock, timeZone) { { todayAt(clock, timeZone.current()) } }
     TaskDetailContent(
         coordinator = coordinator,
         modifier = modifier,
         now = clock.now(),
+        today = today,
     )
 }

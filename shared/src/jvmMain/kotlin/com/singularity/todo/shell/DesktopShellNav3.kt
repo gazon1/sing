@@ -696,9 +696,11 @@ internal fun runPaletteCommand(
         }
 
         // A command that takes the focus for itself — one that opens a field
-        // to type into — runs before the palette lets go of it, and the
-        // palette hands nothing back: the caret belongs to the field the
-        // command opened, and a hand-back would take it out of it again.
+        // to type into, or a modal surface that owns the focus while it is
+        // up — runs before the palette lets go of it, and the palette hands
+        // nothing back: the caret belongs to the field the command opened,
+        // and the focus belongs to the sheet it opened, and a hand-back would
+        // take either of them out of it again.
         action.takesFocus -> {
             dispatcher.execute(key)
             closePalette(false)

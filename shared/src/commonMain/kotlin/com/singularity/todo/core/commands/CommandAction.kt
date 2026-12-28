@@ -30,7 +30,10 @@ import kotlinx.collections.immutable.persistentListOf
  *   The palette and the keyboard name no payload: they run the command of the
  *   screen, and the screen bound the payload its command needs.
  * @param navigates whether the command takes the person to another screen.
- * @param takesFocus whether the command takes the focus for itself.
+ * @param takesFocus whether the command takes the focus for itself: a field it
+ *   opens to type into, or a modal surface it opens that owns the focus while
+ *   it is up. Such a command runs before the palette lets go of the focus,
+ *   and the palette hands nothing back.
  */
 @Immutable
 class CommandAction<P : Any> internal constructor(
@@ -104,7 +107,9 @@ class CommandAction<P : Any> internal constructor(
  * @param payload the payload the command runs with when nobody names one.
  * @param availability whether the command can run right now.
  * @param navigates whether the command takes the person to another screen.
- * @param takesFocus whether the command takes the focus for itself.
+ * @param takesFocus whether the command takes the focus for itself: a field it
+ *   opens to type into, or a modal surface it opens that owns the focus while
+ *   it is up.
  * @param handler what the command does when it runs.
  */
 fun <P : Any> commandAction(
