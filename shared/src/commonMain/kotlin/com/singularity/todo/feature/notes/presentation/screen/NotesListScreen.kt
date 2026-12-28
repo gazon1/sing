@@ -81,6 +81,7 @@ import com.singularity.todo.core.ui.components.EmptyState
 import com.singularity.todo.core.ui.components.StatefulContent
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.platformVerticalScrollbar
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.rememberAppResourceEnvironment
@@ -449,7 +450,10 @@ private fun NoteSearchField(
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 4.dp)
-                .testTag(TestTags.NOTES_SEARCH_INPUT),
+                .testTag(TestTags.NOTES_SEARCH_INPUT)
+                // A field being typed into owns the keyboard: the
+                // app-wide shortcuts stand down while the caret is in it.
+                .keyboardOwnedByTextEntry(),
         placeholder = { Text(stringResource(Res.string.notes_search)) },
         lineLimits = TextFieldLineLimits.SingleLine,
         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
@@ -481,7 +485,10 @@ private fun QuickAddRow(onSubmit: (String) -> Unit) {
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .testTag(TestTags.NOTES_QUICK_ADD_INPUT),
+                    .testTag(TestTags.NOTES_QUICK_ADD_INPUT)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
             lineLimits = TextFieldLineLimits.SingleLine,
             leadingIcon = {
                 Icon(Icons.Default.Add, contentDescription = null)

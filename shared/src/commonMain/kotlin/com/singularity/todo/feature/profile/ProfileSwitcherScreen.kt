@@ -54,6 +54,7 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.LoadingIndicator
 import com.singularity.todo.core.ui.components.PendingSyncMarker
 import com.singularity.todo.core.ui.components.TopAppBar
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.textfields.maxLengthTransformation
@@ -384,7 +385,10 @@ private fun CreateProfileDialog(
                         Modifier
                             .fillMaxWidth()
                             .testTag(TestTags.PROFILE_CREATE_NAME_INPUT)
-                            .mapTestTagsAsResourceIds(),
+                            .mapTestTagsAsResourceIds()
+                            // A field being typed into owns the keyboard: the
+                            // app-wide shortcuts stand down while the caret is in it.
+                            .keyboardOwnedByTextEntry(),
                 )
                 OutlinedTextField(
                     state = emojiState,
@@ -394,7 +398,12 @@ private fun CreateProfileDialog(
                     // two characters, exactly as the old onValueChange guard did —
                     // truncation would silently change what a paste produces.
                     inputTransformation = maxLengthTransformation(maxLength = 2),
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            // A field being typed into owns the keyboard: the
+                            // app-wide shortcuts stand down while the caret is in it.
+                            .keyboardOwnedByTextEntry(),
                 )
                 ProfileColorSwatches(
                     selectedIndex = colorIdx,

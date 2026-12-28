@@ -43,6 +43,7 @@ import com.singularity.todo.core.attachments.AttachmentType
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.sheet.rememberAppSheetState
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
 import com.singularity.todo.core.ui.text.SelectableText
@@ -104,7 +105,13 @@ fun AttachmentsSheet(
             // it could not be named.
             OutlinedTextField(
                 state = urlState,
-                modifier = Modifier.fillMaxWidth().testTag(TestTags.ATTACHMENTS_URL_INPUT),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(TestTags.ATTACHMENTS_URL_INPUT)
+                        // A field being typed into owns the keyboard: the
+                        // app-wide shortcuts stand down while the caret is in it.
+                        .keyboardOwnedByTextEntry(),
                 placeholder = { Text("URL") },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 leadingIcon = { Icon(Icons.Default.Link, contentDescription = null) },
@@ -114,7 +121,13 @@ fun AttachmentsSheet(
 
             OutlinedTextField(
                 state = titleState,
-                modifier = Modifier.fillMaxWidth().testTag(TestTags.ATTACHMENTS_TITLE_INPUT),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(TestTags.ATTACHMENTS_TITLE_INPUT)
+                        // A field being typed into owns the keyboard: the
+                        // app-wide shortcuts stand down while the caret is in it.
+                        .keyboardOwnedByTextEntry(),
                 placeholder = { Text("Title (opt)") },
                 lineLimits = TextFieldLineLimits.SingleLine,
             )

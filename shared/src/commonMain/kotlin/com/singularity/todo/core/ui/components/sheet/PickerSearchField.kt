@@ -18,6 +18,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 
 /**
  * The search field a picker sheet uses to narrow its list.
@@ -41,6 +42,10 @@ fun PickerSearchField(
             modifier
                 .fillMaxWidth()
                 .focusRequester(focusRequester)
+                // A field being typed into owns the keyboard: the app-wide
+                // shortcuts stand down while the caret is in it, so a search
+                // that is being typed does not navigate away from itself.
+                .keyboardOwnedByTextEntry()
                 .testTag(testTag),
         placeholder = { Text(placeholder) },
         leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },

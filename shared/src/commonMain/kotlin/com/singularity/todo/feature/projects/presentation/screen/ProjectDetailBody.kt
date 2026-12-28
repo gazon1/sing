@@ -57,6 +57,7 @@ import com.singularity.todo.core.ui.components.EmptyState
 import com.singularity.todo.core.ui.components.platformVerticalScrollbar
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.components.sheet.rememberAppSheetState
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.feature.projects.presentation.components.ProjectDetailActions
 import com.singularity.todo.feature.projects.presentation.model.ProjectDetailUi
 import com.singularity.todo.feature.projects.presentation.nav.ProjectsNavigator
@@ -358,7 +359,10 @@ private fun ProjectDetailQuickAddInput(
                 modifier =
                     Modifier
                         .fillMaxWidth()
-                        .testTag(TestTags.PROJECT_DETAIL_QUICK_ADD),
+                        .testTag(TestTags.PROJECT_DETAIL_QUICK_ADD)
+                        // A field being typed into owns the keyboard: the
+                        // app-wide shortcuts stand down while the caret is in it.
+                        .keyboardOwnedByTextEntry(),
                 lineLimits = TextFieldLineLimits.SingleLine,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 onKeyboardAction = {
@@ -438,7 +442,12 @@ private fun AddExistingTaskPopup(
             OutlinedTextField(
                 state = queryState,
                 placeholder = { Text(stringResource(Res.string.project_search_tasks_placeholder)) },
-                modifier = Modifier.fillMaxWidth(),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        // A field being typed into owns the keyboard: the
+                        // app-wide shortcuts stand down while the caret is in it.
+                        .keyboardOwnedByTextEntry(),
                 lineLimits = TextFieldLineLimits.SingleLine,
                 leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             )

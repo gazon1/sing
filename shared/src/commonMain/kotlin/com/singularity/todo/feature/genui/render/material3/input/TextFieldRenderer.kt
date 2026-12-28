@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.feature.genui.catalog.UiNode
 import com.singularity.todo.feature.genui.render.ComponentRegistry
@@ -79,9 +80,13 @@ private fun BoundTextField(
         state = state,
         label = { Text(ctx.resolveText(f.label)) },
         modifier =
-            modifier.genuiTag(
-                name = "textfield_${f.label.replace(" ", "_")}",
-                description = "TextField: ${f.label}",
-            ),
+            modifier
+                // A field being typed into owns the keyboard: the app-wide
+                // shortcuts stand down while the caret is in it.
+                .keyboardOwnedByTextEntry()
+                .genuiTag(
+                    name = "textfield_${f.label.replace(" ", "_")}",
+                    description = "TextField: ${f.label}",
+                ),
     )
 }

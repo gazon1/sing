@@ -37,6 +37,7 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.IntentActions
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.sheet.rememberAppSheetState
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
@@ -287,27 +288,51 @@ private fun AnnotationEditorForm(
                 label = { Text(stringResource(Res.string.annotation_start)) },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 enabled = !isEditing,
-                modifier = Modifier.weight(1f).testTag(TestTags.Annotation.START_INPUT),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .testTag(TestTags.Annotation.START_INPUT)
+                        // A field being typed into owns the keyboard: the
+                        // app-wide shortcuts stand down while the caret is in it.
+                        .keyboardOwnedByTextEntry(),
             )
             OutlinedTextField(
                 state = endState,
                 label = { Text(stringResource(Res.string.annotation_end)) },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 enabled = !isEditing,
-                modifier = Modifier.weight(1f).testTag(TestTags.Annotation.END_INPUT),
+                modifier =
+                    Modifier
+                        .weight(1f)
+                        .testTag(TestTags.Annotation.END_INPUT)
+                        // A field being typed into owns the keyboard: the
+                        // app-wide shortcuts stand down while the caret is in it.
+                        .keyboardOwnedByTextEntry(),
             )
         }
         if (!isEditing) {
             OutlinedTextField(
                 state = quoteState,
                 label = { Text(stringResource(Res.string.annotation_selected_text)) },
-                modifier = Modifier.fillMaxWidth().testTag(TestTags.Annotation.QUOTE_INPUT),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(TestTags.Annotation.QUOTE_INPUT)
+                        // A field being typed into owns the keyboard: the
+                        // app-wide shortcuts stand down while the caret is in it.
+                        .keyboardOwnedByTextEntry(),
             )
         }
         OutlinedTextField(
             state = noteState,
             label = { Text(stringResource(Res.string.annotation_note)) },
-            modifier = Modifier.fillMaxWidth().testTag(TestTags.Annotation.NOTE_INPUT),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(TestTags.Annotation.NOTE_INPUT)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
         )
         AnnotationEditorActions(
             onSave = {

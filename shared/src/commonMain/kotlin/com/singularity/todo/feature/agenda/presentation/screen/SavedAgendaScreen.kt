@@ -34,6 +34,7 @@ import com.singularity.todo.core.ui.components.NotificationHost
 import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.components.sheet.DatePickerSheet
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.feature.agenda.domain.model.Section
@@ -382,7 +383,10 @@ private fun RegexpInputSheet(
                         Modifier
                             .fillMaxWidth()
                             .testTag(TestTags.AGENDA_REGEX_PATTERN_INPUT)
-                            .mapTestTagsAsResourceIds(),
+                            .mapTestTagsAsResourceIds()
+                            // A field being typed into owns the keyboard: the
+                            // app-wide shortcuts stand down while the caret is in it.
+                            .keyboardOwnedByTextEntry(),
                 )
             }
         },

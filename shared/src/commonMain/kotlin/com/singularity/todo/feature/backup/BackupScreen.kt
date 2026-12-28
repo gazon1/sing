@@ -66,6 +66,7 @@ import com.singularity.todo.core.ui.components.TaggedSnackbarHost
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.decodePayload
 import com.singularity.todo.core.ui.components.rememberOverlayState
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.formatFileSize
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
@@ -970,6 +971,9 @@ private fun BackupPasswordDialog(
                     modifier =
                         Modifier
                             .fillMaxWidth()
+                            // A field being typed into owns the keyboard: the
+                            // app-wide shortcuts stand down while the caret is in it.
+                            .keyboardOwnedByTextEntry()
                             .testTag(TestTags.BACKUP_PASSWORD_FIELD)
                             .mapTestTagsAsResourceIds(),
                 )

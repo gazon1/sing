@@ -51,6 +51,7 @@ import com.singularity.todo.core.ui.components.NotificationHost
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.components.sheet.BottomSheetHost
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.feature.projects.domain.model.ProjectId
@@ -390,7 +391,10 @@ private fun IdentitySection(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .testTag(TestTags.PROJECT_EDITOR_NAME_INPUT),
+                .testTag(TestTags.PROJECT_EDITOR_NAME_INPUT)
+                // A field being typed into owns the keyboard: the
+                // app-wide shortcuts stand down while the caret is in it.
+                .keyboardOwnedByTextEntry(),
     )
 
     OutlinedTextField(
@@ -400,7 +404,10 @@ private fun IdentitySection(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .testTag(TestTags.PROJECT_EDITOR_DESCRIPTION_INPUT),
+                .testTag(TestTags.PROJECT_EDITOR_DESCRIPTION_INPUT)
+                // A field being typed into owns the keyboard: the
+                // app-wide shortcuts stand down while the caret is in it.
+                .keyboardOwnedByTextEntry(),
     )
 }
 

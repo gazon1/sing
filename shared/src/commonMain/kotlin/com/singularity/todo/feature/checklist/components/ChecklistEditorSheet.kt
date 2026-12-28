@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
 import com.singularity.todo.core.ui.text.SelectableText
@@ -109,7 +110,10 @@ private fun ChecklistAddRow(onAdd: (String) -> Unit) {
             modifier =
                 Modifier
                     .weight(1f)
-                    .testTag(TestTags.CHECKLIST_ADD_INPUT),
+                    .testTag(TestTags.CHECKLIST_ADD_INPUT)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
             placeholder = { Text("Add item...") },
             lineLimits = TextFieldLineLimits.SingleLine,
         )

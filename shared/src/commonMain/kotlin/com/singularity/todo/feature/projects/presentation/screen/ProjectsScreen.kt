@@ -53,6 +53,7 @@ import com.singularity.todo.core.ui.components.ReopenActionButton
 import com.singularity.todo.core.ui.components.StatefulContent
 import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.platformVerticalScrollbar
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
 import com.singularity.todo.feature.projects.domain.model.Project
@@ -168,7 +169,10 @@ private fun ProjectSearchAndSortRow(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
-                    .testTag(TestTags.PROJECTS_SEARCH_INPUT),
+                    .testTag(TestTags.PROJECTS_SEARCH_INPUT)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
             placeholder = { Text("Search projects") },
             lineLimits = TextFieldLineLimits.SingleLine,
             leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },

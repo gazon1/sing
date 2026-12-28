@@ -171,9 +171,11 @@ Saying it is the field's own job, and a field that forgets it is a field that
 loses the keys it should have kept: the checklist's "Add item…" field, the
 subtask's "Add subtask…" field, the estimate sheet's minutes field, the two
 fields of the recurrence sheet and the project picker's search field all say
-it. Every field of the task screen says it, because the alternative is a
-field where `Ctrl+Backspace` deletes the task the person is writing a
-checklist item for.
+it. Every field of the app says it — the notes title, the search fields, the
+pickers, the chat input, the project editor, the tag dialog and the rest —
+because the alternative is a field where `Ctrl+Backspace` deletes the task
+the person is writing a checklist item for, or where `Ctrl+F` navigates away
+from the note that is being written and takes the text with it.
 
 The one exception is the palette's own shortcut: `Ctrl+Shift+P` opens the
 palette even while a field owns the keyboard. It is a chord that opens an

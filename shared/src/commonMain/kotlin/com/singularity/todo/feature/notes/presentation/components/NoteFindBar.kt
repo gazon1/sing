@@ -25,6 +25,7 @@ import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import org.jetbrains.compose.resources.stringResource
 import singularity_todo.shared.generated.resources.Res
 import singularity_todo.shared.generated.resources.note_find_close
@@ -71,7 +72,10 @@ internal fun NoteFindBar(
             modifier =
                 Modifier
                     .weight(1f)
-                    .testTag(TestTags.NOTE_EDITOR_FIND_FIELD),
+                    .testTag(TestTags.NOTE_EDITOR_FIND_FIELD)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
             placeholder = { Text(stringResource(Res.string.note_find_placeholder)) },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             lineLimits = TextFieldLineLimits.SingleLine,

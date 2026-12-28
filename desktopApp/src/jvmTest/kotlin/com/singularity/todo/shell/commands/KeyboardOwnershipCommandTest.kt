@@ -10,11 +10,13 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.helpers.assertTagFocused
+import com.singularity.todo.test.helpers.assertTagNotExists
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.clickTagScrolled
 import com.singularity.todo.test.helpers.pressShortcut
 import com.singularity.todo.test.helpers.runDesktopAppTest
 import com.singularity.todo.test.helpers.scrollToTag
+import com.singularity.todo.test.helpers.submitTag
 import com.singularity.todo.test.helpers.tapTab
 import com.singularity.todo.test.helpers.tasks
 import com.singularity.todo.test.helpers.typeIntoTag
@@ -64,6 +66,29 @@ class KeyboardOwnershipCommandTest {
                 koin.get<TaskRepository>().get(taskId)?.isTrashed == true,
                 "the delete command ran while the field had the keyboard: the person " +
                     "was typing a checklist item, and the task went away instead",
+            )
+        }
+
+    @Test
+    @DisplayName("the search shortcut pressed into the title of a note does not open the search")
+    fun the_search_shortcut_pressed_into_the_title_of_a_note_does_not_open_the_search() =
+        runDesktopAppTest {
+            tapTab("Notes")
+
+            // The quick-add creates the note and opens the editor for it.
+            typeIntoTag(TestTags.NOTES_QUICK_ADD_INPUT, "Groceries")
+            submitTag(TestTags.NOTES_QUICK_ADD_INPUT)
+
+            // The title of the note is a field of the screen: it owns the
+            // keyboard while the caret is in it, exactly as the field of the
+            // task screen does.
+            awaitTag(TestTags.NOTE_EDITOR_TITLE_INPUT).performClick()
+            assertTagFocused(TestTags.NOTE_EDITOR_TITLE_INPUT)
+
+            pressShortcut(Key.F, ctrl = true)
+
+            assertTagNotExists(
+                TestTags.SEARCH_INPUT,
             )
         }
 

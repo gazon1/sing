@@ -20,6 +20,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ButtonSpinner
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 
 /**
@@ -71,7 +72,10 @@ fun AuthFormFields(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .testTag(emailTag),
+                    .testTag(emailTag)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
             lineLimits = TextFieldLineLimits.SingleLine,
         )
@@ -84,6 +88,9 @@ fun AuthFormFields(
             modifier =
                 Modifier
                     .fillMaxWidth()
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry()
                     .testTag(passwordTag),
             textObfuscationMode = TextObfuscationMode.Hidden,
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),

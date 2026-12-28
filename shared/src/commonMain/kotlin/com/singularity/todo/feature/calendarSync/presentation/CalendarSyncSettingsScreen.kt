@@ -31,6 +31,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.SettingsSection
 import com.singularity.todo.core.ui.components.SettingsSwitchRow
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
@@ -505,7 +506,10 @@ private fun GoogleClientIdSection(
                 Modifier
                     .fillMaxWidth()
                     .padding(top = 8.dp)
-                    .testTag(TestTags.CalendarSync.GOOGLE_CLIENT_ID_INPUT),
+                    .testTag(TestTags.CalendarSync.GOOGLE_CLIENT_ID_INPUT)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
         )
         Button(
             // The save writes the draft, and the draft is fed by the field's push:

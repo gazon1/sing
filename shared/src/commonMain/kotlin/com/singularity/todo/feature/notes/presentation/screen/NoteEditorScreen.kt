@@ -49,6 +49,7 @@ import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.detail.SavedIndicator
 import com.singularity.todo.core.ui.detail.SavedPillState
 import com.singularity.todo.core.ui.detail.rememberSavedPillState
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.focus.restorableFocus
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.rich.CodeBlockLanguageDialog
@@ -569,6 +570,9 @@ private fun EditorTitleAndBody(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry()
                     .testTag(TestTags.NOTE_EDITOR_TITLE_INPUT),
             lineLimits = TextFieldLineLimits.SingleLine,
             readOnly = readOnly,

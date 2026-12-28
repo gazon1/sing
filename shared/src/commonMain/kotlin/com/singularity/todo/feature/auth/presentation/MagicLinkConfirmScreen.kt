@@ -36,6 +36,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.ButtonSpinner
 import com.singularity.todo.core.ui.components.TopAppBar
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.feature.auth.AuthIntent
@@ -266,7 +267,10 @@ private fun MagicLinkVerifyForm(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .testTag(TestTags.AUTH_ATTACH_EMAIL_INPUT),
+                .testTag(TestTags.AUTH_ATTACH_EMAIL_INPUT)
+                // A field being typed into owns the keyboard: the
+                // app-wide shortcuts stand down while the caret is in it.
+                .keyboardOwnedByTextEntry(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
         lineLimits = TextFieldLineLimits.SingleLine,
         enabled = emailEnabled,
@@ -280,7 +284,10 @@ private fun MagicLinkVerifyForm(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .testTag(TOKEN_TAG),
+                .testTag(TOKEN_TAG)
+                // A field being typed into owns the keyboard: the
+                // app-wide shortcuts stand down while the caret is in it.
+                .keyboardOwnedByTextEntry(),
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
         lineLimits = TextFieldLineLimits.SingleLine,
     )
