@@ -83,12 +83,7 @@ class LinkPreviewSlot(
      * Started as a field, not from an `init` block: a coroutine launched from `init` can
      * observe the object before it is finished, and the rule that forbids it is the one
      * this field exists to satisfy.
-     *
-     * The job is never read: it is held so the collection outlives this object, and the
-     * scope that owns it ends the collection. Detekt sees the unread field, the intent
-     * is deliberate, so the finding is suppressed here rather than baselined.
      */
-    @Suppress("UnusedPrivateProperty")
     private val collector =
         scope.launch {
             urls
