@@ -41,7 +41,7 @@ Three rules ride on top of it:
 | `AdkSessionServiceTest` | shared JVM | unit | the memory of a conversation: its scope, its seed, its deletion, and the races around them |
 | `AdkModelCatalogTest` | shared JVM | unit | the models an endpoint offers: the route and the bearer it asks with, the route filter, a malformed answer, and the refusal as the kind the app acts on |
 | `AdkCompletionPortTest` | shared JVM | component | the app's completion port: the question as it was asked, the order of the history, the refusal |
-| `AdkToolProposalBoundaryTest` | shared JVM | component | every proposal-gated tool of the *wired* catalogue proposes its change and writes nothing |
+| `AdkToolProposalBoundaryTest` | shared JVM | component | every proposal-gated tool of the *wired* catalogue proposes its change and writes nothing -- the whole of the user's data, every kind of row, compared before and after |
 | `AdkToolFailureBoundaryTest` | shared JVM | component | the call that fails and the call that is cancelled: neither writes, neither leaves a proposal |
 | `AdkRuntimeSmokeTest` | shared JVM | component | ADK's runner against the app's own toolset: the path to a tool, the arguments on it, the failed call, the cancelled run, the switch read per request |
 | `AdkGraphPrototypeTest` | shared JVM | component | the typed graph: the order of the steps, the branch, the failing step, the cancelled step, the app's own vocabulary |
@@ -74,7 +74,7 @@ and the check that says so is one check per lane, not one check per platform per
 |---|---|---|
 | the graph prototype on the phone | `AdkGraphPrototypeDeviceTest` (android device) | the graph is a spike the app does not run yet. Its claims are the app's own claims about its own graph, and the JVM lane proves all of them. A phone run of the same claims is the same claims, paid for with a device. |
 | the cancellation of a turn on Android | `AdkCancellationAndroidTest` (android host) | three scenarios that called the JVM lane's own cancellation tests: the same rules, on the same artifact, reached through the JVM lane's own methods. The rules are the app's; the artifact they ran on is not a contract the app has. |
-| the whole-entity snapshot | `UserDataSnapshot` | a mechanism that encoded every row of every entity to compare them. The checks now compare the rows of the entity a tool is about, before and after -- the rows as the domain holds them, without a serialization of their own. |
+| the whole-entity snapshot | `UserDataSnapshot` | a mechanism that encoded every row of every entity into JSON to compare them. The checks now compare the whole of the user's data before and after -- every row of every kind of row, as the domain holds them, without a serialization of their own. |
 | the confirmation and the refusal, in the ADK lane | `AdkToolProposalBoundaryTest` | the decisions belong to the applier: `ApplyProposalItemUseCaseTest` owns who may confirm what, and the per-entity contract tests own the round trip at the unit level. The ADK lane keeps what only it can see -- the *wired* tool proposes and writes nothing. |
 | the id of a tool call across the round trip | `AdkRuntimeTest` | ADK's own guarantee. The app's claim -- that the answer to a call names the call -- is asserted in the smoke lane, where two calls of one tool are told apart by their id. |
 | two tool calls in one model response | `AdkRuntimeTest` | the dispatcher's semantics are ADK's. What the app owns is the bound on the rounds, and that is asserted in the lane that owns the wire. |
@@ -182,8 +182,8 @@ The cut is not a change of style; it is a change of what a developer has to keep
   says it once. It also no longer compiles the JVM lane's classes into its own source set.
 - **The JVM lane lost nine scenarios.** The ADK classes of the shared JVM lane went from 95
   to 86 scenarios, and the class times that go with them.
-- **The snapshot machinery is gone.** Comparing the rows of the entity a tool is about is
-  a map comparison of domain objects; encoding every row of every entity to JSON was a
+- **The snapshot machinery is gone.** Comparing the whole of the user's data is a map
+  comparison of domain objects; encoding every row of every entity to JSON was a
   serialization step per scenario, and a mechanism that had to be kept in step with the
   entities it encoded.
 
