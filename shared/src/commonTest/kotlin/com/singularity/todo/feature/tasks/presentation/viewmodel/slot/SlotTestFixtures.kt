@@ -45,6 +45,7 @@ import com.singularity.todo.test.fakes.FakeNotifier
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeReminderRepository
+import com.singularity.todo.test.fakes.FakeSharePort
 import com.singularity.todo.test.fakes.FakeTagsRepository
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeTimeTrackingRepository
@@ -295,6 +296,7 @@ internal class SlotFakes(
             collaboration = collaboration(),
             ai = ai(),
             context = context(),
+            sharePort = FakeSharePort(),
         )
 
     /**

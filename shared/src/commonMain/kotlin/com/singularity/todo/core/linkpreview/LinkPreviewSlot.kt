@@ -1,5 +1,6 @@
 package com.singularity.todo.core.linkpreview
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -69,6 +70,21 @@ class LinkPreviewSlot(
 
     private val _state = MutableStateFlow<LinkPreviewState>(LinkPreviewState.None)
 
+    /**
+     * Completes when the first observation has been handled.
+     *
+     * A refresh may sweep the entries the cache holds, and a sweep forgets an entry
+     * nobody has used for longer than the retention age. The use that keeps an entry
+     * alive is written by the collector, one line after the card is published — so a
+     * refresh that runs between the two would sweep the very entry whose card is on
+     * screen, and the card would be left with nothing in the cache.
+     *
+     * The gate is local to this slot and lasts for one observation: after the first
+     * card has been handled, a refresh is free again — a refresh is not a use, and it
+     * must not keep the entry alive on its own.
+     */
+    private val firstObservationHandled = CompletableDeferred<Unit>()
+
     // Slot owners can run on different threads. Keep the validity check and the
     // publication together so an obsolete result cannot overwrite a newer card.
     private val slotState = Mutex()
@@ -107,8 +123,14 @@ class LinkPreviewSlot(
                     // cache evicts by use. The mark is written where the card is
                     // published — not where it is observed — so an observer that
                     // shows nothing keeps nothing alive.
-                    if (shown && state is LinkPreviewState.Ready) {
-                        previews.markUsed(state.preview.url)
+                    try {
+                        if (shown && state is LinkPreviewState.Ready) {
+                            previews.markUsed(state.preview.url)
+                        }
+                    } finally {
+                        // The observation is handled once the use it implies has been
+                        // written — or once it turned out to imply none.
+                        firstObservationHandled.complete(Unit)
                     }
                 }
         }
@@ -120,6 +142,10 @@ class LinkPreviewSlot(
     fun refresh(url: String) {
         val key = PreviewUrls.keyOf(url)
         scope.launch {
+            // The first card is handled before the refresh runs. A refresh that swept
+            // the cache first would forget an entry the user is looking at, because
+            // the use that keeps it alive is written by the collector.
+            firstObservationHandled.await()
             val job = coroutineContext.job
             slotState.withLock {
                 val previous = activeRefresh

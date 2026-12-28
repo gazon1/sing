@@ -32,6 +32,7 @@ import singularity_todo.shared.generated.resources.Res
 import singularity_todo.shared.generated.resources.menu_archive
 import singularity_todo.shared.generated.resources.menu_delete
 import singularity_todo.shared.generated.resources.menu_restore
+import singularity_todo.shared.generated.resources.share_action
 
 /**
  * Projects loaded task-detail state into the shared editor model.
@@ -333,10 +334,43 @@ internal fun buildTaskDetailMenuItems(
     isTrashed: Boolean,
     onIntent: (TaskDetailIntent.Domain) -> Unit,
 ): ImmutableList<TaskEditorMenuItem> =
+    taskDetailMenuItems(
+        isTrashed = isTrashed,
+        shareLabel = stringResource(Res.string.share_action),
+        archiveLabel = stringResource(Res.string.menu_archive),
+        deleteLabel = stringResource(Res.string.menu_delete),
+        restoreLabel = stringResource(Res.string.menu_restore),
+        onIntent = onIntent,
+    )
+
+/**
+ * The overflow menu of the task detail, as plain values.
+ *
+ * The labels are passed in rather than read here so that the list can be checked
+ * without a composition: what the menu offers is a rule, and a rule that can only
+ * be seen through a screen is a rule nobody checks.
+ *
+ * The share is offered for a task that is archived as well: a task in the trash is
+ * still a task, and a person who wants to send it on does not have to restore it
+ * first. The destructive rows are untouched.
+ */
+internal fun taskDetailMenuItems(
+    isTrashed: Boolean,
+    shareLabel: String,
+    archiveLabel: String,
+    deleteLabel: String,
+    restoreLabel: String,
+    onIntent: (TaskDetailIntent.Domain) -> Unit,
+): ImmutableList<TaskEditorMenuItem> =
     if (isTrashed) {
         persistentListOf(
             TaskEditorMenuItem(
-                label = stringResource(Res.string.menu_restore),
+                label = shareLabel,
+                onClick = { onIntent(TaskDetailIntent.Domain.Share) },
+                testTag = com.singularity.todo.core.ui.TestTags.EditorOverflow.SHARE,
+            ),
+            TaskEditorMenuItem(
+                label = restoreLabel,
                 onClick = { onIntent(TaskDetailIntent.Domain.Unarchive) },
                 testTag = com.singularity.todo.core.ui.TestTags.EditorOverflow.RESTORE,
             ),
@@ -344,12 +378,17 @@ internal fun buildTaskDetailMenuItems(
     } else {
         persistentListOf(
             TaskEditorMenuItem(
-                label = stringResource(Res.string.menu_archive),
+                label = shareLabel,
+                onClick = { onIntent(TaskDetailIntent.Domain.Share) },
+                testTag = com.singularity.todo.core.ui.TestTags.EditorOverflow.SHARE,
+            ),
+            TaskEditorMenuItem(
+                label = archiveLabel,
                 onClick = { onIntent(TaskDetailIntent.Domain.Archive) },
                 testTag = com.singularity.todo.core.ui.TestTags.EditorOverflow.ARCHIVE,
             ),
             TaskEditorMenuItem(
-                label = stringResource(Res.string.menu_delete),
+                label = deleteLabel,
                 onClick = { onIntent(TaskDetailIntent.Domain.Delete) },
                 testTag = com.singularity.todo.core.ui.TestTags.EditorOverflow.DELETE,
             ),

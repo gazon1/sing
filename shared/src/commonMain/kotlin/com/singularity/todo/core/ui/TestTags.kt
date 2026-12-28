@@ -1728,6 +1728,15 @@ object TestTags {
         const val RESTORE = "overflow_restore"
         const val PIN = "overflow_pin"
         const val UNPIN = "overflow_unpin"
+
+        /**
+         * The row that hands the task to the platform's share.
+         *
+         * A tag of its own because the row is a claim: a task the user can share
+         * is a task whose whole text leaves the app, and a test has to be able to
+         * address that row and not one of the destructive ones beside it.
+         */
+        const val SHARE = "overflow_share"
     }
 
     // ─── Time tracking ─────────────────────────────────────────────────────

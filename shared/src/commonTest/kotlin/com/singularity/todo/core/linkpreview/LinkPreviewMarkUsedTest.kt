@@ -112,14 +112,21 @@ class LinkPreviewMarkUsedTest {
             clock.advance(kotlin.time.Duration.parse("6m"))
             store.failUpdatesWith = IllegalStateException("the store is unhappy")
             val writer = CapturingLogWriter()
-            Logger.addLogWriter(writer)
+            // The logger is global state: the writer is put back the way it was found,
+            // or it keeps receiving the messages of every test that runs after this
+            // one — and holds this test's writer alive with it.
+            val previousWriters = Logger.config.logWriterList.toList()
+            Logger.setLogWriters(previousWriters + writer)
+            try {
+                repo.markUsed(url)
 
-            repo.markUsed(url)
-
-            assertTrue(
-                writer.entries.any { it.first == Severity.Warn && it.second.contains("could not be recorded") },
-                "a use that cannot be recorded must be reported; entries=${writer.entries.map { it.second }}",
-            )
+                assertTrue(
+                    writer.entries.any { it.first == Severity.Warn && it.second.contains("could not be recorded") },
+                    "a use that cannot be recorded must be reported; entries=${writer.entries.map { it.second }}",
+                )
+            } finally {
+                Logger.setLogWriters(previousWriters)
+            }
             val shown = repo.observe(url).first()
             assertTrue(shown is LinkPreviewState.Ready, "the preview survives a use that could not be recorded")
         }

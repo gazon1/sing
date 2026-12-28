@@ -401,6 +401,7 @@ non-alphanumeric characters with `_`.
 | `EditorOverflow.DELETE` | `overflow_delete` | |
 | `EditorOverflow.PIN` | `overflow_pin` | |
 | `EditorOverflow.RESTORE` | `overflow_restore` | |
+| `EditorOverflow.SHARE` | `overflow_share` | |
 | `EditorOverflow.UNPIN` | `overflow_unpin` | |
 
 ### Snackbar / transient UI
@@ -739,7 +740,7 @@ Closed since this list was first written (tags now in `TestTags.kt`):
 - Tags FAB → `TAGS_FAB`; profile creation → `PROFILE_CREATE_BUTTON`; profile rows
   → `profileItem(name)`
 - Editor overflow items → `EditorOverflow.ARCHIVE` / `DELETE` / `RESTORE` / `PIN`
-  / `UNPIN`
+  / `SHARE` / `UNPIN`
 
 ## slug() behaviour
 

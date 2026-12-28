@@ -363,6 +363,18 @@ sealed interface TaskDetailIntent : MviIntent {
             Domain,
             TaskLinkPreviewIntent
 
+        // ── Share ─────────────────────────────────────────────────────────
+
+        /**
+         * Hand this task to the platform's share.
+         *
+         * The intent carries nothing: the text that is shared is the task itself,
+         * and the task is what the coordinator already observes. A payload here
+         * would be a second copy of the task, free to drift from the one on
+         * screen.
+         */
+        data object Share : Domain
+
         // ── Time Tracking ─────────────────────────────────────────────────
 
         /** Start the time tracker for this task. */

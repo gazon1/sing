@@ -44,6 +44,7 @@ import com.singularity.todo.core.ui.components.Notification
 import com.singularity.todo.core.ui.components.NotificationHost
 import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.core.ui.components.rememberOverlayState
+import com.singularity.todo.core.ui.components.shareOutcomeMessage
 import com.singularity.todo.core.ui.detail.SavedPillState
 import com.singularity.todo.core.ui.detail.rememberSavedPillState
 import com.singularity.todo.core.ui.rememberCurrentResourceEnvironment
@@ -319,6 +320,18 @@ private suspend fun handleTaskDetailEvent(
 
         is TaskDetailUiEvent.Error -> {
             notifications.send(Notification.Error(event.message))
+        }
+
+        is TaskDetailUiEvent.ShareFinished -> {
+            // The outcome is reported as it is: the platform took the text, and the
+            // words say that much — not that a receiving app delivered it, which
+            // this process cannot know.
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    message = shareOutcomeMessage(environment, event.outcome),
+                    duration = SnackbarDuration.Short,
+                )
+            }
         }
 
         TaskDetailUiEvent.NavigateBack -> {

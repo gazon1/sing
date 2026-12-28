@@ -100,8 +100,30 @@ class LinkPreviewRepositoryImpl(
      *
      * The work is done once: it is a sweep of the whole store, and a sweep on every
      * opening would cost more than the cache is worth.
+     *
+     * It is set **after** the sweep, not before it: a sweep that failed — a disk that
+     * was busy, a store that was momentarily unreachable — has not brought anything
+     * into agreement, and a flag that says it has would leave the cache unreconciled
+     * until the process restarts.
      */
     private var reconciled = false
+
+    /**
+     * The reconciliation attempt in flight, if there is one.
+     *
+     * Concurrent callers share one attempt rather than queueing a series of them:
+     * two openings at once must not turn into two sweeps of the whole store.
+     */
+    private var reconciliation: CompletableDeferred<Unit>? = null
+
+    /**
+     * Guards [reconciliation] and [reconciled].
+     *
+     * A lock of its own, and not the single-flight lock above: the reconciliation is
+     * file work, and holding the network's lock across it would keep the fetch of an
+     * unrelated address waiting for a disk.
+     */
+    private val reconciliationLock = Mutex()
 
     override fun observe(url: String?): Flow<LinkPreviewState> {
         if (url == null) return flowOf(LinkPreviewState.None)
@@ -140,17 +162,41 @@ class LinkPreviewRepositoryImpl(
      * nobody has come back to runs with it.
      */
     private suspend fun reconcileOnce() {
-        val needed =
-            mutex.withLock {
-                val first = !reconciled
-                reconciled = true
-                first
+        val (attempt, isOwner) =
+            reconciliationLock.withLock {
+                if (reconciled) {
+                    // Nothing to do: the store and the files already agree.
+                    null to false
+                } else {
+                    val running = reconciliation
+                    if (running != null && !running.isCompleted) {
+                        running to false
+                    } else {
+                        CompletableDeferred<Unit>().also { reconciliation = it } to true
+                    }
+                }
             }
-        if (!needed) return
-        runCatchingCancellable { cache.reconcile() }
-            .onFailure { failure ->
-                log.w(failure) { "The preview cache could not be brought into agreement with the files on disk" }
+        if (attempt == null) return
+        if (!isOwner) {
+            // Somebody else is sweeping. Waiting for their answer is sharing the
+            // attempt; sweeping again would be a second sweep of the whole store.
+            attempt.await()
+            return
+        }
+        try {
+            val outcome = runCatchingCancellable { cache.reconcile() }
+            if (outcome.isSuccess) {
+                reconciliationLock.withLock { reconciled = true }
+            } else {
+                outcome.exceptionOrNull()?.let { failure ->
+                    log.w(failure) { "The preview cache could not be brought into agreement with the files on disk" }
+                }
             }
+        } finally {
+            // The waiters are released on every path, a cancellation included: a
+            // caller that waits for an attempt that died waits for ever otherwise.
+            attempt.complete(Unit)
+        }
     }
 
     /**

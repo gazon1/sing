@@ -174,5 +174,6 @@ class TaskDetailCoordinatorGraphTest {
                 com.singularity.todo.feature.tasks.domain.model.TaskContextDeps(
                     clock = koin.get(),
                 ),
+            sharePort = koin.get(),
         )
 }

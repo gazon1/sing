@@ -59,6 +59,13 @@ class TasksRobot(private val test: DesktopComposeUiTest, private val koin: Koin)
     suspend fun given(
         due: LocalDate,
         title: String = "Buy milk",
+        /**
+         * The task's own text under the title.
+         *
+         * Neutral by default, so existing call sites compile unchanged. A test that
+         * reads the whole task — a share, a print — needs a task that has one.
+         */
+        description: String? = null,
         completed: Boolean = false,
         projectId: ProjectId? = null,
         tagIds: List<TagId> = emptyList(),
@@ -80,6 +87,7 @@ class TasksRobot(private val test: DesktopComposeUiTest, private val koin: Koin)
         apply {
             seed(
                 title = title,
+                description = description,
                 dueDate = due,
                 completed = completed,
                 projectId = projectId,
@@ -137,6 +145,7 @@ class TasksRobot(private val test: DesktopComposeUiTest, private val koin: Koin)
 
     private suspend fun seed(
         title: String,
+        description: String? = null,
         dueDate: LocalDate?,
         completed: Boolean = false,
         projectId: ProjectId? = null,
@@ -167,6 +176,7 @@ class TasksRobot(private val test: DesktopComposeUiTest, private val koin: Koin)
             testTask(
                 id = taskId,
                 title = title,
+                description = description,
                 dueDate = dueDate,
                 completedAt =
                     when {

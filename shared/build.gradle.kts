@@ -2295,6 +2295,20 @@ afterEvaluate {
             // it under Robolectric against the Android build of those dependencies, so
             // the Android wiring is exercised and not just the JVM one.
             "com/singularity/todo/core/linkpreview/LinkPreviewDnsHookTest.class",
+            // The phone's half of the cache's policies. `LinkPreviewCachePolicyTest` is
+            // common code, so the JVM lane proves it on the desktop — but #4082 and
+            // #4084 ask for both supported platforms to be witnessed, and the phone
+            // is where the storage lives. Naming the class here is what makes the
+            // androidHostTest lane run it; without the name the lane would report
+            // "No tests found for given includes" and pass, which is the silent
+            // non-execution this list exists to prevent.
+            "com/singularity/todo/core/linkpreview/LinkPreviewCachePolicyTest.class",
+            // The phone's own copy of the image-storage contract. The storage is
+            // common code and its JVM contract test proves it on the desktop, but the
+            // phone writes into a directory the phone owns — so the phone's half of
+            // "a write is on disk, a taken id is refused, a deleted file is gone"
+            // needs its own witness here.
+            "com/singularity/todo/core/linkpreview/AndroidOkioPreviewImageStorageTest.class",
             // The Android contract of the reminder's expected fire moment: the scheduler
             // puts the moment into the PendingIntent, the receiver reads it back, and the
             // delivery acts on it. Only the framework can hold that chain - the extras

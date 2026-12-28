@@ -6,6 +6,7 @@ import com.singularity.todo.core.attachments.AttachmentType
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.reminders.ReminderOffset
 import com.singularity.todo.core.reminders.ReminderOffsetState
+import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.attachments.AttachmentsIntent
 import com.singularity.todo.feature.notes.Note
 import com.singularity.todo.feature.notes.NoteId
@@ -50,6 +51,14 @@ class TaskDetailEditorProjectionTest {
     private val now = Instant.parse("2026-05-29T12:00:00Z")
     private val taskId = TaskId("task-1")
     private val userId = UserId.anonymous
+
+    private companion object {
+        /** The labels the menu is built from; the words themselves are not the claim. */
+        const val SHARE = "Share"
+        const val ARCHIVE = "Archive"
+        const val DELETE = "Delete"
+        const val RESTORE = "Restore"
+    }
 
     @Test
     fun `model projects detail fields and optional state`() {
@@ -322,6 +331,46 @@ class TaskDetailEditorProjectionTest {
     /**
      * The wires the callbacks are bound to, and what they recorded.
      */
+    @Test
+    fun `the overflow menu offers the share for a task and for an archived one`() {
+        // The task detail is a place a task is shared from, and the row has to be
+        // there for a task that is in the trash as well — a person who wants to
+        // send it on does not restore it first.
+        val intents = mutableListOf<TaskDetailIntent.Domain>()
+        val live =
+            taskDetailMenuItems(
+                isTrashed = false,
+                shareLabel = SHARE,
+                archiveLabel = ARCHIVE,
+                deleteLabel = DELETE,
+                restoreLabel = RESTORE,
+            ) { intents += it }
+        val archived =
+            taskDetailMenuItems(
+                isTrashed = true,
+                shareLabel = SHARE,
+                archiveLabel = ARCHIVE,
+                deleteLabel = DELETE,
+                restoreLabel = RESTORE,
+            ) { intents += it }
+
+        assertTrue(
+            live.any { it.testTag == TestTags.EditorOverflow.SHARE },
+            "the live task's menu offers the share: ${live.map { it.testTag }}",
+        )
+        assertTrue(
+            archived.any { it.testTag == TestTags.EditorOverflow.SHARE },
+            "the archived task's menu offers the share: ${archived.map { it.testTag }}",
+        )
+        // The destructive rows are untouched by the share.
+        assertTrue(live.any { it.testTag == TestTags.EditorOverflow.ARCHIVE })
+        assertTrue(live.any { it.testTag == TestTags.EditorOverflow.DELETE })
+        assertTrue(archived.any { it.testTag == TestTags.EditorOverflow.RESTORE })
+
+        live.first { it.testTag == TestTags.EditorOverflow.SHARE }.onClick()
+        assertEquals(listOf<TaskDetailIntent.Domain>(TaskDetailIntent.Domain.Share), intents)
+    }
+
     private inner class Recorder {
         val intents = mutableListOf<TaskDetailIntent.Domain>()
         val sheets = mutableListOf<TaskEditorSheet>()
