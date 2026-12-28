@@ -83,7 +83,7 @@ class CommandAction<P : Any> internal constructor(
      */
     internal fun toEntry(): CommandEntry =
         CommandEntry(
-            id = id,
+            key = key,
             title = command.title,
             keywords = command.keywords,
             availability = { isAvailable },

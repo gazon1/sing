@@ -111,7 +111,9 @@ class CommandScopeHolder {
      *
      * The palette draws this and searches in it. The projection carries no
      * payload and no handler: the palette names a command, and the command is
-     * run through the dispatcher.
+     * run through the dispatcher. It carries the *key* of the command — the
+     * identity, and not the name — so that a palette that offers two
+     * commands of the same name still runs the one the person picked.
      */
     val entries: ImmutableList<CommandEntry>
         get() = actions.map { it.toEntry() }.toImmutableList()

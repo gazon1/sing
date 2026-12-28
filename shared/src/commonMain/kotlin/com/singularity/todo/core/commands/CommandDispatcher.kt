@@ -16,27 +16,29 @@ package com.singularity.todo.core.commands
  * looked up again, asked whether it can run, and only then run.
  */
 class CommandDispatcher(private val scope: CommandScopeHolder) {
-    /** The command with this id, if the current context offers it. */
-    fun find(id: CommandId): CommandAction<*>? = scope.actions.firstOrNull { it.id == id }
+    /**
+     * The command of this key, if the current context offers it.
+     *
+     * The key is the identity of the command, so the command is found by the
+     * key itself and not by its name: two commands that carry the same name
+     * are two commands, and only the key tells them apart.
+     */
+    fun find(key: CommandKey<*>): CommandAction<*>? = scope.actions.firstOrNull { it.key === key }
 
     /**
-     * Runs the command with this id.
+     * Runs the command of this key with the payload the screen bound to it.
+     *
+     * The command is found by the key itself — by its identity and not by its
+     * name — and it runs with the payload its own action was built with. The
+     * availability is asked again here, exactly as it is on the typed path.
      *
      * @return whether the command ran. A command that is not offered, or that
      *   cannot run any more, runs nothing and says so.
      */
-    fun execute(id: CommandId): Boolean {
-        val action = find(id) ?: return false
+    fun execute(key: CommandKey<*>): Boolean {
+        val action = find(key) ?: return false
         return action.execute()
     }
-
-    /**
-     * Runs the command of this key, which takes no payload.
-     *
-     * A command that acts on the screen it was published by reads what it
-     * acts on when it runs, so the caller has nothing to hand it.
-     */
-    fun execute(key: CommandKey<NoPayload>): Boolean = execute(key, NoPayload)
 
     /**
      * Runs the command of this key with the payload the caller names.

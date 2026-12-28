@@ -21,7 +21,7 @@ import androidx.compose.runtime.Immutable
  * catalogue of all the commands of the app, and a feature may declare a key
  * of its own without telling anyone.
  *
- * @param id the stable identity, shared by every adapter that runs the command.
+ * @param id the name of the command, shared by every adapter that runs it.
  * @param P the type of the payload the command takes.
  */
 @Immutable

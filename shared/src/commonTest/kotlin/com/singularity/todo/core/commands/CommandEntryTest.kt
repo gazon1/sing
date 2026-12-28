@@ -1,10 +1,13 @@
 package com.singularity.todo.core.commands
 
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.datetime.LocalDate
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotSame
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -113,5 +116,56 @@ class CommandEntryTest {
             scope.entries.map { it.id.value },
             "the palette lists the commands of the screen on top",
         )
+    }
+
+    @Test
+    fun the_entry_carries_the_key_of_the_command_and_not_only_its_name() {
+        val key = CommandKey<LocalDate>(CommandId("task.schedule"))
+        val scope = CommandScopeHolder()
+        scope.publishGlobal(
+            listOf(
+                commandAction(
+                    key = key,
+                    title = "Schedule",
+                    payload = LocalDate(2026, 3, 14),
+                    handler = {},
+                ),
+            ),
+        )
+
+        val entry = scope.entries.single()
+
+        assertSame(key, entry.key, "the entry names the command by its key")
+        assertEquals(CommandId("task.schedule"), entry.id, "the name is still what a person reads")
+    }
+
+    @Test
+    fun two_commands_with_the_same_name_are_two_entries_with_two_keys() {
+        val firstKey = CommandKey<LocalDate>(CommandId("task.schedule"))
+        val secondKey = CommandKey<LocalDate>(CommandId("task.schedule"))
+        val scope = CommandScopeHolder()
+        scope.publishGlobal(
+            listOf(
+                commandAction(
+                    key = firstKey,
+                    title = "Schedule",
+                    payload = LocalDate(2026, 3, 14),
+                    handler = {},
+                ),
+                commandAction(
+                    key = secondKey,
+                    title = "Schedule",
+                    payload = LocalDate(2026, 3, 15),
+                    handler = {},
+                ),
+            ),
+        )
+
+        val entries = scope.entries
+
+        assertEquals(2, entries.size)
+        assertSame(firstKey, entries[0].key)
+        assertSame(secondKey, entries[1].key)
+        assertNotSame(entries[0].key, entries[1].key, "the two commands keep their own identity")
     }
 }

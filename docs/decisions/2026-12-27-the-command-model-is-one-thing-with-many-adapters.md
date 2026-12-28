@@ -66,7 +66,7 @@ limited to what the two adapters need.** Seven files:
 
 | File | What it owns |
 |---|---|
-| `CommandId` | the stable identity — a dotted path, not a display string |
+| `CommandId` | the name of the command — a dotted path, not a display string |
 | `CommandShortcut` | the shortcut as a token, with its modifiers and the name a person reads |
 | `AppCommand` | id, title, keywords, optional shortcut — the half that does not change with the screen |
 | `CommandAction` | availability (a question), the action (a closure), whether the command navigates, and whether it takes the focus for itself |
@@ -129,6 +129,11 @@ compose) are all guesses about a fact the navigation already knows.
 > is still drawing it does not keep its commands on offer. The rest of this
 > record — the model, the adapters, the availability question, the focus
 > lifecycle — stands.
+>
+> **Amended 2026-12-28.** The id of a command is its *name*, and not its
+> identity: the identity is the `CommandKey`, and two keys may carry the same
+> name. Every surface addresses the command by the key — see
+> `2026-12-28-the-keyboard-belongs-to-the-keymap-runtime.md`.
 
 **Nothing in `core/commands` knows what a command does.** A command's action is
 the closure the publisher gave it. The task commands are built in
@@ -230,7 +235,7 @@ the focus back when it closes. The shell says that an overlay is up
   it does not get an extension point today.
 - **One execution path is the only way to keep the two adapters honest.** The
   shortcut and the palette both call `CommandDispatcher`. The shortcut looks
-  the binding up by shortcut token; the palette looks it up by id. From there
+  the binding up by shortcut token; the palette looks it up by key. From there
   it is the same call, so a command cannot be offered in one place and behave
   differently in the other.
 - **Availability as a question, not a value.** A command list drawn a moment

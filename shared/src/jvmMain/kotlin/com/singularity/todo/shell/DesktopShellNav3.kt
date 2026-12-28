@@ -47,7 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.ui.NavDisplay
 import com.singularity.todo.core.commands.CommandDispatcher
-import com.singularity.todo.core.commands.CommandId
+import com.singularity.todo.core.commands.CommandKey
 import com.singularity.todo.core.commands.CommandScopeHolder
 import com.singularity.todo.core.commands.LocalCommandScope
 import com.singularity.todo.core.ui.TestTags
@@ -340,14 +340,14 @@ fun DesktopShellNav3Root(
                             item(
                                 "new_task",
                                 "New Task",
-                                shortcut = DesktopKeymapBindings.chord(DesktopCommandKeys.TaskCreate.id),
+                                shortcut = DesktopKeymapBindings.Default.chord(DesktopCommandKeys.TaskCreate),
                             ) {
                                 dispatcher.execute(DesktopCommandKeys.TaskCreate)
                             }
                             item(
                                 "settings",
                                 "Settings…",
-                                shortcut = DesktopKeymapBindings.chord(DesktopCommandKeys.SettingsOpen.id),
+                                shortcut = DesktopKeymapBindings.Default.chord(DesktopCommandKeys.SettingsOpen),
                             ) {
                                 dispatcher.execute(DesktopCommandKeys.SettingsOpen)
                             }
@@ -365,7 +365,7 @@ fun DesktopShellNav3Root(
                             item(
                                 "find",
                                 "Find",
-                                shortcut = DesktopKeymapBindings.chord(DesktopCommandKeys.SearchOpen.id),
+                                shortcut = DesktopKeymapBindings.Default.chord(DesktopCommandKeys.SearchOpen),
                             ) {
                                 dispatcher.execute(DesktopCommandKeys.SearchOpen)
                             }
@@ -648,7 +648,7 @@ fun DesktopShellNav3Root(
                 // them: the identity, the words and whether the command can
                 // run. It never sees a payload and never sees a handler.
                 entries = commandScope.entries,
-                onExecute = { id -> runPaletteCommand(id, dispatcher, closePalette) },
+                onExecute = { key -> runPaletteCommand(key, dispatcher, closePalette) },
                 onDismiss = { closePalette(true) },
             )
         }
@@ -666,17 +666,19 @@ fun DesktopShellNav3Root(
  * through the dispatcher: a palette row and a chord are the same command, and
  * they go through the same path.
  *
- * @param id the command the person picked.
+ * @param key the command the person picked — the key of the command, and not
+ *   its name: two commands may go by the same name, and only the key says
+ *   which of them the person picked.
  * @param dispatcher the one path a command runs through.
  * @param closePalette closes the palette, with or without a hand-back of the
  *   focus.
  */
-private fun runPaletteCommand(
-    id: CommandId,
+internal fun runPaletteCommand(
+    key: CommandKey<*>,
     dispatcher: CommandDispatcher,
     closePalette: (restore: Boolean) -> Unit,
 ) {
-    val action = dispatcher.find(id)
+    val action = dispatcher.find(key)
     when {
         // A command that is not on offer any more runs nothing, and the
         // palette closes the way it closes when the person dismisses it.
@@ -689,7 +691,7 @@ private fun runPaletteCommand(
         // palette hands nothing back: the caret belongs to the field the
         // command opened, and a hand-back would take it out of it again.
         action.takesFocus -> {
-            dispatcher.execute(id)
+            dispatcher.execute(key)
             closePalette(false)
         }
 
@@ -698,12 +700,12 @@ private fun runPaletteCommand(
         // screen as it was, and the focus belongs where it was.
         action.navigates -> {
             closePalette(false)
-            dispatcher.execute(id)
+            dispatcher.execute(key)
         }
 
         else -> {
             closePalette(true)
-            dispatcher.execute(id)
+            dispatcher.execute(key)
         }
     }
 }

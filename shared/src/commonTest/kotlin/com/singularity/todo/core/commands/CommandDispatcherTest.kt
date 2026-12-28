@@ -18,11 +18,12 @@ class CommandDispatcherTest {
     @Test
     fun a_command_runs_when_it_is_offered_and_can_run() {
         var ran = false
+        val key = CommandKey<NoPayload>(CommandId("task.create"))
         val scope = CommandScopeHolder()
         scope.publishGlobal(
             listOf(
                 commandAction(
-                    key = CommandKey(CommandId("task.create")),
+                    key = key,
                     title = "New Task",
                     handler = { ran = true },
                 ),
@@ -30,7 +31,7 @@ class CommandDispatcherTest {
         )
         val dispatcher = CommandDispatcher(scope)
 
-        assertTrue(dispatcher.execute(CommandId("task.create")))
+        assertTrue(dispatcher.execute(key))
         assertTrue(ran)
     }
 
@@ -39,18 +40,19 @@ class CommandDispatcherTest {
         val scope = CommandScopeHolder()
         val dispatcher = CommandDispatcher(scope)
 
-        assertFalse(dispatcher.execute(CommandId("task.create")))
+        assertFalse(dispatcher.execute(CommandKey<NoPayload>(CommandId("task.create"))))
     }
 
     @Test
     fun a_command_that_stopped_being_possible_does_not_run() {
         var available = true
         var ran = false
+        val key = CommandKey<NoPayload>(CommandId("task.delete"))
         val scope = CommandScopeHolder()
         scope.publishGlobal(
             listOf(
                 commandAction(
-                    key = CommandKey(CommandId("task.delete")),
+                    key = key,
                     title = "Delete task",
                     availability = { available },
                     handler = { ran = true },
@@ -64,7 +66,7 @@ class CommandDispatcherTest {
 
         // ...and is not any more by the time it is run.
         available = false
-        assertFalse(dispatcher.execute(CommandId("task.delete")))
+        assertFalse(dispatcher.execute(key))
         assertFalse(ran)
     }
 
@@ -154,6 +156,39 @@ class CommandDispatcherTest {
 
         assertFalse(dispatcher.execute(key, LocalDate(2026, 3, 15)))
         assertFalse(ran, "a command that cannot run any more writes nothing")
+    }
+
+    @Test
+    fun two_keys_with_the_same_name_run_their_own_handlers() {
+        var first = false
+        var second = false
+        // The same name, declared twice: the name is what the world reads,
+        // and the key is what the command is. The bound path runs the
+        // handler of the key that was named — a dispatcher that matched the
+        // name would run the handler of the other one.
+        val firstKey = CommandKey<NoPayload>(CommandId("task.schedule"))
+        val secondKey = CommandKey<NoPayload>(CommandId("task.schedule"))
+        val scope = CommandScopeHolder()
+        scope.publishGlobal(
+            listOf(
+                commandAction(
+                    key = firstKey,
+                    title = "Schedule",
+                    handler = { first = true },
+                ),
+                commandAction(
+                    key = secondKey,
+                    title = "Schedule",
+                    handler = { second = true },
+                ),
+            ),
+        )
+        val dispatcher = CommandDispatcher(scope)
+
+        assertTrue(dispatcher.execute(secondKey))
+
+        assertTrue(second, "the handler of the key that was named runs")
+        assertFalse(first, "the handler of the other key with the same name does not run")
     }
 
     @Test

@@ -4,7 +4,7 @@ import androidx.compose.ui.input.key.KeyEvent
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.commands.CommandAction
 import com.singularity.todo.core.commands.CommandDispatcher
-import com.singularity.todo.core.commands.CommandId
+import com.singularity.todo.core.commands.CommandKey
 import io.github.gazon1.keymap.compose.KeymapHost
 import io.github.gazon1.keymap.core.ActionId
 import io.github.gazon1.keymap.core.Binding
@@ -97,24 +97,48 @@ internal const val QUIT_ACTION = "app.quit"
  * the app's: which command every chord runs, which scopes are active, and
  * where the resolved action goes.
  *
- * The adapter is thin on purpose. A resolved action is a command id, and the
- * command is run through the dispatcher of the app, so a chord and a palette
- * row are the same command and go through the same path — including the
- * second reading of the availability, which happens inside the command itself.
+ * The adapter is thin on purpose. A resolved action is a token of the app's
+ * own, and the token says which command it is: the command is run through the
+ * dispatcher of the app, so a chord and a palette row are the same command and
+ * go through the same path — including the second reading of the availability,
+ * which happens inside the command itself.
+ *
+ * The token is not the name of the command. The runtime knows nothing about
+ * commands, and its action ids are its own words, so every key of a command
+ * gets a token of its own: two commands that go by the same name are two
+ * commands, and the token of one is never the token of the other. The token
+ * of a key is the same for as long as the keymap lives, so a chord that is
+ * published again keeps the token it had.
  *
  * @param dispatcher the one path an app command runs through.
  * @param onQuit what the window does when the chord that leaves the app is pressed.
  * @param scope the scope that hosts the timeout of a pending sequence.
+ * @param bindings the chords of the commands, keyed by the command itself.
  */
 internal class DesktopKeymap(
     private val dispatcher: CommandDispatcher,
     private val onQuit: () -> Unit,
     scope: CoroutineScope,
+    private val bindings: DesktopKeymapBindings = DesktopKeymapBindings.Default,
 ) {
     private val logger = Logger.withTag("desktop-keymap")
-    private val runtime = DefaultKeymapRuntime(keymapConfig(emptyList(), emptyList()))
+
+    /** The token of every key the keymap has seen, for as long as it lives. */
+    private val tokens = mutableMapOf<CommandKey<*>, ActionId>()
+
+    /** The number the next token of a command is given. */
+    private var nextToken = 0
+
+    private val runtime = DefaultKeymapRuntime(buildConfig(emptyList(), emptyList()).config)
     private val host = KeymapHost(runtime, scope)
-    private var activeConfig: KeymapConfig = runtime.activeConfig
+
+    /** The configuration in force: the chords that are offered right now. */
+    internal var activeConfig: KeymapConfig = runtime.activeConfig
+        private set
+
+    /** The command every token of the configuration in force stands for. */
+    internal var commands: Map<ActionId, CommandKey<*>> = emptyMap()
+        private set
 
     init {
         host.onAction { actionId -> dispatch(actionId) }
@@ -137,9 +161,9 @@ internal class DesktopKeymap(
         global: List<CommandAction<*>>,
         surface: List<CommandAction<*>>,
     ) {
-        val config = keymapConfig(global, surface)
-        if (config == activeConfig) return
-        val result = runtime.replaceConfig(config)
+        val built = buildConfig(global, surface)
+        if (built.config == activeConfig) return
+        val result = runtime.replaceConfig(built.config)
         if (!result.isValid) {
             // The runtime keeps the configuration it had, so the chords that
             // worked keep working. The mistake is reported: a chord that is
@@ -150,7 +174,11 @@ internal class DesktopKeymap(
             }
             return
         }
-        activeConfig = config
+        // The configuration and the commands it stands for come into force
+        // together: a token of the configuration that was replaced says
+        // nothing any more, and a token of the new one says what it says now.
+        activeConfig = built.config
+        commands = built.commands
     }
 
     /**
@@ -172,72 +200,99 @@ internal class DesktopKeymap(
     }
 
     /**
-     * Runs the command the resolved action names.
+     * Runs the command the resolved action stands for.
      *
-     * The action of a command is the id of the command: the runtime knows
-     * nothing about commands, and the app decides what an action means. The
-     * chord that leaves the app is not a command — it has no id in the command
-     * model and no place in the palette — and it is answered here.
+     * The action of a command is a token of the app's own: the runtime knows
+     * nothing about commands, and the app decides what a token means. The
+     * chord that leaves the app is not a command — it has no key in the command
+     * model and no place in the palette — and it is answered here. A token of
+     * a configuration that is not in force any more runs nothing.
      */
     private fun dispatch(actionId: ActionId) {
         if (actionId.value == QUIT_ACTION) {
             onQuit()
             return
         }
-        dispatcher.execute(CommandId(actionId.value))
+        val key = commands[actionId] ?: return
+        dispatcher.execute(key)
     }
-}
 
-/**
- * The configuration of the desktop keymap.
- *
- * The scopes are the chain of the states of the app, and every command is
- * bound in the scope that says when its chord is offered: the chords that
- * never steal a keystroke are bound above the app-wide chords, and the chords
- * of the screen on top are bound below them. The screen on top is the deepest
- * scope, so its chord wins over a chord of the app with the same sequence.
- */
-internal fun keymapConfig(
-    global: List<CommandAction<*>>,
-    surface: List<CommandAction<*>>,
-): KeymapConfig =
-    KeymapConfig(
-        scopes =
-            listOf(
-                ScopeDefinition(
-                    id = DesktopKeymapScopes.App,
-                    parentId = null,
-                    bindings =
-                        listOf(
-                            Binding(
-                                sequence =
-                                    parseKeySequence(DesktopKeymapBindings.QUIT),
-                                actionId = ActionId.of(QUIT_ACTION),
-                            ),
+    /**
+     * The configuration of the desktop keymap, and the commands it stands for.
+     *
+     * The scopes are the chain of the states of the app, and every command is
+     * bound in the scope that says when its chord is offered: the chords that
+     * never steal a keystroke are bound above the app-wide chords, and the
+     * chords of the screen on top are bound below them. The screen on top is
+     * the deepest scope, so its chord wins over a chord of the app with the
+     * same sequence.
+     *
+     * The token of a command is the token of its key, and the token of a key
+     * is the token it had the last time it was seen: a command that is
+     * published again keeps its chord and its token, and a command that goes
+     * away takes its chord with it.
+     */
+    private fun buildConfig(
+        global: List<CommandAction<*>>,
+        surface: List<CommandAction<*>>,
+    ): BuiltConfig {
+        val bound = mutableMapOf<ActionId, CommandKey<*>>()
+
+        /** The bindings of the commands that have a chord. */
+        fun bindingsOf(actions: List<CommandAction<*>>): List<Binding> =
+            actions.mapNotNull { action ->
+                bindings.sequence(action.key)?.let { sequence ->
+                    val token = tokenFor(action.key)
+                    bound[token] = action.key
+                    Binding(sequence = sequence, actionId = token)
+                }
+            }
+
+        val config =
+            KeymapConfig(
+                scopes =
+                    listOf(
+                        ScopeDefinition(
+                            id = DesktopKeymapScopes.App,
+                            parentId = null,
+                            bindings =
+                                listOf(
+                                    Binding(
+                                        sequence = parseKeySequence(DesktopKeymapBindings.QUIT),
+                                        actionId = ActionId.of(QUIT_ACTION),
+                                    ),
+                                ),
                         ),
-                ),
-                ScopeDefinition(
-                    id = DesktopKeymapScopes.Any,
-                    parentId = DesktopKeymapScopes.App,
-                    bindings = bindingsOf(global.filter { DesktopKeymapBindings.isAlwaysAvailable(it.id) }),
-                ),
-                ScopeDefinition(
-                    id = DesktopKeymapScopes.Idle,
-                    parentId = DesktopKeymapScopes.Any,
-                    bindings = bindingsOf(global.filterNot { DesktopKeymapBindings.isAlwaysAvailable(it.id) }),
-                ),
-                ScopeDefinition(
-                    id = DesktopKeymapScopes.Screen,
-                    parentId = DesktopKeymapScopes.Idle,
-                    bindings = bindingsOf(surface),
-                ),
-            ),
-    )
-
-/** The bindings of the commands that have a chord. */
-private fun bindingsOf(actions: List<CommandAction<*>>): List<Binding> =
-    actions.mapNotNull { action ->
-        DesktopKeymapBindings.sequence(action.id)?.let { sequence ->
-            Binding(sequence = sequence, actionId = ActionId.of(action.id.value))
-        }
+                        ScopeDefinition(
+                            id = DesktopKeymapScopes.Any,
+                            parentId = DesktopKeymapScopes.App,
+                            bindings = bindingsOf(global.filter { bindings.isAlwaysAvailable(it.key) }),
+                        ),
+                        ScopeDefinition(
+                            id = DesktopKeymapScopes.Idle,
+                            parentId = DesktopKeymapScopes.Any,
+                            bindings = bindingsOf(global.filterNot { bindings.isAlwaysAvailable(it.key) }),
+                        ),
+                        ScopeDefinition(
+                            id = DesktopKeymapScopes.Screen,
+                            parentId = DesktopKeymapScopes.Idle,
+                            bindings = bindingsOf(surface),
+                        ),
+                    ),
+            )
+        return BuiltConfig(config, bound)
     }
+
+    /**
+     * The token of a command, and the same token for as long as the keymap
+     * lives.
+     *
+     * The token is not derived from the name of the command: two commands
+     * that go by the same name are two commands, and a token that was the name
+     * would be the token of both.
+     */
+    private fun tokenFor(key: CommandKey<*>): ActionId = tokens.getOrPut(key) { ActionId.of("command#${nextToken++}") }
+
+    /** A configuration and the commands its tokens stand for. */
+    private class BuiltConfig(val config: KeymapConfig, val commands: Map<ActionId, CommandKey<*>>)
+}

@@ -45,7 +45,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.commands.CommandEntry
-import com.singularity.todo.core.commands.CommandId
+import com.singularity.todo.core.commands.CommandKey
 import com.singularity.todo.core.commands.CommandSearch
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.focus.RequestPrimaryInputFocus
@@ -75,7 +75,7 @@ import singularity_todo.shared.generated.resources.command_palette_title
 @Composable
 internal fun CommandPaletteOverlay(
     entries: ImmutableList<CommandEntry>,
-    onExecute: (CommandId) -> Unit,
+    onExecute: (CommandKey<*>) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -155,7 +155,7 @@ private fun PalettePanel(
     results: ImmutableList<CommandEntry>,
     selected: Int,
     searchFocus: FocusRequester,
-    onExecute: (CommandId) -> Unit,
+    onExecute: (CommandKey<*>) -> Unit,
 ) {
     Surface(
         modifier =
@@ -222,13 +222,13 @@ private fun PalettePanel(
 private fun PaletteRow(
     entry: CommandEntry,
     highlighted: Boolean,
-    onExecute: (CommandId) -> Unit,
+    onExecute: (CommandKey<*>) -> Unit,
 ) {
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable { onExecute(entry.id) }
+                .clickable { onExecute(entry.key) }
                 .background(
                     if (highlighted) {
                         MaterialTheme.colorScheme.secondaryContainer
@@ -247,7 +247,7 @@ private fun PaletteRow(
         // The chord comes from the table of the desktop layer, the same table
         // the keyboard resolves the chords against: a palette row that showed
         // a chord of its own would be a second spelling of one key.
-        val shortcut = DesktopKeymapBindings.chord(entry.id)
+        val shortcut = DesktopKeymapBindings.Default.chord(entry.key)
         if (shortcut != null) {
             Text(
                 text = shortcut,
@@ -309,12 +309,12 @@ private fun Modifier.blocksClicksBehind(): Modifier =
  * closes it. Everything else is left to the field, which is where the typing
  * goes.
  */
-private fun handlePaletteKey(
+internal fun handlePaletteKey(
     event: KeyEvent,
     results: List<CommandEntry>,
     selected: Int,
     onHighlight: (Int) -> Unit,
-    onExecute: (CommandId) -> Unit,
+    onExecute: (CommandKey<*>) -> Unit,
     onDismiss: () -> Unit,
 ): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
@@ -335,7 +335,7 @@ private fun handlePaletteKey(
         }
 
         Key.Enter -> {
-            results.getOrNull(selected)?.let { onExecute(it.id) }
+            results.getOrNull(selected)?.let { onExecute(it.key) }
             true
         }
 

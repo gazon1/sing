@@ -46,8 +46,9 @@ them is the boundary between "which key was pressed" and "what the app does".
 2. **The app owns the commands.** An identity, a title, a payload, a handler,
    an availability and the place where a command runs are the app's. The
    library knows nothing about any of them.
-3. **The adapter between them is one line wide.** A resolved action is a
-   command id, and the id goes to the dispatcher. Nothing else crosses.
+3. **The adapter between them is one line wide.** A resolved action is a token
+   of the app's own, and the token stands for the *key* of a command; the key
+   goes to the dispatcher. Nothing else crosses.
 4. **A command is typed by its key.** The key carries the type of the payload
    it takes, so the compiler refuses a key and a payload that do not belong
    together. The erasure that a heterogeneous registry needs stays inside it.
@@ -84,9 +85,19 @@ The command model is typed:
   handler), and `CommandHandler<P>` is what runs;
 - `CommandDispatcher.execute(key, payload)` is the typed path, and the one
   unchecked cast in the model is inside it, where the key says what the
-  payload is;
-- the palette consumes `CommandEntry` — the identity, the title, the keywords
-  and the availability — and runs the command it names through the dispatcher.
+  payload is; `execute(key)` is the bound path, which runs the command of the
+  key with the payload its own action carries;
+- the palette consumes `CommandEntry` — the key, the title, the keywords and
+  the availability — and runs the command it names through the dispatcher.
+
+**The command is named by its key, and not by its name.** The key is the
+identity of a command, and the name is only what a person reads and what the
+docs write down: two keys may carry the same name, and they are two commands.
+Every surface therefore addresses the command by the key — the palette names
+the key of the row it draws, and the keyboard resolves a chord to a token that
+stands for the key of the command. A surface that addressed the command by
+its name would run the handler of the other command that goes by it, and the
+name is not the thing that runs.
 
 The invocation surfaces are the keyboard, the palette and the window menu, and
 all three go through the dispatcher.

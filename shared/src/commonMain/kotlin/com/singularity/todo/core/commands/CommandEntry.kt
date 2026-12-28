@@ -24,19 +24,29 @@ import kotlinx.collections.immutable.persistentListOf
  * more, and a command that became possible is offered without waiting for
  * anybody to publish it again.
  *
- * @param id the stable identity of the command. The list names the command by
- *   this and nothing else; the command is run through the dispatcher.
+ * @param key the identity of the command — the key itself, and not its name.
+ *   The list names the command by this and nothing else; the command is run
+ *   through the dispatcher, and the dispatcher finds it by the key.
  * @param title the words a person reads.
  * @param keywords the words the search matches on besides the title.
  * @param availability whether the command can run right now.
  */
 @Immutable
 class CommandEntry internal constructor(
-    val id: CommandId,
+    val key: CommandKey<*>,
     val title: String,
     val keywords: ImmutableList<String> = persistentListOf(),
     private val availability: () -> Boolean,
 ) {
+    /**
+     * The name of the command.
+     *
+     * The name is what a person reads and what the docs and the tests write
+     * down; it is not the identity of the command, and two commands may carry
+     * the same name. The identity is the [key].
+     */
+    val id: CommandId get() = key.id
+
     /** Whether the command can run right now. */
     val isAvailable: Boolean get() = availability()
 

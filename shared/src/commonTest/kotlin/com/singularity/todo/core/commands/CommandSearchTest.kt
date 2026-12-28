@@ -21,7 +21,7 @@ class CommandSearchTest {
         keywords: List<String> = emptyList(),
     ): CommandEntry =
         CommandEntry(
-            id = CommandId(id),
+            key = CommandKey<NoPayload>(CommandId(id)),
             title = title,
             keywords = keywords.toImmutableList(),
             availability = { true },

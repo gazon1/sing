@@ -1,8 +1,6 @@
 package com.singularity.todo.shell.commands
 
-import androidx.compose.ui.InternalComposeUiApi
 import androidx.compose.ui.input.key.Key
-import androidx.compose.ui.input.key.KeyEvent
 import androidx.compose.ui.input.key.KeyEventType
 import com.singularity.todo.core.commands.CommandAction
 import com.singularity.todo.core.commands.CommandDispatcher
@@ -12,6 +10,7 @@ import com.singularity.todo.core.commands.NoPayload
 import com.singularity.todo.core.commands.ScreenOrder
 import com.singularity.todo.core.commands.commandAction
 import com.singularity.todo.feature.tasks.presentation.commands.TaskCommandKeys
+import io.github.gazon1.keymap.core.ScopeId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.jupiter.api.Tag
@@ -173,32 +172,42 @@ class DesktopKeymapTest {
 
     @Test
     fun the_scopes_say_when_a_chord_is_offered() {
-        val config =
-            keymapConfig(
-                global =
-                    listOf(
-                        command(DesktopCommandKeys.PaletteOpen) {},
-                        command(DesktopCommandKeys.TaskCreate) {},
-                    ),
-                surface = listOf(command(TaskCommandKeys.ToggleComplete) {}),
-            )
+        publish(
+            global =
+                listOf(
+                    command(DesktopCommandKeys.PaletteOpen) {},
+                    command(DesktopCommandKeys.TaskCreate) {},
+                ),
+            surface = listOf(command(TaskCommandKeys.ToggleComplete) {}),
+        )
 
         assertEquals(
-            listOf(DesktopCommandKeys.PaletteOpen.id.value),
-            config.scope(DesktopKeymapScopes.Any)?.bindings?.map { it.actionId.value },
+            listOf(DesktopCommandKeys.PaletteOpen),
+            commandsOf(DesktopKeymapScopes.Any),
             "the chord of the palette stays available in every context",
         )
         assertEquals(
-            listOf(DesktopCommandKeys.TaskCreate.id.value),
-            config.scope(DesktopKeymapScopes.Idle)?.bindings?.map { it.actionId.value },
+            listOf(DesktopCommandKeys.TaskCreate),
+            commandsOf(DesktopKeymapScopes.Idle),
             "the chords of the app are offered when the keyboard is free",
         )
         assertEquals(
-            listOf(TaskCommandKeys.ToggleComplete.id.value),
-            config.scope(DesktopKeymapScopes.Screen)?.bindings?.map { it.actionId.value },
+            listOf(TaskCommandKeys.ToggleComplete),
+            commandsOf(DesktopKeymapScopes.Screen),
             "the chords of the screen on top are offered below the chords of the app",
         )
     }
+
+    /** The commands the bindings of a scope stand for. */
+    private fun commandsOf(scope: ScopeId): List<CommandKey<*>> =
+        keymap.activeConfig
+            .scope(scope)
+            ?.bindings
+            .orEmpty()
+            .map { binding ->
+                keymap.commands[binding.actionId]
+                    ?: error("a binding of the scope stands for no command")
+            }
 
     /**
      * Publishes the commands of the app and of the screen on top.
@@ -239,48 +248,8 @@ class DesktopKeymapTest {
         shift: Boolean = false,
         context: DesktopKeymapContext,
     ): Boolean {
-        val claimed = keymap.handle(keyEvent(key, KeyEventType.KeyDown, ctrl, shift), context)
-        keymap.handle(keyEvent(key, KeyEventType.KeyUp, ctrl, shift), context)
+        val claimed = keymap.handle(desktopKeyEvent(key, KeyEventType.KeyDown, ctrl, shift), context)
+        keymap.handle(desktopKeyEvent(key, KeyEventType.KeyUp, ctrl, shift), context)
         return claimed
-    }
-
-    /**
-     * The key event of a key press.
-     *
-     * The event is built the way the platform builds it: the key, the kind of
-     * the event, the character the key produces and the modifiers that were
-     * held down.
-     */
-    @OptIn(InternalComposeUiApi::class)
-    private fun keyEvent(
-        key: Key,
-        type: KeyEventType,
-        ctrl: Boolean,
-        shift: Boolean,
-    ): KeyEvent =
-        KeyEvent(
-            key = key,
-            type = type,
-            codePoint = codePointOf(key),
-            isCtrlPressed = ctrl,
-            isShiftPressed = shift,
-            isAltPressed = false,
-        )
-
-    /**
-     * The character the platform reports for a key.
-     *
-     * The letters are the ASCII range of the upper case: the platform reports
-     * the character of the layout, and the control modifier is reported
-     * beside it.
-     */
-    private fun codePointOf(key: Key): Int {
-        val platformCode = (key.keyCode and 0xFFFFFFFFL).toInt()
-        return when {
-            platformCode in 'A'.code..'Z'.code -> platformCode
-            platformCode in 'a'.code..'z'.code -> platformCode - ('a'.code - 'A'.code)
-            platformCode in '0'.code..'9'.code -> platformCode
-            else -> 0
-        }
     }
 }

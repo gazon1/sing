@@ -43,6 +43,27 @@ takes nothing away from a person who is typing (nothing is typed into a window
 that is closing), and a window that asked first would keep a person in a field
 they cannot leave — the field is gone with the window either way.
 
+## The command is named by its key
+
+The **key** of a command is its identity; the id is its *name*. Two commands may
+go by the same name — the name is what a person reads and what the docs write
+down — and they are two commands, each with its own handler.
+
+Every surface therefore addresses the command by the key:
+
+- the palette draws a `CommandEntry`, which carries the key of the command and
+  not its payload and not its handler, and the row the person picks hands that
+  key to the dispatcher;
+- the keyboard resolves a chord to an action id of the keymap runtime, and the
+  desktop adapter maps that action id to the *key* of a command — the token is
+  the app's own word for the command, and the token of one command is never the
+  token of the other, even when the two go by the same name;
+- the dispatcher finds the action by the key itself, and runs it with the
+  payload its own action carries.
+
+A surface that addressed the command by its name would run the handler of the
+other command that goes by it — and the name is not the thing that runs.
+
 ## The conflict audit
 
 ### Where the key is read
