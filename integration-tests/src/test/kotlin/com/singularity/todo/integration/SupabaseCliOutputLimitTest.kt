@@ -28,6 +28,22 @@ class SupabaseCliOutputLimitTest {
     lateinit var tempDir: Path
 
     @Test
+    fun `the CLI failure keeps its diagnostics without printing connection credentials`() {
+        val script = tempDir.resolve("refuse-migration.sh")
+        script.writeText("#!/bin/sh\necho \"migration refused: \$*\" >&2\nexit 1\n")
+        script.toFile().setExecutable(true)
+        val url = "postgresql://test-user:synthetic-migration-password@localhost:1/none"
+
+        val failure =
+            assertFailsWith<IllegalStateException> {
+                SupabaseCli(script).migrationUp(url, tempDir)
+            }
+
+        assertTrue(failure.message.orEmpty().contains("migration refused"))
+        assertTrue(!failure.message.orEmpty().contains("synthetic-migration-password"))
+    }
+
+    @Test
     fun `the output that does not fit is marked as cut`() {
         val script = loudCli("loud-cli.sh")
         val cli = SupabaseCli(script, timeout = Duration.ofSeconds(30))

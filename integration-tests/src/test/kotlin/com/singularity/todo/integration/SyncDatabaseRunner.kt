@@ -68,7 +68,7 @@ fun main() {
             check(applied == Migrations.versions) {
                 "Expected migration chain ${Migrations.versions}, applied $applied"
             }
-            val platform = Database(postgres.jdbcUrl(), SupabasePostgres.SUPERUSER)
+            val platform = Database(postgres, SupabasePostgres.SUPERUSER)
             for (role in listOf("authenticator", "supabase_auth_admin")) {
                 platform.execute("alter role $role password '${postgres.password}'")
             }
@@ -93,7 +93,7 @@ private fun runTransportTests(
     rest: Postgrest,
     jwtSecret: String,
 ) {
-    val dsn = "${postgres.jdbcUrl()}&user=${SupabasePostgres.USER}"
+    val dsn = "${postgres.jdbcUrl()}&user=${SupabasePostgres.USER}&password=${postgres.password}"
     val command =
         listOf(
             "./gw",
@@ -101,18 +101,20 @@ private fun runTransportTests(
             ":sync-integration:integrationTest",
             ":sync-integration:postgrestIntegrationTest",
             "-Pcoverage.enabled=false",
-            "-Psync.postgres.dsn=$dsn",
-            "-Psync.postgrest.url=${rest.url}",
-            "-Psync.postgrest.jwt.secret=$jwtSecret",
         )
     val result =
         LinuxProcessGroup(mergeError = true).run(
             command,
             Duration.ofMinutes(25),
             workingDirectory = Migrations.repositoryRoot,
-            environment = emptyMap(),
+            environment =
+                mapOf(
+                    "SYNC_TEST_POSTGRES_DSN" to dsn,
+                    "SYNC_TEST_POSTGREST_URL" to rest.url,
+                    "SYNC_TEST_POSTGREST_JWT_SECRET" to jwtSecret,
+                ),
             stdin = null,
         )
-    print(result.stdout)
+    print(result.stdout.replace(postgres.password, "[redacted]").replace(jwtSecret, "[redacted]"))
     check(result.exitCode == 0) { "PostgreSQL/PostgREST transport tests exited with ${result.exitCode}" }
 }

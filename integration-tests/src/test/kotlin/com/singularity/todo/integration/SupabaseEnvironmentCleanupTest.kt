@@ -112,6 +112,8 @@ class SupabaseEnvironmentCleanupTest {
  * watch.
  */
 private class RecordingContainer(private val events: MutableList<String>) : PostgresContainer {
+    override val password = "fixture-password"
+
     override fun start() {
         events.add("start")
     }
@@ -121,8 +123,6 @@ private class RecordingContainer(private val events: MutableList<String>) : Post
     }
 
     override fun jdbcUrl(): String = "jdbc:postgresql://localhost:1/none"
-
-    override fun jdbcUrlAsSuperuser(): String = jdbcUrl()
 
     override fun cliUrl(): String = "postgresql://localhost:1/none"
 

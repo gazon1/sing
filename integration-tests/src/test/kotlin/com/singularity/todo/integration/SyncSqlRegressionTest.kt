@@ -79,7 +79,8 @@ private fun runScript(
             "-f",
             destination,
         )
-    assertEquals(0, result.exitCode, "${script.fileName}\n${result.stdout}\n${result.stderr}")
+    val output = "${result.stdout}\n${result.stderr}".replace(postgres.password, "[redacted]")
+    assertEquals(0, result.exitCode, "${script.fileName}\n$output")
 }
 
 private const val LEGACY_PROFILE_MIGRATION = "2026-12-16-profile-migration-regression.sql"

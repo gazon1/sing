@@ -20,7 +20,7 @@ import java.time.Duration
  * The image is pinned by tag, and the tag is the whole pin: there is no
  * `latest` here, and there is none in the infrastructure either.
  */
-class SupabasePostgres(internal val password: String = PASSWORD, internal val jwtSecret: String = JWT_SECRET) :
+class SupabasePostgres(override val password: String = PASSWORD, internal val jwtSecret: String = JWT_SECRET) :
     GenericContainer<SupabasePostgres>(DockerImageName.parse(IMAGE)),
     PostgresContainer {
     init {
@@ -37,13 +37,12 @@ class SupabasePostgres(internal val password: String = PASSWORD, internal val jw
     }
 
     /** The JDBC URL of the running container. */
-    override fun jdbcUrl(): String =
-        "jdbc:postgresql://$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable&password=$password"
+    override fun jdbcUrl(): String = "jdbc:postgresql://$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable"
 
     /** Everything the container printed — the diagnosis when it fails. */
     override fun diagnostics(): String =
         try {
-            logs
+            logs.replace(password, "[redacted]").replace(jwtSecret, "[redacted]")
         } catch (failure: Exception) {
             "the container's log could not be read: $failure"
         }
@@ -51,9 +50,6 @@ class SupabasePostgres(internal val password: String = PASSWORD, internal val jw
     /** The URL the Supabase CLI takes. It speaks PostgreSQL, not JDBC. */
     override fun cliUrl(): String =
         "postgresql://$USER:$password@$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable"
-
-    /** The JDBC URL of the running container, as its superuser. */
-    override fun jdbcUrlAsSuperuser(): String = jdbcUrl()
 
     override fun start() {
         super.start()
@@ -117,11 +113,10 @@ class SupabasePostgres(internal val password: String = PASSWORD, internal val jw
  * than as JDBC boilerplate: `scalar` for a single value, `rows` for a list,
  * `execute` for a statement that changes something.
  */
-class Database(
-    private val url: String,
-    private val user: String = SupabasePostgres.USER,
-    private val password: String = SupabasePostgres.PASSWORD,
-) {
+class Database(container: PostgresContainer, private val user: String = SupabasePostgres.USER) {
+    private val url = container.jdbcUrl()
+    private val password = container.password
+
     fun connect(): Connection = DriverManager.getConnection(url, user, password)
 
     /** Runs the block with a connection, and closes it afterwards — always. */

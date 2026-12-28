@@ -1,6 +1,7 @@
 package com.singularity.todo.integration
 
 import com.singularity.todo.core.process.ProcessTimeoutException
+import java.net.URI
 import java.nio.file.Path
 import java.time.Duration
 
@@ -120,7 +121,7 @@ class SupabaseCli internal constructor(
         if (result.exitCode != 0) {
             error(
                 "the Supabase CLI failed with exit code ${result.exitCode}:\n" +
-                    "${arguments.joinToString(" ")}\n${result.output}" +
+                    "${result.command}\n${result.output}" +
                     result.note?.let { "\n$it" }.orEmpty(),
             )
         }
@@ -129,6 +130,16 @@ class SupabaseCli internal constructor(
 
     private fun execute(arguments: List<String>): CliResult {
         val command = listOf(binary.toString()) + arguments
+        val endpoint = URI(arguments[arguments.indexOf("--db-url") + 1])
+        val passwords =
+            listOfNotNull(endpoint.userInfo, endpoint.rawUserInfo)
+                .map { it.substringAfter(':', "") }
+                .filter(String::isNotEmpty)
+                .distinct()
+
+        fun redact(text: String): String =
+            passwords.fold(text) { output, password -> output.replace(password, "[redacted]") }
+        val display = redact(command.joinToString(" "))
         val result =
             try {
                 LinuxProcessGroup(mergeError = true, beforeOutputWait = beforeOutputWait).run(command, timeout)
@@ -137,13 +148,13 @@ class SupabaseCli internal constructor(
                 val error =
                     IllegalStateException(
                         "the Supabase CLI did not finish within ${describe(limit)} (${limit.toMillis()} ms):\n" +
-                            "${command.joinToString(" ")}\n${failure.stdout}${failure.stderr}",
+                            "$display\n${redact(failure.stdout + failure.stderr)}",
                         failure,
                     )
                 failure.suppressed.forEach(error::addSuppressed)
                 throw error
             }
-        return CliResult(result.exitCode, result.stdout + result.stderr, command.joinToString(" "), result.note)
+        return CliResult(result.exitCode, redact(result.stdout + result.stderr), display, result.note?.let(::redact))
     }
 
     private fun describe(duration: Duration): String =

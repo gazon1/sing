@@ -102,7 +102,11 @@ tasks.register<Test>("integrationTest") {
     // somebody forgot to delete.
     systemProperty(
         "sync.postgres.dsn",
-        providers.gradleProperty("sync.postgres.dsn").getOrElse(""),
+        providers
+            .environmentVariable(
+                "SYNC_TEST_POSTGRES_DSN",
+            ).orElse(providers.gradleProperty("sync.postgres.dsn"))
+            .getOrElse(""),
     )
 }
 
@@ -136,14 +140,26 @@ tasks.register<Test>("postgrestIntegrationTest") {
     }
     systemProperty(
         "sync.postgres.dsn",
-        providers.gradleProperty("sync.postgres.dsn").getOrElse(""),
+        providers
+            .environmentVariable(
+                "SYNC_TEST_POSTGRES_DSN",
+            ).orElse(providers.gradleProperty("sync.postgres.dsn"))
+            .getOrElse(""),
     )
     systemProperty(
         "sync.postgrest.url",
-        providers.gradleProperty("sync.postgrest.url").getOrElse(""),
+        providers
+            .environmentVariable(
+                "SYNC_TEST_POSTGREST_URL",
+            ).orElse(providers.gradleProperty("sync.postgrest.url"))
+            .getOrElse(""),
     )
     systemProperty(
         "sync.postgrest.jwt.secret",
-        providers.gradleProperty("sync.postgrest.jwt.secret").getOrElse(""),
+        providers
+            .environmentVariable(
+                "SYNC_TEST_POSTGREST_JWT_SECRET",
+            ).orElse(providers.gradleProperty("sync.postgrest.jwt.secret"))
+            .getOrElse(""),
     )
 }

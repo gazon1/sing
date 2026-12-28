@@ -2,6 +2,7 @@ package com.singularity.todo.integration
 
 import java.nio.file.Files
 import java.nio.file.Path
+import java.sql.SQLException
 import java.time.Duration
 
 /**
@@ -99,7 +100,7 @@ class SupabaseEnvironment(private val addPublicBucketColumn: Boolean = false) : 
     fun start() {
         container.start()
         started = true
-        database = Database(container.jdbcUrl())
+        database = Database(container)
         cli =
             SupabaseCli(
                 Path.of(
@@ -132,12 +133,7 @@ class SupabaseEnvironment(private val addPublicBucketColumn: Boolean = false) : 
      * column of the real type.
      */
     private fun addPublicBucketColumn() {
-        val owner =
-            Database(
-                container.jdbcUrlAsSuperuser(),
-                SupabasePostgres.SUPERUSER,
-                SupabasePostgres.PASSWORD,
-            )
+        val owner = Database(container, SupabasePostgres.SUPERUSER)
         owner.execute("alter table storage.buckets add column if not exists public boolean")
     }
 
@@ -368,24 +364,24 @@ class SupabaseEnvironment(private val addPublicBucketColumn: Boolean = false) : 
                     return
                 }
             } catch (failure: Exception) {
+                if (failure is SQLException && failure.sqlState == "28P01") throw failure
                 lastFailure = failure
                 if (!container.isAlive()) {
                     // The container died — the image's own init failed, and
                     // its log says why. Without the log the failure reads as
                     // "connection refused", which names no cause at all.
-                    error(
+                    throw IllegalStateException(
                         "the PostgreSQL container stopped before it answered:\n" +
-                            container.diagnostics() +
-                            "\n" +
-                            failure.stackTraceToString(),
+                            container.diagnostics(),
+                        failure,
                     )
                 }
                 Thread.sleep(500)
             }
         }
-        error(
-            "the PostgreSQL container did not become ready within three minutes" +
-                lastFailure?.let { ": $it" }.orEmpty(),
+        throw IllegalStateException(
+            "the PostgreSQL container did not become ready within three minutes",
+            lastFailure,
         )
     }
 

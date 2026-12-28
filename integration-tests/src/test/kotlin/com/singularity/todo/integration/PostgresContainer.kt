@@ -14,17 +14,17 @@ package com.singularity.todo.integration
  * implementation of it.
  */
 interface PostgresContainer {
+    /** The runtime password for the roles used by the migration harness. */
+    val password: String
+
     /** Starts the container and waits until it answers. */
     fun start()
 
     /** Stops the container. */
     fun stop()
 
-    /** The JDBC URL of the running container. */
+    /** The JDBC endpoint of the running container. */
     fun jdbcUrl(): String
-
-    /** The JDBC URL of the running container, as its superuser. */
-    fun jdbcUrlAsSuperuser(): String
 
     /** The URL the Supabase CLI takes. It speaks PostgreSQL, not JDBC. */
     fun cliUrl(): String
