@@ -79,6 +79,15 @@ composition root puts the answers and the library together — once.
    it names or changes nothing. The lease is the
    other half of the capture: it is minted once, by the cursor store, together with the
    cursor, and it is never re-minted.
+   A delete that **arrived** is not announced again: the namespace-bound delete changes
+   the local state of the namespace and queues nothing - no outbox patch, and no
+   tombstone for a profile - because the server already holds the delete and a patch
+   queued on the way in would travel back as an echo of it under a new identity. The
+   user's own delete is a different operation, and it still announces itself to the
+   server, atomically with the change of the row.
+   The delete of a profile additionally requires the row itself to confirm the account:
+   the owner of the row must be exactly the account the delete names, and a row whose
+   owner is not known confirms nothing - so it is refused, before the wipe.
 4. **The applier is the application's own document registry.** `AppSyncEventApplier` knows
    the app's document types, refuses what this build cannot read, and writes through the
    app's own `SyncDocumentWriter` behind the narrow `PulledDocumentSink` port. The
@@ -111,8 +120,15 @@ composition root puts the answers and the library together — once.
    clock questions with the wrong clock.
 8. **The facade is the app's face.** `SingSyncFacade` is the only thing feature code may
    talk to, and it answers in the app's words: `SingSyncOutcome` says whether a cycle
-   found a scope, was absorbed by a running cycle, or ran — and the summaries the app
-   already speaks. The library's types stop at the facade. The composition publishes the
+   found a scope, was absorbed by a running cycle, or ran — and `SingPushSummary` says
+   what the push of that cycle did. The push summary of the facade is a type of its own
+   rather than the legacy `PushSummary`, because the legacy type cannot say that a
+   number is unknown: the engine does not back three of the numbers it carries — the
+   claims it releases are not counted, and `lost` and `superseded` are not reported at
+   all — so those three are `null` in the facade's summary. A missing metric is not a
+   zero. The legacy `PushSummary` is left exactly as it is: the legacy runtime speaks
+   it, and it stays in production until the cutover. The library's types stop at the
+   facade. The composition publishes the
    facade and nothing else: the engine is a private detail of the composition root, so
    the published library's vocabulary cannot be reached around the facade. One
    composition holds one engine, one facade and one coordinator, built lazily and kept
@@ -203,6 +219,34 @@ composition root puts the answers and the library together — once.
   engine's words for what the engine did, and the app's own words for the same facts are
   `succeeded`, `failed`, `discarded`. A feature screen that learned the library's
   vocabulary would be coupled to a version of the library the app does not own.
+- **Why does the facade have a push summary of its own?** Because the legacy
+  `PushSummary` cannot carry an unknown: every count in it is an `Int`, and a zero in
+  it is a claim - *nothing was lost*, *nothing is pending*. The engine does not back
+  three of those claims: it does not count the claims it releases (every construction
+  site of the engine's summary sets `releasedClaims` to zero, including the paths that
+  release the claims in the `finally` of the lease-guarded run), and it does not report
+  a lost race or a superseded patch at all - the engine settles a conflict and records
+  it in the diagnostics. Publishing those as zeros would say *nothing was lost* about a
+  race that was never counted, and *nothing is pending* about records that are still
+  queued. So the facade's own summary carries them as `null`, and the legacy type is
+  left untouched: the legacy runtime speaks it, and that runtime is still in production
+  until the cutover.
+- **Why does an arriving delete queue nothing?** Because the delete is the server's own
+  event, and the server already holds it. A patch queued on the way in would travel
+  back as an echo of it under a new identity: the account would see a deletion that
+  nobody asked for, and every delivery of the event would make another one. The
+  namespace-bound delete therefore changes the local state of the namespace it names
+  and stops there, while the user's own delete - a different operation - announces
+  itself to the server exactly as it did before, atomically with the change of the row.
+  The separation is in the operation and not in a flag: the two paths are two different
+  calls, and the legacy runtime's path is untouched.
+- **Why does the delete of a profile need the row to confirm its owner?** Because the row
+  is found by its id, and an id says nothing about whose profile it is. The delete
+  names the account it belongs to, so the row has to confirm that account - exactly. A
+  row whose owner is not known (`user_id` is null) confirms nothing, and an unknown
+  owner is not a confirmation of the one the delete names: such a row could be the
+  profile of another account whose id happens to be the same. So it is refused, and the
+  refusal happens before the wipe, so the profile and its content stay.
 - **Why is the monotonic clock read in milliseconds?** The platform's monotonic source
   reads in milliseconds, and the engine uses the clock for how long a stage took and
   whether a deadline has passed. The contract asks for nanoseconds; the platform's

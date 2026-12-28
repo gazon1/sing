@@ -712,6 +712,17 @@ class TaskRepositoryImpl(
      * talking about and the moment the row is found. Here the row is found by
      * [owner] itself, so the delete either takes the row of the namespace it names
      * or changes nothing.
+     *
+     * ## Nothing is queued here
+     *
+     * This is the apply of a delete that **arrived**: the server's own event, and
+     * not the user's action. The server already holds the delete, so a patch queued
+     * here would travel back as an echo of it under a new identity, and the account
+     * would see a change that nobody asked for. So the namespace-bound delete
+     * changes the local state of the namespace and stops there.
+     *
+     * The user's own delete is a different operation: it announces itself to the
+     * server, and it queues its patch exactly as it always did.
      */
     override suspend fun deleteInNamespace(
         id: TaskId,
@@ -723,9 +734,6 @@ class TaskRepositoryImpl(
                 val ts = clock.now().toEpochMilliseconds()
                 val rows = taskDao.softDeleteForUser(id.value, ts, owner.value)
                 require(rows > 0) { "Task $id not found or not owned by $owner" }
-                // The patch is queued in the namespace the task was deleted from,
-                // and not in the active one.
-                writer.enqueueFresh(id, owner)
             }
         }
 

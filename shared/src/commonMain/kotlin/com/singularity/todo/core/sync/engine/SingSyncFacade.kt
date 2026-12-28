@@ -1,7 +1,6 @@
 package com.singularity.todo.core.sync.engine
 
 import com.singularity.todo.core.sync.PullSummary
-import com.singularity.todo.core.sync.PushSummary
 import io.github.gazon1.syncengine.engine.SyncCycleResult
 import io.github.gazon1.syncengine.engine.PushSummary as EnginePushSummary
 
@@ -17,8 +16,14 @@ import io.github.gazon1.syncengine.engine.PushSummary as EnginePushSummary
  * screen, one call site at a time.
  *
  * So the app puts a face in front of the engine: the facade. It answers in the app's
- * vocabulary — [SingSyncOutcome] and the summaries the app already speaks — and it is
- * the only thing feature code is allowed to talk to.
+ * vocabulary — [SingSyncOutcome], [SingPushSummary] and the pull summary the app
+ * already speaks — and it is the only thing feature code is allowed to talk to.
+ *
+ * The push summary of the facade is a type of its own, and not the legacy
+ * `PushSummary`: the legacy type cannot say that a number is unknown, and the engine
+ * does not back three of the numbers the legacy type carries — see [SingPushSummary].
+ * The legacy type itself is left exactly as it is: the legacy runtime speaks it, and
+ * that runtime stays in production until the cutover (#3752, #4023).
  *
  * ## What the facade does not do
  *
@@ -119,7 +124,7 @@ sealed interface SingSyncOutcome {
      * #4023) - where it can be decided together with the caller - rather than being
      * added here, where no caller would read it.
      */
-    data class Ran(val push: PushSummary?, val pull: PullSummary?) : SingSyncOutcome
+    data class Ran(val push: SingPushSummary?, val pull: PullSummary?) : SingSyncOutcome
 }
 
 /**
@@ -140,7 +145,7 @@ private fun SyncCycleResult.toSingOutcome(): SingSyncOutcome =
 
         is SyncCycleResult.Ran -> {
             SingSyncOutcome.Ran(
-                push = push?.toPushSummary(),
+                push = push?.toSingPushSummary(),
                 pull =
                     pull?.let {
                         PullSummary(received = it.received, applied = it.applied, dropped = it.dropped)
@@ -150,69 +155,103 @@ private fun SyncCycleResult.toSingOutcome(): SingSyncOutcome =
     }
 
 /**
+ * The push of one cycle, in the application's own words.
+ *
+ * ## Why this is not the app's [com.singularity.todo.core.sync.PushSummary]
+ *
+ * The legacy runtime's summary cannot say "the number is not known": every count in
+ * it is an `Int`, and a zero in it is a claim — "nothing was lost", "nothing is
+ * pending". The published engine cannot back three of those claims:
+ *
+ * - it does not report a lost race at all, so the app has no number for
+ *   [lost];
+ * - it does not report a superseded patch as a number either — it settles the
+ *   conflict and writes it down in the diagnostics — so the app has no number for
+ *   [superseded];
+ * - it does not *measure* the claims it releases: every path of the engine's
+ *   summary sets `releasedClaims` to zero, including the paths that lose the scope
+ *   and release the claims in the `finally` of the lease-guarded run. So the
+ *   engine says "zero" where the truth is "the claims of that batch were released".
+ *
+ * A zero that the library does not back is a lie about a user's work: it says
+ * "nothing is pending" about records that are still queued, and it says "nothing
+ * was lost" about a race the engine never counted. So the counts the engine does
+ * not back are **null** here, and the difference between "the number is zero" and
+ * "the number is not known" survives the translation.
+ *
+ * The legacy summary itself is left exactly as it is: the legacy runtime speaks it,
+ * and the type belongs to a runtime that is still in production until the cutover
+ * (#3752, #4023). The facade answers with its own type because it cannot answer
+ * honestly in the legacy one's.
+ *
+ * @property processed the records the push phase handled.
+ * @property succeeded the records the server accepted.
+ * @property failed the records the server did not accept and that keep their
+ *   identity — the ones that will be offered again.
+ * @property discarded the records the server answered and this device declined to
+ *   act on.
+ * @property lost the patches whose every field lost a per-field race on the
+ *   server; null when the engine does not report it, which is every cycle of
+ *   engine v1.0.0.
+ * @property superseded the patches the server confirmed whose local outbox row was
+ *   already gone; null when the engine does not report it, which is every cycle of
+ *   engine v1.0.0.
+ * @property pending the outgoing changes that are still queued; null when the
+ *   engine cannot say the number — which is every cycle of engine v1.0.0, because
+ *   the claims it releases are not counted.
+ */
+data class SingPushSummary(
+    val processed: Int,
+    val succeeded: Int,
+    val failed: Int,
+    val discarded: Int,
+    val lost: Int?,
+    val superseded: Int?,
+    val pending: Int?,
+)
+
+/**
  * The engine's push summary as the app's.
  *
- * The two say the same thing in different words: the records the phase handled, the
- * ones the server accepted, the ones that keep their identity and are retried, and
- * the ones that were shelved. The records that were released without a settlement
- * are the ones that keep their identity too, so they are counted as retried: they
- * are still queued, and a queued record is what [PushSummary.pending] counts.
+ * The mapping is a translation of counts, and of what the engine does not count.
+ * Every count the engine measures is carried over as it is:
  *
- * ## The count of released claims, and what it is not
+ * - `processed` is the records the phase handled;
+ * - `accepted` is the records the server took, and it is the app's `succeeded`;
+ * - `retried` is the records that keep their identity and will be offered again,
+ *   and it is the app's `failed` — a record the server refused is not done, and it
+ *   is not gone either;
+ * - `deadLettered` is the records that were shelved, and it is the app's
+ *   `discarded`.
  *
- * The engine's summary has a field for the claims that were released without a
- * settlement — `releasedClaims`, "the number of claims that were released without a
- * settlement, for example because the cycle was cancelled or the scope was lost"
- * (`io.github.gazon1.syncengine.engine.PushSummary`, v1.0.0). The facade adds that
- * number to `failed` and to `pending`, because a released claim keeps its identity
- * and stays queued.
+ * The engine's `releasedClaims` is **not** used as a counter. In v1.0.0 it is not a
+ * measurement: every construction site of the engine's summary sets it to zero,
+ * including the paths that lose the scope and release the claims in the `finally`
+ * of the lease-guarded run. So the engine says "zero" where the truth is "the
+ * claims of that batch were released without a settlement". Adding it to `failed`
+ * would say that records failed that the server never refused; adding it to
+ * `pending` would say that a number is exact when one of its two sources is not
+ * measured at all.
  *
- * In v1.0.0 that number is **not a measurement**. Every construction site of the
- * engine's summary sets it to zero — the run itself ends with `releasedClaims = 0`,
- * and the paths that lose the scope return `PushSummary(claimed.size, 0, 0, 0, 0)` —
- * while the claims themselves *are* released: the run releases them in the `finally`
- * of the lease-guarded block. So the engine says "zero" where the truth is "the
- * claims of that batch were released without a settlement".
+ * So the claims that were released are counted nowhere, and what the app reports
+ * about them is: nothing. The count of released claims is unknown, and the number
+ * that would carry it — [SingPushSummary.pending] — is null.
  *
- * The engine's API cannot say "not measured": the field is a non-null `Int`, so
- * there is no value in it that means "the engine does not count this". The app
- * cannot tell the two apart either, so it does not claim either: the app's summary
- * carries no count of released claims of its own, and the facade does not count the
- * released claims here — a number the library does not report is not invented at
- * the facade, the same rule that keeps `lost` and `superseded` at zero. What the
- * app reports is the engine's own arithmetic: `failed` and `pending` are the engine's
- * `retried` plus the engine's `releasedClaims`, which is zero today and contributes
- * nothing.
- *
- * The minimal change is on the library's side and it is not this PR's to make: the
- * engine has to make the absence expressible — a nullable `releasedClaims` (null
- * meaning "not measured") or a count that is true — and only then can the app
- * carry an unknown value of its own (a nullable field on the app's `PushSummary`,
- * which the legacy runtime shares and which must stay untouched until the cutover
- * gives it a reader). Until the engine can say it, the app says nothing.
- *
- * ## The two counts that stay at zero
- *
- * [PushSummary.lost] and [PushSummary.superseded] describe two things the engine's
- * summary does not report: a patch whose every field lost a per-field race on the
- * server, and a patch the server confirmed whose local outbox row was already gone.
- * The engine settles a conflict - the outcome of a patch that lost the optimistic
- * concurrency race - and records it in the diagnostics as a superseded outcome with
- * the reason `conflict`, but its summary carries no number for it. So there is
- * nothing here to translate: the two counts stay at zero, and the conflict itself is
- * visible in the diagnostics rather than in the summary.
- *
- * This is the difference between "the number is zero" and "the number is not known":
- * the engine reports neither, so the app claims neither. A field the library cannot
- * speak is not filled with a guess here - it stays the gap it is.
+ * The two counts the engine does not report at all — [SingPushSummary.lost] and
+ * [SingPushSummary.superseded] — are null for the same reason. The engine settles a
+ * conflict and records it in the diagnostics; the summary carries no number for it.
  */
-private fun EnginePushSummary.toPushSummary(): PushSummary =
-    PushSummary(
+private fun EnginePushSummary.toSingPushSummary(): SingPushSummary =
+    SingPushSummary(
         processed = processed,
         succeeded = accepted,
-        failed = retried + releasedClaims,
+        failed = retried,
         discarded = deadLettered,
-        lost = 0,
-        superseded = 0,
-        pending = retried + releasedClaims,
+        // The engine does not report a lost race, and it does not count the
+        // conflicts it settles. Both stay unknown rather than zero.
+        lost = null,
+        superseded = null,
+        // The claims that were released are not counted by the engine, so the
+        // number of the records that are still queued is not known either.
+        pending = null,
     )
