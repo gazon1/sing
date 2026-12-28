@@ -31,7 +31,7 @@ import com.singularity.todo.test.fakes.FakeFailingDraftStore
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
-import com.singularity.todo.test.fakes.TEST_TZ
+import com.singularity.todo.test.fakes.fakeTaskSchedulingDeps
 import com.singularity.todo.test.helpers.VmScope
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -116,7 +116,7 @@ class TaskCreateDraftBehaviorTest {
                             CreateTaskFromDraftUseCase(
                                 taskRepository,
                                 FakeClock(taskNow),
-                                TEST_TZ,
+                                fakeTaskSchedulingDeps(),
                                 fakeCurrentUser,
                                 fakeChecklistRepository,
                                 fakeAttachmentRepository,

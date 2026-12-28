@@ -9,6 +9,7 @@ import com.singularity.todo.core.error.runCatchingCancellable
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.observability.reportingScope
+import com.singularity.todo.core.reminders.ReminderOffset
 import com.singularity.todo.core.text.TaskDescriptionHtml
 import com.singularity.todo.core.ui.DraftMviViewModel
 import com.singularity.todo.feature.projects.domain.model.ProjectId
@@ -250,6 +251,22 @@ class TaskCreateViewModel(
 
             is TaskCreateIntent.SetRecurrence -> {
                 updateDraft { it.copy(recurrence = intent.spec) }
+            }
+
+            is TaskCreateIntent.SetReminder -> {
+                // `AT_DUE` is the sheet's "no reminder" choice, not an offset:
+                // a reminder at the due moment is not a reminder the app keeps,
+                // and the draft says so by carrying none.
+                updateDraft {
+                    it.copy(
+                        reminderOffset =
+                            intent.offset.takeIf { offset -> offset != ReminderOffset.AT_DUE },
+                    )
+                }
+            }
+
+            TaskCreateIntent.ClearReminder -> {
+                updateDraft { it.copy(reminderOffset = null) }
             }
 
             TaskCreateIntent.PinToggled -> {

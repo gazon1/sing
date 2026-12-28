@@ -14,7 +14,7 @@ import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeTaskRepository
 import com.singularity.todo.test.fakes.FakeUnitOfWork
-import com.singularity.todo.test.fakes.TEST_TZ
+import com.singularity.todo.test.fakes.fakeTaskSchedulingDeps
 import io.qameta.allure.Epic
 import io.qameta.allure.Feature
 import kotlinx.coroutines.test.runTest
@@ -54,7 +54,7 @@ class CreateTaskFromDraftUseCaseTest {
         CreateTaskFromDraftUseCase(
             repo = repo,
             clock = clock,
-            timeZone = TEST_TZ,
+            scheduling = fakeTaskSchedulingDeps(),
             currentUser = FakeProfileAwareCurrentUser(),
             checklistRepository = FakeChecklistRepository(),
             attachmentRepository = FakeAttachmentRepository(),

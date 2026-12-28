@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.tasks.domain.state
 
+import com.singularity.todo.core.reminders.ReminderOffset
 import com.singularity.todo.core.text.FieldOwnedText
 import com.singularity.todo.core.text.FieldOwnedTextAsString
 import com.singularity.todo.core.text.StaticText
@@ -85,6 +86,22 @@ data class TaskDraft(
      */
     val estimateMinutes: Int? = null,
     val recurrence: RecurrenceSpec? = null,
+    /**
+     * The reminder the draft asks for.
+     *
+     * The offset before the due moment, chosen while the task is still a draft:
+     * a draft that carries one becomes a task that carries a reminder, and the
+     * alarm is armed when the task is saved.
+     *
+     * Null means "no reminder". [ReminderOffset.AT_DUE] is the sheet's
+     * "no reminder" choice rather than an offset — it is stored as null, because
+     * a reminder at the due moment is not a fact the draft keeps.
+     *
+     * The offset is stored as the enum and not as a number of minutes, because the
+     * draft only ever carries a choice this build offers: there is no unknown
+     * offset to preserve in a value the person picked a moment ago.
+     */
+    val reminderOffset: ReminderOffset? = null,
     val checklist: List<DraftChecklistItem> = emptyList(),
     val attachments: List<DraftAttachment> = emptyList(),
 ) {

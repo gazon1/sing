@@ -22,6 +22,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.singularity.todo.core.notifications.NotificationSettingsPort
+import com.singularity.todo.core.notifications.rememberNotificationPermissionRequester
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.CollectEvents
 import com.singularity.todo.core.ui.components.DiscardChangesDialog
@@ -96,6 +98,11 @@ fun TaskCreateScreen(
     val createError by vm.createError.collectAsStateWithLifecycle()
     val projectsRepo: ProjectsRepository = koinInject()
     val internalLinkRepo: InternalLinkRepository = koinInject()
+    // The reminder the draft carries is a promise of a notification, so the
+    // editor says whether the promise can be kept before the person picks an
+    // offset — the same two facts the task detail reads.
+    val notificationPermission = rememberNotificationPermissionRequester()
+    val notificationSettings: NotificationSettingsPort = koinInject()
     val projects by projectsRepo.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
     val selectedProject = state.draft.projectId?.let { id -> projects.firstOrNull { it.id.value == id } }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -219,7 +226,13 @@ fun TaskCreateScreen(
     // person just discarded (#3380).
     if (!discardStarted && discardState is TaskCreateDiscardState.Idle) {
         TaskCreateEditorContent(
-            model = taskCreateEditorModel(state = state, selectedProject = selectedProject, now = now),
+            model =
+                taskCreateEditorModel(
+                    state = state,
+                    selectedProject = selectedProject,
+                    now = now,
+                    notificationsEnabled = notificationPermission.hasPermissions,
+                ),
             onTitleChange = { vm.onIntent(TaskCreateIntent.TitleChanged(it)) },
             onDescriptionChange = { vm.onIntent(TaskCreateIntent.DescriptionChanged(it)) },
             callbacks =
@@ -229,6 +242,22 @@ fun TaskCreateScreen(
                     onShowSheet = sheets::show,
                     searchInternalLinks = { query -> searchTaskCreateInternalLinks(internalLinkRepo, query) },
                 ).copy(
+                    // The ways out of a refused notification: ask the system
+                    // again, or open the app's notification settings. Which of
+                    // them exists is the platform's knowledge, not the
+                    // editor's.
+                    onRequestNotificationPermission =
+                        if (notificationPermission.hasPermissions) {
+                            null
+                        } else {
+                            notificationPermission::requestPermissions
+                        },
+                    onOpenNotificationSettings =
+                        if (notificationSettings.isSupported) {
+                            notificationSettings::open
+                        } else {
+                            null
+                        },
                     bottomBar = {
                         TaskSaveBar(
                             isEnabled = state.isSaveEnabled,

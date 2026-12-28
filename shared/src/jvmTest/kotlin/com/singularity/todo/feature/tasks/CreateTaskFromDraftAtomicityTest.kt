@@ -27,7 +27,7 @@ import com.singularity.todo.test.fakes.FakeAttachmentRepository
 import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
-import com.singularity.todo.test.fakes.TEST_TZ
+import com.singularity.todo.test.fakes.fakeTaskSchedulingDeps
 import io.qameta.allure.Epic
 import io.qameta.allure.Feature
 import kotlinx.coroutines.flow.first
@@ -119,7 +119,7 @@ class CreateTaskFromDraftAtomicityTest {
                 CreateTaskFromDraftUseCase(
                     repo = repo,
                     clock = clock,
-                    timeZone = TEST_TZ,
+                    scheduling = fakeTaskSchedulingDeps(),
                     currentUser = currentUser,
                     checklistRepository = ChecklistRepositoryImpl(db.checklistDao(), clock, currentUser),
                     attachmentRepository = FakeAttachmentRepository(),

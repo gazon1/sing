@@ -13,6 +13,7 @@ import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskSchedulingDeps
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
 import com.singularity.todo.feature.tasks.domain.state.TaskRemindersIntent
+import com.singularity.todo.feature.tasks.domain.util.ReminderRefusals
 import com.singularity.todo.feature.tasks.domain.util.dueInstant
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -32,6 +33,10 @@ import kotlinx.coroutines.withContext
  * cancels the alarm then drops the row. Doing it in that order means a crash between the
  * two leaves a harmless orphan (an unscheduled row) rather than an alarm that fires with
  * nothing behind it.
+ *
+ * The sentences a refusal is made of live in one place — [ReminderRefusals] —
+ * because the create path refuses the same four ways and the person should read
+ * the same words in both.
  *
  * [ReminderOffset.AT_DUE] is the "no reminder" selection rather than a fire time — it maps
  * to clearing, which is why it is handled as a distinct branch.
@@ -64,74 +69,6 @@ class TaskRemindersSlot(
     private val scope: CoroutineScope,
     private val onError: (String) -> Unit,
 ) : FeatureSlot<TaskRemindersState, TaskRemindersIntent> {
-    private companion object {
-        /**
-         * Shown instead of silently accepting the reminder.
-         *
-         * Desktop reminders are scheduled by a systemd user session; on a host that has
-         * none — or whose manager stopped answering — the scheduler reports unsupported
-         * and this message is shown. It names "this desktop" so the user knows it is an
-         * environment limitation, not a malformed task.
-         */
-        const val UNSUPPORTED_MESSAGE =
-            "Reminders are not available on this desktop (requires a systemd user session and notification support)."
-
-        /**
-         * Shown when no notification can appear.
-         *
-         * The same shape as [UNSUPPORTED_MESSAGE]: a plain message, read at the
-         * point of refusal. It is not a resource string on purpose — the read of
-         * a compose resource hops to another dispatcher, which takes the
-         * refusal off the clock the slot tests settle on, and a refusal the
-         * tests cannot see is a refusal nothing can pin down.
-         *
-         * It is checked **before** [UNSUPPORTED_MESSAGE], because the scheduler's own
-         * capability is the conjunction of the two halves: a host whose notifications
-         * are off cannot arm a reminder that would be seen either, and telling such a
-         * user that their desktop cannot schedule reminders hides the cause they can
-         * actually act on.
-         *
-         * The localized half of this fact lives where the user reads it: the
-         * reminder sheet shows its own "notifications are off" notice, with the
-         * ways out, before the user can pick an offset.
-         */
-        const val NOTIFICATIONS_OFF_MESSAGE = "A reminder needs notifications to be on"
-
-        /**
-         * Shown when the reminder cannot be created because the task has no due
-         * date.
-         *
-         * The offset counts back from the due moment, and a task without a date
-         * has no such moment: a reminder created anyway would fire at once, and
-         * the person who asked for "15 minutes before" would get it now.
-         *
-         * The same shape as [UNSUPPORTED_MESSAGE]: a plain message, read at the
-         * point of refusal, for the same reason — the read of a compose
-         * resource hops to another dispatcher, which takes the refusal off the
-         * clock the slot tests settle on.
-         *
-         * The localized half of this fact lives where the user reads it: the
-         * reminder sheet says that the date comes first, before the user can
-         * pick an offset.
-         */
-        const val MISSING_DUE_DATE_MESSAGE = "A reminder needs a due date to count back from"
-
-        /**
-         * Shown when the chosen offset places the reminder's fire moment at or before the
-         * current time.
-         *
-         * Both platform schedulers refuse to arm a past-due reminder — they raise
-         * `ReminderNotArmedException` rather than return without arming — so persisting
-         * one would store a row that can never notify. The refusal happens before any
-         * write, and an edit of an existing reminder that lands in the past leaves the
-         * previous row and its armed timer untouched.
-         *
-         * Plain string read at the point of refusal, for the same dispatcher/test-clock
-         * reason as the messages above.
-         */
-        const val PAST_DUE_MESSAGE = "That reminder time is already in the past"
-    }
-
     private val _state = MutableStateFlow(TaskRemindersState())
     override val state: StateFlow<TaskRemindersState> = _state.asStateFlow()
 
@@ -181,13 +118,13 @@ class TaskRemindersSlot(
                 // later. The permission can be revoked while the app runs, so the answer is
                 // read per write.
                 if (!scheduling.notifier.isSupported) {
-                    onError(NOTIFICATIONS_OFF_MESSAGE)
+                    onError(ReminderRefusals.NOTIFICATIONS_OFF)
                     return@mutate
                 }
                 // The scheduling half, read after the delivery one, so that the message names
                 // the cause the user can act on.
                 if (!scheduling.reminderScheduler.isSupported) {
-                    onError(UNSUPPORTED_MESSAGE)
+                    onError(ReminderRefusals.UNSUPPORTED)
                     return@mutate
                 }
                 // The third gate: a relative reminder counts back from the due
@@ -197,7 +134,7 @@ class TaskRemindersSlot(
                 // person never chose.
                 val dueDate = task.dueDate
                 if (dueDate == null) {
-                    onError(MISSING_DUE_DATE_MESSAGE)
+                    onError(ReminderRefusals.MISSING_DUE_DATE)
                     return@mutate
                 }
                 val userId = core.taskRepo.currentUserId()
@@ -213,7 +150,7 @@ class TaskRemindersSlot(
                 // live reminder that cannot notify. Refuse without touching the previous row or
                 // its timer; `<=` also rejects fireAt == now.
                 if (fireAt <= context.clock.now().toEpochMilliseconds()) {
-                    onError(PAST_DUE_MESSAGE)
+                    onError(ReminderRefusals.PAST_DUE)
                     return@mutate
                 }
                 // Read the previous row under the same lock that performs the mutation.
@@ -280,8 +217,8 @@ class TaskRemindersSlot(
      */
     private fun platformRefusalMessage(): String? =
         when {
-            !scheduling.notifier.isSupported -> NOTIFICATIONS_OFF_MESSAGE
-            !scheduling.reminderScheduler.isSupported -> UNSUPPORTED_MESSAGE
+            !scheduling.notifier.isSupported -> ReminderRefusals.NOTIFICATIONS_OFF
+            !scheduling.reminderScheduler.isSupported -> ReminderRefusals.UNSUPPORTED
             else -> null
         }
 

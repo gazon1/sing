@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.tasks.domain.state
 
+import com.singularity.todo.core.reminders.ReminderOffset
 import com.singularity.todo.core.ui.MviIntent
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.tags.TagId
@@ -46,6 +47,17 @@ sealed interface TaskCreateIntent : MviIntent {
     data class SetTags(val tagIds: List<TagId>) : TaskCreateIntent
 
     data class SetRecurrence(val spec: RecurrenceSpec?) : TaskCreateIntent
+
+    /**
+     * Sets the draft's reminder — the offset before the due moment.
+     *
+     * The draft carries it, not the database: the alarm is armed when the task
+     * is saved, because a reminder belongs to a task and the draft is not one yet.
+     */
+    data class SetReminder(val offset: ReminderOffset) : TaskCreateIntent
+
+    /** Takes the reminder away: the draft carries none. */
+    data object ClearReminder : TaskCreateIntent
 
     data object PinToggled : TaskCreateIntent
 
