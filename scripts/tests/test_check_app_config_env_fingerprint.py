@@ -31,17 +31,17 @@ class TaskOutcomeTest(unittest.TestCase):
     """What the log of a build says about the evaluation task."""
 
     def test_a_task_that_ran_is_read_as_ran(self):
-        log = "> Task :shared:evaluateAppConfig\n"
+        log = "> Task :shared:buildAppConfigPklBundle\n"
 
         self.assertTrue(fingerprint.task_ran(log))
 
     def test_an_up_to_date_task_is_read_as_ran_nothing(self):
-        log = "> Task :shared:evaluateAppConfig UP-TO-DATE\n"
+        log = "> Task :shared:buildAppConfigPklBundle UP-TO-DATE\n"
 
         self.assertFalse(fingerprint.task_ran(log))
 
     def test_a_task_from_the_cache_is_read_as_ran_nothing(self):
-        log = "> Task :shared:evaluateAppConfig FROM-CACHE\n"
+        log = "> Task :shared:buildAppConfigPklBundle FROM-CACHE\n"
 
         self.assertFalse(fingerprint.task_ran(log))
 

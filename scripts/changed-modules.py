@@ -1081,10 +1081,13 @@ PLUGIN_TASKS = (
 #: is what the developer reads: a Pkl edit that generates different Kotlin has
 #: to say that the generation is part of the answer, and not only the tests
 #: that happen to compile the result.
+#:
+#: The generation is ONE task since the external Pkl KMP plugin (#4102): it
+#: evaluates the module, writes the JSON and publishes the generated Kotlin
+#: next to it. The tasks of the deleted in-repository plugin —
+#: `evaluateAppConfig` and `generateAppConfigValues` — are gone with it.
 APP_CONFIG_TASKS = (
     ':shared:generateAppConfig',
-    ':shared:evaluateAppConfig',
-    ':shared:generateAppConfigValues',
 )
 
 #: The modules the build declares, and the paths they own.

@@ -129,8 +129,11 @@ def evaluate_with_the_build(values: dict[str, str]) -> subprocess.CompletedProce
     result = subprocess.run(
         [
             WRAPPER,
-            ":shared:evaluateAppConfig",
-            "-PappConfig.outputDir=" + str(workspace / "out"),
+            ":shared:generateAppConfig",
+            # The output goes into the build directory of the project: the
+            # external Pkl plugin owns the directory it publishes into, and it
+            # refuses an output directory outside of it.
+            "-PappConfig.outputDir=app-config-schema/out",
             "-PappConfig.localProperties=" + str(workspace / "there-is-no-such-file"),
             "--console=plain",
         ],

@@ -221,8 +221,6 @@ class AppConfigRoutingTest(unittest.TestCase):
         tasks, _reasons = changed.plan(['config/app-config/AppConfig.pkl'])
 
         self.assertIn(':shared:generateAppConfig', tasks)
-        self.assertIn(':shared:evaluateAppConfig', tasks)
-        self.assertIn(':shared:generateAppConfigValues', tasks)
         self.assertIn(':shared:jvmTest', tasks)
 
     def test_adding_an_imported_module_selects_the_same_coverage(self):

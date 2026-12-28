@@ -1,3 +1,4 @@
+import dev.gazon1.pkl.PklEnvironmentVariable
 import org.gradle.api.file.RegularFile
 import org.gradle.api.tasks.PathSensitive
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -16,10 +17,12 @@ plugins {
     // No @Single/@Factory annotations needed; koin-annotations 4.x is incompatible (see AGENTS.md).
     id("io.insert-koin.compiler.plugin")
     alias(libs.plugins.detekt)
-    // The Pkl codegen plugin (#3798) — the Pkl-to-Kotlin generation and its
-    // registration in `commonMain`. It is an included build of this
-    // repository (`build-logic/pkl`), not a published artifact.
-    id("singularity.pkl")
+    // The reusable Pkl KMP plugin (#4101, #4102) — the Pkl-to-Kotlin
+    // generation and its registration in `commonMain`. It is the EXTERNAL
+    // plugin from gazon1/pkl-kotlin-gradle-plugin: the reusable Gradle/Pkl
+    // integration is its business, and the AppConfig schema, the allowlist,
+    // the fixtures and the release gate are this repository's.
+    id("dev.gazon1.pkl-kmp")
 }
 
 koinCompiler {
@@ -53,21 +56,23 @@ koinCompiler {
 // Kotlin, and plain Kotlin is what `commonMain` compiles — for the Android
 // target and for the JVM Desktop one, out of ONE generated directory.
 //
-// What is left is a plugin of THIS repository: `singularity.pkl`, built in
-// `build-logic/pkl`. It owns the tasks that run the official generator over
-// the configuration modules, the declaration of their inputs and outputs, the
-// sanitized environment the evaluation may read, and the registration of the
-// generated directory as a source directory of `commonMain`. Nothing of Pkl
-// reaches an application artifact — the tools sit on the classpath of the
-// TASK, not of a compilation.
+// What is left is a PLUGIN, and it is not a plugin of THIS repository: it is
+// the external `dev.gazon1.pkl-kmp` (#4101, ADR
+// `2026-12-28-the-pkl-codegen-is-an-external-plugin.md`). It owns the tasks
+// that run the official generator over the configuration modules, the
+// declaration of their inputs and outputs, the sanitized environment the
+// evaluation may read, and the registration of the generated directory as a
+// source directory of `commonMain`. Nothing of Pkl reaches an application
+// artifact — the tools sit on the classpath of the TASK, not of a
+// compilation.
 //
-// The POLICY of the evaluation — what it may read, and what it must refuse —
-// lives in the plugin, and the plugin is the ONLY thing the pipeline runs:
-// the official Pkl CLI evaluates the modules and generates the Kotlin, and
-// everything else — the allowlist, the secret scan, the value channel and
-// the check of the generated tree — is Kotlin of the plugin. A pipeline that
-// runs a script and a plugin that runs another copy of the same rules is a
-// pipeline with two answers to the question "what may this read".
+// The POLICY of the APPLICATION stays here — what may be read (the
+// allowlist), what must be refused (the classification of a secret) and what
+// the evaluation is judged by (the policy fixtures) — and the plugin owns
+// the SHAPE of the policy: the official Pkl CLI evaluates the modules and
+// generates the Kotlin, and nothing else runs. A pipeline that runs a script
+// and a plugin that runs another copy of the same rules is a pipeline with
+// two answers to the question "what may this read".
 
 // The configuration modules of the application, and the three artifacts the
 // pipeline produces. All of them are under `build/` — nothing generated is
@@ -110,12 +115,12 @@ val appConfigAllowlist =
 // The declaration of the configuration.
 //
 // The name is `AppConfig` because the TASKS are named after it —
-// `generateAppConfig`, `evaluateAppConfig`, `generateAppConfigValues` and
-// `checkAppConfigPolicy` — and those names are what the CI, the hooks and
-// the scripts of the repository know. The source set is `commonMain` on
-// purpose: the generated Kotlin is plain Kotlin, and both targets — Android
-// and JVM Desktop — must compile the same configuration. A platform-specific
-// registration would compile it once per platform and let the two drift.
+// `generateAppConfig` and `checkAppConfigPolicy` — and those names are what
+// the CI, the hooks and the scripts of the repository know. The source set is
+// `commonMain` on purpose: the generated Kotlin is plain Kotlin, and both
+// targets — Android and JVM Desktop — must compile the same configuration. A
+// platform-specific registration would compile it once per platform and let
+// the two drift.
 // The checkout's own `local.properties`: the per-checkout channel of the
 // build-time values. A developer puts the project their build talks to
 // there, and CI puts it in the environment instead; the environment wins.
@@ -125,22 +130,120 @@ val appConfigAllowlist =
 // check that has to prove what the channel reads cannot use the developer's
 // own file: it would have to write to it, and a check that writes to a
 // developer's file is a check that breaks their checkout.
-val appConfigLocalPropertiesFile: Provider<RegularFile> =
+//
+// The file is resolved EAGERLY, and not through a provider that maps one: the
+// plugin keeps the file as an input of its environment, and a provider that
+// captured this build script would travel into the configuration cache with
+// it — and the configuration cache refuses to store a reference to a build
+// script. The property itself is read through the provider API, so a build
+// that names another file is a build with another input.
+val appConfigLocalPropertiesFile: RegularFile =
     providers
         .gradleProperty("appConfig.localProperties")
-        .map { rootProject.layout.projectDirectory.file(it) }
-        .orElse(rootProject.layout.projectDirectory.file("local.properties"))
+        .orNull
+        ?.let { rootProject.layout.projectDirectory.file(it) }
+        ?: rootProject.layout.projectDirectory.file("local.properties")
 
-pklCodegen {
-    name.set("AppConfig")
-    modules.set(appConfigModules)
-    rootModule.set("AppConfig.pkl")
-    rootClass.set("AppConfig")
-    allowlist.set(appConfigAllowlist)
-    localProperties.set(appConfigLocalPropertiesFile)
-    fixtures.set(rootProject.layout.projectDirectory.dir("config/test-fixtures/app-config"))
-    outputDir.set(appConfigOutput)
-    sourceSets.add("commonMain")
+//
+// The approved environment, as the external plugin takes it.
+//
+// The ALLOWLIST is still the declaration of what the evaluation may read: a
+// name that is not in the file is not readable, and the file is what a
+// reviewer reads. The plugin takes the approved names as a map — a name and
+// the key its checkout-local fallback has — and the map is built HERE, from
+// the file, at configuration time.
+//
+// The CLASSIFICATION is the policy of this repository and it is enforced
+// here, not in the plugin: a variable that is classified as a secret is
+// refused before it reaches the plugin, so the plugin never learns that the
+// name exists. The plugin's own guard against secret-shaped VALUES stays in
+// force as well — the two are different guards, and the policy check
+// (fixtures) proves both.
+//
+// The file is read through `providers.fileContents`, so the file is tracked
+// as an input of the build: a change of the allowlist invalidates the
+// configuration cache entry and re-runs the evaluation. The read happens at
+// configuration time — the DECLARATION of what may be read is configuration,
+// and the VALUES of the approved variables are read by the plugin when it
+// snapshots its inputs.
+fun approvedEnvironment(
+    text: String,
+    source: String,
+): Map<String, PklEnvironmentVariable> {
+    val declarations = linkedMapOf<String, PklEnvironmentVariable>()
+    text.lines().forEachIndexed { index, line ->
+        val number = index + 1
+        val stripped = line.trim()
+        if (stripped.isEmpty() || stripped.startsWith("#")) {
+            return@forEachIndexed
+        }
+        val fields = stripped.split('\t').map { it.trim() }
+        if (fields.size < 2) {
+            throw GradleException(
+                "$source:$number: the line is '$stripped', and every approved variable needs " +
+                    "a name and a classification",
+            )
+        }
+        val name = fields[0]
+        val classification = fields[1]
+        // The fourth field is OPTIONAL: the key the checkout's own
+        // `local.properties` uses for this variable. A variable without one
+        // is read from the environment and from nowhere else.
+        val localKey = fields.getOrNull(3)?.trim().orEmpty()
+        if (name.isEmpty()) {
+            throw GradleException("$source:$number: the approved variable has no name")
+        }
+        if (declarations.containsKey(name)) {
+            throw GradleException("$source:$number: the variable '$name' is approved twice")
+        }
+        if (classification == "secret") {
+            throw GradleException(
+                "$source:$number: the variable '$name' is classified as a secret — a secret " +
+                    "never reaches a generated source file, a build cache entry or a build scan",
+            )
+        }
+        if (classification !in setOf("public-identifier", "publishable-client-config")) {
+            throw GradleException(
+                "$source:$number: the variable '$name' has the classification '$classification', " +
+                    "and the approved classifications are: " +
+                    "public-identifier, publishable-client-config",
+            )
+        }
+        declarations[name] =
+            PklEnvironmentVariable(propertyKey = localKey.takeIf { it.isNotEmpty() })
+    }
+    return declarations
+}
+
+val appConfigApprovedEnvironment: Map<String, PklEnvironmentVariable> =
+    approvedEnvironment(
+        providers.fileContents(appConfigAllowlist).asText.get(),
+        appConfigAllowlist.asFile.path,
+    )
+
+pklCodegens {
+    register("AppConfig") {
+        modules.set(appConfigModules)
+        rootModule.set("AppConfig.pkl")
+        rootClass.set("AppConfig")
+        outputDir.set(appConfigOutput)
+        sourceSets.add("commonMain")
+        environment.set(appConfigApprovedEnvironment)
+        propertiesFile.set(appConfigLocalPropertiesFile)
+    }
+}
+
+// The policy fixtures, and the check task they prove.
+//
+// The SUITE is this repository's: the fixture modules and the expectations
+// are the AppConfig policy, and the plugin only runs them. The manifest is
+// `scenarios.json` next to the fixtures — the format the plugin's fixture
+// runner reads.
+pklCodegens.named("AppConfig") {
+    fixtures {
+        directory.set(rootProject.layout.projectDirectory.dir("config/test-fixtures/app-config"))
+        manifest.set("scenarios.json")
+    }
 }
 
 //
@@ -345,7 +448,11 @@ val checkProductionAppConfig =
         description =
             "Refuses a release build that names the development values, and one that names a " +
             "development project and no production one."
-        dependsOn("evaluateAppConfig")
+        // The EVALUATED configuration is published by the generation task of
+        // the external plugin: it evaluates the module, writes the JSON and
+        // publishes it next to the generated Kotlin. The gate reads that
+        // file, so it depends on the task that writes it.
+        dependsOn("generateAppConfig")
         evaluated.set(appConfigOutput.map { it.file("AppConfig.json") })
         requireProduction.set(
             providers

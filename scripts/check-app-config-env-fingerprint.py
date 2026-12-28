@@ -88,6 +88,19 @@ marker: String = "{marker}"
 #: The allowlist of the fixture: one name, one classification.
 ALLOWLIST = f'{VARIABLE}\tpublic-identifier\tthe identifier of the fingerprint fixture\n'
 
+#: The task that EVALUATES the configuration, and the task that PUBLISHES
+#: what it evaluated.
+#:
+#: The external Pkl KMP plugin (#4102) splits the work in two: the bundle task
+#: evaluates the module and writes the JSON, and the generation task publishes
+#: the bundle — the generated Kotlin, the evaluated JSON — where the
+#: application reads it. The fingerprint is about the EVALUATION, so it is the
+#: bundle task whose outcome it reads: a task that ran is named alone, and a
+#: task that did not is named with the reason it did not — UP-TO-DATE, or
+#: FROM-CACHE.
+EVALUATION_TASK = ':shared:buildAppConfigPklBundle'
+GENERATION_TASK = ':shared:generateAppConfig'
+
 
 class FingerprintError(Exception):
     """The fingerprint of the approved environment does not hold.
@@ -109,10 +122,10 @@ def run_build(
     """Run the evaluation task, and return the log of the build."""
     command = [
         gradle,
-        ':shared:evaluateAppConfig',
+        GENERATION_TASK,
         f'-PappConfig.configDir={config}',
         f'-PappConfig.allowlist={allowlist}',
-        f'-PappConfig.outputDir={output}',
+        f'-PappConfig.outputDir={output.relative_to(root / "shared" / "build")}',
         '--console=plain',
     ]
     result = subprocess.run(  # noqa: S603 — the command is built here, from arguments
@@ -138,7 +151,7 @@ def task_ran(log: str) -> bool:
     """
     for line in log.splitlines():
         stripped = line.strip()
-        if not stripped.startswith('> Task :shared:evaluateAppConfig'):
+        if not stripped.startswith(f'> Task {EVALUATION_TASK}'):
             continue
         return not ('UP-TO-DATE' in stripped or 'FROM-CACHE' in stripped)
     raise FingerprintError(f'the build does not mention the evaluation task\n{log.strip()}')
@@ -156,7 +169,12 @@ def check_fingerprint(gradle: str, root: pathlib.Path) -> None:
         )
         allowlist = workspace / 'approved-environment.tsv'
         allowlist.write_text(ALLOWLIST, encoding='utf-8')
-        output = workspace / 'out'
+        # The output of the evaluation goes into the BUILD directory of the
+        # project, and not into the temporary workspace: the external plugin
+        # refuses an output directory outside the build directory of the
+        # project (the plugin owns the directory it publishes into, and a
+        # directory it does not own is a directory it may not clean).
+        output = root / 'shared' / 'build' / 'app-config-fingerprint'
 
         logs: list[str] = []
 

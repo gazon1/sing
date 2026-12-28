@@ -38,6 +38,27 @@ pluginManagement {
         }
         mavenCentral()
         gradlePluginPortal()
+        // The reusable Pkl KMP plugin (#4101) — the EXTERNAL plugin that owns
+        // the reusable Gradle/Pkl integration, published by JitPack under the
+        // `com.github.gazon1` group.
+        //
+        // JitPack serves ONE group, and it serves it from anywhere on the
+        // internet, so it is fenced with `exclusiveContent`: the module of
+        // the plugin is resolved from JitPack and from nowhere else, and
+        // nothing else of this build is ever looked up there. The version is
+        // an immutable release tag, read from `gradle.properties` — one
+        // number, one place (ADR 2026-12-17-one-version-one-place).
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = "JitPack"
+                    url = uri("https://jitpack.io")
+                }
+            }
+            filter {
+                includeModule("com.github.gazon1", "pkl-kotlin-gradle-plugin")
+            }
+        }
     }
     // The DEFAULT version of every plugin this build applies.
     //
@@ -77,6 +98,13 @@ pluginManagement {
         id(
             "com.squareup.wire",
         ).version(providers.gradleProperty("wireVersion").get()).apply(false)
+        // The reusable Pkl KMP plugin (#4101). The id is applied by `:shared`
+        // without a version of its own — the number lives in
+        // `gradle.properties`, and it is the same number the resolution
+        // strategy below turns into the JitPack coordinate.
+        id(
+            "dev.gazon1.pkl-kmp",
+        ).version(providers.gradleProperty("pklKmpPluginVersion").get()).apply(false)
     }
     // Map plugin id "koin" → module "io.insert-koin:koin-gradle-plugin".
     // Koin 4.x publishes the compiler as a plain Gradle plugin JAR without a
@@ -100,6 +128,16 @@ pluginManagement {
                 useModule(
                     "io.insert-koin:koin-compiler-gradle-plugin:" +
                         providers.gradleProperty("koinCompilerPluginVersion").get(),
+                )
+            }
+            // The Pkl KMP plugin is published on JitPack as a MODULE and not
+            // as a plugin-marker artifact, so the plugins DSL alone cannot
+            // resolve it: the coordinate is named here, and it carries the
+            // immutable tag from `gradle.properties`.
+            if (requested.id.id == "dev.gazon1.pkl-kmp") {
+                useModule(
+                    "com.github.gazon1:pkl-kotlin-gradle-plugin:" +
+                        providers.gradleProperty("pklKmpPluginVersion").get(),
                 )
             }
         }

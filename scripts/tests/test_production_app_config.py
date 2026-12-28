@@ -184,7 +184,10 @@ class TheGateTest(unittest.TestCase):
         (config / "AppConfig.pkl").write_text(FIXTURE_MODULE, encoding="utf-8")
         cls.allowlist = cls.workspace / "approved-environment.tsv"
         cls.allowlist.write_text(FIXTURE_ALLOWLIST, encoding="utf-8")
-        cls.output = cls.workspace / "out"
+        # The output goes into the build directory of the project: the
+        # external Pkl plugin owns the directory it publishes into, and it
+        # refuses an output directory outside of it.
+        cls.output = "app-config-production/out"
         cls.missing = cls.workspace / "there-is-no-such-file"
 
     @classmethod

@@ -55,6 +55,15 @@ GRADLE_ENV = "APP_CONFIG_LOCAL_PROPERTIES_GRADLE"
 #: workflow sets the Gradle home up itself.
 WRAPPER = "./gradlew" if os.environ.get("CI") else "./gw"
 
+#: The directory the evaluation publishes into.
+#:
+#: It is INSIDE the build directory of the project: the external Pkl plugin
+#: owns the directory it publishes into, and it refuses an output directory
+#: outside of it. The temporary workspace of the test holds the fixture and
+#: the checkout's own file — the inputs — and not the output.
+OUTPUT_PROPERTY = "app-config-local-properties"
+OUTPUT_ROOT = ROOT / "shared" / "build" / OUTPUT_PROPERTY
+
 #: How long a Gradle run may take. The build of this repository is not small,
 #: and a timeout that is too short fails the test for the wrong reason.
 GRADLE_TIMEOUT = 900
@@ -294,7 +303,7 @@ class LocalPropertiesChannelTest(unittest.TestCase):
         if key not in self._evaluations:
             result = self._run(properties, output, environment)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            evaluated = self.workspace / output / "AppConfig.json"
+            evaluated = OUTPUT_ROOT / output / "AppConfig.json"
             self.assertTrue(evaluated.is_file(), f"the evaluation wrote nothing: {result.stdout}")
             self._evaluations[key] = json.loads(evaluated.read_text(encoding="utf-8"))
         return self._evaluations[key]
@@ -304,10 +313,10 @@ class LocalPropertiesChannelTest(unittest.TestCase):
         result = subprocess.run(
             [
                 WRAPPER,
-                ":shared:evaluateAppConfig",
+                ":shared:generateAppConfig",
                 f"-PappConfig.configDir={self.workspace / 'config'}",
                 f"-PappConfig.allowlist={self.workspace / 'approved-environment.tsv'}",
-                f"-PappConfig.outputDir={self.workspace / output}",
+                f"-PappConfig.outputDir={OUTPUT_PROPERTY}/{output}",
                 f"-PappConfig.localProperties={properties}",
                 "--console=plain",
             ],
