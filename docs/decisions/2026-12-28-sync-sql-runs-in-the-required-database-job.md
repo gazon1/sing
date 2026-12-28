@@ -23,10 +23,16 @@ database.
 
 The `Sync database` job runs on sync and build pull requests into `dev` and on
 pull requests into `main`. The protected `CI gate` includes its verdict. The
-runner starts a fresh database, applies the migration chain and runs each SQL
-file through `psql` with errors enabled. It then starts the pinned PostgREST
-image and runs both Gradle integration tasks against the same database.
-Missing SQL cases, undiscovered JVM tests or unavailable services fail the job.
+aggregate accepts a database-job skip on `dev` pull requests only when both
+the sync and build outputs are explicitly false. Push, scheduled and manual
+runs allow this pull-request job to be skipped.
+
+The runner starts a fresh database with per-run credentials and checks the
+exact migration chain. It waits for GoTrue before running each SQL file
+through `psql` with errors enabled. It then starts the pinned PostgREST image
+and runs both Gradle integration tasks against that database. Missing SQL
+cases, undiscovered JVM tests or unavailable services fail the job. The job
+uploads any JUnit results the transport tasks produced.
 
 ## Rationale
 

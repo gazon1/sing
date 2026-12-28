@@ -2339,7 +2339,7 @@ jobs {
         path = "sync-integration/build/test-results/**/*.xml"
         retentionDays = 7
         stepName = "Upload live database test results"
-        condition = "${{ !cancelled() }}"
+        condition = "${{ always() }}"
       })
     }
   }
@@ -2479,7 +2479,7 @@ jobs {
                   if [ "${BUILD:-false}" != "true" ]; then
                     skips="${skips},toolchain"
                   fi
-                  if [ "${BUILD:-false}" = "false" ] && [ "${SYNC_DATABASE:-}" = "false" ]; then
+                  if [ "${BUILD:-}" = "false" ] && [ "${SYNC_DATABASE:-}" = "false" ]; then
                     skips="${skips},sync-database"
                   fi
                   echo "allowed_skips=${skips}" >> "$GITHUB_OUTPUT"

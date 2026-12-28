@@ -71,9 +71,9 @@ stored version 2. `SyncEngineWireMapper.toEngineEvent` uses
 version into the same shadow guarded by the pull confirmation. A real later
 update can therefore leave the application's document current while the
 confirmation returns `Superseded` and leaves an older confirmed shadow.
-The pre-cutover proof needs a comparable version for push and pull, with
-defined behavior for replay of existing versionless events. The protocol
-follow-up covers that design and its regression criteria.
+This gap blocks acceptance of the [consumer adapters](https://github.com/gazon1/sing/issues/3752)
+for cutover. The proof requires comparable versions for push and pull and
+defined replay behavior for existing versionless events.
 [Comparable push and pull revisions](https://github.com/gazon1/sing/issues/4133).
 
 ## Reproduce the evidence

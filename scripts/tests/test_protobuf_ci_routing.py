@@ -135,6 +135,35 @@ class ProtobufRoutingTest(unittest.TestCase):
         for task in (':sync-proto:jvmTest', ':sync-proto:testAndroidHostTest', ':sync-ingress:test'):
             self.assertIn(task, step['run'])
 
+    def test_the_live_database_lane_runs_for_changes_to_its_inputs(self):
+        for path in (
+            'infra/supabase/migrations/20261218000000_sync.sql',
+            'infra/supabase/tests/2026-12-28-sync-batch-rollback.sql',
+            'docs/sync-server-integration-test.sql',
+            'scripts/test-sync-database.sh',
+            'gw',
+            'integration-tests/src/test/kotlin/SyncDatabaseRunner.kt',
+            'sync-integration/src/test/kotlin/PostgrestAuthorizationIntegrationTest.kt',
+            'shared/src/commonMain/kotlin/com/singularity/todo/core/sync/engine/SupabaseSyncTransport.kt',
+            'core-database/src/commonMain/kotlin/com/singularity/todo/core/sync/engine/RoomSyncStorage.kt',
+            'core-database/src/jvmMain/kotlin/com/singularity/todo/core/database/AppDatabaseFactoryJvm.kt',
+            'core-database/src/jvmMain/kotlin/com/singularity/todo/core/database/contract/SqlDriverFactory.jvm.kt',
+            '.github/pkl/lib/CiPathFilters.pkl',
+            '.github/actions/setup-jvm-gradle/action.yml',
+            '.github/workflows/ci.yml',
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(self._selects('sync_database', path))
+        for path in ('gradle/libs.versions.toml', 'build-logic/src/main/kotlin/BuildTests.kt', 'settings.gradle.kts'):
+            with self.subTest(path=path):
+                self.assertTrue(self._selects('build', path))
+
+    def test_docs_and_issue_templates_do_not_need_the_live_database(self):
+        for path in ('docs/architecture/navigation.md', '.github/ISSUE_TEMPLATE/bug_report.yml'):
+            with self.subTest(path=path):
+                self.assertFalse(self._selects('sync_database', path))
+                self.assertFalse(self._selects('build', path))
+
     def test_the_spike_reaches_the_gradle_lane(self):
         """The spike is compiled and tested like any other module."""
         for path in (
