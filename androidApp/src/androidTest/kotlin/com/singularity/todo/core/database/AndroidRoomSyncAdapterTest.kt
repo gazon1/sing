@@ -4,6 +4,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import androidx.room3.executeSQL
 import androidx.room3.useWriterConnection
+import androidx.room3.withWriteTransaction
 import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.MediumTest
@@ -27,6 +28,10 @@ import io.github.gazon1.syncengine.contract.SyncShadowConfirmation
 import io.github.gazon1.syncengine.contract.SyncShadowConfirmationOutcome
 import io.github.gazon1.syncengine.contract.SyncShadowRecord
 import io.github.gazon1.syncengine.contract.SyncValue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -75,6 +80,62 @@ class AndroidRoomSyncAdapterTest : InstrumentedTestBase() {
                 assertEquals(later.confirmedFields, stored.confirmedFields)
                 assertEquals(PATCH, stored.inFlightPatchId)
                 assertEquals(pendingFields, stored.inFlightFields)
+            }
+        }
+
+    @Test
+    fun aCancelledConfirmationCanBeReplayedAfterReopeningTheDatabase() =
+        runBlocking {
+            withDatabaseFile { file ->
+                val inbound = confirmation(5)
+                withOpenDatabase(file) { db ->
+                    db.profileDao().upsert(profile())
+                    val leases = SyncScopeLeaseIssuer(db.syncStateDao())
+                    val cursors = RoomSyncCursorStore(db, leases)
+                    val checkpoint = checkNotNull(cursors.capture(profileScope))
+                    val storage = RoomSyncStorage(db, leases, SyncDocumentScopeResolver { _, _ -> accountScope })
+                    val wroteShadow = CompletableDeferred<Unit>()
+                    val writer =
+                        launch {
+                            db.withWriteTransaction {
+                                assertEquals(
+                                    SyncShadowConfirmationOutcome.Confirmed,
+                                    storage.confirmPulledDocument(profileScope, inbound, checkpoint.lease),
+                                )
+                                assertEquals(
+                                    5L,
+                                    storage.loadShadow(accountScope, "profile", DOCUMENT)?.confirmedVersion,
+                                )
+                                wroteShadow.complete(Unit)
+                                awaitCancellation()
+                            }
+                        }
+
+                    wroteShadow.await()
+                    writer.cancelAndJoin()
+                }
+
+                withOpenDatabase(file) { db ->
+                    val leases = SyncScopeLeaseIssuer(db.syncStateDao())
+                    val cursors = RoomSyncCursorStore(db, leases)
+                    val checkpoint = checkNotNull(cursors.capture(profileScope))
+                    val storage = RoomSyncStorage(db, leases, SyncDocumentScopeResolver { _, _ -> accountScope })
+                    assertNull(storage.loadShadow(accountScope, "profile", DOCUMENT))
+                    assertNull(checkpoint.cursor)
+
+                    repeat(2) {
+                        assertEquals(
+                            SyncShadowConfirmationOutcome.Confirmed,
+                            storage.confirmPulledDocument(profileScope, inbound, checkpoint.lease),
+                        )
+                    }
+                    val confirmed = checkNotNull(storage.loadShadow(accountScope, "profile", DOCUMENT))
+                    assertEquals(5L, confirmed.confirmedVersion)
+                    assertEquals(inbound.confirmedFields, confirmed.confirmedFields)
+                    assertNull(cursors.capture(profileScope)?.cursor)
+                    cursors.commit(checkpoint, SyncCursor("1"))
+                    assertEquals(SyncCursor("1"), cursors.capture(profileScope)?.cursor)
+                }
             }
         }
 
@@ -192,19 +253,33 @@ class AndroidRoomSyncAdapterTest : InstrumentedTestBase() {
             }
         }
 
-    private suspend fun withDatabase(block: suspend (AppDatabase) -> Unit) {
+    private suspend fun withDatabase(block: suspend (AppDatabase) -> Unit) =
+        withDatabaseFile { file ->
+            withOpenDatabase(file) { db ->
+                db.profileDao().upsert(profile())
+                block(db)
+            }
+        }
+
+    private suspend fun withDatabaseFile(block: suspend (File) -> Unit) {
         val context: Context = ApplicationProvider.getApplicationContext()
         val file = File.createTempFile("room-sync-", ".db", context.cacheDir)
         try {
-            val db = AppDatabaseFactory.build(createSqlDriver(), file.absolutePath)
-            try {
-                db.profileDao().upsert(profile())
-                block(db)
-            } finally {
-                db.close()
-            }
+            block(file)
         } finally {
             SQLiteDatabase.deleteDatabase(file)
+        }
+    }
+
+    private suspend fun withOpenDatabase(
+        file: File,
+        block: suspend (AppDatabase) -> Unit,
+    ) {
+        val db = AppDatabaseFactory.build(createSqlDriver(), file.absolutePath)
+        try {
+            block(db)
+        } finally {
+            db.close()
         }
     }
 
