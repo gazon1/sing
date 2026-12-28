@@ -47,8 +47,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.ui.NavDisplay
 import com.singularity.todo.core.commands.CommandDispatcher
+import com.singularity.todo.core.commands.CommandId
 import com.singularity.todo.core.commands.CommandScopeHolder
-import com.singularity.todo.core.commands.CommandShortcut
 import com.singularity.todo.core.commands.LocalCommandScope
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.FabFootprint
@@ -76,7 +76,6 @@ import com.singularity.todo.feature.nav.MENU_BUTTON_TITLE
 import com.singularity.todo.feature.nav.Nav3State
 import com.singularity.todo.feature.nav.NavCallbacks
 import com.singularity.todo.feature.nav.Navigator
-import com.singularity.todo.feature.nav.Settings
 import com.singularity.todo.feature.nav.createJvmEntryProvider
 import com.singularity.todo.feature.nav.icon
 import com.singularity.todo.feature.nav.topMostRoute
@@ -84,7 +83,10 @@ import com.singularity.todo.feature.projects.presentation.nav.ProjectsOpener
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeIntent
 import com.singularity.todo.feature.projects.presentation.viewmodel.ProjectsTreeViewModel
 import com.singularity.todo.shell.commands.CommandPaletteOverlay
-import com.singularity.todo.shell.commands.PaletteShortcut
+import com.singularity.todo.shell.commands.DesktopCommandKeys
+import com.singularity.todo.shell.commands.DesktopKeymap
+import com.singularity.todo.shell.commands.DesktopKeymapBindings
+import com.singularity.todo.shell.commands.DesktopKeymapContext
 import com.singularity.todo.shell.commands.desktopGlobalCommands
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
@@ -198,6 +200,11 @@ fun DesktopShellNav3Root(
     val keyboardOwner = remember { KeyboardOwnerHolder() }
     val focusRegistry = remember { FocusRestoreRegistry() }
     val dispatcher = remember(commandScope) { CommandDispatcher(commandScope) }
+    // The keyboard of the window. The chords of the commands are resolved by
+    // the keymap runtime of the library, and the command a chord resolves to
+    // is run through the dispatcher: a chord and a palette row are the same
+    // command and go through the same path.
+    val keymap = remember { DesktopKeymap(dispatcher, onQuit = { exitProcess(0) }, scope) }
     // The window's shortcut seam. The window reads every key, and the
     // app-wide shortcuts are read there — a person who has just clicked a
     // task in a list has moved the pointer and not the focus, and a key
@@ -247,6 +254,12 @@ fun DesktopShellNav3Root(
     val globalCommands = desktopGlobalCommands(navigator, onOpenPalette = openPalette)
     SideEffect { commandScope.publishGlobal(globalCommands) }
 
+    // The chords of the commands that are on offer. The configuration of the
+    // runtime follows the commands: the chords of the screen on top are the
+    // chords of that screen, and a screen that leaves the composition takes
+    // its chords with it.
+    SideEffect { keymap.publish(globalCommands, commandScope.surface) }
+
     // The overlay is up exactly while the palette is.
     SideEffect { focusOverlay.active = paletteOpen }
 
@@ -254,12 +267,14 @@ fun DesktopShellNav3Root(
     // on every recomposition because it reads the state of the moment: the
     // palette that may be open, the text field that may own the keyboard.
     SideEffect {
-        shortcutDispatch?.install { shortcut ->
-            shellRunsShortcut(
-                shortcut = shortcut,
-                paletteOpen = paletteOpen,
-                keyboardOwner = keyboardOwner,
-                dispatcher = dispatcher,
+        shortcutDispatch?.install { event ->
+            keymap.handle(
+                event = event,
+                context =
+                    desktopKeymapContext(
+                        paletteOpen = paletteOpen,
+                        typing = keyboardOwner.hasOwner,
+                    ),
             )
         }
     }
@@ -267,9 +282,13 @@ fun DesktopShellNav3Root(
     // The handler is taken back when the shell leaves the composition. A
     // handler that outlived its shell would answer the window's keys with
     // the state of a screen that is no longer there — and the window would
-    // keep a shell that is not there any more.
-    DisposableEffect(shortcutDispatch) {
-        onDispose { shortcutDispatch?.install { false } }
+    // keep a shell that is not there any more. The keymap is detached with
+    // it: a pending chord belongs to the shell that started it.
+    DisposableEffect(shortcutDispatch, keymap) {
+        onDispose {
+            shortcutDispatch?.install { false }
+            keymap.detach()
+        }
     }
 
     // The focus goes back to the control the person came from, when that
@@ -294,7 +313,7 @@ fun DesktopShellNav3Root(
 
     // Window menu bar entries
     val menuEntries =
-        remember(navigator) {
+        remember(navigator, dispatcher) {
             val viewItems =
                 DestinationKind.tabs.map { dest ->
                     MenuNode.Action(
@@ -312,16 +331,28 @@ fun DesktopShellNav3Root(
                     "File",
                     children =
                         buildMenuNodes {
-                            item("new_task", "New Task", shortcut = "Ctrl+N") {
-                                navigator.open(
-                                    AppDestination.TasksGraph(start = AppDestination.TasksStartRoute.Create()),
-                                )
+                            // The menu items run the same commands the chords
+                            // and the palette run: the menu is another
+                            // invocation surface, and it does not open the
+                            // destinations itself. A menu item that opened a
+                            // screen on its own would be a second
+                            // implementation of the command behind it.
+                            item(
+                                "new_task",
+                                "New Task",
+                                shortcut = DesktopKeymapBindings.chord(DesktopCommandKeys.TaskCreate.id),
+                            ) {
+                                dispatcher.execute(DesktopCommandKeys.TaskCreate)
                             }
-                            item("settings", "Settings…", shortcut = "Ctrl+,") {
-                                navigator.open(AppDestination.Settings)
+                            item(
+                                "settings",
+                                "Settings…",
+                                shortcut = DesktopKeymapBindings.chord(DesktopCommandKeys.SettingsOpen.id),
+                            ) {
+                                dispatcher.execute(DesktopCommandKeys.SettingsOpen)
                             }
                             divider()
-                            item("quit", "Quit", shortcut = "Ctrl+Q") {
+                            item("quit", "Quit", shortcut = DesktopKeymapBindings.QUIT) {
                                 exitProcess(0)
                             }
                         },
@@ -331,8 +362,12 @@ fun DesktopShellNav3Root(
                     "Edit",
                     children =
                         buildMenuNodes {
-                            item("find", "Find", shortcut = "Ctrl+F") {
-                                navigator.open(AppDestination.Search)
+                            item(
+                                "find",
+                                "Find",
+                                shortcut = DesktopKeymapBindings.chord(DesktopCommandKeys.SearchOpen.id),
+                            ) {
+                                dispatcher.execute(DesktopCommandKeys.SearchOpen)
                             }
                         },
                 )
@@ -609,26 +644,11 @@ fun DesktopShellNav3Root(
         // still there when the palette closes.
         if (paletteOpen) {
             CommandPaletteOverlay(
-                actions = commandScope.actions,
-                onExecute = { action ->
-                    if (action.takesFocus) {
-                        // A command that takes the focus for itself — one
-                        // that opens a field to type into — runs before the
-                        // palette lets go of it, and the palette hands
-                        // nothing back: the caret belongs to the field the
-                        // command opened, and a hand-back would take it out
-                        // of it again.
-                        action.execute()
-                        closePalette(false)
-                    } else {
-                        // A command that navigates leaves the screen; the
-                        // destination decides where the focus goes. A
-                        // command that stays leaves the screen as it was,
-                        // and the focus belongs where it was.
-                        closePalette(!action.navigates)
-                        action.execute()
-                    }
-                },
+                // The palette draws the commands as a list of commands sees
+                // them: the identity, the words and whether the command can
+                // run. It never sees a payload and never sees a handler.
+                entries = commandScope.entries,
+                onExecute = { id -> runPaletteCommand(id, dispatcher, closePalette) },
                 onDismiss = { closePalette(true) },
             )
         }
@@ -640,31 +660,71 @@ fun DesktopShellNav3Root(
 }
 
 /**
- * Whether the shell runs this shortcut.
+ * Runs the command the person picked in the palette.
+ *
+ * The command is looked up to learn what it does to the focus, and it is run
+ * through the dispatcher: a palette row and a chord are the same command, and
+ * they go through the same path.
+ *
+ * @param id the command the person picked.
+ * @param dispatcher the one path a command runs through.
+ * @param closePalette closes the palette, with or without a hand-back of the
+ *   focus.
+ */
+private fun runPaletteCommand(
+    id: CommandId,
+    dispatcher: CommandDispatcher,
+    closePalette: (restore: Boolean) -> Unit,
+) {
+    val action = dispatcher.find(id)
+    when {
+        // A command that is not on offer any more runs nothing, and the
+        // palette closes the way it closes when the person dismisses it.
+        action == null -> {
+            closePalette(true)
+        }
+
+        // A command that takes the focus for itself — one that opens a field
+        // to type into — runs before the palette lets go of it, and the
+        // palette hands nothing back: the caret belongs to the field the
+        // command opened, and a hand-back would take it out of it again.
+        action.takesFocus -> {
+            dispatcher.execute(id)
+            closePalette(false)
+        }
+
+        // A command that navigates leaves the screen; the destination
+        // decides where the focus goes. A command that stays leaves the
+        // screen as it was, and the focus belongs where it was.
+        action.navigates -> {
+            closePalette(false)
+            dispatcher.execute(id)
+        }
+
+        else -> {
+            closePalette(true)
+            dispatcher.execute(id)
+        }
+    }
+}
+
+/**
+ * What the keyboard is answering to right now.
  *
  * The keyboard belongs to the palette while it is open, and to a text field
  * while the caret is in it. In both cases the key is not the app's to take,
- * and the key goes on to whatever is under it.
- *
- * The palette's own shortcut is the one exception. It is a chord that opens an
- * overlay over the screen: it takes no keystroke away from the person typing,
- * and the palette is where a person goes precisely when they do not know the
- * shortcut they need — a palette that could not be opened from the field they
- * were typing in would be a palette for the moments when nothing is typed.
- * The other shortcuts keep standing down: they navigate away from the field,
- * and a shortcut that fires while the person is typing takes the keystroke
- * away.
+ * and the key goes on to whatever is under it — except for the chords that
+ * never steal a keystroke, which the scopes of the keymap keep available.
  */
-private fun shellRunsShortcut(
-    shortcut: CommandShortcut,
+private fun desktopKeymapContext(
     paletteOpen: Boolean,
-    keyboardOwner: KeyboardOwnerHolder,
-    dispatcher: CommandDispatcher,
-): Boolean {
-    if (paletteOpen) return false
-    if (keyboardOwner.hasOwner && shortcut != PaletteShortcut) return false
-    return dispatcher.executeShortcut(shortcut)
-}
+    typing: Boolean,
+): DesktopKeymapContext =
+    when {
+        paletteOpen -> DesktopKeymapContext.PALETTE
+        typing -> DesktopKeymapContext.TYPING
+        else -> DesktopKeymapContext.IDLE
+    }
 
 @Composable
 private fun AboutDialog(onDismiss: () -> Unit) {
@@ -712,22 +772,4 @@ internal fun desktopBack(
     onCloseRequest: () -> Unit,
 ) {
     if (!navigator.goBack()) onCloseRequest()
-}
-
-/**
- * The one shortcut that is not a command: leaving the app.
- *
- * Quitting is not something the app does — it is something the window does —
- * so it has no command id and no place in the palette. The window reads it,
- * after the shell has said that no command claimed the key: the app never
- * ends the process on its own.
- *
- * The binding is exact — `Ctrl+Q` and nothing else. `Ctrl+Shift+Q` is another
- * key, and a window that quits on keys it did not bind is a window that
- * closes itself while the person is reaching for something else.
- */
-fun handleDesktopQuit(shortcut: CommandShortcut): Boolean {
-    if (!shortcut.isPlainCtrl) return false
-    if (shortcut.key != "Q") return false
-    exitProcess(0)
 }

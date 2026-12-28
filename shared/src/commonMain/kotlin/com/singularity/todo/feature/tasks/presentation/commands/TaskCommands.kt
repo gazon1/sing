@@ -2,11 +2,13 @@ package com.singularity.todo.feature.tasks.presentation.commands
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import com.singularity.todo.core.commands.AppCommand
 import com.singularity.todo.core.commands.CommandAction
+import com.singularity.todo.core.commands.CommandHandler
 import com.singularity.todo.core.commands.CommandId
-import com.singularity.todo.core.commands.CommandShortcut
+import com.singularity.todo.core.commands.CommandKey
+import com.singularity.todo.core.commands.NoPayload
 import com.singularity.todo.core.commands.PublishCommands
+import com.singularity.todo.core.commands.commandAction
 import com.singularity.todo.core.ui.components.OverlayState
 import com.singularity.todo.feature.tasks.domain.state.ScheduleChange
 import com.singularity.todo.feature.tasks.domain.state.TaskDetailIntent
@@ -27,6 +29,46 @@ import singularity_todo.shared.generated.resources.command_task_reopen
 import singularity_todo.shared.generated.resources.command_task_schedule_open
 import singularity_todo.shared.generated.resources.command_task_schedule_today
 import singularity_todo.shared.generated.resources.command_task_schedule_tomorrow
+
+/**
+ * The due date a scheduling command writes.
+ *
+ * The date is the payload of the command, and it is typed: a handler of a
+ * scheduling command cannot be handed a task id, and a handler of another kind
+ * of command cannot be handed a date.
+ */
+data class ScheduleDate(val date: LocalDate)
+
+/**
+ * The keys of the commands of the task on screen.
+ *
+ * The key is the identity of the command and the type of its payload at the
+ * same time, so the commands of the task screen are declared here and
+ * nowhere else: the palette, the keyboard and the tests all name them by the
+ * key, and the key says what payload the command takes.
+ */
+object TaskCommandKeys {
+    /** The command that closes the task on screen, or opens it again. */
+    val ToggleComplete: CommandKey<NoPayload> = CommandKey(CommandId("task.toggleComplete"))
+
+    /** The command that turns the title of the task on screen into a field. */
+    val EditTitle: CommandKey<NoPayload> = CommandKey(CommandId("task.title.edit"))
+
+    /** The command that writes today's due date. */
+    val ScheduleToday: CommandKey<ScheduleDate> = CommandKey(CommandId("task.schedule.today"))
+
+    /** The command that writes tomorrow's due date. */
+    val ScheduleTomorrow: CommandKey<ScheduleDate> = CommandKey(CommandId("task.schedule.tomorrow"))
+
+    /** The command that opens the date picker of the editor. */
+    val ScheduleOpen: CommandKey<NoPayload> = CommandKey(CommandId("task.schedule.open"))
+
+    /** The command that opens the priority sheet of the editor. */
+    val PriorityOpen: CommandKey<NoPayload> = CommandKey(CommandId("task.priority.open"))
+
+    /** The command that deletes the task on screen. */
+    val Delete: CommandKey<NoPayload> = CommandKey(CommandId("task.delete"))
+}
 
 /**
  * The commands of the task on screen.
@@ -137,26 +179,22 @@ private fun editTitleCommand(
     title: String,
     available: () -> Boolean,
     onEditTitle: () -> Unit,
-): List<CommandAction> =
+): List<CommandAction<*>> =
     listOf(
-        CommandAction(
-            command =
-                AppCommand(
-                    id = CommandId("task.title.edit"),
-                    title = title,
-                    keywords =
-                        listOf(
-                            "rename",
-                            "title",
-                            "name",
-                            "переименовать",
-                            "название",
-                        ).toImmutableList(),
-                    shortcut = CommandShortcut(key = "E", ctrl = true),
-                ),
+        commandAction(
+            key = TaskCommandKeys.EditTitle,
+            title = title,
+            keywords =
+                listOf(
+                    "rename",
+                    "title",
+                    "name",
+                    "переименовать",
+                    "название",
+                ).toImmutableList(),
             availability = available,
-            action = onEditTitle,
             takesFocus = true,
+            handler = { onEditTitle() },
         ),
     )
 
@@ -168,31 +206,30 @@ private fun completionCommand(
     title: String,
     available: () -> Boolean,
     coordinator: TaskDetailCoordinator,
-): List<CommandAction> =
+): List<CommandAction<*>> =
     listOf(
-        CommandAction(
-            command =
-                AppCommand(
-                    id = CommandId("task.toggleComplete"),
-                    title = title,
-                    keywords =
-                        listOf(
-                            "done",
-                            "complete",
-                            "reopen",
-                            "finish",
-                            "закрыть",
-                            "выполнить",
-                        ).toImmutableList(),
-                    shortcut = CommandShortcut(key = "Enter", ctrl = true),
-                ),
+        commandAction(
+            key = TaskCommandKeys.ToggleComplete,
+            title = title,
+            keywords =
+                listOf(
+                    "done",
+                    "complete",
+                    "reopen",
+                    "finish",
+                    "закрыть",
+                    "выполнить",
+                ).toImmutableList(),
             availability = available,
-            action = { coordinator.onIntent(TaskDetailIntent.Domain.ToggleComplete) },
+            handler = { coordinator.onIntent(TaskDetailIntent.Domain.ToggleComplete) },
         ),
     )
 
 /**
  * The commands that write the due date without opening the editor.
+ *
+ * The date is the payload of both commands: the two commands differ in the
+ * day they write, and the handler that writes it is the same one.
  */
 private fun scheduleCommands(
     todayTitle: String,
@@ -200,43 +237,34 @@ private fun scheduleCommands(
     today: LocalDate,
     available: () -> Boolean,
     coordinator: TaskDetailCoordinator,
-): List<CommandAction> =
-    listOf(
-        CommandAction(
-            command =
-                AppCommand(
-                    id = CommandId("task.schedule.today"),
-                    title = todayTitle,
-                    keywords = listOf("due", "today", "сегодня").toImmutableList(),
-                    shortcut = CommandShortcut(key = "1", ctrl = true),
+): List<CommandAction<*>> {
+    val writeDate =
+        CommandHandler<ScheduleDate> { payload ->
+            coordinator.onIntent(
+                TaskDetailIntent.Domain.SetSchedule(
+                    dueDate = ScheduleChange.Value(payload.date),
                 ),
+            )
+        }
+    return listOf(
+        commandAction(
+            key = TaskCommandKeys.ScheduleToday,
+            title = todayTitle,
+            keywords = listOf("due", "today", "сегодня").toImmutableList(),
+            payload = ScheduleDate(today),
             availability = available,
-            action = {
-                coordinator.onIntent(
-                    TaskDetailIntent.Domain.SetSchedule(
-                        dueDate = ScheduleChange.Value(today),
-                    ),
-                )
-            },
+            handler = writeDate,
         ),
-        CommandAction(
-            command =
-                AppCommand(
-                    id = CommandId("task.schedule.tomorrow"),
-                    title = tomorrowTitle,
-                    keywords = listOf("due", "tomorrow", "завтра").toImmutableList(),
-                    shortcut = CommandShortcut(key = "2", ctrl = true),
-                ),
+        commandAction(
+            key = TaskCommandKeys.ScheduleTomorrow,
+            title = tomorrowTitle,
+            keywords = listOf("due", "tomorrow", "завтра").toImmutableList(),
+            payload = ScheduleDate(today.plus(1, DateTimeUnit.DAY)),
             availability = available,
-            action = {
-                coordinator.onIntent(
-                    TaskDetailIntent.Domain.SetSchedule(
-                        dueDate = ScheduleChange.Value(today.plus(1, DateTimeUnit.DAY)),
-                    ),
-                )
-            },
+            handler = writeDate,
         ),
     )
+}
 
 /**
  * The commands that open a sheet of the editor, and the one that deletes the
@@ -249,39 +277,27 @@ private fun sheetCommands(
     available: () -> Boolean,
     coordinator: TaskDetailCoordinator,
     sheets: OverlayState<TaskEditorSheet>,
-): List<CommandAction> =
+): List<CommandAction<*>> =
     listOf(
-        CommandAction(
-            command =
-                AppCommand(
-                    id = CommandId("task.schedule.open"),
-                    title = scheduleOpenTitle,
-                    keywords = listOf("date", "calendar", "дата", "календарь").toImmutableList(),
-                    shortcut = CommandShortcut(key = "D", ctrl = true),
-                ),
+        commandAction(
+            key = TaskCommandKeys.ScheduleOpen,
+            title = scheduleOpenTitle,
+            keywords = listOf("date", "calendar", "дата", "календарь").toImmutableList(),
             availability = available,
-            action = { sheets.show(TaskEditorSheet.Date) },
+            handler = { sheets.show(TaskEditorSheet.Date) },
         ),
-        CommandAction(
-            command =
-                AppCommand(
-                    id = CommandId("task.priority.open"),
-                    title = priorityTitle,
-                    keywords = listOf("importance", "urgent", "приоритет").toImmutableList(),
-                    shortcut = CommandShortcut(key = "P", ctrl = true),
-                ),
+        commandAction(
+            key = TaskCommandKeys.PriorityOpen,
+            title = priorityTitle,
+            keywords = listOf("importance", "urgent", "приоритет").toImmutableList(),
             availability = available,
-            action = { sheets.show(TaskEditorSheet.Priority) },
+            handler = { sheets.show(TaskEditorSheet.Priority) },
         ),
-        CommandAction(
-            command =
-                AppCommand(
-                    id = CommandId("task.delete"),
-                    title = deleteTitle,
-                    keywords = listOf("remove", "trash", "удалить").toImmutableList(),
-                    shortcut = CommandShortcut(key = "Backspace", ctrl = true),
-                ),
+        commandAction(
+            key = TaskCommandKeys.Delete,
+            title = deleteTitle,
+            keywords = listOf("remove", "trash", "удалить").toImmutableList(),
             availability = available,
-            action = { coordinator.onIntent(TaskDetailIntent.Domain.Delete) },
+            handler = { coordinator.onIntent(TaskDetailIntent.Domain.Delete) },
         ),
     )

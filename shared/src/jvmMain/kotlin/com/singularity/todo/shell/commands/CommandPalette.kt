@@ -44,7 +44,8 @@ import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import com.singularity.todo.core.commands.CommandAction
+import com.singularity.todo.core.commands.CommandEntry
+import com.singularity.todo.core.commands.CommandId
 import com.singularity.todo.core.commands.CommandSearch
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.focus.RequestPrimaryInputFocus
@@ -73,8 +74,8 @@ import singularity_todo.shared.generated.resources.command_palette_title
  */
 @Composable
 internal fun CommandPaletteOverlay(
-    actions: ImmutableList<CommandAction>,
-    onExecute: (CommandAction) -> Unit,
+    entries: ImmutableList<CommandEntry>,
+    onExecute: (CommandId) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -88,7 +89,7 @@ internal fun CommandPaletteOverlay(
 
     // Only the commands that can run right now are listed: a command that
     // cannot run is not an answer to "what can I do here".
-    val available = actions.filter { it.isAvailable }
+    val available = entries.filter { it.isAvailable }
     val results = remember(available, query) { CommandSearch.rank(available, query).toImmutableList() }
     val selected = highlighted.coerceIn(0, (results.size - 1).coerceAtLeast(0))
 
@@ -151,10 +152,10 @@ internal fun CommandPaletteOverlay(
 @Composable
 private fun PalettePanel(
     queryState: TextFieldState,
-    results: ImmutableList<CommandAction>,
+    results: ImmutableList<CommandEntry>,
     selected: Int,
     searchFocus: FocusRequester,
-    onExecute: (CommandAction) -> Unit,
+    onExecute: (CommandId) -> Unit,
 ) {
     Surface(
         modifier =
@@ -201,9 +202,9 @@ private fun PalettePanel(
                             .heightIn(max = PALETTE_MAX_HEIGHT.dp)
                             .verticalScroll(rememberScrollState()),
                 ) {
-                    results.forEachIndexed { index, action ->
+                    results.forEachIndexed { index, entry ->
                         PaletteRow(
-                            action = action,
+                            entry = entry,
                             highlighted = index == selected,
                             onExecute = onExecute,
                         )
@@ -219,15 +220,15 @@ private fun PalettePanel(
  */
 @Composable
 private fun PaletteRow(
-    action: CommandAction,
+    entry: CommandEntry,
     highlighted: Boolean,
-    onExecute: (CommandAction) -> Unit,
+    onExecute: (CommandId) -> Unit,
 ) {
     Row(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .clickable { onExecute(action) }
+                .clickable { onExecute(entry.id) }
                 .background(
                     if (highlighted) {
                         MaterialTheme.colorScheme.secondaryContainer
@@ -235,18 +236,21 @@ private fun PaletteRow(
                         Color.Transparent
                     },
                 ).padding(horizontal = PALETTE_PADDING.dp, vertical = PALETTE_ROW_PADDING.dp)
-                .testTag(TestTags.commandPaletteRow(action.id.value)),
+                .testTag(TestTags.commandPaletteRow(entry.id.value)),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = action.command.title,
+            text = entry.title,
             style = MaterialTheme.typography.bodyLarge,
             modifier = Modifier.weight(1f),
         )
-        val shortcut = action.command.shortcut
+        // The chord comes from the table of the desktop layer, the same table
+        // the keyboard resolves the chords against: a palette row that showed
+        // a chord of its own would be a second spelling of one key.
+        val shortcut = DesktopKeymapBindings.chord(entry.id)
         if (shortcut != null) {
             Text(
-                text = shortcut.display,
+                text = shortcut,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -307,10 +311,10 @@ private fun Modifier.blocksClicksBehind(): Modifier =
  */
 private fun handlePaletteKey(
     event: KeyEvent,
-    results: List<CommandAction>,
+    results: List<CommandEntry>,
     selected: Int,
     onHighlight: (Int) -> Unit,
-    onExecute: (CommandAction) -> Unit,
+    onExecute: (CommandId) -> Unit,
     onDismiss: () -> Unit,
 ): Boolean {
     if (event.type != KeyEventType.KeyDown) return false
@@ -331,7 +335,7 @@ private fun handlePaletteKey(
         }
 
         Key.Enter -> {
-            results.getOrNull(selected)?.let { onExecute(it) }
+            results.getOrNull(selected)?.let { onExecute(it.id) }
             true
         }
 

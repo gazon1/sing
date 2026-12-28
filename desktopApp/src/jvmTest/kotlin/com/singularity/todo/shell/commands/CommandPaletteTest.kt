@@ -147,6 +147,39 @@ class CommandPaletteTest {
         }
 
     @Test
+    @DisplayName("the chord and the row of the palette run the same command")
+    fun the_chord_and_the_row_of_the_palette_run_the_same_command() =
+        runDesktopAppTest(clock = TEST_CLOCK, overrides = testTimeZoneModule()) { koin ->
+            val taskId = seedTask(koin)
+            tapTab("Today")
+            awaitTag(TestTags.taskItem(TASK_TITLE)).performClick()
+            awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
+
+            // The row of the palette: the command of the task on screen, run
+            // by the list of commands.
+            pressShortcut(Key.P, ctrl = true, shift = true)
+            awaitTag(TestTags.COMMAND_PALETTE)
+            awaitTag(TestTags.commandPaletteRow("task.toggleComplete")).performClick()
+            awaitTagGone(TestTags.COMMAND_PALETTE)
+
+            awaitTag(TestTags.TASK_DETAIL_COMPLETED_LABEL)
+            assertNotNull(
+                koin.get<TaskRepository>().get(taskId)?.completedAt,
+                "the row of the palette did not run the command",
+            )
+
+            // The chord: the same command, run by the keyboard. One command,
+            // two invocation surfaces, one dispatcher.
+            pressShortcut(Key.Enter, ctrl = true)
+
+            awaitTagGone(TestTags.TASK_DETAIL_COMPLETED_LABEL)
+            assertNull(
+                koin.get<TaskRepository>().get(taskId)?.completedAt,
+                "the chord did not run the same command the row of the palette ran",
+            )
+        }
+
+    @Test
     @DisplayName("the task commands are offered only when a task is on screen")
     fun the_task_commands_need_a_task() =
         runDesktopAppTest(clock = TEST_CLOCK, overrides = testTimeZoneModule()) { koin ->

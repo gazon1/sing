@@ -48,6 +48,49 @@ The seam carries no state, no screen and no task. `Ctrl+Q` does not go through
 it: quitting belongs to the window, so the window's own adapter answers it, and
 it is deliberately not a command — it has no id and no palette row.
 
+## The keyboard belongs to the keymap runtime
+
+The seam does not decide *which* chord was pressed. That is the job of
+`gazon1/keymap-runtime`: the strokes, the chords, the sequences, the scopes
+and the priority between them are the library's, and the app publishes it a
+configuration at a time. The adapter between them is one line wide: a resolved
+action is a command id, and the id goes to the dispatcher.
+
+The scopes of the app are the states of the app as far as the keyboard is
+concerned, and they are a chain: `app` (the window), `app.any` (the chords
+that stay available in every context), `app.idle` (the chords of the app) and
+`app.screen` (the chords of the screen on top). The path of the scopes that
+are active is what says which chords are on offer — the palette being open
+leaves the path at `app`, a field that owns the keyboard leaves it at
+`app.any`. The rule "the shortcuts stand down while the person is typing" is
+therefore a scope path, not a special case in a matcher, and the palette's own
+chord is the one that lives above the typing context.
+
+The chords are written down once, in `DesktopKeymapBindings`, in the notation
+of the library. The window menu, the palette's shortcut column and the
+resolver read that one table, so they cannot disagree about which key does
+what.
+
+The library lives in `jvmMain` only: `commonMain` — and with it the command
+model and Android — does not see it.
+
+## The typed command model
+
+A command is three things that belong together: the key (`CommandKey<P>` —
+the identity and the type of the payload), the description (`AppCommand<P>`)
+and the offer (`CommandAction<P>` — the description, the availability and
+the handler). The key is the identity at runtime as well: two keys with the
+same name are two commands.
+
+The registry of many payload types needs an erasure, and the erasure stays
+inside the dispatcher: the typed path finds the action by the key itself and
+hands the payload back to the handler in the one place where the key says what
+the payload is.
+
+The palette consumes a projection — `CommandEntry` — that carries the
+identity, the title, the keywords and the availability, and no payload and no
+handler. It names a command; the dispatcher runs it.
+
 The Desktop test harness is the window in a test: it holds the seam and asks
 it before the Compose tree, the way a real window asks its preview handler
 before the tree.
@@ -88,7 +131,12 @@ unwired-surface detector reports.
 
 ## The alternative that was not taken
 
-A third-party fuzzy matcher and a key-handling library were considered and
-rejected: the search rules are four lines long, the key handling Compose offers
-is enough for the tokens, and both would be dependencies to keep up to date for
-a feature this repository can hold in its own hands.
+A third-party fuzzy matcher was considered and rejected: the search rules are
+four lines long, and a fuzzy matcher is a dependency to keep up to date for a
+job that fits in a screenful of code and a unit test.
+
+A key-handling library was rejected at first and then adopted: the app's own
+matcher was a smaller version of `keymap-runtime`, and the smaller version
+is where the sequences, the contexts and the timeouts would have been found
+twice. The library is a dependency now — pinned, declared in one place, and
+confined to the Desktop layer.

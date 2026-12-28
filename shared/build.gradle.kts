@@ -765,6 +765,13 @@ kotlin {
             // Desktop UI — LocalAwtWindow for AwtMenuBarInstaller.
             implementation(libs.compose.ui.desktop)
 
+            // The keymap runtime (#4104): the keyboard model, the resolver, and
+            // the Compose adapter of the reusable library. JVM-only on purpose:
+            // the bindings are a desktop concern, and the command model in
+            // commonMain knows nothing about the keyboard.
+            implementation(libs.keymap.core)
+            implementation(libs.keymap.compose)
+
             // Agent Client Protocol — the client half, used by the external-agent
             // screen. JVM-only on purpose: the SDK needs JDK 21, and this project
             // keeps the Android target at JVM_11 bytecode. Nothing in commonMain or

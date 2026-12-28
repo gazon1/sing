@@ -1,7 +1,7 @@
 package com.singularity.todo.shell
 
 import androidx.compose.runtime.staticCompositionLocalOf
-import com.singularity.todo.core.commands.CommandShortcut
+import androidx.compose.ui.input.key.KeyEvent
 
 /**
  * How the window asks the shell to run a shortcut.
@@ -19,11 +19,14 @@ import com.singularity.todo.core.commands.CommandShortcut
  * its own dispatcher — so a shortcut and a palette row run the same command
  * through the same path.
  *
+ * The event is handed over as it is: the keymap runtime of the library turns
+ * it into a stroke, and the app does not spell the mapping out a second time.
+ *
  * The default is a no-op: a window that has no shell behind it has nothing to
  * run, and a shell that has no window behind it has no key to be given.
  */
 class DesktopShortcutDispatch {
-    private var handler: (CommandShortcut) -> Boolean = { false }
+    private var handler: (KeyEvent) -> Boolean = { false }
 
     /**
      * Puts the handler that answers the window's shortcuts.
@@ -33,18 +36,18 @@ class DesktopShortcutDispatch {
      * whether a text field owns the keyboard. A handler installed once would
      * answer with the state it was built with.
      */
-    fun install(handler: (CommandShortcut) -> Boolean) {
+    fun install(handler: (KeyEvent) -> Boolean) {
         this.handler = handler
     }
 
     /**
-     * Offers a shortcut to the shell.
+     * Offers a key press to the shell.
      *
      * @return whether the shortcut ran a command. A shortcut the shell does
      *   not offer, or one it stands down for, runs nothing and says so — and
      *   the key then belongs to whatever is under it.
      */
-    fun handle(shortcut: CommandShortcut): Boolean = handler(shortcut)
+    fun handle(event: KeyEvent): Boolean = handler(event)
 }
 
 /**

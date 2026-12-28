@@ -84,3 +84,23 @@ Status: **accepted**
 - [x] `docs/decisions/2026-12-27-the-command-model-is-one-thing-with-many-adapters.md`
 - [x] `docs/architecture/desktop-commands.md` — the shortcut table and the
       conflict audit
+
+## Stage 8 — the keymap runtime and the typed model
+
+- [x] `shared/jvmMain/shell/commands/DesktopKeymap.kt` — the scopes of the app,
+      the configuration that is published, and the resolved action that goes to
+      the dispatcher
+- [x] `shared/jvmMain/shell/commands/DesktopKeymapBindings.kt` — the one table of
+      the chords, read by the menu, the palette and the resolver
+- [x] `shared/core/commands/CommandKey.kt` — the typed identity, the payload-less
+      command and the typed handler
+- [x] `shared/core/commands/CommandEntry.kt` — the projection the palette consumes
+- [x] `shared/jvmMain/shell/commands/CommandPalette.kt` — the palette draws the
+      projection and runs the command it names
+- [x] `CommandShortcut`, `DesktopCommandKeys` and the app's own matcher are gone
+- [x] `shared/jvmTest/shell/commands/DesktopKeymapTest.kt` — the adapter and the
+      integration
+- [x] `shared/commonTest/core/commands/CommandEntryTest.kt` — the projection
+- [x] `docs/decisions/2026-12-28-the-keyboard-belongs-to-the-keymap-runtime.md`
+- [x] `docs/architecture/desktop-commands.md` — the scopes, the typed model and the
+      projection

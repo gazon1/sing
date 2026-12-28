@@ -19,10 +19,12 @@ class CommandSearchTest {
         id: String,
         title: String,
         keywords: List<String> = emptyList(),
-    ): CommandAction =
-        CommandAction(
-            command = AppCommand(id = CommandId(id), title = title, keywords = keywords.toImmutableList()),
-            action = {},
+    ): CommandEntry =
+        CommandEntry(
+            id = CommandId(id),
+            title = title,
+            keywords = keywords.toImmutableList(),
+            availability = { true },
         )
 
     @Test

@@ -6,6 +6,10 @@ deliberately does not bind.
 
 The decision behind the model is
 `docs/decisions/2026-12-27-the-command-model-is-one-thing-with-many-adapters.md`.
+The decision behind the keyboard is
+`docs/decisions/2026-12-28-the-keyboard-belongs-to-the-keymap-runtime.md`:
+the chords are resolved by `gazon1/keymap-runtime`, and the commands belong
+to the app.
 
 ## The table
 
@@ -62,8 +66,38 @@ The seam carries no state, no screen and no task: the handler belongs to the
 shell, and the shell asks its own dispatcher — so a shortcut and a palette row
 run the same command through the same path. `Ctrl+Q` is the one key that does
 not go through it: quitting belongs to the window, so the window's own adapter
-answers it (`handleDesktopQuit`), and it is deliberately *not* a command — it
-has no id, no palette row and no place in the table above.
+answers it, and it is deliberately *not* a command — it has no id, no palette
+row and no place in the table above.
+
+### The chords are resolved by the keymap runtime
+
+The seam does not decide *which* chord was pressed. That is the job of
+`gazon1/keymap-runtime`: the strokes, the chords, the sequences, the scopes
+and the priority between the scopes are the library's, and the app publishes
+them a configuration at a time.
+
+The scopes of the app are the states of the app as far as the keyboard is
+concerned, and they are a chain:
+
+| Scope | The chords it holds |
+|---|---|
+| `app` | the chord that leaves the app |
+| `app.any` | the chords that stay available in every context — the palette's own chord |
+| `app.idle` | the chords of the app-wide commands |
+| `app.screen` | the chords of the commands of the screen on top |
+
+The path of the scopes that are active is what says which chords are on
+offer, and it is the shell that says which path is active: the palette being
+open leaves the path at `app`, a field that owns the keyboard leaves it at
+`app.any`, and nothing in particular leaves the whole chain in place. The
+rule "the shortcuts stand down while the person is typing" is therefore not a
+special case in a matcher — it is the scope path, and the palette's own chord
+is the one that lives above the typing context.
+
+The chords themselves are written down once, in `DesktopKeymapBindings`, in
+the notation of the library. The window menu, the palette's shortcut column
+and the resolver all read that one table, so they cannot disagree about which
+key does what.
 
 The Desktop test harness is the window in a test: `DesktopWindowShortcuts`
 holds the seam, and `pressShortcut` asks the window before the Compose tree,
@@ -77,10 +111,10 @@ keys for the same three actions, and the palette prints them. The menu and the
 keyboard therefore cannot disagree about *which* key does what.
 
 They are two bindings that happen to agree, not one binding read twice: the
-menu item opens the destination itself, and the command runs through the
-dispatcher. The menu is not an adapter of the command table today — the
-proposal says so, and the table above is the audit that keeps the two from
-drifting apart.
+menu item runs the command, and the command runs through the dispatcher. The
+menu is an adapter of the command table today — `New Task`, `Settings…` and
+`Find` are the commands `task.create`, `settings.open` and `search.open`,
+and the table above is the audit that keeps the two from drifting apart.
 
 ### The keys the app never takes
 
@@ -237,18 +271,58 @@ the palette: the person is still in that field, one layer down, and the
 palette gives the focus back when it closes. The shell says that an overlay is
 up through `LocalFocusOverlayHolder`, and the field asks.
 
+## The typed command model
+
+A command is three things that belong together, and the type system holds them
+together:
+
+- **the key** — `CommandKey<P>` is the identity of the command and the type
+  of the payload it takes. It is the identity at runtime as well: two keys
+  with the same name are two commands, and a registry that matched by name
+  would run the handler of one payload type with the payload of another;
+- **the description** — `AppCommand<P>` is the key, the title and the
+  keywords: what the command *is*, apart from whether it can run;
+- **the offer** — `CommandAction<P>` is the description, the availability and
+  the handler: what the command is *here and now*.
+
+A command that takes no payload says so with `NoPayload` rather than with a
+nullable one, and a command that takes a date (`ScheduleDate`) cannot be
+handed a task id: the compiler reads the key and the payload at the same call
+site.
+
+The type erasure that a registry of many payload types needs is inside the
+dispatcher and nowhere else: `CommandDispatcher.execute(key, payload)` finds
+the action by the key itself and hands the payload back to the handler in the
+one place where the key says what the payload is.
+
+### What the palette sees
+
+The palette is a list, and a list sees a projection: `CommandEntry` carries
+the identity, the title, the keywords and the availability — and no payload and
+no handler. A palette that could reach a handler could decide what a command
+means; a palette that could build a payload could decide what a command acts
+on. The palette names a command, and the command is run through the
+dispatcher.
+
+The availability of an entry is a question and not a value: the entry asks the
+action, and the action asks the state of the moment. A command that stopped
+being possible is not offered any more, without waiting for anybody to
+publish it again.
+
 ## How a command is added
 
-1. **The action.** A command runs an existing app-owned action — an intent the
+1. **The key.** The feature that owns the command declares its key, with the
+   type of the payload it takes.
+2. **The action.** A command runs an existing app-owned action — an intent the
    coordinator understands, a sheet the editor opens, a destination the
    navigator opens. A command that writes a task itself is a command that has
    duplicated the task's rules.
-2. **The availability.** A question, not a value: `CommandAction` holds a lambda,
+3. **The availability.** A question, not a value: `CommandAction` holds a lambda,
    and the lambda is asked again when the command is about to run.
-3. **The publisher.** A screen publishes the commands that act on what it shows
+4. **The publisher.** A screen publishes the commands that act on what it shows
    (`PublishCommands`); the shell publishes the app-wide ones. On Android the
    scope is `null`, so publishing is a no-op there.
-4. **The row in the table above**, and a unit test for the search ranking if the
+5. **The row in the table above**, and a unit test for the search ranking if the
    command has keywords.
 
 ## Where the code is
@@ -258,6 +332,6 @@ up through `LocalFocusOverlayHolder`, and the field asks.
 | the model | `shared/src/commonMain/kotlin/com/singularity/todo/core/commands/` |
 | the task commands | `shared/src/commonMain/kotlin/com/singularity/todo/feature/tasks/presentation/commands/TaskCommands.kt` |
 | the keyboard owner and the focus registry | `shared/src/commonMain/kotlin/com/singularity/todo/core/ui/focus/` |
-| the key tokens, the palette, the app commands | `shared/src/jvmMain/kotlin/com/singularity/todo/shell/commands/` |
+| the chord table, the keymap, the palette, the app commands | `shared/src/jvmMain/kotlin/com/singularity/todo/shell/commands/` |
 | the shell wiring | `shared/src/jvmMain/kotlin/com/singularity/todo/shell/DesktopShellNav3.kt` |
 | the tests | `shared/src/commonTest/kotlin/com/singularity/todo/core/commands/`, `desktopApp/src/jvmTest/kotlin/com/singularity/todo/shell/commands/` |

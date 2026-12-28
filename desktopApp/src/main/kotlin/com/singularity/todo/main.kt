@@ -45,8 +45,6 @@ import com.singularity.todo.mcp.toolServerModules
 import com.singularity.todo.shell.DesktopShortcutDispatch
 import com.singularity.todo.shell.LocalDesktopShortcutDispatch
 import com.singularity.todo.shell.LocalWindowCloseRequest
-import com.singularity.todo.shell.commands.commandShortcut
-import com.singularity.todo.shell.handleDesktopQuit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
@@ -182,8 +180,11 @@ fun main(args: Array<String>) {
             // The preview handler runs before the Compose tree: a shortcut it
             // claims never reaches the field that is being typed into, and a
             // shortcut it does not claim belongs to whatever is under it.
-            val shortcut = event.commandShortcut() ?: return@singleWindowApplication false
-            shortcutDispatch.handle(shortcut) || handleDesktopQuit(shortcut)
+            //
+            // The event is handed over as it is: the keymap runtime of the
+            // library turns it into a stroke, and the window does not spell
+            // the mapping out a second time.
+            shortcutDispatch.handle(event)
         },
     ) {
         // Ensure data directory exists

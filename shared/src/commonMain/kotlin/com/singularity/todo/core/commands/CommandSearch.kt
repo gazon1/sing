@@ -50,20 +50,20 @@ object CommandSearch {
      * that order is the order the screen meant them in.
      */
     fun rank(
-        actions: List<CommandAction>,
+        entries: List<CommandEntry>,
         query: String,
-    ): List<CommandAction> {
+    ): List<CommandEntry> {
         val needle = query.trim().lowercase()
-        if (needle.isEmpty()) return actions
+        if (needle.isEmpty()) return entries
         val scored =
-            actions.mapNotNull { action ->
-                score(action, needle)?.let { action to it }
+            entries.mapNotNull { entry ->
+                score(entry, needle)?.let { entry to it }
             }
         return scored
             .sortedWith(
-                compareByDescending<Pair<CommandAction, Int>> { it.second }
+                compareByDescending<Pair<CommandEntry, Int>> { it.second }
                     .thenBy {
-                        it.first.command.title
+                        it.first.title
                             .lowercase()
                     }.thenBy { it.first.id.value },
             ).map { it.first }
@@ -73,12 +73,12 @@ object CommandSearch {
      * The score of one command against the query, or null when it does not match.
      */
     private fun score(
-        action: CommandAction,
+        entry: CommandEntry,
         needle: String,
     ): Int? {
-        val title = scoreText(needle, action.command.title)
+        val title = scoreText(needle, entry.title)
         val keyword =
-            action.command.keywords
+            entry.keywords
                 .mapNotNull { scoreText(needle, it) }
                 .maxOrNull()
                 ?.let { it * KEYWORD_WEIGHT / KEYWORD_DIVISOR }

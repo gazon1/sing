@@ -19,14 +19,15 @@ import androidx.navigation3.scene.Scene
 import androidx.navigation3.scene.SceneStrategy
 import androidx.navigation3.scene.SceneStrategyScope
 import androidx.navigation3.ui.NavDisplay
-import com.singularity.todo.core.commands.AppCommand
 import com.singularity.todo.core.commands.CommandAction
 import com.singularity.todo.core.commands.CommandId
+import com.singularity.todo.core.commands.CommandKey
 import com.singularity.todo.core.commands.CommandScopeHolder
 import com.singularity.todo.core.commands.LocalCommandScope
 import com.singularity.todo.core.commands.LocalScreenOrder
 import com.singularity.todo.core.commands.PublishCommands
 import com.singularity.todo.core.commands.ScreenOrder
+import com.singularity.todo.core.commands.commandAction
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -443,11 +444,12 @@ class CommandSurfaceOrderTest {
     }
 
     /** The commands a probe screen offers. */
-    private fun actionsOf(id: String): ImmutableList<CommandAction> =
+    private fun actionsOf(id: String): ImmutableList<CommandAction<*>> =
         persistentListOf(
-            CommandAction(
-                command = AppCommand(id = CommandId("probe.$id"), title = id),
-                action = {},
+            commandAction(
+                key = CommandKey(CommandId("probe.$id")),
+                title = id,
+                handler = {},
             ),
         )
 }

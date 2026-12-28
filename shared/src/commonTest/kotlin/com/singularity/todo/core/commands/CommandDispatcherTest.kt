@@ -1,5 +1,6 @@
 package com.singularity.todo.core.commands
 
+import kotlinx.datetime.LocalDate
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,9 +21,10 @@ class CommandDispatcherTest {
         val scope = CommandScopeHolder()
         scope.publishGlobal(
             listOf(
-                CommandAction(
-                    command = AppCommand(id = CommandId("task.create"), title = "New Task"),
-                    action = { ran = true },
+                commandAction(
+                    key = CommandKey(CommandId("task.create")),
+                    title = "New Task",
+                    handler = { ran = true },
                 ),
             ),
         )
@@ -47,10 +49,11 @@ class CommandDispatcherTest {
         val scope = CommandScopeHolder()
         scope.publishGlobal(
             listOf(
-                CommandAction(
-                    command = AppCommand(id = CommandId("task.delete"), title = "Delete task"),
+                commandAction(
+                    key = CommandKey(CommandId("task.delete")),
+                    title = "Delete task",
                     availability = { available },
-                    action = { ran = true },
+                    handler = { ran = true },
                 ),
             ),
         )
@@ -66,47 +69,91 @@ class CommandDispatcherTest {
     }
 
     @Test
-    fun a_shortcut_runs_the_command_that_is_bound_to_it() {
-        var ran = false
+    fun the_typed_path_runs_the_handler_with_the_payload_the_caller_names() {
+        var written: LocalDate? = null
+        val key = CommandKey<LocalDate>(CommandId("task.schedule"))
         val scope = CommandScopeHolder()
         scope.publishGlobal(
             listOf(
-                CommandAction(
-                    command =
-                        AppCommand(
-                            id = CommandId("palette.open"),
-                            title = "Command Palette",
-                            shortcut = CommandShortcut(key = "P", ctrl = true, shift = true),
-                        ),
-                    action = { ran = true },
+                commandAction(
+                    key = key,
+                    title = "Schedule",
+                    payload = LocalDate(2026, 3, 14),
+                    handler = { written = it },
                 ),
             ),
         )
         val dispatcher = CommandDispatcher(scope)
 
-        assertTrue(dispatcher.executeShortcut(CommandShortcut(key = "P", ctrl = true, shift = true)))
-        assertTrue(ran)
+        assertTrue(dispatcher.execute(key, LocalDate(2026, 3, 15)))
+        assertEquals(LocalDate(2026, 3, 15), written)
     }
 
     @Test
-    fun a_shortcut_of_another_modifier_set_is_a_different_shortcut() {
+    fun the_typed_path_of_a_command_that_is_not_offered_does_nothing() {
+        val key = CommandKey<LocalDate>(CommandId("task.schedule"))
+        val dispatcher = CommandDispatcher(CommandScopeHolder())
+
+        assertFalse(dispatcher.execute(key, LocalDate(2026, 3, 15)))
+    }
+
+    @Test
+    fun two_keys_with_the_same_name_are_two_commands() {
+        var first = false
+        var second = false
+        // The same name, declared twice: the name is what the world reads,
+        // and the key is what the command is. A dispatcher that matched the
+        // name would run the handler of the other payload type.
+        val firstKey = CommandKey<LocalDate>(CommandId("task.schedule"))
+        val secondKey = CommandKey<LocalDate>(CommandId("task.schedule"))
         val scope = CommandScopeHolder()
         scope.publishGlobal(
             listOf(
-                CommandAction(
-                    command =
-                        AppCommand(
-                            id = CommandId("task.priority.open"),
-                            title = "Change priority",
-                            shortcut = CommandShortcut(key = "P", ctrl = true),
-                        ),
-                    action = {},
+                commandAction(
+                    key = firstKey,
+                    title = "Schedule",
+                    payload = LocalDate(2026, 3, 14),
+                    handler = { first = true },
+                ),
+                commandAction(
+                    key = secondKey,
+                    title = "Schedule",
+                    payload = LocalDate(2026, 3, 15),
+                    handler = { second = true },
                 ),
             ),
         )
         val dispatcher = CommandDispatcher(scope)
 
-        assertFalse(dispatcher.executeShortcut(CommandShortcut(key = "P", ctrl = true, shift = true)))
+        assertTrue(dispatcher.execute(firstKey, LocalDate(2026, 3, 16)))
+
+        assertTrue(first, "the handler of the key that was named runs")
+        assertFalse(second, "the handler of the other key with the same name does not run")
+    }
+
+    @Test
+    fun the_typed_path_asks_whether_the_command_can_run_again() {
+        var available = true
+        var ran = false
+        val key = CommandKey<LocalDate>(CommandId("task.schedule"))
+        val scope = CommandScopeHolder()
+        scope.publishGlobal(
+            listOf(
+                commandAction(
+                    key = key,
+                    title = "Schedule",
+                    payload = LocalDate(2026, 3, 14),
+                    availability = { available },
+                    handler = { ran = true },
+                ),
+            ),
+        )
+        val dispatcher = CommandDispatcher(scope)
+
+        available = false
+
+        assertFalse(dispatcher.execute(key, LocalDate(2026, 3, 15)))
+        assertFalse(ran, "a command that cannot run any more writes nothing")
     }
 
     @Test
@@ -117,12 +164,12 @@ class CommandDispatcherTest {
 
         scope.publish(
             under,
-            listOf(CommandAction(AppCommand(CommandId("under"), "Under"), {})),
+            listOf(commandAction(key = CommandKey(CommandId("under")), title = "Under", handler = {})),
             ScreenOrder(listOf(0)),
         )
         scope.publish(
             onScreen,
-            listOf(CommandAction(AppCommand(CommandId("top"), "Top"), {})),
+            listOf(commandAction(key = CommandKey(CommandId("top")), title = "Top", handler = {})),
             ScreenOrder(listOf(1)),
         )
 
@@ -137,12 +184,12 @@ class CommandDispatcherTest {
 
         scope.publish(
             under,
-            listOf(CommandAction(AppCommand(CommandId("under"), "Under"), {})),
+            listOf(commandAction(key = CommandKey(CommandId("under")), title = "Under", handler = {})),
             ScreenOrder(listOf(0)),
         )
         scope.publish(
             onScreen,
-            listOf(CommandAction(AppCommand(CommandId("top"), "Top"), {})),
+            listOf(commandAction(key = CommandKey(CommandId("top")), title = "Top", handler = {})),
             ScreenOrder(listOf(1)),
         )
         scope.release(onScreen)
@@ -153,10 +200,10 @@ class CommandDispatcherTest {
     @Test
     fun the_commands_of_the_app_and_the_commands_of_the_screen_are_both_offered() {
         val scope = CommandScopeHolder()
-        scope.publishGlobal(listOf(CommandAction(AppCommand(CommandId("app"), "App"), {})))
+        scope.publishGlobal(listOf(commandAction(key = CommandKey(CommandId("app")), title = "App", handler = {})))
         scope.publish(
             Any(),
-            listOf(CommandAction(AppCommand(CommandId("screen"), "Screen"), {})),
+            listOf(commandAction(key = CommandKey(CommandId("screen")), title = "Screen", handler = {})),
             ScreenOrder(listOf(0)),
         )
 

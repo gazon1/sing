@@ -17,7 +17,7 @@ package com.singularity.todo.core.commands
  */
 class CommandDispatcher(private val scope: CommandScopeHolder) {
     /** The command with this id, if the current context offers it. */
-    fun find(id: CommandId): CommandAction? = scope.actions.firstOrNull { it.id == id }
+    fun find(id: CommandId): CommandAction<*>? = scope.actions.firstOrNull { it.id == id }
 
     /**
      * Runs the command with this id.
@@ -31,13 +31,28 @@ class CommandDispatcher(private val scope: CommandScopeHolder) {
     }
 
     /**
-     * Runs the command bound to this shortcut.
+     * Runs the command of this key, which takes no payload.
      *
-     * The binding is looked up among the commands of the current context, so a
-     * shortcut that belongs to a screen which is not on top is not run.
+     * A command that acts on the screen it was published by reads what it
+     * acts on when it runs, so the caller has nothing to hand it.
      */
-    fun executeShortcut(shortcut: CommandShortcut): Boolean {
-        val action = scope.actions.firstOrNull { it.command.shortcut == shortcut } ?: return false
-        return action.execute()
+    fun execute(key: CommandKey<NoPayload>): Boolean = execute(key, NoPayload)
+
+    /**
+     * Runs the command of this key with the payload the caller names.
+     *
+     * This is the typed path: the key says what the payload is, and the
+     * compiler refuses a payload of another type at the call site. The command
+     * is found by the key itself and not by its name, so the handler that runs
+     * is the handler of the payload the caller passed.
+     *
+     * @return whether the command ran.
+     */
+    fun <P : Any> execute(
+        key: CommandKey<P>,
+        payload: P,
+    ): Boolean {
+        val action = scope.actions.firstOrNull { it.key === key } ?: return false
+        return action.executeWith(payload)
     }
 }

@@ -1,5 +1,9 @@
 package com.singularity.todo.core.commands
 
+import androidx.compose.runtime.Immutable
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+
 /**
  * A command as the current screen offers it: what it is, whether it can run
  * right now, and what it does when it runs.
@@ -11,43 +15,37 @@ package com.singularity.todo.core.commands
  * that is no longer there. So the answer is a question, asked again at the
  * moment the command is about to run.
  *
- * The action is a closure, and the closure reads the state it needs when it
+ * The handler is a closure, and the closure reads the state it needs when it
  * runs: the task id it acts on is read from the screen's state at that moment,
  * not captured when the action was built.
+ *
+ * The payload is typed: the handler of this action takes the payload of the
+ * command's own type, and the type is checked where the action is built and
+ * where it is run.
+ *
+ * @param command what the command is: its identity and the words a person reads.
+ * @param availability whether the command can run right now.
+ * @param handler what the command does when it runs.
+ * @param boundPayload the payload the command runs with when nobody names one.
+ *   The palette and the keyboard name no payload: they run the command of the
+ *   screen, and the screen bound the payload its command needs.
+ * @param navigates whether the command takes the person to another screen.
+ * @param takesFocus whether the command takes the focus for itself.
  */
-class CommandAction(
-    val command: AppCommand,
+@Immutable
+class CommandAction<P : Any> internal constructor(
+    val command: AppCommand<P>,
     private val availability: () -> Boolean,
-    private val action: () -> Unit,
-    /**
-     * Whether the command takes the person to another screen.
-     *
-     * A command that navigates ends the screen the person was on, and the
-     * destination decides where the focus goes — the focus policy of the screen
-     * that is now on top. A command that stays where it is leaves the screen
-     * as it was, and the focus belongs where it was.
-     */
+    private val handler: CommandHandler<P>,
+    private val boundPayload: P,
     val navigates: Boolean = false,
-    /**
-     * Whether the command takes the focus for itself.
-     *
-     * Some commands open a field to type into — "edit the title" turns the
-     * title into a field and puts the caret in it. The focus there belongs to
-     * the command, not to the screen: the palette hands the focus back to the
-     * control it was opened from, and a hand-back would take the caret out of
-     * the field the command has just opened.
-     */
     val takesFocus: Boolean = false,
 ) {
-    constructor(
-        command: AppCommand,
-        action: () -> Unit,
-        navigates: Boolean = false,
-        takesFocus: Boolean = false,
-    ) : this(command, { true }, action, navigates, takesFocus)
-
     /** The stable identity of the command this action runs. */
     val id: CommandId get() = command.id
+
+    /** The key of the command this action runs. */
+    val key: CommandKey<P> get() = command.key
 
     /** Whether the command can run right now. */
     val isAvailable: Boolean get() = availability()
@@ -60,9 +58,96 @@ class CommandAction(
      *
      * @return whether the command ran.
      */
-    fun execute(): Boolean {
+    fun execute(): Boolean = executeWith(boundPayload)
+
+    /**
+     * Runs the command with the payload the caller names.
+     *
+     * The payload is erased on the way in and restored on the way out: this is
+     * the one place in the app where a payload loses its type, and the cast is
+     * safe because the caller found this action by the very key that says what
+     * the payload is. The dispatcher is that caller.
+     */
+    @Suppress("UNCHECKED_CAST")
+    internal fun executeWith(payload: Any?): Boolean {
         if (!isAvailable) return false
-        action()
+        handler.handle(payload as P)
         return true
     }
+
+    /**
+     * The command as a list of commands sees it.
+     *
+     * The projection keeps the answer to "can it run" a question: the entry
+     * asks the action, and the action asks the state of the moment.
+     */
+    internal fun toEntry(): CommandEntry =
+        CommandEntry(
+            id = id,
+            title = command.title,
+            keywords = command.keywords,
+            availability = { isAvailable },
+        )
 }
+
+/**
+ * The command of a screen, ready to be published.
+ *
+ * The action is built from the key of the command, so the identity, the words a
+ * person reads and the payload the command acts on are one thing: there is no
+ * way to publish a command whose name says one thing and whose handler acts on
+ * another.
+ *
+ * @param key the identity of the command and the type of its payload.
+ * @param title the words a person reads.
+ * @param keywords the words the search matches on besides the title.
+ * @param payload the payload the command runs with when nobody names one.
+ * @param availability whether the command can run right now.
+ * @param navigates whether the command takes the person to another screen.
+ * @param takesFocus whether the command takes the focus for itself.
+ * @param handler what the command does when it runs.
+ */
+fun <P : Any> commandAction(
+    key: CommandKey<P>,
+    title: String,
+    keywords: ImmutableList<String> = persistentListOf(),
+    payload: P,
+    availability: () -> Boolean = { true },
+    navigates: Boolean = false,
+    takesFocus: Boolean = false,
+    handler: CommandHandler<P>,
+): CommandAction<P> =
+    CommandAction(
+        command = AppCommand(key = key, title = title, keywords = keywords),
+        availability = availability,
+        handler = handler,
+        boundPayload = payload,
+        navigates = navigates,
+        takesFocus = takesFocus,
+    )
+
+/**
+ * The command of a screen that carries no payload, ready to be published.
+ *
+ * The command acts on the screen it is published by and reads what it acts on
+ * when it runs, so there is nothing to hand it.
+ */
+fun commandAction(
+    key: CommandKey<NoPayload>,
+    title: String,
+    keywords: ImmutableList<String> = persistentListOf(),
+    availability: () -> Boolean = { true },
+    navigates: Boolean = false,
+    takesFocus: Boolean = false,
+    handler: CommandHandler<NoPayload>,
+): CommandAction<NoPayload> =
+    commandAction(
+        key = key,
+        title = title,
+        keywords = keywords,
+        payload = NoPayload,
+        availability = availability,
+        navigates = navigates,
+        takesFocus = takesFocus,
+        handler = handler,
+    )

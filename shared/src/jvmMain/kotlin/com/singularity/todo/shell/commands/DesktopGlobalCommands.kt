@@ -2,10 +2,11 @@ package com.singularity.todo.shell.commands
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import com.singularity.todo.core.commands.AppCommand
 import com.singularity.todo.core.commands.CommandAction
 import com.singularity.todo.core.commands.CommandId
-import com.singularity.todo.core.commands.CommandShortcut
+import com.singularity.todo.core.commands.CommandKey
+import com.singularity.todo.core.commands.NoPayload
+import com.singularity.todo.core.commands.commandAction
 import com.singularity.todo.feature.nav.AppDestination
 import com.singularity.todo.feature.nav.Navigator
 import kotlinx.collections.immutable.ImmutableList
@@ -18,15 +19,31 @@ import singularity_todo.shared.generated.resources.command_search
 import singularity_todo.shared.generated.resources.command_settings
 
 /**
- * The shortcut that opens the palette.
+ * The keys of the commands of the app itself.
  *
- * It is written once and read in two places: the command that opens the
- * palette, and the shell's answer to a shortcut that arrives while a field
- * owns the keyboard. The second reading is the exception — a chord that opens
- * an overlay takes no keystroke away from the person typing — and a second
- * spelling of the chord would be a second chance for the two to disagree.
+ * The identity of a command is a contract between the command and everything
+ * that names it: the palette, the tests, and the keyboard bindings of the
+ * desktop layer. A binding that named the command by a string of its own would
+ * be a second spelling of the same identity, and the two would drift apart the
+ * way two spellings always do.
+ *
+ * The keys are declared by the desktop layer, because the commands they name
+ * are the commands of the desktop shell: the palette and the destinations of
+ * the app itself.
  */
-internal val PaletteShortcut = CommandShortcut(key = "P", ctrl = true, shift = true)
+internal object DesktopCommandKeys {
+    /** The command that opens the command palette. */
+    val PaletteOpen: CommandKey<NoPayload> = CommandKey(CommandId("palette.open"))
+
+    /** The command that opens the create screen of the tasks. */
+    val TaskCreate: CommandKey<NoPayload> = CommandKey(CommandId("task.create"))
+
+    /** The command that opens the search. */
+    val SearchOpen: CommandKey<NoPayload> = CommandKey(CommandId("search.open"))
+
+    /** The command that opens the settings. */
+    val SettingsOpen: CommandKey<NoPayload> = CommandKey(CommandId("settings.open"))
+}
 
 /**
  * The commands of the app itself.
@@ -36,16 +53,17 @@ internal val PaletteShortcut = CommandShortcut(key = "P", ctrl = true, shift = t
  * that belongs to a screen — complete *this* task — is published by that
  * screen, not here.
  *
- * The shortcuts are the ones the window menu already showed, so the menu and
- * the keyboard cannot disagree about *which* key does what. They are two
- * bindings that happen to agree, not one binding read twice: the menu opens
- * the destination itself, and the command runs through the dispatcher.
+ * The chords of these commands are the ones the window menu already showed,
+ * so the menu and the keyboard cannot disagree about *which* key does what.
+ * They are two bindings that happen to agree, not one binding read twice: the
+ * menu opens the destination through the same dispatcher, and the command runs
+ * through the dispatcher.
  */
 @Composable
 internal fun desktopGlobalCommands(
     navigator: Navigator,
     onOpenPalette: () -> Unit,
-): ImmutableList<CommandAction> {
+): ImmutableList<CommandAction<*>> {
     val paletteTitle = stringResource(Res.string.command_palette)
     val newTaskTitle = stringResource(Res.string.command_new_task)
     val searchTitle = stringResource(Res.string.command_search)
@@ -60,52 +78,36 @@ internal fun desktopGlobalCommands(
         settingsTitle,
     ) {
         listOf(
-            CommandAction(
-                command =
-                    AppCommand(
-                        id = CommandId("palette.open"),
-                        title = paletteTitle,
-                        keywords = listOf("commands", "palette", "команды", "палитра").toImmutableList(),
-                        shortcut = PaletteShortcut,
-                    ),
-                action = onOpenPalette,
+            commandAction(
+                key = DesktopCommandKeys.PaletteOpen,
+                title = paletteTitle,
+                keywords = listOf("commands", "palette", "команды", "палитра").toImmutableList(),
+                handler = { onOpenPalette() },
             ),
-            CommandAction(
-                command =
-                    AppCommand(
-                        id = CommandId("task.create"),
-                        title = newTaskTitle,
-                        keywords = listOf("add", "new", "создать", "новая").toImmutableList(),
-                        shortcut = CommandShortcut(key = "N", ctrl = true),
-                    ),
-                action = {
+            commandAction(
+                key = DesktopCommandKeys.TaskCreate,
+                title = newTaskTitle,
+                keywords = listOf("add", "new", "создать", "новая").toImmutableList(),
+                navigates = true,
+                handler = {
                     navigator.open(
                         AppDestination.TasksGraph(start = AppDestination.TasksStartRoute.Create()),
                     )
                 },
-                navigates = true,
             ),
-            CommandAction(
-                command =
-                    AppCommand(
-                        id = CommandId("search.open"),
-                        title = searchTitle,
-                        keywords = listOf("find", "filter", "найти", "поиск").toImmutableList(),
-                        shortcut = CommandShortcut(key = "F", ctrl = true),
-                    ),
-                action = { navigator.open(AppDestination.Search) },
+            commandAction(
+                key = DesktopCommandKeys.SearchOpen,
+                title = searchTitle,
+                keywords = listOf("find", "filter", "найти", "поиск").toImmutableList(),
                 navigates = true,
+                handler = { navigator.open(AppDestination.Search) },
             ),
-            CommandAction(
-                command =
-                    AppCommand(
-                        id = CommandId("settings.open"),
-                        title = settingsTitle,
-                        keywords = listOf("preferences", "options", "настройки").toImmutableList(),
-                        shortcut = CommandShortcut(key = "Comma", ctrl = true),
-                    ),
-                action = { navigator.open(AppDestination.Settings) },
+            commandAction(
+                key = DesktopCommandKeys.SettingsOpen,
+                title = settingsTitle,
+                keywords = listOf("preferences", "options", "настройки").toImmutableList(),
                 navigates = true,
+                handler = { navigator.open(AppDestination.Settings) },
             ),
         ).toImmutableList()
     }

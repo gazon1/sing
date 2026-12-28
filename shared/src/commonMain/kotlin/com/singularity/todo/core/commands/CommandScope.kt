@@ -90,24 +90,34 @@ val LocalScreenOrder = compositionLocalOf { ScreenOrder.Root }
  * platform that has no reader ignores it.
  */
 class CommandScopeHolder {
-    private class Entry(val publisher: Any, val actions: ImmutableList<CommandAction>, val order: ScreenOrder)
+    private class Entry(val publisher: Any, val actions: ImmutableList<CommandAction<*>>, val order: ScreenOrder)
 
-    private val entries = mutableListOf<Entry>()
+    private val published = mutableListOf<Entry>()
 
     /** The commands of the app itself, published by the shell. */
-    var global: ImmutableList<CommandAction> by mutableStateOf(persistentListOf())
+    var global: ImmutableList<CommandAction<*>> by mutableStateOf(persistentListOf())
         private set
 
     /** The commands of the screen on top. */
-    var surface: ImmutableList<CommandAction> by mutableStateOf(persistentListOf())
+    var surface: ImmutableList<CommandAction<*>> by mutableStateOf(persistentListOf())
         private set
 
     /** Every command that can be run right now, app ones first. */
-    val actions: ImmutableList<CommandAction>
+    val actions: ImmutableList<CommandAction<*>>
         get() = (global + surface).toImmutableList()
 
+    /**
+     * Every command that can be run right now, as a list of commands sees it.
+     *
+     * The palette draws this and searches in it. The projection carries no
+     * payload and no handler: the palette names a command, and the command is
+     * run through the dispatcher.
+     */
+    val entries: ImmutableList<CommandEntry>
+        get() = actions.map { it.toEntry() }.toImmutableList()
+
     /** Publishes the app-wide commands. Called once by the shell. */
-    fun publishGlobal(actions: List<CommandAction>) {
+    fun publishGlobal(actions: List<CommandAction<*>>) {
         global = actions.toImmutableList()
     }
 
@@ -125,22 +135,22 @@ class CommandScopeHolder {
      */
     fun publish(
         publisher: Any,
-        actions: List<CommandAction>,
+        actions: List<CommandAction<*>>,
         order: ScreenOrder,
     ) {
         val immutable = actions.toImmutableList()
-        val index = entries.indexOfFirst { it.publisher === publisher }
+        val index = published.indexOfFirst { it.publisher === publisher }
         if (index >= 0) {
-            entries[index] = Entry(publisher, immutable, order)
+            published[index] = Entry(publisher, immutable, order)
         } else {
-            entries.add(Entry(publisher, immutable, order))
+            published.add(Entry(publisher, immutable, order))
         }
         publishSurface()
     }
 
     /** Takes down the commands of a screen that left the composition. */
     fun release(publisher: Any) {
-        if (entries.removeAll { it.publisher === publisher }) publishSurface()
+        if (published.removeAll { it.publisher === publisher }) publishSurface()
     }
 
     /**
@@ -153,12 +163,12 @@ class CommandScopeHolder {
      * places, and their commands are offered together.
      */
     private fun publishSurface() {
-        val top = entries.maxOfOrNull { it.order }
+        val top = published.maxOfOrNull { it.order }
         surface =
             if (top == null) {
                 persistentListOf()
             } else {
-                entries
+                published
                     .filter { it.order == top }
                     .flatMap { it.actions }
                     .toImmutableList()
@@ -185,7 +195,7 @@ val LocalCommandScope = compositionLocalOf<CommandScopeHolder?> { null }
  * underneath it — if there is one — takes over.
  */
 @Composable
-fun PublishCommands(actions: ImmutableList<CommandAction>) {
+fun PublishCommands(actions: ImmutableList<CommandAction<*>>) {
     val scope = LocalCommandScope.current ?: return
     // The place of this screen in the navigation. It is read on every
     // composition, so a screen that moves keeps its place and the scope that

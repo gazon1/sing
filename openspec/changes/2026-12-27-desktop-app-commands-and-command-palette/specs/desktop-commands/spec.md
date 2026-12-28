@@ -291,3 +291,105 @@ from the palette and asserts that the title field holds the focus afterwards.
 - **When** the shortcut for editing the title is pressed
 - **Then** the title is a field
 - **And** that field holds the focus
+
+---
+
+### Requirement: REQ-CMD-011
+
+The Desktop keyboard **SHALL** resolve its bindings through the keymap runtime
+of the library, and the app **SHALL NOT** keep a second mechanism that matches
+key events with bindings, resolves them or decides which one wins. The runtime
+**SHALL** own the strokes, the chords, the sequences, the scopes and the
+priority between the scopes; the app **SHALL** own which command every chord
+runs and which scopes are active.
+
+**Rationale:** the app was about to own a smaller version of a library that
+already exists: the same concepts, the same edge cases, and the same bugs
+found twice. The rule "the shortcuts stand down while the person is typing" is
+a scope path in the library, not a special case in a matcher.
+
+**Test coverage:** unit tests of the adapter: the chord of an app command runs
+it, the chord of the screen on top runs the command of that screen, the chords
+stand down while a field owns the keyboard, the chords of a screen that left
+are taken away, and a key without a chord runs nothing.
+
+#### Scenario: The chord of a command runs the command
+
+- **Given** a command of the app with a chord
+- **When** the chord is pressed
+- **Then** the command runs through the dispatcher
+
+#### Scenario: The chords stand down while a field owns the keyboard
+
+- **Given** a field that owns the keyboard
+- **When** the chord of a command that navigates away is pressed
+- **Then** the command does not run
+- **And** the chord of the palette still opens the palette
+
+#### Scenario: The chords of a screen that left are gone
+
+- **Given** a screen on top with commands of its own
+- **When** the screen leaves and its chord is pressed
+- **Then** nothing runs
+
+---
+
+### Requirement: REQ-CMD-012
+
+A command's identity **SHALL** carry the type of the payload the command takes,
+and the public API **SHALL NOT** offer a way to pair a command with a payload
+or a handler of another type. The erasure that a registry of commands of
+different payload types needs **SHALL** stay inside the implementation.
+
+**Rationale:** a command that is handed the wrong payload writes to a world it
+does not belong to, and the mistake is invisible until it is made. With the
+type in the key, the compiler reads the key and the payload at the same call
+site.
+
+**Test coverage:** unit tests that the typed path runs the handler of the key
+that was named, that two keys with the same name are two commands, and that
+the availability is asked again before the typed path runs anything.
+
+#### Scenario: A command runs with the payload its key names
+
+- **Given** a command that takes a date
+- **When** it is run with a date
+- **Then** its handler receives that date
+
+#### Scenario: Two commands with the same name are two commands
+
+- **Given** two commands that share a name
+- **When** one of them is run
+- **Then** only its own handler runs
+
+---
+
+### Requirement: REQ-CMD-013
+
+The palette **SHALL** consume a projection of the registered commands that
+carries the identity, the title, the keywords and the availability, and
+**SHALL NOT** carry the payload or the handler of a command. The command the
+person picks **SHALL** be run through the dispatcher, and every other
+invocation surface **SHALL** go through the same dispatcher.
+
+**Rationale:** a palette that could reach a handler could decide what a
+command means, and a palette that could build a payload could decide what a
+command acts on. Both are the business of the command, and the palette has
+none.
+
+**Test coverage:** a Desktop test that runs one command by its chord and the
+same command by a row of the palette and asserts the same outcome, and unit
+tests of the projection.
+
+#### Scenario: The palette runs the command it names
+
+- **Given** a command of the task on screen
+- **When** the row of that command in the palette is clicked
+- **Then** the command runs through the dispatcher
+- **And** the chord of the same command runs it too
+
+#### Scenario: A command that cannot run is not offered
+
+- **Given** a command that cannot run
+- **When** the palette is opened
+- **Then** that command is not in the list

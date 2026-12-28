@@ -199,9 +199,10 @@ class CommandScopeTest {
     }
 
     /** A command that does nothing when it runs — the scope does not run it. */
-    private fun action(id: String): CommandAction =
-        CommandAction(
-            command = AppCommand(id = CommandId(id), title = id),
-            action = {},
+    private fun action(id: String): CommandAction<*> =
+        commandAction(
+            key = CommandKey(CommandId(id)),
+            title = id,
+            handler = {},
         )
 }
