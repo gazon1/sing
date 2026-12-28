@@ -69,5 +69,8 @@ mean two identities, two execution paths and two copies of the answer to
   opened by a key. The search is the route to a task that is not on screen.
 - **Quick Add.** The palette's "New task" command opens the existing full
   create flow, which is the flow the menu item opens too.
-- **Menus as adapters.** The window menu may read the same command table in the
-  future; it does not today, and expanding its scope was not required.
+- **Menus as adapters.** The window menu is an adapter of the same command
+  table today: its items run the commands through the same dispatcher, and the
+  shortcut it prints beside them comes from the same table of chords. What it
+  does not do is offer the commands of the screen on top — a menu item is
+  about the app.

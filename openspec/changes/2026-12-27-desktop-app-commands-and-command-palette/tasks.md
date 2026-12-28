@@ -104,3 +104,19 @@ Status: **accepted**
 - [x] `docs/decisions/2026-12-28-the-keyboard-belongs-to-the-keymap-runtime.md`
 - [x] `docs/architecture/desktop-commands.md` — the scopes, the typed model and the
       projection
+
+## Stage 9 — the corrections
+
+- [x] The scheduling commands read the date when the command runs: the payload
+      of a scheduling command is the day the command means, and the date is
+      resolved at the moment the command runs, so a screen that stays open
+      across the local midnight writes the day the command ran on
+- [x] The commands that open the date and the priority sheet take the focus
+      for themselves: a sheet is a surface of its own, and it owns the focus
+      while it is up
+- [x] `desktopApp/jvmTest/shell/commands/TaskScheduleCommandTest.kt` — the day
+      a scheduling command writes is the day it runs on, across the local
+      midnight
+- [x] `desktopApp/jvmTest/shell/commands/CommandPaletteModalSheetTest.kt` — a
+      sheet opened from the palette keeps the focus, and a palette dismissed
+      without a command still gives the focus back

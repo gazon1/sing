@@ -9,20 +9,32 @@
 ### Requirement: REQ-CMD-001
 
 A command **SHALL** have one stable identity that every adapter uses, and that
-identity **SHALL** be independent of the words the person reads.
+identity **SHALL** be independent of the words the person reads. The identity
+of a command **SHALL** be the key it carries — the key instance itself — and
+the command id it carries **SHALL** be the *name* of the command: it **SHALL
+NOT** be used to look a command up or to run one.
 
 **Rationale:** two adapters that answer to two ids for one action are two
 commands that can drift apart. The title is a word in a language, and a
-language changes; the id is not.
+language changes; the id is not. And a name is not an identity: two commands
+may go by the same name, and a lookup by name would run the handler of the
+other one.
 
 **Test coverage:** the command ids are asserted by the palette tests, which
-address a row by its command rather than by its position.
+address a row by its command rather than by its position, and the identity is
+asserted by the unit tests of the projection and of the dispatcher.
 
 #### Scenario: The shortcut and the palette name the same command
 
 - **Given** a command that the keyboard can run
 - **When** the same command is found in the palette
 - **Then** both name it by the same identity
+
+#### Scenario: The name of a command is not its identity
+
+- **Given** two commands that share a name
+- **When** one of them is run by its key
+- **Then** only its own handler runs
 
 ---
 
@@ -264,19 +276,24 @@ still pass.
 
 ### Requirement: REQ-CMD-010
 
-A command that opens a field to type into **SHALL** take the focus for itself,
-and the palette **SHALL NOT** hand the focus back to the control it was opened
-from when such a command runs. The command **SHALL** run before the palette
-closes.
+A command that opens a field to type into, or a modal surface that owns the
+focus while it is up, **SHALL** take the focus for itself, and the palette
+**SHALL NOT** hand the focus back to the control it was opened from when such a
+command runs. The command **SHALL** run before the palette closes.
 
-**Rationale:** the caret belongs to the field the command opened. A hand-back
-would move the focus to the control the palette was opened from and take the
-caret out of it, and a palette that closed first would take the field's focus
-with it. A command that does not open a field keeps the hand-back: the focus
-there belongs to the screen the command was asked from.
+**Rationale:** the caret belongs to the field the command opened, and the focus
+belongs to the surface the command opened. A hand-back would move the focus to
+the control the palette was opened from and take the caret out of the field,
+or take the focus out of a sheet that owns it — and a palette that closed
+first would take the field's focus with it. A command that opens neither
+keeps the hand-back: the focus there belongs to the screen the command was
+asked from.
 
 **Test coverage:** a Desktop test that runs the command that edits the title
-from the palette and asserts that the title field holds the focus afterwards.
+from the palette and asserts that the title field holds the focus afterwards,
+and a Desktop test that runs the commands that open the date and the priority
+sheet and asserts that the sheet is up and that the control under the palette
+does not take the focus back.
 
 #### Scenario: A command that opens a field keeps the caret in it
 
@@ -291,6 +308,13 @@ from the palette and asserts that the title field holds the focus afterwards.
 - **When** the shortcut for editing the title is pressed
 - **Then** the title is a field
 - **And** that field holds the focus
+
+#### Scenario: A command that opens a sheet leaves the focus to the sheet
+
+- **Given** the palette is open over a task
+- **When** the command that opens the date sheet is run
+- **Then** the sheet is up
+- **And** the control the palette was opened from does not hold the focus
 
 ---
 

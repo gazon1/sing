@@ -20,7 +20,7 @@ what follows from it.
 | screen → scope | a list of commands, published on every recomposition | the screen state, the task, the sheet |
 | scope → dispatcher | a list of commands, read when a command is asked for | anything about which screen is on top |
 | dispatcher → command | one call, after the availability was asked again | the command own business |
-| adapter → dispatcher | a command id (palette) or a shortcut token (keyboard) | the way the command runs |
+| adapter → dispatcher | the key of the command (palette) or the action id the keymap runtime resolved, mapped to a key (keyboard) | the way the command runs |
 
 The scope is the only piece of shared mutable state in the change, and it holds
 no state of its own: it holds the actions the screens published, and the
@@ -55,7 +55,10 @@ The seam does not decide *which* chord was pressed. That is the job of
 `gazon1/keymap-runtime`: the strokes, the chords, the sequences, the scopes
 and the priority between them are the library's, and the app publishes it a
 configuration at a time. The adapter between them is one line wide: a resolved
-action is a command id, and the id goes to the dispatcher.
+action is an action id of the runtime, and the desktop adapter maps that id to
+the *key* of a command — the key goes to the dispatcher. The runtime's own
+token is not the app's word for the command, and it is never derived from the
+name of the command.
 
 The scopes of the app are the states of the app as far as the keyboard is
 concerned, and they are a chain: `app` (the window), `app.any` (the chords
@@ -111,9 +114,10 @@ does so through the two foundations that already exist:
 The focus the palette takes is given back through the registry the shell owns:
 the control that had the focus when the palette opened is remembered, and it is
 given the focus back when the palette closes — unless the command that ran
-navigated away, in which case the destination policy decides. When the
-remembered control is gone, the fallback is the screen own: the focus enters
-the content.
+navigated away, in which case the destination policy decides, or unless the
+command took the focus for itself, in which case the palette hands nothing
+back. When the remembered control is gone, the fallback is the shell's own
+menu button: it is on every screen, in the same place, and always focusable.
 
 ## Why the palette is a sibling of the drawer
 

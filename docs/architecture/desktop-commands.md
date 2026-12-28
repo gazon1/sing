@@ -31,9 +31,13 @@ The titles are localized; the ids are not. An id names the command for as long a
 the command exists, and it is what a test and a palette row name the same thing
 by.
 
-`task.title.edit` is the one command that **takes the focus for itself**: it
-turns the title of the task on screen into a field and puts the caret in it, so
-the focus belongs to the command and not to the screen it was asked from.
+`task.title.edit` is the command that **takes the focus for itself** by
+turning the title of the task on screen into a field and putting the caret in
+it, so the focus belongs to the command and not to the screen it was asked
+from. The two commands that open a sheet — `task.schedule.open` and
+`task.priority.open` — take it for the same reason: a sheet is a surface of
+its own, and on the Desktop it is a window of its own that owns the focus
+while it is up.
 
 **One key is not a command.** `Ctrl+Q` leaves the app, and it is not a command
 of the app: it has no command id, no palette row, and no place in the table
@@ -279,6 +283,11 @@ Some commands open a field to type into, and the focus there belongs to the
 command and not to the screen. `task.title.edit` is one: it turns the title of
 the task on screen into a field and puts the caret in it.
 
+The commands that open a sheet say the same thing: the sheet owns the focus
+while it is up, and a hand-back to the control under the palette would either
+be refused by the window that holds the focus or take the focus out of the
+sheet.
+
 Such a command says so — `CommandAction.takesFocus` — and the palette honours
 it by handing nothing back. The hand-back would move the focus to the control
 the palette was opened from, and that would take the caret straight out of the
@@ -311,9 +320,14 @@ together:
   the handler: what the command is *here and now*.
 
 A command that takes no payload says so with `NoPayload` rather than with a
-nullable one, and a command that takes a date (`ScheduleDate`) cannot be
-handed a task id: the compiler reads the key and the payload at the same call
-site.
+nullable one, and a command that takes the day it schedules for
+(`ScheduleDay`) cannot be handed a task id: the compiler reads the key and
+the payload at the same call site.
+
+The payload of a scheduling command is the day the command *means* and not the
+date that day happens to be: the date is read when the command runs, so a
+screen that stays open across the local midnight writes the day the command
+ran on and not the day it was opened on.
 
 The type erasure that a registry of many payload types needs is inside the
 dispatcher and nowhere else: `CommandDispatcher.execute(key, payload)` finds
