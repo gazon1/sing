@@ -68,7 +68,9 @@ private fun runScript(
             "-ec",
             "cd /tmp/sync-sql; export PGPASSWORD=\$POSTGRES_PASSWORD; " +
                 "export PGOPTIONS='-c statement_timeout=60s -c lock_timeout=20s'; " +
-                "exec psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 \"\$@\"",
+                "exec psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 " +
+                "-v \"dblink_connstr=host=/var/run/postgresql dbname=postgres user=supabase_admin " +
+                "password=\$POSTGRES_PASSWORD\" \"\$@\"",
             "sync-sql",
             if (migrated) "-vmigrated=1" else "-vstandalone=1",
             "-f",

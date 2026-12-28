@@ -9,7 +9,7 @@ import java.util.UUID
 
 // The database image includes the legacy auth schema. The deployed GoTrue
 // migrations install the auth.uid() that reads modern PostgREST JWT claims.
-private class SupabaseAuth(network: Network, jwtSecret: String) :
+private class SupabaseAuth(network: Network, databasePassword: String, jwtSecret: String) :
     GenericContainer<SupabaseAuth>(DockerImageName.parse("supabase/gotrue:v2.186.0")) {
     init {
         withNetwork(network)
@@ -20,7 +20,7 @@ private class SupabaseAuth(network: Network, jwtSecret: String) :
         withEnv("GOTRUE_DB_DRIVER", "postgres")
         withEnv(
             "GOTRUE_DB_DATABASE_URL",
-            "postgresql://supabase_auth_admin:${SupabasePostgres.PASSWORD}@sync-db:5432/postgres",
+            "postgresql://supabase_auth_admin:$databasePassword@sync-db:5432/postgres",
         )
         withEnv("GOTRUE_JWT_SECRET", jwtSecret)
         withEnv("GOTRUE_DISABLE_SIGNUP", "true")
@@ -33,11 +33,11 @@ private class SupabaseAuth(network: Network, jwtSecret: String) :
     }
 }
 
-private class Postgrest(network: Network, jwtSecret: String) :
+private class Postgrest(network: Network, databasePassword: String, jwtSecret: String) :
     GenericContainer<Postgrest>(DockerImageName.parse("postgrest/postgrest:v14.8")) {
     init {
         withNetwork(network)
-        withEnv("PGRST_DB_URI", "postgresql://authenticator:${SupabasePostgres.PASSWORD}@sync-db:5432/postgres")
+        withEnv("PGRST_DB_URI", "postgresql://authenticator:$databasePassword@sync-db:5432/postgres")
         withEnv("PGRST_DB_SCHEMAS", "public")
         withEnv("PGRST_DB_ANON_ROLE", "anon")
         withEnv("PGRST_JWT_SECRET", jwtSecret)
@@ -56,7 +56,11 @@ private class Postgrest(network: Network, jwtSecret: String) :
 fun main() {
     Network.newNetwork().use { network ->
         SupabaseEnvironment().use { environment ->
-            val postgres = SupabasePostgres().withNetwork(network).withNetworkAliases("sync-db")
+            val jwtSecret = UUID.randomUUID().toString() + UUID.randomUUID()
+            val postgres =
+                SupabasePostgres(password = UUID.randomUUID().toString(), jwtSecret = jwtSecret)
+                    .withNetwork(network)
+                    .withNetworkAliases("sync-db")
             environment.container = postgres
             environment.start()
             environment.applyChain()
@@ -66,17 +70,16 @@ fun main() {
             }
             val platform = Database(postgres.jdbcUrl(), SupabasePostgres.SUPERUSER)
             for (role in listOf("authenticator", "supabase_auth_admin")) {
-                platform.execute("alter role $role password '${SupabasePostgres.PASSWORD}'")
+                platform.execute("alter role $role password '${postgres.password}'")
             }
-            val jwtSecret = UUID.randomUUID().toString() + UUID.randomUUID()
-            SupabaseAuth(network, jwtSecret).use { auth ->
+            SupabaseAuth(network, postgres.password, jwtSecret).use { auth ->
                 auth.start()
                 syncSqlScripts().forEach { script ->
                     println("Running ${script.fileName}")
                     runSyncSqlScript(environment, script)
                     println("Passed ${script.fileName}")
                 }
-                Postgrest(network, jwtSecret).use { rest ->
+                Postgrest(network, postgres.password, jwtSecret).use { rest ->
                     rest.start()
                     runTransportTests(postgres, rest, jwtSecret)
                 }
@@ -90,7 +93,7 @@ private fun runTransportTests(
     rest: Postgrest,
     jwtSecret: String,
 ) {
-    val dsn = "${postgres.jdbcUrl()}&user=${SupabasePostgres.USER}&password=${SupabasePostgres.PASSWORD}"
+    val dsn = "${postgres.jdbcUrl()}&user=${SupabasePostgres.USER}"
     val command =
         listOf(
             "./gw",

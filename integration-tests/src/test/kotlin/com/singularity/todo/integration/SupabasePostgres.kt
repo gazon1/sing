@@ -20,15 +20,15 @@ import java.time.Duration
  * The image is pinned by tag, and the tag is the whole pin: there is no
  * `latest` here, and there is none in the infrastructure either.
  */
-class SupabasePostgres :
+class SupabasePostgres(internal val password: String = PASSWORD, jwtSecret: String = JWT_SECRET) :
     GenericContainer<SupabasePostgres>(DockerImageName.parse(IMAGE)),
     PostgresContainer {
     init {
         withExposedPorts(PORT)
         withEnv("POSTGRES_USER", CONTAINER_USER)
-        withEnv("POSTGRES_PASSWORD", PASSWORD)
+        withEnv("POSTGRES_PASSWORD", password)
         withEnv("POSTGRES_DB", DATABASE)
-        withEnv("JWT_SECRET", JWT_SECRET)
+        withEnv("JWT_SECRET", jwtSecret)
         // The port is the readiness signal, and the connection is checked by
         // the caller: the image runs an init phase that opens a socket before
         // the database is ready to answer a query, and a socket that is open is
@@ -37,7 +37,8 @@ class SupabasePostgres :
     }
 
     /** The JDBC URL of the running container. */
-    override fun jdbcUrl(): String = "jdbc:postgresql://$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable"
+    override fun jdbcUrl(): String =
+        "jdbc:postgresql://$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable&password=$password"
 
     /** Everything the container printed — the diagnosis when it fails. */
     override fun diagnostics(): String =
@@ -49,7 +50,7 @@ class SupabasePostgres :
 
     /** The URL the Supabase CLI takes. It speaks PostgreSQL, not JDBC. */
     override fun cliUrl(): String =
-        "postgresql://$USER:$PASSWORD@$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable"
+        "postgresql://$USER:$password@$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable"
 
     /** The JDBC URL of the running container, as its superuser. */
     override fun jdbcUrlAsSuperuser(): String = jdbcUrl()
