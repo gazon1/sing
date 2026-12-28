@@ -256,11 +256,15 @@ class AppConfigRoutingTest(unittest.TestCase):
         self.assertIn(':shared:generateAppConfig', tasks)
         self.assertIn(':shared:jvmTest', tasks)
 
-    def test_the_allowlist_of_the_evaluation_selects_the_same_coverage(self):
-        """The allowlist decides what the evaluation may read — it is an input of it."""
-        tasks, _reasons = changed.plan(['config/app-config/approved-environment.tsv'])
+    def test_the_declaration_of_the_environment_selects_the_same_coverage(self):
+        """The declaration of the environment inputs is an input of the generation.
 
-        self.assertIn(':shared:generateAppConfig', tasks)
+        The declaration lives in the build script of the module that owns the
+        configuration, so a change of it is a change of the module — and the
+        coverage of the module is the coverage of the declaration.
+        """
+        tasks, _reasons = changed.plan(['shared/build.gradle.kts'])
+
         self.assertIn(':shared:jvmTest', tasks)
 
     def test_the_gate_suite_still_runs_for_a_configuration_change(self):
@@ -274,7 +278,6 @@ class AppConfigRoutingTest(unittest.TestCase):
         for path in (
             'config/app-config/AppConfig.pkl',
             'config/app-config/parts/Deep.pkl',
-            'config/app-config/approved-environment.tsv',
         ):
             with self.subTest(path=path):
                 tasks, _reasons = changed.plan([path])
@@ -299,7 +302,6 @@ class AppConfigRoutingTest(unittest.TestCase):
         for path in (
             'config/app-config/AppConfig.pkl',
             'config/app-config/parts/Llm.pkl',
-            'config/app-config/approved-environment.tsv',
         ):
             with self.subTest(path=path):
                 self.assertEqual('shared', changed.path_owner(changed.MODULES, path))

@@ -29,10 +29,11 @@ import subprocess
 import tempfile
 import unittest
 
+from app_config_environment import declared_inputs
+
 SCRIPTS = pathlib.Path(__file__).resolve().parent.parent
 REPO = SCRIPTS.parent
 CONFIG = REPO / "config" / "app-config"
-ALLOWLIST = CONFIG / "approved-environment.tsv"
 
 
 #: The publishable key of the NEW format. It ships, and it stays.
@@ -149,20 +150,19 @@ def evaluate_with_the_build(values: dict[str, str]) -> subprocess.CompletedProce
 
 
 def approved_names() -> list[str]:
-    """The variables the allowlist approves.
+    """The variables the generation declares.
 
     They are the only ones the evaluation may see: the environment of the
-    evaluator is REPLACED by the approved variables and nothing else, and a
-    variable that the allowlist does not name is not readable by a module.
+    evaluator is REPLACED by the declared variables and nothing else, and a
+    variable that the build does not declare is not readable by a module.
+
+    The names are read from the declaration of the build script — the one
+    place that says which environment variables the configuration may read —
+    and not from a copy of it: a copy is a second answer to the question
+    "what may this read".
     """
 
-    names = []
-    for line in ALLOWLIST.read_text(encoding="utf-8").splitlines():
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        names.append(stripped.split(chr(9))[0].strip())
-    return names
+    return list(declared_inputs())
 
 
 def evaluate(values: dict[str, str]) -> tuple[int, str, dict | None]:

@@ -34,6 +34,13 @@ not the lines of a build script.
 The channel test does NOT use the checkout's own `local.properties`: it points
 the channel at a fixture with `-PappConfig.localProperties`, so a check never
 writes to the file of the developer who runs it.
+
+The fixture reads the environment variables the application DECLARES — the
+six names of `appConfigEnvironmentInputs` in `shared/build.gradle.kts`. The
+declaration is the contract: the plugin reads the declared names and nothing
+else, so a fixture that read any other name would read nothing at all. The
+fixture is therefore a configuration of the real shape, and the forms of the
+format are covered by as many variables as the declaration has.
 """
 
 
@@ -152,22 +159,29 @@ class PropertiesFormatTest(unittest.TestCase):
         self.assertEqual(self._read(""), {})
 
 
-#: The variables the fixture declares, and the key of the checkout's file
-#: each of them falls back to.
+#: The variables the application declares, and the key of the checkout's file
+#: each of them falls back to. These are the names of
+#: `appConfigEnvironmentInputs` — the declaration is the ONE contract, and the
+#: fixture reads what the real configuration reads.
 FIXTURE_VARIABLES = (
-    ("FIXTURE_EQUALS", "the value the fixture reads with an equals sign", "fixture.equals"),
-    ("FIXTURE_COLON", "the value the fixture reads with a colon", "fixture.colon"),
-    ("FIXTURE_SPACE", "the value the fixture reads with a space", "fixture.space"),
-    ("FIXTURE_ESCAPED", "the value the fixture reads with an escaped character", "fixture.escaped"),
-    ("FIXTURE_CONTINUED", "the value the fixture reads with a continued line", "fixture.continued"),
-    ("FIXTURE_COMMENTED", "the value the fixture reads below a comment", "fixture.commented"),
-    ("FIXTURE_ENVIRONMENT", "the value the environment overrides", "fixture.environment"),
-    ("FIXTURE_EMPTY", "the value the environment empties", "fixture.empty"),
-    ("FIXTURE_CONSTRAINED", "the value the fixture validates", "fixture.constrained"),
-    ("FIXTURE_TRIMMED", "the value the file pads with spaces", "fixture.trimmed"),
-    ("FIXTURE_LEADING", "the value the file starts with a space", "fixture.leading"),
-    ("FIXTURE_BLANK", "the value the file leaves blank", "fixture.blank"),
+    ("SUPABASE_URL", "the value the fixture reads with an equals sign", "supabase.url"),
+    ("SUPABASE_ANON_KEY", "the value the fixture reads with a colon", "supabase.anonKey"),
+    ("SUPABASE_PRODUCTION_URL", "the value the fixture reads with a space", "supabase.production.url"),
+    (
+        "SUPABASE_PRODUCTION_ANON_KEY",
+        "the value the fixture reads with an escaped character",
+        "supabase.production.anonKey",
+    ),
+    ("GOOGLE_CLIENT_ID", "the value the fixture reads with a continued line", "google.client.id"),
+    (
+        "GOOGLE_PRODUCTION_CLIENT_ID",
+        "the value the fixture reads below a comment",
+        "google.production.clientId",
+    ),
 )
+
+#: The names of the variables, for the environment of a run.
+VARIABLE_NAMES = tuple(name for name, _what, _key in FIXTURE_VARIABLES)
 
 #: The module the fixture evaluates: the root module of the configuration,
 #: so the whole pipeline runs — the evaluation and the policy — and not only
@@ -175,40 +189,25 @@ FIXTURE_VARIABLES = (
 FIXTURE_MODULE = """module com.singularity.todo.core.config.AppConfig
 
 /// The value the fixture reads with an equals sign.
-valueEquals: String = read("env:FIXTURE_EQUALS")
+valueEquals: String = read("env:SUPABASE_URL")
 
 /// The value the fixture reads with a colon.
-valueColon: String = read("env:FIXTURE_COLON")
+valueColon: String = read("env:SUPABASE_ANON_KEY")
 
 /// The value the fixture reads with a space.
-valueSpace: String = read("env:FIXTURE_SPACE")
+valueSpace: String = read("env:SUPABASE_PRODUCTION_URL")
 
 /// The value the fixture reads with an escaped character.
-valueEscaped: String = read("env:FIXTURE_ESCAPED")
+valueEscaped: String = read("env:SUPABASE_PRODUCTION_ANON_KEY")
 
 /// The value the fixture reads with a continued line.
-valueContinued: String = read("env:FIXTURE_CONTINUED")
+valueContinued: String = read("env:GOOGLE_CLIENT_ID")
 
 /// The value the fixture reads below a comment.
-valueCommented: String = read("env:FIXTURE_COMMENTED")
-
-/// The value the environment overrides.
-valueEnvironment: String = read("env:FIXTURE_ENVIRONMENT")
-
-/// The value the environment empties.
-valueEmpty: String = read("env:FIXTURE_EMPTY")
-
-/// The value the file pads with spaces.
-valueTrimmed: String = read("env:FIXTURE_TRIMMED")
-
-/// The value the file starts with a space.
-valueLeading: String = read("env:FIXTURE_LEADING")
-
-/// The value the file leaves blank.
-valueBlank: String = read("env:FIXTURE_BLANK")
+valueCommented: String = read("env:GOOGLE_PRODUCTION_CLIENT_ID")
 
 /// The value the fixture validates, before the validation.
-hidden rawConstrained: String = read("env:FIXTURE_CONSTRAINED")
+hidden rawConstrained: String = read("env:GOOGLE_PRODUCTION_CLIENT_ID")
 
 /// A value with a constraint. The constraint is strict on purpose: a value
 /// with a space at the end of it is NOT the value it looks like, and the
@@ -226,36 +225,43 @@ valueConstrained: Constrained? =
 #: The checkout's file of the fixture: every form of the format in one file,
 #: and a comment that must be ignored.
 FIXTURE_PROPERTIES = (
-    "fixture.equals=from-the-file\n"
-    "fixture.colon: from-the-file\n"
-    "fixture.space from-the-file\n"
-    "fixture.escaped=first\\:second\n"
-    "fixture.continued=one \\\n"
+    "supabase.url=from-the-file\n"
+    "supabase.anonKey: from-the-file\n"
+    "supabase.production.url from-the-file\n"
+    "supabase.production.anonKey=first\\:second\n"
+    "google.client.id=one \\\n"
     "    two\n"
     "# a comment the channel must ignore\n"
-    "fixture.commented=from-the-file\n"
-    "fixture.environment=from-the-file\n"
-    "fixture.empty=from-the-file\n"
+    "google.production.clientId=https://example.supabase.co\n"
+)
+
+#: The checkout's file of the trimming: the values the channel has to trim,
+#: and the value with a space at the end of it that has to reach the
+#: validation as the value it is.
+TRIMMED_PROPERTIES = (
     # A value that is VALIDATED, and that carries a space at the end of the
     # line: the validation has to see the value without it.
-    "fixture.constrained=https://example.supabase.co \n"
+    "google.production.clientId=https://example.supabase.co \n"
     # A value with a space at the end of the line: the parser of the format
     # keeps it, and the channel is what removes it.
-    "fixture.trimmed=from-the-file \n"
+    "supabase.url=https://example.supabase.co \n"
     # A value that starts with a space: the space is escaped, because the
     # format would otherwise skip it.
-    "fixture.leading=\\ leading-space\n"
+    "supabase.anonKey=\\ leading-space\n"
     # A value that is nothing but a space.
-    "fixture.blank=\\ \n"
+    "supabase.production.url=\\ \n"
 )
 
 #: What the environment says about the one variable the file also carries.
 ENVIRONMENT_VALUE = "from-the-environment"
 
-#: The environment of the base evaluation. One variable the environment
-#: declares, and one variable the environment EMPTIES — the empty one says
-#: nothing, and it must not hide the value the file carries.
-BASE_ENVIRONMENT = {"FIXTURE_ENVIRONMENT": ENVIRONMENT_VALUE, "FIXTURE_EMPTY": ""}
+#: The environment of the base evaluation: every variable is empty, and the
+#: file of the checkout is the only channel that carries a value. An empty
+#: variable says nothing, and it must not hide the value the file carries.
+BASE_ENVIRONMENT = {name: "" for name in VARIABLE_NAMES}
+
+#: The environment that overrides the value the file carries.
+OVERRIDDEN_ENVIRONMENT = {"SUPABASE_URL": ENVIRONMENT_VALUE}
 
 
 @unittest.skipUnless(
@@ -277,16 +283,10 @@ class LocalPropertiesChannelTest(unittest.TestCase):
         config = cls.workspace / "config"
         config.mkdir()
         (config / "AppConfig.pkl").write_text(FIXTURE_MODULE, encoding="utf-8")
-        allowlist = cls.workspace / "approved-environment.tsv"
-        allowlist.write_text(
-            "".join(
-                f"{name}\tpublic-identifier\t{what}\t{key}\n"
-                for name, what, key in FIXTURE_VARIABLES
-            ),
-            encoding="utf-8",
-        )
         cls.properties = cls.workspace / "local.properties"
         cls.properties.write_text(FIXTURE_PROPERTIES, encoding="utf-8")
+        cls.trimmed = cls.workspace / "trimmed.properties"
+        cls.trimmed.write_text(TRIMMED_PROPERTIES, encoding="utf-8")
 
     @classmethod
     def tearDownClass(cls):
@@ -315,7 +315,6 @@ class LocalPropertiesChannelTest(unittest.TestCase):
                 WRAPPER,
                 ":shared:generateAppConfig",
                 f"-PappConfig.configDir={self.workspace / 'config'}",
-                f"-PappConfig.allowlist={self.workspace / 'approved-environment.tsv'}",
                 f"-PappConfig.outputDir={OUTPUT_PROPERTY}/{output}",
                 f"-PappConfig.localProperties={properties}",
                 "--console=plain",
@@ -341,17 +340,17 @@ class LocalPropertiesChannelTest(unittest.TestCase):
         self.assertEqual(evaluated.get("valueSpace"), "from-the-file")
         self.assertEqual(evaluated.get("valueEscaped"), "first:second")
         self.assertEqual(evaluated.get("valueContinued"), "one two")
-        self.assertEqual(evaluated.get("valueCommented"), "from-the-file")
+        self.assertEqual(evaluated.get("valueCommented"), "https://example.supabase.co")
 
     def test_the_environment_wins_over_the_file(self):
         evaluated = self._evaluate(
             self.properties,
-            "out",
-            BASE_ENVIRONMENT,
+            "out-override",
+            OVERRIDDEN_ENVIRONMENT,
         )
 
         self.assertEqual(
-            evaluated.get("valueEnvironment"),
+            evaluated.get("valueEquals"),
             ENVIRONMENT_VALUE,
             "the environment did not win over the checkout's file",
         )
@@ -360,7 +359,7 @@ class LocalPropertiesChannelTest(unittest.TestCase):
         evaluated = self._evaluate(
             self.workspace / "there-is-no-such-file",
             "out-missing",
-            {"FIXTURE_ENVIRONMENT": ENVIRONMENT_VALUE},
+            BASE_ENVIRONMENT,
         )
 
         self.assertEqual(evaluated.get("valueEquals"), "")
@@ -368,25 +367,25 @@ class LocalPropertiesChannelTest(unittest.TestCase):
 
     def test_the_values_of_the_file_are_trimmed(self):
         evaluated = self._evaluate(
-            self.properties,
-            "out",
+            self.trimmed,
+            "out-trimmed",
             BASE_ENVIRONMENT,
         )
 
         self.assertEqual(
-            evaluated.get("valueTrimmed"),
-            "from-the-file",
+            evaluated.get("valueEquals"),
+            "https://example.supabase.co",
             "the value the file pads with a space at the end of the line kept the "
             "space — a value with a space at the end of it is not the value it looks "
             "like",
         )
         self.assertEqual(
-            evaluated.get("valueLeading"),
+            evaluated.get("valueColon"),
             "leading-space",
             "the value the file starts with a space kept the space",
         )
         self.assertEqual(
-            evaluated.get("valueBlank"),
+            evaluated.get("valueSpace"),
             "",
             "a value that is nothing but a space became a value — an empty value is "
             "not a configuration",
@@ -400,7 +399,7 @@ class LocalPropertiesChannelTest(unittest.TestCase):
         )
 
         self.assertEqual(
-            evaluated.get("valueEmpty"),
+            evaluated.get("valueEquals"),
             "from-the-file",
             "an environment variable that is set to nothing hid the value the "
             "checkout carries — a variable that says nothing must not be the answer",
@@ -410,7 +409,7 @@ class LocalPropertiesChannelTest(unittest.TestCase):
         result = self._run(
             self.properties,
             "out-wrong-value",
-            {"FIXTURE_CONSTRAINED": "not-a-url", "FIXTURE_ENVIRONMENT": ENVIRONMENT_VALUE},
+            {"GOOGLE_PRODUCTION_CLIENT_ID": "not-a-url"},
         )
 
         self.assertNotEqual(
@@ -429,8 +428,8 @@ class LocalPropertiesChannelTest(unittest.TestCase):
 
     def test_a_value_with_a_space_at_the_end_of_it_passes_the_validation(self):
         evaluated = self._evaluate(
-            self.properties,
-            "out",
+            self.trimmed,
+            "out-trimmed",
             BASE_ENVIRONMENT,
         )
 
@@ -443,12 +442,12 @@ class LocalPropertiesChannelTest(unittest.TestCase):
 
     def test_a_key_that_neither_channel_carries_is_no_configuration(self):
         properties = self.workspace / "local-without-the-keys.properties"
-        properties.write_text("fixture.equals=from-the-file\n", encoding="utf-8")
+        properties.write_text("supabase.url=from-the-file\n", encoding="utf-8")
 
         evaluated = self._evaluate(
             properties,
             "out-without-the-keys",
-            {"FIXTURE_ENVIRONMENT": ENVIRONMENT_VALUE},
+            BASE_ENVIRONMENT,
         )
 
         self.assertEqual(evaluated.get("valueColon"), "")

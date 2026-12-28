@@ -687,18 +687,10 @@ class AppConfigRoutingTest(unittest.TestCase):
 
         self.assertIn('com.singularity.todo.core.config.AppConfigValuesTest', selected)
 
-    def test_the_allowlist_of_the_evaluation_selects_the_same_coverage(self):
-        selected, _ = impact.map_tests(
-            ['config/app-config/approved-environment.tsv'], self._tests()
-        )
-
-        self.assertIn('com.singularity.todo.core.config.AppConfigValuesTest', selected)
-
     def test_the_selection_is_never_empty_for_a_configuration_change(self):
         for path in (
             'config/app-config/AppConfig.pkl',
             'config/app-config/parts/Deep.pkl',
-            'config/app-config/approved-environment.tsv',
         ):
             with self.subTest(path=path):
                 selected, _ = impact.map_tests([path], self._tests())

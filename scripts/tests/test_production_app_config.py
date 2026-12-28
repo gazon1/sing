@@ -104,17 +104,6 @@ class Google {
 google: Google = new Google {}
 """
 
-#: The allowlist of the fixture: the four variables of the two pairs and the
-#: two of the Google client ids.
-FIXTURE_ALLOWLIST = (
-    "SUPABASE_URL" + chr(9) + "publishable-client-config" + chr(9) + "the development url" + chr(9) + "supabase.url" + chr(10)
-    + "SUPABASE_ANON_KEY" + chr(9) + "publishable-client-config" + chr(9) + "the development key" + chr(9) + "supabase.anonKey" + chr(10)
-    + "SUPABASE_PRODUCTION_URL" + chr(9) + "publishable-client-config" + chr(9) + "the production url" + chr(9) + "supabase.production.url" + chr(10)
-    + "SUPABASE_PRODUCTION_ANON_KEY" + chr(9) + "publishable-client-config" + chr(9) + "the production key" + chr(9) + "supabase.production.anonKey" + chr(10)
-    + "GOOGLE_CLIENT_ID" + chr(9) + "public-identifier" + chr(9) + "the development client id" + chr(9) + "google.client.id" + chr(10)
-    + "GOOGLE_PRODUCTION_CLIENT_ID" + chr(9) + "public-identifier" + chr(9) + "the production client id" + chr(9) + "google.production.clientId" + chr(10)
-)
-
 DEVELOPMENT_CLIENT_ID = "111111-dev.apps.googleusercontent.com"
 PRODUCTION_CLIENT_ID = "222222-prod.apps.googleusercontent.com"
 
@@ -182,8 +171,6 @@ class TheGateTest(unittest.TestCase):
         config = cls.workspace / "config"
         config.mkdir()
         (config / "AppConfig.pkl").write_text(FIXTURE_MODULE, encoding="utf-8")
-        cls.allowlist = cls.workspace / "approved-environment.tsv"
-        cls.allowlist.write_text(FIXTURE_ALLOWLIST, encoding="utf-8")
         # The output goes into the build directory of the project: the
         # external Pkl plugin owns the directory it publishes into, and it
         # refuses an output directory outside of it.
@@ -202,7 +189,6 @@ class TheGateTest(unittest.TestCase):
                 WRAPPER,
                 ":shared:checkProductionAppConfig",
                 "-PappConfig.configDir=" + str(self.workspace / "config"),
-                "-PappConfig.allowlist=" + str(self.allowlist),
                 "-PappConfig.outputDir=" + str(self.output),
                 "-PappConfig.localProperties=" + str(self.missing),
                 *properties,

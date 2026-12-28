@@ -98,7 +98,6 @@ class CiRoutingTest(unittest.TestCase):
         """The generated Kotlin is compiled by `commonMain` — the lane has to run."""
         for path in (
             'config/app-config/AppConfig.pkl',
-            'config/app-config/approved-environment.tsv',
             'config/app-config/parts/Deep.pkl',
         ):
             with self.subTest(path=path):

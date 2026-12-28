@@ -20,8 +20,9 @@ plugins {
     // The reusable Pkl KMP plugin (#4101, #4102) — the Pkl-to-Kotlin
     // generation and its registration in `commonMain`. It is the EXTERNAL
     // plugin from gazon1/pkl-kotlin-gradle-plugin: the reusable Gradle/Pkl
-    // integration is its business, and the AppConfig schema, the allowlist,
-    // the fixtures and the release gate are this repository's.
+    // integration is its business, and the AppConfig schema, the declared
+    // environment inputs, the fixtures and the release gate are this
+    // repository's.
     id("dev.gazon1.pkl-kmp")
 }
 
@@ -66,13 +67,13 @@ koinCompiler {
 // artifact — the tools sit on the classpath of the TASK, not of a
 // compilation.
 //
-// The POLICY of the APPLICATION stays here — what may be read (the
-// allowlist), what must be refused (the classification of a secret) and what
-// the evaluation is judged by (the policy fixtures) — and the plugin owns
-// the SHAPE of the policy: the official Pkl CLI evaluates the modules and
-// generates the Kotlin, and nothing else runs. A pipeline that runs a script
-// and a plugin that runs another copy of the same rules is a pipeline with
-// two answers to the question "what may this read".
+// The POLICY of the APPLICATION stays here — what the evaluation may read
+// (the declared environment inputs) and what the evaluation is judged by
+// (the policy fixtures) — and the plugin owns the SHAPE of the policy: the
+// official Pkl CLI evaluates the modules and generates the Kotlin, and
+// nothing else runs. A pipeline that runs a script and a plugin that runs
+// another copy of the same rules is a pipeline with two answers to the
+// question "what may this read".
 
 // The configuration modules of the application, and the three artifacts the
 // pipeline produces. All of them are under `build/` — nothing generated is
@@ -85,14 +86,10 @@ koinCompiler {
 //   values/  the Kotlin that carries the values: the CHANNEL between them.
 //
 // The directory and the output root can be pointed elsewhere by a build
-// property, and the reason is the FINGERPRINT check: the contract of the
-// environment allowlist is that a changed approved value re-runs the
-// evaluation, and a contract that can only be checked against the PRODUCTION
-// allowlist is not checkable at all — the production allowlist is empty on
-// purpose. The check therefore runs the real tasks against a temporary
-// configuration and a temporary allowlist, and the properties are how it
-// points the build at them. The defaults are the production paths, so a
-// build that says nothing about them is the production build.
+// property: a check that has to prove what the build does with the
+// configuration points the build at a temporary one, and the properties are
+// how it says so. The defaults are the production paths, so a build that
+// says nothing about them is the production build.
 val appConfigConfigDir =
     providers.gradleProperty("appConfig.configDir").orNull
         ?: rootProject.layout.projectDirectory
@@ -104,12 +101,38 @@ val appConfigOutput =
         providers.gradleProperty("appConfig.outputDir").orNull ?: "generated/pkl/appConfig",
     )
 
-// The approved environment variables. The list is DECLARED in the repository
-// and not in a build property: a name nobody reviewed is a name nobody read.
-val appConfigAllowlist =
-    rootProject.layout.projectDirectory.file(
-        providers.gradleProperty("appConfig.allowlist").orNull
-            ?: "config/app-config/approved-environment.tsv",
+// The environment inputs of the generation — the EXPLICIT contract.
+//
+// These six names are the only environment variables the evaluation may
+// read: the plugin reads the declared names and nothing else, and the
+// environment of the evaluator is REPLACED by them — no `PATH`, no `HOME`,
+// no variable of the shell that started the build. A name that is not
+// declared here is not readable by a module.
+//
+// The declaration is a literal in this build script, and it is not a build
+// property: a name nobody read is a name nobody declared, and a declaration
+// in a property is a declaration nobody reviews. The safety of the inputs
+// comes from this explicit contract and not from a classification of the
+// variables — there is no `secret` here, and no policy to enforce: the
+// plugin refuses a value that has the SHAPE of a secret, whatever it is
+// called, and the fixtures prove that it does.
+//
+// The key is the one the checkout's own `local.properties` uses for the
+// variable: the environment wins, and the file answers for an absent or an
+// empty variable.
+//
+// The VALUES are read by the plugin when it snapshots its inputs, and they
+// are an `@Input` of the generation task: a changed value invalidates the
+// task and the build cache key, and the configuration cache cannot carry the
+// value of an earlier build.
+val appConfigEnvironmentInputs: Map<String, String> =
+    mapOf(
+        "SUPABASE_URL" to "supabase.url",
+        "SUPABASE_ANON_KEY" to "supabase.anonKey",
+        "SUPABASE_PRODUCTION_URL" to "supabase.production.url",
+        "SUPABASE_PRODUCTION_ANON_KEY" to "supabase.production.anonKey",
+        "GOOGLE_CLIENT_ID" to "google.client.id",
+        "GOOGLE_PRODUCTION_CLIENT_ID" to "google.production.clientId",
     )
 
 // The declaration of the configuration.
@@ -145,81 +168,14 @@ val appConfigLocalPropertiesFile: RegularFile =
         ?: rootProject.layout.projectDirectory.file("local.properties")
 
 //
-// The approved environment, as the external plugin takes it.
-//
-// The ALLOWLIST is still the declaration of what the evaluation may read: a
-// name that is not in the file is not readable, and the file is what a
-// reviewer reads. The plugin takes the approved names as a map — a name and
-// the key its checkout-local fallback has — and the map is built HERE, from
-// the file, at configuration time.
-//
-// The CLASSIFICATION is the policy of this repository and it is enforced
-// here, not in the plugin: a variable that is classified as a secret is
-// refused before it reaches the plugin, so the plugin never learns that the
-// name exists. The plugin's own guard against secret-shaped VALUES stays in
-// force as well — the two are different guards, and the policy check
-// (fixtures) proves both.
-//
-// The file is read through `providers.fileContents`, so the file is tracked
-// as an input of the build: a change of the allowlist invalidates the
-// configuration cache entry and re-runs the evaluation. The read happens at
-// configuration time — the DECLARATION of what may be read is configuration,
-// and the VALUES of the approved variables are read by the plugin when it
-// snapshots its inputs.
-fun approvedEnvironment(
-    text: String,
-    source: String,
-): Map<String, PklEnvironmentVariable> {
-    val declarations = linkedMapOf<String, PklEnvironmentVariable>()
-    text.lines().forEachIndexed { index, line ->
-        val number = index + 1
-        val stripped = line.trim()
-        if (stripped.isEmpty() || stripped.startsWith("#")) {
-            return@forEachIndexed
-        }
-        val fields = stripped.split('\t').map { it.trim() }
-        if (fields.size < 2) {
-            throw GradleException(
-                "$source:$number: the line is '$stripped', and every approved variable needs " +
-                    "a name and a classification",
-            )
-        }
-        val name = fields[0]
-        val classification = fields[1]
-        // The fourth field is OPTIONAL: the key the checkout's own
-        // `local.properties` uses for this variable. A variable without one
-        // is read from the environment and from nowhere else.
-        val localKey = fields.getOrNull(3)?.trim().orEmpty()
-        if (name.isEmpty()) {
-            throw GradleException("$source:$number: the approved variable has no name")
-        }
-        if (declarations.containsKey(name)) {
-            throw GradleException("$source:$number: the variable '$name' is approved twice")
-        }
-        if (classification == "secret") {
-            throw GradleException(
-                "$source:$number: the variable '$name' is classified as a secret — a secret " +
-                    "never reaches a generated source file, a build cache entry or a build scan",
-            )
-        }
-        if (classification !in setOf("public-identifier", "publishable-client-config")) {
-            throw GradleException(
-                "$source:$number: the variable '$name' has the classification '$classification', " +
-                    "and the approved classifications are: " +
-                    "public-identifier, publishable-client-config",
-            )
-        }
-        declarations[name] =
-            PklEnvironmentVariable(propertyKey = localKey.takeIf { it.isNotEmpty() })
+// The declared inputs, as the external plugin takes them: a name and the
+// key its checkout-local fallback has. The plugin reads the names and
+// nothing else — the environment of the evaluator is replaced by them — so
+// the declaration IS the boundary of what the configuration may read.
+val appConfigEnvironment: Map<String, PklEnvironmentVariable> =
+    appConfigEnvironmentInputs.mapValues { (_, key) ->
+        PklEnvironmentVariable(propertyKey = key)
     }
-    return declarations
-}
-
-val appConfigApprovedEnvironment: Map<String, PklEnvironmentVariable> =
-    approvedEnvironment(
-        providers.fileContents(appConfigAllowlist).asText.get(),
-        appConfigAllowlist.asFile.path,
-    )
 
 pklCodegens {
     register("AppConfig") {
@@ -228,7 +184,7 @@ pklCodegens {
         rootClass.set("AppConfig")
         outputDir.set(appConfigOutput)
         sourceSets.add("commonMain")
-        environment.set(appConfigApprovedEnvironment)
+        environment.set(appConfigEnvironment)
         propertiesFile.set(appConfigLocalPropertiesFile)
     }
 }
