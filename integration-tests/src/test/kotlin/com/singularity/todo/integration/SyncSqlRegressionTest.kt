@@ -33,14 +33,17 @@ internal fun runSyncSqlScript(
     environment: SupabaseEnvironment,
     script: Path,
 ) {
+    val postgres = environment.container as SupabasePostgres
     if (script.fileName.toString() == LEGACY_PROFILE_MIGRATION) {
         // The upgrade case must seed the legacy column layout before migrating it.
         SupabaseEnvironment().use { legacy ->
+            val legacyPostgres = SupabasePostgres(password = postgres.password, jwtSecret = postgres.jwtSecret)
+            legacy.container = legacyPostgres
             legacy.start()
-            runScript(legacy.container as SupabasePostgres, script, migrated = false)
+            runScript(legacyPostgres, script, migrated = false)
         }
     } else {
-        runScript(environment.container as SupabasePostgres, script, migrated = true)
+        runScript(postgres, script, migrated = true)
     }
 }
 

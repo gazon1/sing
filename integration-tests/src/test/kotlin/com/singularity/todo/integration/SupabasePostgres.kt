@@ -20,7 +20,7 @@ import java.time.Duration
  * The image is pinned by tag, and the tag is the whole pin: there is no
  * `latest` here, and there is none in the infrastructure either.
  */
-class SupabasePostgres(internal val password: String = PASSWORD, jwtSecret: String = JWT_SECRET) :
+class SupabasePostgres(internal val password: String = PASSWORD, internal val jwtSecret: String = JWT_SECRET) :
     GenericContainer<SupabasePostgres>(DockerImageName.parse(IMAGE)),
     PostgresContainer {
     init {
