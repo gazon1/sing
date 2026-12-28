@@ -26,7 +26,11 @@ val withPro: Boolean =
 
 kotlin {
     compilerOptions {
-        jvmTarget = JvmTarget.JVM_11
+        // The same level as `:shared`, whose ADK dependency is Java 17 bytecode:
+        // a module that calls a library's inline function cannot be compiled
+        // for a lower target than the library (ADR
+        // 2026-12-23-typed-adk-graph-workflows.md).
+        jvmTarget = JvmTarget.JVM_17
     }
 }
 
@@ -323,8 +327,11 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        // The same level as the Kotlin task above: AGP refuses a module whose Java
+        // and Kotlin compile tasks disagree (ADR
+        // 2026-12-23-typed-adk-graph-workflows.md).
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     testOptions {
         unitTests {
