@@ -41,9 +41,11 @@ dependencies {
     // ingress the Protobuf wire goes through (`:sync-ingress`) and the
     // contract itself (`:sync-proto`).
     testImplementation(project(":shared"))
+    testImplementation(project(":core-database"))
     testImplementation(project(":sync-ingress"))
     testImplementation(project(":sync-proto"))
     testImplementation(libs.sync.contract)
+    testImplementation(libs.sync.engine)
 
     testImplementation(libs.kotlin.test.junit5)
     testImplementation(libs.junit.jupiter)

@@ -12,6 +12,7 @@ import io.github.gazon1.syncengine.contract.SyncScope
 import io.github.gazon1.syncengine.contract.SyncScopeLease
 import io.github.gazon1.syncengine.contract.SyncScopedPatch
 import io.github.gazon1.syncengine.contract.SyncValue
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
@@ -22,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /**
@@ -233,6 +235,19 @@ class SupabaseSyncTransportTest {
         }
 
     @Test
+    fun `both request paths propagate cancellation and fatal errors`() =
+        runTest {
+            val cancelled = CancellationException("cancelled while awaiting the response")
+            val fatal = AssertionError("fatal request failure")
+            for (failure in listOf(cancelled, fatal)) {
+                val transport = transport(FailingRpc(failure), sessionFor(SyncSession(OWNER, TOKEN)))
+
+                assertSame(failure, assertFailsWith<Throwable> { transport.push(scope, listOf(titlePatch()), lease) })
+                assertSame(failure, assertFailsWith<Throwable> { transport.pull(null, 50, lease) })
+            }
+        }
+
+    @Test
     fun `a pull reads the page and the cursor it may advance to`() =
         runTest {
             val rpc =
@@ -392,12 +407,18 @@ class SupabaseSyncTransportTest {
     }
 
     /** The RPC that never answers: the request may or may not have arrived. */
-    private class FailingRpc : SyncSessionRpc {
+    private class FailingRpc(
+        private val failure: Throwable =
+            AppError.Network(
+                "The request did not arrive.",
+                code = "sync.transport_failed",
+            ),
+    ) : SyncSessionRpc {
         override suspend fun call(
             function: String,
             params: JsonObject,
             accessToken: String,
-        ): String = throw AppError.Network("The request did not arrive.", code = "sync.transport_failed")
+        ): String = throw failure
     }
 
     private class FakeDeviceId(private val id: String) : DeviceIdProvider {

@@ -1,7 +1,10 @@
 package com.singularity.todo.sync.integration
 
+import com.singularity.todo.core.database.buildInMemoryAppDatabase
+import com.singularity.todo.core.database.contract.createSqlDriver
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.sync.BatchPushRequest
+import com.singularity.todo.core.sync.DEFAULT_PROFILE_ID
 import com.singularity.todo.core.sync.DeltaPatch
 import com.singularity.todo.core.sync.DeviceIdProvider
 import com.singularity.todo.core.sync.DocType
@@ -14,7 +17,10 @@ import com.singularity.todo.core.sync.SyncRpc
 import com.singularity.todo.core.sync.binary.ProtobufSyncApiClient
 import com.singularity.todo.core.sync.binary.SyncBinaryResponse
 import com.singularity.todo.core.sync.binary.SyncBinaryTransport
+import com.singularity.todo.core.sync.engine.RoomSyncCursorStore
+import com.singularity.todo.core.sync.engine.RoomSyncStorage
 import com.singularity.todo.core.sync.engine.SupabaseSyncTransport
+import com.singularity.todo.core.sync.engine.SyncScopeLeaseIssuer
 import com.singularity.todo.core.sync.engine.SyncSession
 import com.singularity.todo.core.sync.engine.SyncSessionRpc
 import com.singularity.todo.core.sync.engine.SyncSessionSource
@@ -24,12 +30,19 @@ import com.singularity.todo.sync.ingress.syncIngressRoutes
 import io.github.gazon1.syncengine.contract.HlcTimestamp
 import io.github.gazon1.syncengine.contract.PatchOperation
 import io.github.gazon1.syncengine.contract.PushOutcome
+import io.github.gazon1.syncengine.contract.SyncDiagnosticEvent
+import io.github.gazon1.syncengine.contract.SyncDiagnosticOutcome
+import io.github.gazon1.syncengine.contract.SyncDiagnostics
+import io.github.gazon1.syncengine.contract.SyncOutboxRecord
 import io.github.gazon1.syncengine.contract.SyncPatch
 import io.github.gazon1.syncengine.contract.SyncScope
 import io.github.gazon1.syncengine.contract.SyncScopeLease
 import io.github.gazon1.syncengine.contract.SyncScopedPatch
+import io.github.gazon1.syncengine.contract.SyncShadowRecord
 import io.github.gazon1.syncengine.contract.SyncTransport
 import io.github.gazon1.syncengine.contract.SyncValue
+import io.github.gazon1.syncengine.contract.WallClock
+import io.github.gazon1.syncengine.engine.PushPhase
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.request.get
@@ -240,21 +253,67 @@ class PostgrestAuthorizationIntegrationTest {
     @Test
     fun `retrying the same patch after the response is lost does not duplicate the SQL write`() =
         runTest {
-            val scope = SyncScope(jsonOwner, "profile-1")
+            val scope = SyncScope(jsonOwner, DEFAULT_PROFILE_ID)
             val document = entity("response-lost")
-            val request = listOf(scopedPatch(scope, "retry-me", document, clock = 1000))
-            var responses = 0
-            val transport = publishedTransport { ++responses == 1 }
+            val patch = scopedPatch(scope, "retry-me", document, clock = 1000).patch
+            val fields = mapOf("title" to SyncValue.Text(patch.patchId))
+            val database = buildInMemoryAppDatabase(createSqlDriver())
+            try {
+                val leases = SyncScopeLeaseIssuer(database.syncStateDao())
+                val cursors = RoomSyncCursorStore(database, leases)
+                val storage = RoomSyncStorage(database, leases)
+                val lease = checkNotNull(cursors.capture(scope)).lease
+                val requests = mutableListOf<JsonObject>()
+                val diagnostics = mutableListOf<SyncDiagnosticEvent>()
+                val transport =
+                    publishedTransport(lease) { payload ->
+                        requests += payload
+                        if (requests.size == 1) throw AppError.Network("Response lost after PostgreSQL committed")
+                    }
+                val phase =
+                    PushPhase(
+                        transport,
+                        storage,
+                        cursors,
+                        object : WallClock {
+                            override fun nowEpochMillis(): Long = 1000L
+                        },
+                        diagnostics =
+                            object : SyncDiagnostics {
+                                override fun record(event: SyncDiagnosticEvent) {
+                                    diagnostics += event
+                                }
+                            },
+                    )
+                storage.enqueueWithShadow(
+                    SyncOutboxRecord(scope, patch, createdAtEpochMillis = 1L, attempt = 0),
+                    SyncShadowRecord(scope, "task", document, null, emptyMap(), patch.patchId, fields),
+                )
 
-            assertFailsWith<AppError.Network> { transport.push(scope, request, engineLease) }
-            assertEquals(jsonOwner, ownerOf(document), "the first request committed before the response was lost")
+                val first = phase.run(scope)
+                assertEquals(1, first.retried)
+                assertEquals(0, first.accepted)
+                assertEquals(
+                    SyncDiagnosticOutcome.UNKNOWN,
+                    diagnostics.single { it.operationId == patch.patchId }.outcome,
+                )
+                assertEquals(jsonOwner, ownerOf(document), "the first request committed before its response was lost")
+                assertEquals(1, database.syncOutboxDao().getByPatchId(patch.patchId)?.attempts)
+                assertEquals(patch.patchId, storage.loadShadow(scope, "task", document)?.inFlightPatchId)
 
-            val retry = transport.push(scope, request, engineLease)
-
-            assertEquals(PushOutcome.Accepted("retry-me", 1L), retry.outcomes.single())
-            val events = SupabaseSyncApiClient(jsonRpc(token(jsonOwner))).getEventsSince(0L, 50)
-            assertEquals(listOf(document), events.map { it.entityId })
-            assertEquals(2, responses)
+                val retry = phase.run(scope)
+                assertEquals(1, retry.accepted)
+                assertNull(database.syncOutboxDao().getByPatchId(patch.patchId))
+                val confirmed = storage.loadShadow(scope, "task", document)
+                assertEquals(fields, confirmed?.confirmedFields)
+                assertNull(confirmed?.inFlightPatchId)
+                assertEquals(2, requests.size)
+                assertEquals(requests.first(), requests.last(), "the retry must send the original patch and clock")
+                val events = SupabaseSyncApiClient(jsonRpc(token(jsonOwner))).getEventsSince(0L, 50)
+                assertEquals(listOf(document), events.map { it.entityId })
+            } finally {
+                database.close()
+            }
         }
 
     @Test
@@ -518,7 +577,10 @@ class PostgrestAuthorizationIntegrationTest {
 
     private val engineLease = object : SyncScopeLease {}
 
-    private fun publishedTransport(discardResponse: () -> Boolean = { false }): SyncTransport =
+    private fun publishedTransport(
+        acceptedLease: SyncScopeLease = engineLease,
+        afterResponse: (JsonObject) -> Unit = {},
+    ): SyncTransport =
         SupabaseSyncTransport(
             rpc =
                 object : SyncSessionRpc {
@@ -528,14 +590,14 @@ class PostgrestAuthorizationIntegrationTest {
                         accessToken: String,
                     ): String {
                         val response = jsonRpc(accessToken).call(function, params)
-                        if (discardResponse()) throw AppError.Network("Response lost after PostgreSQL committed")
+                        afterResponse(params)
                         return response
                     }
                 },
             sessions =
                 object : SyncSessionSource {
                     override suspend fun capture(lease: SyncScopeLease): SyncSession? =
-                        if (lease === engineLease) SyncSession(jsonOwner, token(jsonOwner)) else null
+                        if (lease == acceptedLease) SyncSession(jsonOwner, token(jsonOwner)) else null
                 },
             deviceIdProvider =
                 object : DeviceIdProvider {
