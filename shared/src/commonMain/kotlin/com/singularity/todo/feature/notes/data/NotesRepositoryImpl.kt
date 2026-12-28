@@ -144,6 +144,17 @@ class NotesRepositoryImpl(
      *
      * Here the row is found by [owner] itself, so the delete either takes the row of
      * the namespace it names or changes nothing.
+     *
+     * ## Nothing is queued here
+     *
+     * This is the apply of a delete that **arrived**: the server's own event, and
+     * not the user's action. The server already holds the delete, so a patch queued
+     * here would travel back as an echo of it under a new identity, and the account
+     * would see a change that nobody asked for. So the namespace-bound delete
+     * changes the local state of the namespace and stops there.
+     *
+     * The user's own delete is a different operation: it announces itself to the
+     * server, and it queues its patch exactly as it always did.
      */
     override suspend fun deleteInNamespace(
         id: NoteId,
@@ -159,12 +170,6 @@ class NotesRepositoryImpl(
                         owner.value,
                     )
                 require(rows > 0) { "Note $id not found or not owned by $owner" }
-                val row = noteDao.getByIdForUser(id.value, owner.value) ?: return@write
-                // The patch is queued in the namespace the note was deleted from,
-                // and not in the active one: the note belongs to [owner], and a
-                // patch that says otherwise would offer another profile's delete
-                // to the server.
-                syncRepository.enqueue(row.toNote(), syncScopeForScopedUserId(owner)).getOrThrow()
             }
         }
 

@@ -76,6 +76,7 @@ class AppSyncEventApplierScopeIsolationTest {
     private lateinit var profiles: FakeProfileRepository
     private lateinit var auth: FakeAuthRepository
     private lateinit var dispatcher: HeldDispatcher
+    private lateinit var outbox: FakeSyncRepository
 
     @BeforeTest
     fun setUp() {
@@ -84,6 +85,7 @@ class AppSyncEventApplierScopeIsolationTest {
         issuer = SyncScopeLeaseIssuer(db.syncStateDao())
         profiles = FakeProfileRepository()
         auth = FakeAuthRepository(Session.Anonymous(UserId(OWNER)))
+        outbox = FakeSyncRepository()
     }
 
     @AfterTest
@@ -105,6 +107,98 @@ class AppSyncEventApplierScopeIsolationTest {
             assertNotNull(
                 db.noteDao().getByIdForUser(NOTE_ID, namespace(PROFILE))?.deletedAt,
                 "the row of the scope the event belongs to was not deleted",
+            )
+        }
+
+    /**
+     * A delete that **arrived** announces nothing.
+     *
+     * The event is the server's own: the server already holds the delete, and a
+     * patch queued on the way in would travel back as an echo of it under a new
+     * identity. The account would see a deletion that nobody asked for, and every
+     * delivery of the event would make another one.
+     *
+     * So the apply of the event changes the local state of the namespace and stops
+     * there. The user's own delete is a different operation, and the test below it
+     * says that it still announces itself.
+     */
+    @Test
+    fun `an incoming delete queues no outgoing patch`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            identity.workIn(ProfileId(PROFILE))
+            db.noteDao().upsert(note(NOTE_ID, namespace(PROFILE)))
+
+            val outcome = apply(engineScope(OWNER, PROFILE), deleteEvent(NOTE_ID))
+
+            assertEquals(ApplyOutcome.Applied, outcome)
+            assertNotNull(
+                db.noteDao().getByIdForUser(NOTE_ID, namespace(PROFILE))?.deletedAt,
+                "the row of the scope the event belongs to was not deleted",
+            )
+            assertTrue(
+                outbox.enqueuedEntities.isEmpty(),
+                "a delete that arrived queued a patch of its own: the server already holds " +
+                    "the delete, and the echo of it would travel back under a new identity",
+            )
+        }
+
+    /**
+     * The same event, delivered twice.
+     *
+     * A delivery that repeats is not a new delete and not a failure: the row is
+     * already deleted, the delete of the namespace matches it again, and the event
+     * is applied again. What it must not do is queue a patch the second time — a
+     * queue that grows with every delivery would push the echo of the echo.
+     */
+    @Test
+    fun `a repeated delivery of the same delete stays applied and queues nothing`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            identity.workIn(ProfileId(PROFILE))
+            db.noteDao().upsert(note(NOTE_ID, namespace(PROFILE)))
+
+            val first = apply(engineScope(OWNER, PROFILE), deleteEvent(NOTE_ID))
+            val second = apply(engineScope(OWNER, PROFILE), deleteEvent(NOTE_ID))
+
+            assertEquals(ApplyOutcome.Applied, first)
+            assertEquals(
+                ApplyOutcome.Applied,
+                second,
+                "a repeated delivery of an applied delete must not turn into a failure that " +
+                    "holds the cursor forever",
+            )
+            assertTrue(
+                outbox.enqueuedEntities.isEmpty(),
+                "a repeated delivery queued a patch of its own",
+            )
+        }
+
+    /**
+     * The user's own delete still announces itself.
+     *
+     * The arrival of an event and the action of the user are two different things,
+     * and the separation between them is not a way of making the local delete quiet:
+     * the local delete is the one that tells the server about the change, and it
+     * still does — atomically with the change of the row.
+     */
+    @Test
+    fun `the local delete of a note still queues its patch`() =
+        runTest {
+            givenProfilesOfTheAccount()
+            givenIdentity()
+            identity.workIn(ProfileId(PROFILE))
+            db.noteDao().upsert(note(NOTE_ID, namespace(PROFILE)))
+
+            val result = notes().delete(NoteId.fromString(NOTE_ID))
+
+            assertTrue(result.isSuccess, "the local delete of a note goes: $result")
+            assertEquals(
+                1,
+                outbox.enqueuedEntities.size,
+                "the local delete of a note must still announce itself to the server",
             )
         }
 
@@ -486,7 +580,7 @@ class AppSyncEventApplierScopeIsolationTest {
             textIndex = db.textIndex(identity),
             clock = Clock.System,
             currentUser = identity,
-            syncRepository = FakeSyncRepository(),
+            syncRepository = outbox,
             unitOfWork = FakeUnitOfWork(),
         )
 

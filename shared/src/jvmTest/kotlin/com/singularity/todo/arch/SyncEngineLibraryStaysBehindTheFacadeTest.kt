@@ -30,8 +30,8 @@ import kotlin.test.assertEquals
  *   the facade may translate its answers. A third file that holds it is a second
  *   runtime, or a second vocabulary.
  * - **a feature reaches the engine package through the facade.** Feature code may
- *   name `SingSyncFacade` and the outcome it answers with, and nothing else of that
- *   package.
+ *   name `SingSyncFacade`, the outcome it answers with and the summary it reports
+ *   with, and nothing else of that package.
  * - **the engine is never published.** No production file hands the library's engine
  *   out as the result of a function: the engine is a detail of the composition root
  *   and the facade is the app's face of it. A published engine is a second door into
@@ -128,6 +128,7 @@ class SyncEngineLibraryStaysBehindTheFacadeTest {
 
                     import com.singularity.todo.core.sync.engine.SingSyncFacade
                     import com.singularity.todo.core.sync.engine.SingSyncOutcome
+                    import com.singularity.todo.core.sync.engine.SingPushSummary
 
                     class Fine
                     """.trimIndent(),
@@ -232,7 +233,7 @@ class SyncEngineLibraryStaysBehindTheFacadeTest {
         const val FEATURE_PACKAGE_PATH: String = "feature/"
 
         /** The symbols of the engine package a feature may name. */
-        val FACADE_SYMBOLS: Set<String> = setOf("SingSyncFacade", "SingSyncOutcome")
+        val FACADE_SYMBOLS: Set<String> = setOf("SingSyncFacade", "SingSyncOutcome", "SingPushSummary")
 
         /** The file that puts the engine together. */
         const val COMPOSITION_FILE: String = "core/sync/engine/SyncEngineComposition.kt"
