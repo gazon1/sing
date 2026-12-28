@@ -70,6 +70,24 @@ class PageFetcherTransportTest {
             exchange.sendResponseHeaders(200, compressed.size.toLong())
             exchange.responseBody.use { it.write(compressed) }
         }
+        server.createContext("/exact") { exchange ->
+            hits.incrementAndGet()
+            val body = bodyOf(maxBytes)
+            val compressed = gzip(body)
+            exchange.responseHeaders.set("Content-Type", "text/html; charset=utf-8")
+            exchange.responseHeaders.set("Content-Encoding", "gzip")
+            exchange.sendResponseHeaders(200, compressed.size.toLong())
+            exchange.responseBody.use { it.write(compressed) }
+        }
+        server.createContext("/over") { exchange ->
+            hits.incrementAndGet()
+            val body = bodyOf(maxBytes + 1)
+            val compressed = gzip(body)
+            exchange.responseHeaders.set("Content-Type", "text/html; charset=utf-8")
+            exchange.responseHeaders.set("Content-Encoding", "gzip")
+            exchange.sendResponseHeaders(200, compressed.size.toLong())
+            exchange.responseBody.use { it.write(compressed) }
+        }
         server.createContext("/small") { exchange ->
             hits.incrementAndGet()
             val body = "<title>Small</title>".toByteArray()
@@ -155,6 +173,40 @@ class PageFetcherTransportTest {
         }
 
     /**
+     * The boundary itself, on the transport the app uses.
+     *
+     * A limit that is off by one is a limit that is not the limit: a body of
+     * exactly the allowed size must be read, and a body of one byte more must be
+     * refused. The bodies here are compressed, so what is measured is the decoded
+     * form — the bytes the parser is handed, which is what the limit is about.
+     */
+    @Test
+    fun `a body that decodes to exactly the limit is read`() =
+        runTest {
+            transport().use { http ->
+                val page =
+                    PageFetcher(http, publicResolver).fetch(address("/exact"), maxBytes, FetchKind.Html)
+
+                assertEquals(maxBytes, page.bytes.size, "the body that is exactly at the limit is read whole")
+            }
+        }
+
+    @Test
+    fun `a body that decodes to one byte over the limit is refused`() =
+        runTest {
+            transport().use { http ->
+                val failure =
+                    assertFailsWith<PreviewFetchException> {
+                        PageFetcher(http, publicResolver).fetch(address("/over"), maxBytes, FetchKind.Html)
+                    }
+                assertTrue(
+                    failure.message.orEmpty().contains("larger than"),
+                    "the refusal must be the size limit, not the transport: ${failure.message}",
+                )
+            }
+        }
+
+    /**
      * The production client still refuses this address.
      *
      * The case above reaches a loopback server through a client of the test's own
@@ -181,6 +233,9 @@ class PageFetcherTransportTest {
          * the wire form is a fraction of the decoded form.
          */
         val LARGE_BODY = "<p>a preview paragraph</p>".repeat(200)
+
+        /** A body of exactly [size] bytes, so the boundary can be asked about. */
+        fun bodyOf(size: Int): ByteArray = ByteArray(size) { 'a'.code.toByte() }
 
         /** The compressed form of [bytes]. */
         fun gzip(bytes: ByteArray): ByteArray {

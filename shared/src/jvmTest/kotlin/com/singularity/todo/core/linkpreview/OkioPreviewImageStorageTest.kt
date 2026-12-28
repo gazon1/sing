@@ -407,14 +407,20 @@ class OkioPreviewImageStorageTest {
  * write fails as well. Everything else is the real filesystem, so the file that is
  * left behind is a real file.
  */
-private class FaultInjectingFileSystem(
-    private val failClose: Boolean = false,
-    private val failDelete: Boolean = false,
+internal class FaultInjectingFileSystem(
+    failClose: Boolean = false,
+    failDelete: Boolean = false,
     private val failCloseWith: Throwable? = null,
     private val failWriteWith: Throwable? = null,
     private val failFlushWith: Throwable? = null,
     private val onWrite: (() -> Unit)? = null,
 ) : ForwardingFileSystem(FileSystem.SYSTEM) {
+    /** Whether the close of a sink says no. Can be changed while the test runs. */
+    var failClose: Boolean = failClose
+
+    /** Whether a delete says no. Can be changed while the test runs. */
+    var failDelete: Boolean = failDelete
+
     override fun sink(
         file: Path,
         mustCreate: Boolean,
