@@ -35,13 +35,14 @@ by.
 turns the title of the task on screen into a field and puts the caret in it, so
 the focus belongs to the command and not to the screen it was asked from.
 
-**One key is not a command.** `Ctrl+Q` leaves the app, and it does so through
-the window rather than through the app — so it has no command id, no palette
-row, and no place in the table above. It is also the one key that does not ask
-whether a field owns the keyboard: quitting is the window's own business, it
-takes nothing away from a person who is typing (nothing is typed into a window
-that is closing), and a window that asked first would keep a person in a field
-they cannot leave — the field is gone with the window either way.
+**One key is not a command.** `Ctrl+Q` leaves the app, and it is not a command
+of the app: it has no command id, no palette row, and no place in the table
+above. It is bound in the app's own scope of the keymap — the scope that is in
+force in every context — so it is offered while a field owns the keyboard and
+while the palette is open: quitting is the window's own business, it takes
+nothing away from a person who is typing (nothing is typed into a window that
+is closing), and a window that asked first would keep a person in a field they
+cannot leave — the field is gone with the window either way.
 
 ## The command is named by its key
 
@@ -85,10 +86,10 @@ it was built with.
 
 The seam carries no state, no screen and no task: the handler belongs to the
 shell, and the shell asks its own dispatcher — so a shortcut and a palette row
-run the same command through the same path. `Ctrl+Q` is the one key that does
-not go through it: quitting belongs to the window, so the window's own adapter
-answers it, and it is deliberately *not* a command — it has no id, no palette
-row and no place in the table above.
+run the same command through the same path. `Ctrl+Q` is the one key that is not
+a command: the keymap resolves it and the shell answers it by leaving the app,
+and it is deliberately *not* a command — it has no id, no palette row and no
+place in the table above.
 
 ### The chords are resolved by the keymap runtime
 
