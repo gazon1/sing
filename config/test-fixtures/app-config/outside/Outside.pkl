@@ -1,0 +1,10 @@
+// The module that lives OUTSIDE the configuration root.
+//
+// The scenarios that escape the root name it: the scenario copies it next to
+// the root, so that the refusal is about the ROOT and not about a module
+// that is not there.
+
+module com.singularity.todo.core.config.Outside
+
+/// A value the module carries.
+value: String = "outside-the-root"

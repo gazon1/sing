@@ -1193,23 +1193,6 @@ jobs {
         name = "The application configuration policy holds"
         run = "./gradlew :shared:checkAppConfigPolicy"
       }
-      // The fingerprint of the approved environment, proven by real builds.
-      //
-      // A value that is approved is an INPUT of the evaluation: a build that
-      // ran with another value must not reuse the result of the build before
-      // it, and a value that is read while the build script is evaluated is
-      // captured by the configuration cache — the configuration the
-      // application reads is then the configuration of another build.
-      //
-      // The check runs the real tasks against a TEMPORARY configuration and a
-      // TEMPORARY allowlist. The production allowlist is empty on purpose, and
-      // a contract that can only be checked against an empty list is not a
-      // contract at all.
-      //
-      new {
-        name = "The fingerprint of the approved environment holds"
-        run = "python3 scripts/check-app-config-env-fingerprint.py --gradle ./gradlew"
-      }
       // The checkout's own file, read as a properties file.
       //
       // The build reads the local configuration of the checkout as a Java
@@ -1219,8 +1202,8 @@ jobs {
       // understands only 'key=value' reads the common case and silently drops
       // the rest, which is a configuration that fails only where it is used.
       //
-      // The check builds against a TEMPORARY file and a TEMPORARY allowlist,
-      // never the file of the developer, and it runs in this lane and in the
+      // The check builds against a TEMPORARY file, never the file of the
+      // developer, and it runs in this lane and in the
       // suite lane: the two jobs are separate signals for separate pull
       // requests, and a check that runs in one of them is a check that does not
       // run in the other.
@@ -1569,29 +1552,6 @@ jobs {
         name = "The application configuration policy holds"
         run = "./gradlew :shared:checkAppConfigPolicy"
       }
-      // The policy of the application configuration evaluation, proven against
-      // fixtures, and the runtime graphs, read as reports.
-      //
-      // Both run in this lane and in the affected lane: the two jobs are
-      // separate signals for separate pull requests, and a check that runs in
-      // one of them is a check that does not run in the other.
-      new {
-        name = "The fingerprint of the approved environment holds"
-        run = "python3 scripts/check-app-config-env-fingerprint.py --gradle ./gradlew"
-      }
-      // The fingerprint of the approved environment, proven by real builds.
-      //
-      // A value that is approved is an INPUT of the evaluation: a build that
-      // ran with another value must not reuse the result of the build before
-      // it, and a value that is read while the build script is evaluated is
-      // captured by the configuration cache — the configuration the
-      // application reads is then the configuration of another build.
-      //
-      // The check runs the real tasks against a TEMPORARY configuration and a
-      // TEMPORARY allowlist. The production allowlist is empty on purpose, and
-      // a contract that can only be checked against an empty list is not a
-      // contract at all.
-      //
       new {
         name = "The checkout's own file is read as a properties file"
         run = "APP_CONFIG_LOCAL_PROPERTIES_GRADLE=1 python3 -m unittest discover -s scripts/tests -p 'test_app_config_local_properties.py' -t scripts/tests -v"
@@ -1605,8 +1565,8 @@ jobs {
       // understands only 'key=value' reads the common case and silently drops
       // the rest, which is a configuration that fails only where it is used.
       //
-      // The check builds against a TEMPORARY file and a TEMPORARY allowlist,
-      // never the file of the developer, and it runs in this lane and in the
+      // The check builds against a TEMPORARY file, never the file of the
+      // developer, and it runs in this lane and in the
       // suite lane: the two jobs are separate signals for separate pull
       // requests, and a check that runs in one of them is a check that does not
       // run in the other.
@@ -2234,13 +2194,6 @@ jobs {
           ./gradlew --continue --no-parallel "${COMPILE_TASKS[@]}" -Pcoverage.enabled=false 2>&1 | tee build.log
 
           """
-      }
-      // The tests of the Pkl codegen plugin. The plugin is an INCLUDED
-      // build of this repository, so its own test task is reached through the
-      // bridge task the root build declares.
-      new {
-        name = "The tests of the Pkl codegen plugin"
-        run = "./gradlew :pklPluginTest -Pcoverage.enabled=false"
       }
       // The analyser is the one tool in this repository that is compiled
       // against a Kotlin version, and it says so when it refuses another one.

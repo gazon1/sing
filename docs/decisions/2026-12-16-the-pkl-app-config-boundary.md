@@ -972,3 +972,22 @@ reused; a checkout copied to a different path generates the same files; and
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/calendarSync/auth/GoogleClientIdConfig.kt`, `shared/src/androidMain/.../GoogleClientIdConfig.android.kt`, `shared/src/jvmMain/.../GoogleClientIdConfig.jvm.kt` — the Google precedence
 - `core-database/src/commonMain/kotlin/com/singularity/todo/core/database/AppDatabase.kt`, `core/backup/BackupFormat.kt`, `core/sync/SyncContract.kt` — the excluded compatibility contracts
 - `hk.pkl`, `mise.toml`, `config/detekt/detekt.yml` — the configuration that keeps its owner
+
+## Supplement (2026-12-28) — the allowlist is gone, the declaration is in the build script
+
+The allowlist of the approved environment (`config/app-config/approved-environment.tsv`)
+is deleted, together with its parser, its classification of the variables and the
+fingerprint gate that proved it. The environment inputs of the generation are a literal
+map in `shared/build.gradle.kts` (`appConfigEnvironmentInputs`), handed to the external
+plugin through the `environment` property of the registration — the contract of the
+plugin, unchanged.
+
+The boundary this decision drew stands: the evaluation starts with a **sanitized
+environment** — the declared variables and nothing else — and a value that has the
+shape of a secret is refused before the evaluator starts, with the refusal naming the
+variable and the shape and never the value. What is gone is the second policy of the
+application — the classification of the names — and with it the second answer to the
+question "what may this read".
+
+The decision that says so is ADR
+[`2026-12-28-the-appconfig-environment-inputs-are-declared-explicitly.md`](2026-12-28-the-appconfig-environment-inputs-are-declared-explicitly.md).
