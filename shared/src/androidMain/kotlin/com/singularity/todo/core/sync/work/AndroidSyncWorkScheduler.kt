@@ -14,8 +14,18 @@ import java.util.concurrent.TimeUnit
  * Android implementation of [SyncWorkScheduler] backed by WorkManager.
  *
  * Uses `ExistingWorkPolicy.KEEP` for the one-shot job and
- * `ExistingPeriodicWorkPolicy.KEEP` for the periodic one, so repeated calls while a
- * job is in flight are idempotent rather than stacking duplicate syncs.
+ * `ExistingPeriodicWorkPolicy.UPDATE` for the periodic one, so repeated calls while a
+ * job is in flight are idempotent rather than stacking duplicate syncs, and a re-arm
+ * with a new interval takes effect instead of being dropped by the old request.
+ *
+ * ## The two names are the two application-level identities
+ *
+ * The one-shot is registered under [SyncOutboxWorker.WORK_NAME] and the periodic under
+ * [SyncOutboxWorker.PERIODIC_WORK_NAME]: two names, so cancelling one leaves the other
+ * alone. They are the Android side of the same two identities the desktop uses — the
+ * immediate push (`sync-push`) and the polling (`sync-periodic`) — and the observable
+ * contract is the same on both platforms: cancelling the polling does not cancel a
+ * pending push (#4113).
  */
 class AndroidSyncWorkScheduler(private val context: Context) : SyncWorkScheduler {
     private val workManager: WorkManager

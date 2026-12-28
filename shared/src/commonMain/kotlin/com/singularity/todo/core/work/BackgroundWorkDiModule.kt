@@ -20,6 +20,7 @@ import org.koin.dsl.module
 fun backgroundWorkModule(): Module =
     module {
         single { SyncPushJob(get<SyncRepository>()) }
+        single { SyncPeriodicJob(get<SyncRepository>()) }
         single { PruneLlmUsageJob(get()) }
         single { BackupJob(get<BackupRepository>(), get()) }
         single { ArchiveJob(get(), get(), get(), get()) }
@@ -31,6 +32,7 @@ fun backgroundWorkModule(): Module =
             ListBackgroundJobCatalog {
                 listOf(
                     get<SyncPushJob>(),
+                    get<SyncPeriodicJob>(),
                     get<PruneLlmUsageJob>(),
                     get<BackupJob>(),
                     get<ArchiveJob>(),

@@ -2,12 +2,13 @@ package com.singularity.todo.core.sync.work
 
 import com.singularity.todo.core.work.BackgroundWorkScheduler
 import com.singularity.todo.core.work.JobSchedule
+import com.singularity.todo.core.work.SyncPeriodicJob
 import com.singularity.todo.core.work.SyncPushJob
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertTrue
+import kotlin.test.assertNotEquals
 import kotlin.time.Duration
 
 /**
@@ -15,26 +16,23 @@ import kotlin.time.Duration
  *
  * ## What is actually being tested
  *
- * [JvmSyncWorkScheduler] has no logic of its own: it maps four verbs onto one job id.
- * The risk is not arithmetic — it is that the mapping says something its callers do not
- * expect, and the one thing it does say is a *coupling*: the immediate push and the
- * periodic schedule are the same job, so cancelling one cancels the other.
+ * [JvmSyncWorkScheduler] has no logic of its own: it maps four verbs onto two job
+ * identities. The risk is not arithmetic — it is that the mapping says something its
+ * callers do not expect, and what it must say is that the *reactive* push and the
+ * *polling* are two pieces of work with two names.
  *
- * ## Why the coupling is pinned rather than fixed here
+ * ## Why the two identities matter
  *
- * The coupling is a property of the worker identity: both verbs address
- * [SyncPushJob.ID]. Uncoupling them means a second catalogue entry with its own worker
- * id, and on Android the matching unique-work name — a change to the identity of the
- * work, which the cutover decided and this adapter may not take on its own.
+ * Both verbs used to address one job id, and the consequence was measured against the
+ * real backend: the runner cancels the polling when the user turns auto-sync off, and
+ * that cancellation took the pending sign-in push with it — so a sign-in with auto-sync
+ * off never ran its sync cycle on the desktop, while Android ran it. Two identities make
+ * the two independently addressable, which is the contract Android already had (#4113).
  *
- * What the callers do with the coupling is what is checked here, and the answer is that
- * it holds: every `cancelPush` happens in a state where there is nothing to sync (the
- * session is not signed in), and in that state the periodic sync must not run either.
- * The periodic schedule is re-armed when the session becomes active again, because the
- * scope the runner watches is derived from that same session.
- *
- * The pin is what makes the coupling visible: a change that breaks it fails here rather
- * than in a desktop that silently stops syncing.
+ * The behaviour that follows from that — the push survives the cancellation of the
+ * polling, and the polling survives the cancellation of the push — is checked against
+ * the real backend in `SyncLifecycleAgainstTheDurableBackendTest`; what is checked here
+ * is the mapping that produces it.
  */
 @Tag("fast")
 class JvmSyncWorkSchedulerTest {
@@ -61,23 +59,32 @@ class JvmSyncWorkSchedulerTest {
     }
 
     @Test
-    fun `a push is an immediate run of the sync job`() {
+    fun `the push and the polling are two identities`() {
+        assertNotEquals(
+            SyncPushJob.ID,
+            SyncPeriodicJob.ID,
+            "the push and the polling share one identity: cancelling one takes the other with it",
+        )
+    }
+
+    @Test
+    fun `a push is an immediate run of the push identity`() {
         val scheduler = RecordingScheduler()
 
         JvmSyncWorkScheduler(scheduler).enqueuePush()
 
-        // Not a schedule of its own: the push is the job, once, now. The periodic
-        // schedule of the same job is a different registration and stays armed.
+        // Not a schedule of its own: the push is the job, once, now. The polling is a
+        // schedule of another identity and stays armed.
         assertEquals(listOf("runNow:${SyncPushJob.ID}"), scheduler.calls)
     }
 
     @Test
-    fun `the periodic sync is a periodic schedule of the same job`() {
+    fun `the periodic sync is a periodic schedule of the polling identity`() {
         val scheduler = RecordingScheduler()
 
         JvmSyncWorkScheduler(scheduler).enqueuePeriodic(ONE_HOUR.inWholeMilliseconds)
 
-        assertEquals(listOf("schedule:${SyncPushJob.ID}"), scheduler.calls)
+        assertEquals(listOf("schedule:${SyncPeriodicJob.ID}"), scheduler.calls)
         assertEquals(JobSchedule.Periodic(ONE_HOUR), scheduler.schedules.single().second)
     }
 
@@ -99,22 +106,23 @@ class JvmSyncWorkSchedulerTest {
     }
 
     @Test
-    fun `cancelling the push and cancelling the periodic are the same call`() {
+    fun `cancelling the push leaves the polling alone`() {
         val scheduler = RecordingScheduler()
-        val adapter = JvmSyncWorkScheduler(scheduler)
 
-        adapter.cancelPush()
-        adapter.cancelPeriodic()
+        JvmSyncWorkScheduler(scheduler).cancelPush()
 
-        // The coupling, written down: both cancellations address the same job, so one of
-        // them takes the other with it. The callers tolerate it — a cancellation only
-        // happens in a state where nothing is to be synced — and the consequence is that
-        // a second catalogue entry is the remedy, not a change here.
-        assertEquals(
-            listOf("cancel:${SyncPushJob.ID}", "cancel:${SyncPushJob.ID}"),
-            scheduler.calls,
-        )
-        assertTrue(scheduler.calls.all { it == "cancel:${SyncPushJob.ID}" })
+        assertEquals(listOf("cancel:${SyncPushJob.ID}"), scheduler.calls)
+    }
+
+    @Test
+    fun `cancelling the polling leaves the push alone`() {
+        val scheduler = RecordingScheduler()
+
+        JvmSyncWorkScheduler(scheduler).cancelPeriodic()
+
+        // The cancellation that used to take the pending sign-in push with it: the two
+        // identities are apart, so the polling is cancelled and the push is not.
+        assertEquals(listOf("cancel:${SyncPeriodicJob.ID}"), scheduler.calls)
     }
 
     private companion object {

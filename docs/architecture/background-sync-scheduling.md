@@ -33,8 +33,10 @@ collapse into one cycle inside the coordinator rather than two cycles side by si
   resolves to nothing is a programming error that is reported at the call site.
 - `BackgroundJobCatalog` — the registry of job ids. An unknown id is reported, on both
   platforms.
-- `SyncPushJob` — the sync job itself (`sync-push`). It runs the cycle and reports the
-  outcome; it does not decide what a failure means.
+- `SyncCycleJob` — the sync cycle itself, in common code: it runs the cycle and reports
+  the outcome; it does not decide what a failure means.
+- `SyncPushJob` (`sync-push`) and `SyncPeriodicJob` (`sync-periodic`) — the two names the
+  cycle is scheduled under. Same cycle, two schedules, two independent resources.
 - `JobOutcome` — the result contract every platform translates into its own retry
   mechanism.
 
@@ -61,11 +63,11 @@ cancellation is propagated, never converted into an ordinary retry.
 
 ## Duplicate triggers
 
-The scheduler guarantees one *armed schedule* per job: the sync job has one id, and a
-second `schedule` of the same schedule keeps the armed timer rather than adding a
-second one. That is a scheduler-level guarantee about *the schedule*, not about the
-*work*: two immediate runs may still be requested, and the engine's own claim is what
-keeps one scope from being synced twice at once.
+The scheduler guarantees one *armed schedule* per job identity: a second `schedule` of the
+same schedule keeps the armed timer rather than adding a second one. That is a
+scheduler-level guarantee about *the schedule*, not about the *work*: two immediate runs
+may still be requested, and the engine's own claim is what keeps one scope from being
+synced twice at once.
 
 The desktop's immediate run is a registration of its own under the *keep* policy, and
 the port's promise is what decides: a request that arrives while the immediate run is
@@ -189,46 +191,38 @@ of a *running* registration as a failed cancellation. The backend says so explic
 is disarmed anyway, so the running generation cannot restore the chain. Every other
 refusal or failure *is* reported (`background_job.cancel_failed`).
 
-## The push and the periodic schedule are one job
+## The push and the periodic schedule are two jobs
 
-On the desktop, the immediate sync push and the periodic sync schedule are the same
-worker: both are `SyncPushJob.ID`. The consequences are stated rather than hidden:
+The immediate push and the periodic schedule answer two different questions — *something
+changed locally, deliver it now* and *nothing changed, ask the server anyway* — and they
+are two pieces of background work with two names:
 
-- `enqueuePush` is an immediate run under a registration of its own, so it does **not**
-  take the periodic chain away — a sign-in does not cancel the polling.
-- `cancelPush` cancels the whole job, so it cancels the periodic chain with it.
-- `cancelPeriodic` cancels the whole job too, so a pending push goes with it.
+| Application-level identity | What it is | Android registration | Desktop registration |
+|---|---|---|---|
+| `sync-push` | the immediate push | `SyncOutboxWorker.WORK_NAME` (one-shot) | an immediate run under `sync-push` |
+| `sync-periodic` | the polling | `SyncOutboxWorker.PERIODIC_WORK_NAME` (periodic) | a chain of one-shot registrations under `sync-periodic` |
 
-The callers make this safe *in the direction they can*. A push is cancelled only when the
-session is not signed in (`SyncAuthBridge`), and in that state the periodic sync must not
-run either; the periodic schedule is re-armed when the session becomes active again,
-because the scope `SyncRunner` watches is derived from that same session. The periodic
-trigger is stopped when the scope goes away or when the user turns auto-sync off — in
-both cases the user asked for no background sync.
+The names are the same on both platforms; the mechanisms are not. What a caller observes
+is the same on both: the two are independent resources, and each cancellation reaches
+exactly one of them.
 
-The other direction is not safe, and it is not a matter of opinion: it was measured
-against the real backend, over a file-backed database
-(`SyncLifecycleAgainstTheDurableBackendTest`). **Signing in with auto-sync off drops the
-sign-in push.** The session arrives, `SyncAuthBridge` asks for the immediate run, and the
-runner — which sees the same session and reads the same settings — cancels the whole job
-because the settings say "no background sync". The immediate registration ends in
-`CANCELLED` and the sync cycle the sign-in asked for never runs. The test that says so is
-in the same file as the tests that pin the chain that does have to be there; it fails when
-the coupling is broken, because the remedy is a decision of its own.
+- `enqueuePush` is an immediate run under a registration of its own, so it does not take
+  the periodic chain away — a sign-in does not cancel the polling.
+- `cancelPush` cancels the push and nothing else.
+- `cancelPeriodic` cancels the polling and leaves a pending push alone.
 
-Android does not have this asymmetry: its push and its periodic are two different unique
-work names (`SyncOutboxWorker.WORK_NAME` and `SyncOutboxWorker.PERIODIC_WORK_NAME`), so
-cancelling the periodic leaves the push alone and the sign-in syncs on Android with
-auto-sync off. The desktop's answer is the shared worker id, and the port has one method
-to cancel with: `cancel(jobId)`, which cancels everything the job holds.
+That last one is what the two identities bought. While the desktop addressed one job id
+for all four verbs, the runner's cancellation of the polling — the scope went away, or the
+user turned auto-sync off — also removed the pending sign-in push, and the sync cycle the
+sign-in asked for never ran. It was measured against the real backend, over a file-backed
+database (`SyncLifecycleAgainstTheDurableBackendTest`), and Android never had it: its
+push and its polling are two different unique work names, so the sign-in with auto-sync
+off synced on Android and did not on the desktop. The two identities make the desktop
+match the contract the port always promised.
 
-The remedy, when the coupling has to go, is a second catalogue entry with its own worker
-id (and the matching unique-work name on Android) — or a port that can cancel one kind of
-work without the other. Both are a change to the *worker identity* or to the *public
-contract*, which the cutover decided and this adapter may not take on its own. Until that
-decision is made, the desktop keeps the coupling: `JvmSyncWorkSchedulerTest` pins it so
-that a change which breaks it fails there rather than in a desktop that silently stops
-syncing, and `SyncLifecycleAgainstTheDurableBackendTest` pins what it costs.
+The cycle itself did not change: both jobs run the same cycle, through the same
+coordinator, with the same outbox, cursor and idempotency rules. `SyncCycleJob` holds
+that shared logic, and the two jobs differ only in the name they are registered under.
 
 ## The scheduler is closed when the application is
 
@@ -318,7 +312,9 @@ Two consequences of that storage belong to the reader of this document:
 ## Links
 
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/work/BackgroundWorkScheduler.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/core/work/SyncCycleJob.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/work/SyncPushJob.kt`
+- `shared/src/commonMain/kotlin/com/singularity/todo/core/work/SyncPeriodicJob.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/work/SyncJobOutcome.kt`
 - `shared/src/jvmMain/kotlin/com/singularity/todo/core/work/KmpWorkManagerBackgroundWorkScheduler.kt`
 - `shared/src/androidMain/kotlin/com/singularity/todo/core/work/AndroidBackgroundWorkScheduler.kt`

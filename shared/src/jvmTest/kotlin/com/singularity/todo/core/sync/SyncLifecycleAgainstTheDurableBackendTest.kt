@@ -10,9 +10,9 @@ import com.singularity.todo.core.di.AuthProfileSyncScopeProvider
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.sync.work.JvmSyncWorkScheduler
-import com.singularity.todo.core.work.BackgroundJob
-import com.singularity.todo.core.work.BackgroundJobCatalog
 import com.singularity.todo.core.work.KmpWorkManagerBackgroundWorkScheduler
+import com.singularity.todo.core.work.ListBackgroundJobCatalog
+import com.singularity.todo.core.work.SyncPeriodicJob
 import com.singularity.todo.core.work.SyncPushJob
 import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.test.fakes.FakeClock
@@ -40,9 +40,9 @@ import kotlin.time.Instant
 /**
  * The lifecycle of the desktop sync scheduling, against the real durable backend.
  *
- * The push and the periodic schedule are one job on the desktop — both are
- * `SyncPushJob.ID` — so the two callers that drive them (`SyncAuthBridge` and
- * `SyncRunner`) share one cancellation. That is a coupling the code states, but a
+ * The push and the periodic schedule are two jobs on the desktop — `SyncPushJob.ID` and
+ * `SyncPeriodicJob.ID` — so the two callers that drive them (`SyncAuthBridge` and
+ * `SyncRunner`) address two separate registrations. That is what the code says, but a
  * statement is not a fact: what matters is what the *backend* holds after the session
  * and the settings have moved.
  *
@@ -225,34 +225,66 @@ class SyncLifecycleAgainstTheDurableBackendTest {
         }
 
     /**
-     * The known gap: with auto-sync off, the sign-in push is dropped.
+     * The sign-in with auto-sync off still syncs.
      *
-     * The push and the periodic schedule are one job on the desktop, and the runner's
-     * `stopScheduledSync` cancels the whole job when the settings say "no background
-     * sync". The sign-in push is that job, so it goes with it — and the sync cycle the
-     * sign-in asks for never runs. Android does not do this: its push and its periodic
-     * work are two different unique work names, so cancelling the periodic leaves the
-     * push alone.
+     * This is the case the shared identity broke: the session arrives, the bridge asks
+     * for the immediate push, and the runner — which sees the same session and reads the
+     * same settings — cancels the polling because the settings say "no background
+     * sync". With one identity the push went with the polling and the cycle the
+     * sign-in asked for never ran; Android never had that problem, because its push and
+     * its periodic work are two different unique work names.
      *
-     * The test pins the behaviour as it is, so that the gap is visible in the code and
-     * not only in a comment. It fails when the coupling is broken — which is the point:
-     * the remedy is a separate worker identity, and that is a decision of its own.
+     * The two identities are apart now, so the push runs whatever the runner does to
+     * the polling — and the polling is not armed either, because the settings say
+     * there is no background sync.
      */
     @Test
-    fun signingInWithAutoSyncOffCancelsThePushBecauseBothAreOneJob() =
+    fun signingInWithAutoSyncOffStillRunsThePush() =
         runBlocking {
-            val world = world(autoSyncEnabled = false, blocking = true)
+            val world = world(autoSyncEnabled = false)
 
             world.auth.set(signedIn())
 
-            // The push only ends because the cancellation of the periodic reached it: the
-            // work it carries never finishes on its own, so a registration that stayed
-            // armed would wait here until the timeout.
-            awaitSettledImmediate(world)
+            // The push ran: the cycle it carries went through the coordinator and ended.
+            awaitCompletedCycles(world, atLeast = 1)
             assertEquals(
-                0,
+                1,
                 world.repository.completedCycles,
-                "the sign-in completed a cycle although the periodic cancellation took its push: ${world.rows()}",
+                "the sign-in did not run its push: ${world.rows()}",
+            )
+
+            // And the polling is not armed: the settings say there is no background sync.
+            assertTrue(
+                world.armedChains().isEmpty(),
+                "auto-sync was off and the periodic chain stayed armed: ${world.chainRows()}",
+            )
+        }
+
+    /**
+     * The pending push and the armed polling are two registrations, not one.
+     *
+     * The push is an immediate run of its own identity and the polling is a chain of
+     * another, so a desktop that has both armed holds two registrations — and the
+     * cancellation of one leaves the other where it is.
+     */
+    @Test
+    fun thePushAndThePollingAreTwoRegistrations() =
+        runBlocking {
+            val world = world(autoSyncEnabled = true, blocking = true)
+
+            world.auth.set(signedIn())
+
+            awaitArmedChain(world)
+            val immediate = awaitImmediateRegistration(world)
+
+            assertEquals(
+                IMMEDIATE_ID,
+                immediate.id,
+                "the push is not registered under its own identity: ${world.rows()}",
+            )
+            assertTrue(
+                world.chainRows().isNotEmpty(),
+                "the polling is not registered under its own identity: ${world.rows()}",
             )
         }
 
@@ -277,7 +309,15 @@ class SyncLifecycleAgainstTheDurableBackendTest {
 
         val repository = TestSyncRepository()
         if (!blocking) repository.releaseTheCycle()
-        val catalog = OneJobCatalog(SyncPushJob(repository))
+        // Both identities: the immediate push and the polling are two jobs, and the
+        // catalogue is where a job id is resolved to the work that runs it.
+        val catalog =
+            ListBackgroundJobCatalog(
+                listOf(
+                    SyncPushJob(repository),
+                    SyncPeriodicJob(repository),
+                ),
+            )
 
         val adapter =
             KmpWorkManagerBackgroundWorkScheduler(
@@ -345,21 +385,15 @@ class SyncLifecycleAgainstTheDurableBackendTest {
         val bridge: SyncAuthBridge,
         val runner: SyncRunner,
     ) {
-        /** Every registration the backend holds for the sync job. */
-        suspend fun rows(): List<QueriedTask> = adapter.registrationsOf(SyncPushJob.ID)
+        /** Every registration the backend holds for either sync identity. */
+        suspend fun rows(): List<QueriedTask> =
+            adapter.registrationsOf(SyncPushJob.ID) + adapter.registrationsOf(SyncPeriodicJob.ID)
 
         /** The registrations of the periodic chain — the immediate run is not one. */
-        suspend fun chainRows(): List<QueriedTask> = rows().filter { it.id != IMMEDIATE_ID }
+        suspend fun chainRows(): List<QueriedTask> = adapter.registrationsOf(SyncPeriodicJob.ID)
 
         /** The chain registrations that are armed right now. */
         suspend fun armedChains(): List<QueriedTask> = chainRows().filter { it.state.kind == TaskState.Kind.ENQUEUED }
-    }
-
-    /** A catalogue with one job: the sync job, under the id the scheduler addresses. */
-    private class OneJobCatalog(private val job: BackgroundJob) : BackgroundJobCatalog {
-        override fun find(jobId: String): BackgroundJob? = job.takeIf { it.id == jobId }
-
-        override fun all(): List<BackgroundJob> = listOf(job)
     }
 
     /**
@@ -402,6 +436,16 @@ class SyncLifecycleAgainstTheDurableBackendTest {
         }
     }
 
+    /** Waits until [atLeast] cycles have run to the end. */
+    private suspend fun awaitCompletedCycles(
+        world: World,
+        atLeast: Int,
+    ) = withTimeout(RUN_TIMEOUT) {
+        while (world.repository.completedCycles < atLeast) {
+            delay(POLL_MILLIS)
+        }
+    }
+
     /** Waits until a periodic chain is armed, and answers it. */
     private suspend fun awaitArmedChain(world: World): List<QueriedTask> =
         withTimeout(RUN_TIMEOUT) {
@@ -424,21 +468,16 @@ class SyncLifecycleAgainstTheDurableBackendTest {
             }
         }
 
-    /** Waits until the immediate run is over, and answers it. */
-    private suspend fun awaitSettledImmediate(world: World): QueriedTask {
-        val settled =
-            withTimeout(RUN_TIMEOUT) {
-                var immediate: QueriedTask? = null
-                while (immediate == null || immediate.state.kind == TaskState.Kind.ENQUEUED ||
-                    immediate.state.kind == TaskState.Kind.RUNNING
-                ) {
-                    delay(POLL_MILLIS)
-                    immediate = world.rows().firstOrNull { it.id == IMMEDIATE_ID }
-                }
-                immediate
+    /** Waits until the immediate run is registered, and answers it. */
+    private suspend fun awaitImmediateRegistration(world: World): QueriedTask =
+        withTimeout(RUN_TIMEOUT) {
+            var immediate: QueriedTask? = null
+            while (immediate == null) {
+                delay(POLL_MILLIS)
+                immediate = world.rows().firstOrNull { it.id == IMMEDIATE_ID }
             }
-        return requireNotNull(settled) { "the immediate run was never registered: ${world.rows()}" }
-    }
+            immediate
+        }
 
     private fun signedIn() = Session.SignedIn(UserId(OWNER), "owner@example.com", "access", "refresh")
 
