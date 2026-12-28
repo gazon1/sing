@@ -142,6 +142,30 @@ class SupabaseSyncTransportTest {
         }
 
     @Test
+    fun `missing duplicate and unknown patch results make delivery unknown`() =
+        runTest {
+            val invalidResponses =
+                listOf(
+                    listOf("patch-1"),
+                    listOf("patch-1", "patch-2", "patch-2"),
+                    listOf("patch-1", "patch-unrequested"),
+                )
+            val patches = listOf(titlePatch("patch-1"), titlePatch("patch-2"))
+            for (ids in invalidResponses) {
+                val results = ids.joinToString(",") { id -> """{"patchId":"$id","ok":true,"newVersion":2}""" }
+                val rpc = FakeRpc(mapOf("sync_batch_apply" to """{"results":[$results]}"""))
+                val transport = transport(rpc, sessionFor(SyncSession(OWNER, TOKEN)))
+
+                val failure =
+                    assertFailsWith<AppError.Network>("unexpected response IDs: $ids") {
+                        transport.push(scope, patches, lease)
+                    }
+                assertEquals("sync.malformed_response", failure.code)
+                assertEquals(1, rpc.calls.size)
+            }
+        }
+
+    @Test
     fun `a refused batch is a failure and not a batch of zero results`() =
         runTest {
             val rpc =
