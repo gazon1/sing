@@ -45,6 +45,7 @@ import io.github.gazon1.syncengine.contract.WallClock
 import io.github.gazon1.syncengine.engine.PushPhase
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -53,6 +54,7 @@ import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.test.runTest
@@ -231,39 +233,61 @@ class PostgrestAuthorizationIntegrationTest {
     @Test
     fun `a database exception rolls back the whole batch over both wires`() =
         runTest {
-            val json = SupabaseSyncApiClient(jsonRpc(token(jsonOwner)))
-            val protobuf = protobufClient(token(protobufOwner))
-            val jsonBatch = rollbackBatch("json")
-            val protobufBatch = rollbackBatch("protobuf")
-            val constraint = "fail_sync_batch_$runTag"
-            val jsonSecond = jsonBatch.patches.last().entityId
-            val protobufSecond = protobufBatch.patches.last().entityId
-            observer.createStatement().use {
-                it.execute(
-                    "alter table sync_tasks add constraint $constraint " +
-                        "check (id not in ('$jsonSecond', '$protobufSecond')) not valid",
-                )
-            }
-            try {
-                val failure = assertFailsWith<AppError> { json.batchPush(jsonBatch) }
-                assertTrue(failure.message.orEmpty().contains(constraint))
-                assertFailsWith<AppError> { protobuf.batchPush(protobufBatch) }
-                for (patch in jsonBatch.patches + protobufBatch.patches) {
-                    assertNull(ownerOf(patch.entityId), "the failed request left ${patch.entityId}")
-                    assertEquals("0", query("select count(*) from sync_events where entity_id = ?", patch.entityId))
-                    assertEquals(
-                        "0",
-                        query("select count(*) from sync_applied_patches where patch_id = ?", patch.patchId),
+            val backendErrors = mutableListOf<JsonObject>()
+            val recordingClient =
+                http.config {
+                    HttpResponseValidator {
+                        validateResponse { response ->
+                            if (response.status == HttpStatusCode.BadRequest) {
+                                backendErrors += Json.parseToJsonElement(response.bodyAsText()).jsonObject
+                            }
+                        }
+                    }
+                }
+            recordingClient.use { client ->
+                val json = SupabaseSyncApiClient(jsonRpc(token(jsonOwner)))
+                val protobuf = protobufClient(token(protobufOwner), client)
+                val jsonBatch = rollbackBatch("json")
+                val protobufBatch = rollbackBatch("protobuf")
+                val constraint = "fail_sync_batch_$runTag"
+                val jsonSecond = jsonBatch.patches.last().entityId
+                val protobufSecond = protobufBatch.patches.last().entityId
+                observer.createStatement().use {
+                    it.execute(
+                        "alter table sync_tasks add constraint $constraint " +
+                            "check (id not in ('$jsonSecond', '$protobufSecond')) not valid",
                     )
                 }
-            } finally {
-                observer.createStatement().use { it.execute("alter table sync_tasks drop constraint $constraint") }
-            }
+                try {
+                    val jsonFailure = assertFailsWith<AppError> { json.batchPush(jsonBatch) }
+                    assertTrue(jsonFailure.message.orEmpty().contains(constraint))
+                    val protobufFailure = assertFailsWith<AppError> { protobuf.batchPush(protobufBatch) }
+                    assertTrue(protobufFailure.message.orEmpty().contains("HTTP 400"), protobufFailure.message)
+                    val backendError = backendErrors.single()
+                    assertEquals("23514", backendError.getValue("code").jsonPrimitive.content)
+                    assertTrue(
+                        backendError
+                            .getValue("message")
+                            .jsonPrimitive.content
+                            .contains(constraint),
+                    )
+                    for (patch in jsonBatch.patches + protobufBatch.patches) {
+                        assertNull(ownerOf(patch.entityId), "the failed request left ${patch.entityId}")
+                        assertEquals("0", query("select count(*) from sync_events where entity_id = ?", patch.entityId))
+                        assertEquals(
+                            "0",
+                            query("select count(*) from sync_applied_patches where patch_id = ?", patch.patchId),
+                        )
+                    }
+                } finally {
+                    observer.createStatement().use { it.execute("alter table sync_tasks drop constraint $constraint") }
+                }
 
-            assertTrue(json.batchPush(jsonBatch).results.all { it.ok })
-            assertTrue(protobuf.batchPush(protobufBatch).results.all { it.ok })
-            assertEquals(jsonOwner, ownerOf(jsonSecond))
-            assertEquals(protobufOwner, ownerOf(protobufSecond))
+                assertTrue(json.batchPush(jsonBatch).results.all { it.ok })
+                assertTrue(protobuf.batchPush(protobufBatch).results.all { it.ok })
+                assertEquals(jsonOwner, ownerOf(jsonSecond))
+                assertEquals(protobufOwner, ownerOf(protobufSecond))
+            }
         }
 
     @Test
@@ -343,6 +367,7 @@ class PostgrestAuthorizationIntegrationTest {
                 assertEquals(1, retry.accepted)
                 assertNull(database.syncOutboxDao().getByPatchId(patch.patchId))
                 val confirmed = storage.loadShadow(scope, "task", document)
+                assertEquals(1L, confirmed?.confirmedVersion)
                 assertEquals(fields, confirmed?.confirmedFields)
                 assertNull(confirmed?.inFlightPatchId)
                 assertEquals(2, requests.size)
@@ -588,8 +613,11 @@ class PostgrestAuthorizationIntegrationTest {
      * the codec behind it. The codec's backend is the production PostgREST
      * caller, so the token the caller sent is the token PostgREST verifies.
      */
-    private fun protobufClient(bearer: String): ProtobufSyncApiClient {
-        val backend = PostgrestAuthenticatedSyncRpc(postgrestUrl, anonKey(), http)
+    private fun protobufClient(
+        bearer: String,
+        backendHttp: HttpClient = http,
+    ): ProtobufSyncApiClient {
+        val backend = PostgrestAuthenticatedSyncRpc(postgrestUrl, anonKey(), backendHttp)
         return ProtobufSyncApiClient(
             object : SyncBinaryTransport {
                 override suspend fun post(

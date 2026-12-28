@@ -105,6 +105,9 @@ Each pair is one warmed observation of the original confirmation path from
 and Room invalidation. SQL statements inside a confirmation transaction
 are classified using the guarded shadow update. Timing values are rounded to
 milliseconds. BEGIN time includes SQLite lock acquisition and call overhead.
+The trace ends after Pull and the concurrent writer finish. Room can finish
+an asynchronous invalidation refresh after that point, so the totals include
+only the statements observed and transactions completed by the trace cutoff.
 
 | Page | Local edits | SQL statements | Transactions | BEGIN time (ms) | Transaction duration (ms) | Pull duration (ms) |
 |---:|:---:|---:|---:|---:|---:|---:|
@@ -118,9 +121,10 @@ milliseconds. BEGIN time includes SQLite lock acquisition and call overhead.
 The trace identifies 1, 50 and 100 confirmation transactions respectively,
 with 16 SQL statements per new shadow inside that transaction. For the
 100-event contended page, confirmation transactions accounted for 27.5 ms
-after acquisition. Invalidation transactions rose from 99 to 198. Pull
-latency varies with contention and scheduling, so these samples describe the
-observed run and the statement counts supply the stable comparison.
+after acquisition. Invalidation transactions rose from 99 to 198 in this
+sample. Pull latency and the total SQL counts vary with contention and
+scheduling. The statements inside the confirmation transaction provide the
+stable comparison.
 
 After removing the duplicate lease reads, the same measurement produced
 these before/after confirmation counts and timings.
