@@ -3,12 +3,14 @@ package com.singularity.todo.core.adk.graph
 import com.singularity.todo.core.adk.AdkRunAssembly
 import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.ProposalItemId
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.llm.LlmFailure
 import com.singularity.todo.feature.ai.decomposition.TaskDecompositionOutcome
 import com.singularity.todo.feature.ai.decomposition.TaskPlanSource
 import com.singularity.todo.feature.proposals.domain.model.AiProposal
 import com.singularity.todo.feature.proposals.domain.model.ProposalItemStatus
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
@@ -42,6 +44,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * - a run that fails after the proposal was created keeps the proposal;
  * - a cancelled run keeps the proposal it had already stored, and leaves none when it
  *   was stopped before the proposal was stored.
+ * - a profile that is switched while the model answers does not move the proposal;
  *
  * ## Why this lane is the JVM's
  *
@@ -369,6 +372,36 @@ class AdkTaskDecompositionWorkflowTest {
             assertEquals(first.proposedTaskCount, second.proposedTaskCount, "the same plan both times")
             assertEquals(first.planSource, second.planSource, "the same source both times")
         }
+
+    // ─── Whose the run is ───────────────────────────────────────────────────────────────
+
+    @Test
+    fun `switching the profile while the model answers does not move the proposal`() =
+        runTest {
+            // The model is asked and its answer is held, so the world can move under the run:
+            // the profile is switched while the model is still thinking.
+            val release = CompletableDeferred<Unit>()
+            val completion = ScriptedCompletion(gate = release)
+            val otherProfile = UserId("other-profile/test-user")
+
+            val run = async { world.workflow(completion).decompose(world.request()) }
+            completion.started.await()
+            world.currentUser.switchScopeTo(otherProfile)
+            release.complete(Unit)
+            val outcome = run.await()
+
+            assertTrue(outcome.proposalCreated, "the plan was proposed: ${outcome.error}")
+            val stored = storedProposals()
+            assertEquals(1, stored.size, "the run proposed once: $stored")
+            assertEquals(
+                user,
+                stored.single().userId,
+                "the proposal belongs to the profile the run was started in, not to the one that is active now",
+            )
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+        }
+
+    // ─── What a failure of the run is ───────────────────────────────────────────────────
 
     private suspend fun itemIds(proposalId: String): List<ProposalItemId> =
         requireNotNull(

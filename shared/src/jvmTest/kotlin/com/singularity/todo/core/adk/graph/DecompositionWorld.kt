@@ -5,20 +5,25 @@ import com.google.adk.kt.plugins.Plugin
 import com.google.adk.kt.workflow.Node
 import com.singularity.todo.core.adk.AdkRunAssembly
 import com.singularity.todo.core.adk.AdkRunRequest
+import com.singularity.todo.core.auth.CurrentUser
+import com.singularity.todo.core.auth.Session
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.llm.contract.ChatMessage
 import com.singularity.todo.core.llm.contract.CompletionPort
 import com.singularity.todo.core.llm.contract.ModelId
 import com.singularity.todo.feature.ai.decomposition.TaskDecompositionRequest
 import com.singularity.todo.feature.ai.tools.FakeModelResolver
+import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.domain.usecase.DeleteProjectUseCase
 import com.singularity.todo.feature.proposals.domain.usecase.ApplyProposalItemUseCase
 import com.singularity.todo.feature.proposals.domain.usecase.ProposalDispatch
 import com.singularity.todo.feature.proposals.domain.usecase.ProposalPlanner
+import com.singularity.todo.test.fakes.FakeAuthRepository
 import com.singularity.todo.test.fakes.FakeChecklistRepository
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakeNotesRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
+import com.singularity.todo.test.fakes.FakeProfileRepository
 import com.singularity.todo.test.fakes.FakeProjectsRepository
 import com.singularity.todo.test.fakes.FakeProposalRepository
 import com.singularity.todo.test.fakes.FakeTagsRepository
@@ -27,8 +32,14 @@ import com.singularity.todo.test.fakes.FakeTimeTrackingRepository
 import com.singularity.todo.test.fakes.TestUsers
 import com.singularity.todo.test.fakes.testReminderCleanup
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.onEach
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -53,7 +64,7 @@ internal class DecompositionWorld(
     val tasks = FakeTaskRepository()
 
     /** The user the operation runs as. */
-    val currentUser = FakeProfileAwareCurrentUser(user)
+    val currentUser = SwitchableProfileAwareCurrentUser(user)
 
     private val tags = FakeTagsRepository()
     private val checklist = FakeChecklistRepository()
@@ -121,6 +132,13 @@ internal class ScriptedCompletion(
     private val failure: Throwable? = null,
     private val failures: Int = 0,
     private val wait: Boolean = false,
+    /**
+     * Holds the answer until the test lets it go.
+     *
+     * The seam for a run that is in flight while the world moves under it: the model is asked,
+     * the test sees that it was asked, and the answer waits for the test to release it.
+     */
+    private val gate: CompletableDeferred<Unit>? = null,
 ) : CompletionPort {
     /** How many times the model was asked. */
     val calls = AtomicInteger()
@@ -137,10 +155,39 @@ internal class ScriptedCompletion(
         if (attempt < failures) {
             failure?.let { throw it }
         }
+        gate?.await()
         if (wait) {
             awaitCancellation()
         }
         return ChatMessage.Assistant(text = answer)
+    }
+}
+
+/**
+ * The current user whose scope can be moved while a run is in flight.
+ *
+ * The app's fake follows the auth session, so it cannot show a scope that changes under a
+ * running operation -- and that is exactly what a run has to survive. This one names one scope
+ * and can be moved to another, so a test can switch the profile while the model is answering.
+ *
+ * It is a test double and not a production seam: the production class stays as it is, and the
+ * switch is the fake's own doing.
+ */
+internal class SwitchableProfileAwareCurrentUser(
+    initialUserId: UserId = TestUsers.DEFAULT,
+    scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined),
+) : ProfileAwareCurrentUser(
+        currentUser = CurrentUser(FakeAuthRepository(Session.Anonymous(initialUserId)), scope),
+        profileRepository = FakeProfileRepository(),
+        scope = scope,
+    ) {
+    private val scoped = MutableStateFlow(initialUserId)
+
+    override val scopedUserId: StateFlow<UserId> = scoped.asStateFlow()
+
+    /** Moves the scope the current identity names -- the profile that was switched to. */
+    fun switchScopeTo(userId: UserId) {
+        scoped.value = userId
     }
 }
 

@@ -8,6 +8,7 @@ import com.google.adk.kt.workflow.node
 import com.google.adk.kt.workflow.workflow
 import com.singularity.todo.core.adk.AdkRunAssembly
 import com.singularity.todo.core.adk.AdkRunRequest
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.llm.ModelResolver
 import com.singularity.todo.core.llm.contract.ChatMessage
 import com.singularity.todo.core.llm.contract.CompletionPort
@@ -69,6 +70,14 @@ import kotlin.time.Clock
  * A stop is not a failure to work around. A cancellation travels on as itself, and a cancelled
  * run answers nothing at all rather than an empty plan -- and the proposal it had already stored
  * stays where it is: a stop is not a rollback.
+ *
+ * ## Whose the run is
+ *
+ * One run belongs to one identity. The identity is picked when the operation starts, and it does
+ * not move while the run is in flight: the model call can take a while, and the user may switch
+ * the active profile while it is in flight, but the run that was started belongs to the profile it
+ * was started in. The proposal is written under that identity -- the one the run was started with
+ * -- and not under the one that happens to be active when the answer arrives.
  */
 internal class AdkTaskDecompositionWorkflow(
     private val completion: CompletionPort,
@@ -81,14 +90,19 @@ internal class AdkTaskDecompositionWorkflow(
 ) : TaskDecompositionWorkflow {
     @Suppress("TooGenericExceptionCaught") // see the KDoc: a failed run is answered with an empty plan
     override suspend fun decompose(request: TaskDecompositionRequest): TaskDecompositionOutcome {
-        val run = DecompositionRun()
+        // The identity of the run is picked once, here, and it is the identity the whole run
+        // belongs to. The model call that follows can take a while, and the user may switch the
+        // active profile while it is in flight; a run that read the profile again at the write
+        // would put the proposal of one profile into another.
+        val userId = currentUser.scopedUserId.value
+        val run = DecompositionRun(userId)
         return try {
             runs
                 .runGraph(
                     root = graph(run),
                     request =
                         AdkRunRequest(
-                            userId = currentUser.scopedUserId.value.value,
+                            userId = userId.value,
                             message = json.encodeToString(TaskDecompositionRequest.serializer(), request),
                         ),
                 ).toList()
@@ -282,7 +296,9 @@ internal class AdkTaskDecompositionWorkflow(
         val result =
             proposeChange(
                 proposals = proposals,
-                userId = currentUser.scopedUserId.value,
+                // The identity of the run, not the identity that is active now: the run was
+                // started in one profile and it belongs to that one to its end.
+                userId = run.userId,
                 clock = clock,
                 items = items,
                 targetId = plan.request.parentTaskId ?: ids.first(),
@@ -321,8 +337,13 @@ internal class AdkTaskDecompositionWorkflow(
     /** The text of a message, which is where the request travels. */
     private fun textOf(content: Content): String = content.parts.joinToString("") { it.text.orEmpty() }
 
-    /** What one run of the graph produced, read by the graph's own run. */
-    private class DecompositionRun {
+    /**
+     * What one run of the graph produced, read by the graph's own run.
+     *
+     * @param userId the identity the run belongs to. It is picked once, when the run starts, and
+     *   it does not change while the run is in flight.
+     */
+    private class DecompositionRun(val userId: UserId) {
         /** The result the terminal node produced. */
         var outcome: TaskDecompositionOutcome? = null
 
