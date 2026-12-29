@@ -263,10 +263,10 @@ decision:
    the palette appears, and does not take it back on a recomposition or on a
    query change.
 3. **The hand-back.** Escape, a click outside the panel, and a command that
-   leaves the person on the same screen give the focus back to the captured
-   control. The request is made *before* the palette leaves the composition: a
-   palette that is removed first takes the focus with it, and the control under
-   it never gets it back.
+   neither takes the focus for itself nor navigates give the focus back to the
+   captured control. The request is made *before* the palette leaves the
+   composition: a palette that is removed first takes the focus with it, and
+   the control under it never gets it back.
 4. **The fallback.** When the captured control is gone — the screen it was on
    navigated away, or the field it was is no longer there — the focus goes to
    the shell's own menu button. It is on every screen, in the same place, and
