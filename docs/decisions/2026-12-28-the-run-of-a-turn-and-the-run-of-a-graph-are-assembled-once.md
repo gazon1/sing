@@ -128,6 +128,12 @@ forgetting a conversation.
 - The assembly is not a framework: it does not discover roots, it does not
   configure them, and it knows nothing about the app's domain. A second
   runtime, when there is one, is a second assembly.
+- The assembly is open, and only so a test can stand where a run's events are
+  carried and break them. A run can fail in ways the runtime alone cannot
+  produce on demand, and a graph has to be seen failing halfway through its
+  own run. A subclass in a test does not grow the assembly and is not a
+  second runtime: it says the same thing about the run, and says it wrong on
+  purpose.
 
 ## Links
 
