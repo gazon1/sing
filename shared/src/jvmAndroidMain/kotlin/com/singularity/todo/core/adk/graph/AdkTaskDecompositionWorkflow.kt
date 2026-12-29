@@ -112,13 +112,16 @@ internal class AdkTaskDecompositionWorkflow(
             // answers "there is nothing to propose" would hide the cancellation. A proposal
             // that was stored before the stop stays where it is: a stop is not a rollback.
             throw cancelled
-        } catch (failure: Throwable) {
+        } catch (failure: Exception) {
             // The model could not be reached, or the run failed for another reason. The tool has
             // always answered such a run with an empty plan, and the caller falls back to a
             // plan of its own. The failure is logged, because a swallowed failure is a failure
             // nobody can look for afterwards. A run that committed a proposal before it failed
             // is the one exception: the proposal is the user's, and the result that says so
-            // was recorded when it was committed.
+            // was recorded when it was committed. A fatal error of the JVM is not an ordinary
+            // failure of the run and is not answered here: it travels on, because answering it
+            // with an empty plan would hide it behind a run that merely could not reach the
+            // model.
             Logger.withTag(TAG).w(failure) { "the decomposition graph failed" }
             run.committed ?: TaskDecompositionOutcome(planSource = TaskPlanSource.EMPTY, error = EMPTY_PLAN)
         }

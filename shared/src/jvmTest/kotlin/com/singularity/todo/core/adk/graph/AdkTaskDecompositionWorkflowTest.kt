@@ -19,6 +19,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -45,6 +46,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * - a cancelled run keeps the proposal it had already stored, and leaves none when it
  *   was stopped before the proposal was stored.
  * - a profile that is switched while the model answers does not move the proposal;
+ * - a fatal error of the JVM is not answered as an empty plan.
  *
  * ## Why this lane is the JVM's
  *
@@ -402,6 +404,18 @@ class AdkTaskDecompositionWorkflowTest {
         }
 
     // ─── What a failure of the run is ───────────────────────────────────────────────────
+
+    @Test
+    fun `a fatal error of the JVM is not answered as an empty plan`() =
+        runTest {
+            val failing = FatalRun(AssertionError("the JVM gave up"))
+
+            assertFailsWith<AssertionError> {
+                world.workflow(runs = failing).decompose(world.request())
+            }
+
+            assertTrue(storedProposals().isEmpty(), "nothing was proposed: ${storedProposals()}")
+        }
 
     private suspend fun itemIds(proposalId: String): List<ProposalItemId> =
         requireNotNull(

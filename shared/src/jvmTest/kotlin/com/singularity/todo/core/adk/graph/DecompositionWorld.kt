@@ -191,6 +191,21 @@ internal class SwitchableProfileAwareCurrentUser(
     }
 }
 
+/**
+ * A run that fails with a fatal error before the graph starts.
+ *
+ * The runtime fails a node in its own ways, but it cannot be asked to fail the way the JVM
+ * fails -- and the operation has to tell the two apart: a node that could not be reached is an
+ * empty plan, a fatal error is not.
+ */
+internal class FatalRun(private val failure: Throwable) : AdkRunAssembly() {
+    override fun runGraph(
+        root: Node,
+        request: AdkRunRequest,
+        plugins: List<Plugin>,
+    ): Flow<Event> = throw failure
+}
+
 /** The plan the fake model answers with -- two sub-tasks of one task. */
 internal const val PLAN = """{"subTasks":["Buy milk","Buy bread"]}"""
 
