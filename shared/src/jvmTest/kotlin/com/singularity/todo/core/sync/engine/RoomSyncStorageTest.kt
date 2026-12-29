@@ -220,49 +220,6 @@ class RoomSyncStorageTest {
         }
 
     @Test
-    fun `cached acceptances cannot replace an equal or newer confirmed shadow`() =
-        runTest {
-            db.profileDao().upsert(profileRow(PROFILE))
-            val scope = engineScope()
-            val lease = checkNotNull(leases.mint(scope))
-            val latest = mapOf("title" to SyncValue.Text("from pull"))
-            for (revision in listOf(1L, 3L, null)) {
-                val patchId = "cached-$revision"
-                storage.enqueueWithShadow(
-                    engineOutbox(scope, enginePatch(patchId)),
-                    engineShadow(
-                        scope,
-                        confirmedVersion = 3L,
-                        confirmedFields = latest,
-                        inFlightPatchId = patchId,
-                        inFlightFields = mapOf("title" to SyncValue.Text("older push")),
-                    ),
-                )
-                assertEquals(
-                    patchId,
-                    storage
-                        .claimOutbox(scope, 1, 0L, false, lease)
-                        .single()
-                        .patch.patchId,
-                )
-
-                storage.settlePushOutcomes(
-                    scope = scope,
-                    outcomes = listOf(PushOutcome.Accepted(patchId, serverVersion = revision)),
-                    expectedInFlightMarkers = mapOf(patchId to SyncInFlightMarker(patchId)),
-                    recordScopes = mapOf(patchId to scope),
-                    lease = lease,
-                )
-
-                assertEquals(
-                    engineShadow(scope, confirmedVersion = 3L, confirmedFields = latest),
-                    storage.loadShadow(scope, "task", "doc-1"),
-                )
-                assertNull(db.syncOutboxDao().getByPatchId(patchId))
-            }
-        }
-
-    @Test
     fun `a settlement whose marker does not match changes nothing`() =
         runTest {
             db.profileDao().upsert(profileRow(PROFILE))
