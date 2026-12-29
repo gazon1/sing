@@ -225,9 +225,9 @@ private fun RecapCard(
                     ),
                 style = MaterialTheme.typography.bodyMedium,
             )
-            recap.highlights.forEach { title ->
+            recap.highlights.forEach { highlight ->
                 SelectableText(
-                    text = "• " + title,
+                    text = "• " + highlight,
                     style = MaterialTheme.typography.bodySmall,
                 )
             }
@@ -267,12 +267,8 @@ private fun periodLabel(recap: Recap): String {
 
 /** The date of an instant, in the device's own zone. */
 private fun isoDate(instant: Instant): String {
-    val date =
-        kotlinx.datetime.Instant
-            .fromEpochMilliseconds(instant.toEpochMilliseconds())
-            .toLocalDateTime(TimeZone.currentSystemDefault())
-            .date
-    return pad(date.year, 4) + "-" + pad(date.month.number, 2) + "-" + pad(date.dayOfMonth, 2)
+    val date = instant.toLocalDateTime(TimeZone.currentSystemDefault()).date
+    return pad(date.year, 4) + "-" + pad(date.month.number, 2) + "-" + pad(date.day, 2)
 }
 
 /**

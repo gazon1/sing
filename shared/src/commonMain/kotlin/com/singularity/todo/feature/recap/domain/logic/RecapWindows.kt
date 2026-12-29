@@ -40,8 +40,11 @@ object RecapWindows {
                 RecapPeriod.Week -> 7
             }
         return RecapWindow(
-            start = startDate.atStartOfDayIn(zone).toEpochInstant(),
-            end = startDate.plus(lengthInDays, DateTimeUnit.DAY).atStartOfDayIn(zone).toEpochInstant(),
+            start = Instant.fromEpochMilliseconds(startDate.atStartOfDayIn(zone).toEpochMilliseconds()),
+            end =
+                Instant.fromEpochMilliseconds(
+                    startDate.plus(lengthInDays, DateTimeUnit.DAY).atStartOfDayIn(zone).toEpochMilliseconds(),
+                ),
         )
     }
 
@@ -69,12 +72,3 @@ object RecapWindows {
         }
     }
 }
-
-/**
- * The instant of a kotlinx-datetime instant, as the domain speaks it.
- *
- * The domain models carry [kotlin.time.Instant]; the calendar carries
- * [kotlinx.datetime.Instant]. Both are instants, and the bridge is one line —
- * a day of the user's own calendar is read in the user's own zone.
- */
-private fun kotlinx.datetime.Instant.toEpochInstant(): Instant = Instant.fromEpochMilliseconds(toEpochMilliseconds())

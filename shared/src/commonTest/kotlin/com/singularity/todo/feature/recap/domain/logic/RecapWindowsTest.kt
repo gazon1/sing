@@ -30,10 +30,7 @@ class RecapWindowsTest {
         assertEquals(24.hours, window.end - window.start, "an ordinary day is twenty-four hours")
         assertEquals(
             LocalDate(2026, 3, 10),
-            kotlinx.datetime.Instant
-                .fromEpochMilliseconds(window.start.toEpochMilliseconds())
-                .toLocalDateTime(berlin)
-                .date,
+            window.start.toLocalDateTime(berlin).date,
             "the window starts on the day it was asked about, in the user's zone",
         )
     }
@@ -69,10 +66,7 @@ class RecapWindowsTest {
 
         assertEquals(
             LocalDate(2026, 3, 23),
-            kotlinx.datetime.Instant
-                .fromEpochMilliseconds(window.start.toEpochMilliseconds())
-                .toLocalDateTime(berlin)
-                .date,
+            window.start.toLocalDateTime(berlin).date,
             "the week starts on Monday, the way the calendar the user reads starts it",
         )
     }
@@ -106,10 +100,7 @@ class RecapWindowsTest {
         val windows = RecapWindows.closedWindows(RecapPeriod.Day, LocalDate(2026, 3, 10), berlin, limit = 3)
         val dates =
             windows.map { window ->
-                kotlinx.datetime.Instant
-                    .fromEpochMilliseconds(window.start.toEpochMilliseconds())
-                    .toLocalDateTime(berlin)
-                    .date
+                window.start.toLocalDateTime(berlin).date
             }
 
         assertEquals(
@@ -124,10 +115,7 @@ class RecapWindowsTest {
         val windows = RecapWindows.closedWindows(RecapPeriod.Week, LocalDate(2026, 3, 10), berlin, limit = 2)
         val dates =
             windows.map { window ->
-                kotlinx.datetime.Instant
-                    .fromEpochMilliseconds(window.start.toEpochMilliseconds())
-                    .toLocalDateTime(berlin)
-                    .date
+                window.start.toLocalDateTime(berlin).date
             }
 
         assertEquals(
