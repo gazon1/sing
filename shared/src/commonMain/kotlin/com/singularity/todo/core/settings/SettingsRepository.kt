@@ -38,6 +38,7 @@ object SettingsNamespace {
     const val BACKUP = "backup"
     const val TASKS = "tasks"
     const val PROJECTS = "projects"
+    const val RECAP = "recap"
 
     fun key(
         ns: String,
