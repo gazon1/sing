@@ -37,8 +37,12 @@ import java.util.UUID
  * So the run is assembled once, here, and both roots come through it. The seam has two
  * consumers -- the chat agent and the workflow graphs -- and it is the reason a graph can be
  * hosted behind the same boundary as the chat without a second runtime.
+ *
+ * The class is open, and so is the call that runs a graph, because a run can fail in ways the
+ * runtime alone cannot produce on demand: a test stands where the run's events are carried and
+ * breaks them, to see what a graph does when the run it belongs to fails halfway through.
  */
-internal class AdkRunAssembly(
+internal open class AdkRunAssembly(
     /**
      * The store of the app's conversations, or null when this assembly serves only the runs
      * that belong to no conversation.
@@ -84,7 +88,7 @@ internal class AdkRunAssembly(
      * The graph is the root of the run, and the run is the graph's: the request is what the
      * operation is asked to do, and the events are the steps it took.
      */
-    fun runGraph(
+    open fun runGraph(
         root: Node,
         request: AdkRunRequest,
         plugins: List<Plugin> = emptyList(),

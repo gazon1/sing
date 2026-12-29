@@ -1,11 +1,15 @@
 package com.singularity.todo.core.adk.graph
 
+import com.singularity.todo.core.adk.AdkRunAssembly
 import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.ProposalItemId
 import com.singularity.todo.core.llm.LlmFailure
 import com.singularity.todo.feature.ai.decomposition.TaskDecompositionOutcome
 import com.singularity.todo.feature.ai.decomposition.TaskPlanSource
+import com.singularity.todo.feature.proposals.domain.model.AiProposal
 import com.singularity.todo.feature.proposals.domain.model.ProposalItemStatus
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -34,7 +38,10 @@ import kotlin.time.Duration.Companion.milliseconds
  * - a transient failure is tried again, and only a transient one is;
  * - a cancelled run is neither retried nor answered;
  * - a node that runs too long is stopped;
- * - the proposal is offered once, whatever the model did before it.
+ * - the proposal is offered once, whatever the model did before it;
+ * - a run that fails after the proposal was created keeps the proposal;
+ * - a cancelled run keeps the proposal it had already stored, and leaves none when it
+ *   was stopped before the proposal was stored.
  *
  * ## Why this lane is the JVM's
  *
@@ -286,6 +293,70 @@ class AdkTaskDecompositionWorkflowTest {
             assertEquals(1, saves, "the proposal was offered once")
             assertFalse(outcome.proposalCreated, "the proposal was not stored")
             assertEquals("the store is closed", outcome.error, "the tool says why")
+            assertTrue(storedProposals().isEmpty(), "no proposal is in the store: ${storedProposals()}")
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+        }
+
+    // ─── The commit of the proposal ───────────────────────────────────────────────────────
+
+    @Test
+    fun `a run that fails after the proposal was created does not lose the proposal`() =
+        runTest {
+            // The run fails where the proposal was already stored: the run's own event
+            // stream breaks right after the proposal was created, and the run ends before
+            // it has published its result.
+            val failing =
+                FailingAfterProposal(AdkRunAssembly()) {
+                    proposals.watchWaitingProposals().first().isNotEmpty()
+                }
+
+            val outcome = world.workflow(runs = failing).decompose(world.request())
+
+            assertTrue(failing.failed, "the run really failed after the proposal was created")
+            assertTrue(outcome.proposalCreated, "the proposal the run created is not lost: ${outcome.error}")
+            assertTrue(outcome.proposalId.isNotBlank(), "the proposal is named, so the user can find it")
+            assertEquals(2, outcome.proposedTaskCount, "the plan holds two sub-tasks")
+            assertEquals(1, storedProposals().size, "the store holds the one proposal of the run")
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+        }
+
+    @Test
+    fun `a run that is cancelled before the proposal is stored leaves no proposal`() =
+        runTest {
+            val atTheWrite = CompletableDeferred<Unit>()
+            proposals.beforeSave = {
+                atTheWrite.complete(Unit)
+                awaitCancellation()
+            }
+            val completion = ScriptedCompletion()
+
+            val job = launch { world.workflow(completion).decompose(world.request()) }
+            atTheWrite.await()
+            job.cancelAndJoin()
+
+            assertTrue(job.isCancelled, "the cancellation travelled on as itself")
+            assertTrue(storedProposals().isEmpty(), "no proposal is in the store: ${storedProposals()}")
+            assertEquals(1, completion.calls.get(), "the cancelled run was not tried again")
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+        }
+
+    @Test
+    fun `a run that is cancelled after the proposal is stored keeps the proposal`() =
+        runTest {
+            val afterTheWrite = CompletableDeferred<Unit>()
+            proposals.afterSave = {
+                afterTheWrite.complete(Unit)
+                awaitCancellation()
+            }
+            val completion = ScriptedCompletion()
+
+            val job = launch { world.workflow(completion).decompose(world.request()) }
+            afterTheWrite.await()
+            job.cancelAndJoin()
+
+            assertTrue(job.isCancelled, "the cancellation travelled on as itself")
+            assertEquals(1, storedProposals().size, "the proposal the run had stored is still there")
+            assertEquals(1, completion.calls.get(), "the cancelled run was not tried again")
             assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
         }
 
@@ -303,4 +374,7 @@ class AdkTaskDecompositionWorkflowTest {
         requireNotNull(
             proposals.watchProposal(ProposalId(proposalId)).first()?.items,
         ).map { it.id }
+
+    /** The proposals the store holds, waiting for the user to decide about them. */
+    private suspend fun storedProposals(): List<AiProposal> = proposals.watchWaitingProposals().first()
 }

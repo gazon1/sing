@@ -117,6 +117,8 @@ What the user gets is a proposal, exactly as before.
 | the model is down | an empty plan, and the caller falls back | the same |
 | a priority that does not read | the reason, and nothing proposed | the same |
 | the tasks | created only when the user confirms the proposal | the same |
+| the run fails after the proposal was stored | the case did not exist: the store was the last step | the proposal, as if the run had finished |
+| the run is cancelled | nothing at all | nothing at all, and the proposal that was stored stays |
 
 ### The evidence
 
@@ -128,6 +130,11 @@ cannot be reached proposes nothing; a transient failure is tried again and a
 permanent one is not; a node that runs too long is stopped; a cancelled run is
 neither retried nor answered; and the proposal is offered once, whatever the
 model did before it.
+
+The result of a run is checked where it is fixed, and not only at the end of
+it: a run that fails after the proposal was created answers with the proposal
+and does not lose it, a run that is cancelled before the proposal was stored
+leaves none, and a run that is cancelled after it keeps the one it had.
 
 The chat path is untouched: the decomposition is reached through a tool, the
 tool is in the catalogue as it was, and the tool's constructor takes the
@@ -156,6 +163,17 @@ would have changed what the assistant does when the endpoint is down, and that
 is not what this issue is about. The one thing that did change is that a
 cancellation is no longer answered with an empty plan: a stop is not a
 failure to work around, and the run that was stopped answers nothing at all.
+
+The graph made one more thing possible that the tool could not do, and it had
+to be decided rather than left to chance. The tool's last step was the store,
+so a proposal that was stored was the answer. The graph has a node after the
+store, and a run can fail in it — and then the answer was lost: the run
+reported no proposal while the user was holding one. So the result is recorded
+at the point where the proposal is stored, and the run answers with it whatever
+happens afterwards. The proposal is the point of no return: after it, the run
+does not take it back, and it does not say that there is nothing to propose.
+A stop is not a rollback either — a cancelled run leaves the proposal it had
+already stored, and answers nothing at all.
 
 ## Consequences
 

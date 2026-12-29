@@ -1,6 +1,10 @@
 package com.singularity.todo.core.adk.graph
 
+import com.google.adk.kt.events.Event
+import com.google.adk.kt.plugins.Plugin
+import com.google.adk.kt.workflow.Node
 import com.singularity.todo.core.adk.AdkRunAssembly
+import com.singularity.todo.core.adk.AdkRunRequest
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.llm.contract.ChatMessage
 import com.singularity.todo.core.llm.contract.CompletionPort
@@ -24,6 +28,8 @@ import com.singularity.todo.test.fakes.TestUsers
 import com.singularity.todo.test.fakes.testReminderCleanup
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.onEach
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -88,6 +94,7 @@ internal class DecompositionWorld(
     fun workflow(
         completion: CompletionPort = ScriptedCompletion(),
         policies: NodePolicies = NodePolicies.Default,
+        runs: AdkRunAssembly = AdkRunAssembly(),
     ): AdkTaskDecompositionWorkflow =
         AdkTaskDecompositionWorkflow(
             completion = completion,
@@ -95,7 +102,7 @@ internal class DecompositionWorld(
             proposals = proposals,
             currentUser = currentUser,
             clock = clock,
-            runs = AdkRunAssembly(),
+            runs = runs,
             policies = policies,
         )
 
@@ -139,3 +146,36 @@ internal class ScriptedCompletion(
 
 /** The plan the fake model answers with -- two sub-tasks of one task. */
 internal const val PLAN = """{"subTasks":["Buy milk","Buy bread"]}"""
+
+/**
+ * A run that fails as soon as the proposal is in the store.
+ *
+ * The failure is one a run can have after the proposal was created: the stream of the run's
+ * events breaks, and the run ends before it has published its result. The proposal is in the
+ * store, and the operation still has to answer with it.
+ *
+ * The break stands where the run's events are carried, because that is the one place where a
+ * failure can be produced on demand -- the runtime itself fails a node in its own ways, and a
+ * test cannot ask it to fail this one.
+ */
+internal class FailingAfterProposal(
+    private val delegate: AdkRunAssembly,
+    /** Whether the proposal is already in the store. */
+    private val stored: suspend () -> Boolean,
+) : AdkRunAssembly() {
+    /** Whether the run really failed. A test that claims it did has to see it. */
+    var failed = false
+        private set
+
+    override fun runGraph(
+        root: Node,
+        request: AdkRunRequest,
+        plugins: List<Plugin>,
+    ): Flow<Event> =
+        delegate.runGraph(root, request, plugins).onEach {
+            if (stored()) {
+                failed = true
+                error("the run failed after the proposal was created")
+            }
+        }
+}

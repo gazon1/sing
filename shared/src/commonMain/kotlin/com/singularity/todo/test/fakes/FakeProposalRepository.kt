@@ -60,6 +60,15 @@ class FakeProposalRepository(private val clock: Clock) : ProposalRepository {
      */
     var beforeSave: (suspend () -> Unit)? = null
 
+    /**
+     * Runs after a proposal was stored and before the call returns.
+     *
+     * The seam for a run that is stopped between the write and the answer: the
+     * store already holds the proposal, and the operation has not yet learned
+     * what it changed. Null by default, so an existing test changes nothing.
+     */
+    var afterSave: (suspend () -> Unit)? = null
+
     override fun watchProposalsForTask(taskId: TaskId): Flow<List<AiProposal>> =
         withItems().map { list ->
             list
@@ -119,6 +128,7 @@ class FakeProposalRepository(private val clock: Clock) : ProposalRepository {
                 if (!clash) items.update { it + (item.id.value to item) }
             }
             proposals.update { it + (proposal.id.value to proposal) }
+            afterSave?.invoke()
         }
 
     override suspend fun getItem(id: ProposalItemId): ProposalItem? = items.value[id.value]

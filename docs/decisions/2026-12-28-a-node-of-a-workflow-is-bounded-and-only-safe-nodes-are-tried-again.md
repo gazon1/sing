@@ -128,10 +128,13 @@ than either.
   nodes from `NodePolicies` and nothing else.
 - A proposal is offered once. A run that fails after the proposal leaves the
   proposal in place, and the user decides about it as usual — a failed run does
-  not undo what it already proposed.
+  not undo what it already proposed. The run says so too: the result that names the
+  proposal is recorded when the proposal is stored, so a run that fails afterwards
+  answers with the proposal instead of with an empty plan.
 - A run that is cancelled is not retried: the runtime does not retry a
   cancellation, and a cancelled run answers nothing at all rather than an
-  empty plan. A stop is not a failure to work around.
+  empty plan. A stop is not a failure to work around, and it is not a rollback:
+  a proposal that was stored before the stop stays where it is.
 - The policies are the app's, so a graph that needs a different budget says so
   in its own node list rather than in the runtime.
 

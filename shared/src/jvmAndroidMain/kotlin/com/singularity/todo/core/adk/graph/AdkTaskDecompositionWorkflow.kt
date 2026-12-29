@@ -57,6 +57,18 @@ import kotlin.time.Clock
  * waits for the user (ADR `2026-12-23-typed-adk-graph-workflows.md`, and #3896 for the write
  * safety the whole surface rests on). The node that creates it is never tried again, so a run
  * cannot leave two proposals of the same plan behind.
+ *
+ * ## Where the result of a run is fixed
+ *
+ * The proposal is the one thing the user sees, and it is fixed the moment it is stored: the
+ * result that says so is recorded there and then, and not at the end of the graph. A run that
+ * fails after that does not take the proposal back, and it does not answer that there is nothing
+ * to propose. What a run leaves behind is the proposal and nothing else: no task is created
+ * until the user confirms it.
+ *
+ * A stop is not a failure to work around. A cancellation travels on as itself, and a cancelled
+ * run answers nothing at all rather than an empty plan -- and the proposal it had already stored
+ * stays where it is: a stop is not a rollback.
  */
 internal class AdkTaskDecompositionWorkflow(
     private val completion: CompletionPort,
@@ -80,18 +92,21 @@ internal class AdkTaskDecompositionWorkflow(
                             message = json.encodeToString(TaskDecompositionRequest.serializer(), request),
                         ),
                 ).toList()
-            run.outcome ?: TaskDecompositionOutcome(error = EMPTY_PLAN)
+            run.outcome ?: run.committed ?: TaskDecompositionOutcome(error = EMPTY_PLAN)
         } catch (cancelled: CancellationException) {
             // A cancelled run is not an empty plan: the caller asked to stop, and a stop that
-            // answers "there is nothing to propose" would hide the cancellation.
+            // answers "there is nothing to propose" would hide the cancellation. A proposal
+            // that was stored before the stop stays where it is: a stop is not a rollback.
             throw cancelled
         } catch (failure: Throwable) {
             // The model could not be reached, or the run failed for another reason. The tool has
             // always answered such a run with an empty plan, and the caller falls back to a
             // plan of its own. The failure is logged, because a swallowed failure is a failure
-            // nobody can look for afterwards.
+            // nobody can look for afterwards. A run that committed a proposal before it failed
+            // is the one exception: the proposal is the user's, and the result that says so
+            // was recorded when it was committed.
             Logger.withTag(TAG).w(failure) { "the decomposition graph failed" }
-            TaskDecompositionOutcome(planSource = TaskPlanSource.EMPTY, error = EMPTY_PLAN)
+            run.committed ?: TaskDecompositionOutcome(planSource = TaskPlanSource.EMPTY, error = EMPTY_PLAN)
         }
     }
 
@@ -136,7 +151,10 @@ internal class AdkTaskDecompositionWorkflow(
                     description = "Propose every sub-task of the plan in one proposal.",
                     config = policies.proposal.toNodeConfig(),
                 ) { _, plan ->
-                    proposePlan(plan)
+                    // The proposal is created once. A node that runs again after the proposal
+                    // was committed hands the committed result back instead of leaving the user
+                    // a second proposal of the same plan.
+                    run.committed ?: proposePlan(run, plan)
                 }
             // A route selects one branch: the edge whose route the node emits fires, and the
             // branch it does not select does not run. The branch that found nothing still has
@@ -225,7 +243,10 @@ internal class AdkTaskDecompositionWorkflow(
      * ids of the items are the ids the tasks *will* have, so the proposal and the tasks agree
      * on what they are.
      */
-    private suspend fun proposePlan(plan: DecompositionPlan): TaskDecompositionOutcome {
+    private suspend fun proposePlan(
+        run: DecompositionRun,
+        plan: DecompositionPlan,
+    ): TaskDecompositionOutcome {
         val priority =
             when (val read = TaskValue.readPriority(plan.request.priority)) {
                 is ReadResult.Ok -> {
@@ -267,20 +288,30 @@ internal class AdkTaskDecompositionWorkflow(
                 targetId = plan.request.parentTaskId ?: ids.first(),
             )
 
-        return TaskDecompositionOutcome(
-            proposalCreated = result.isSuccess,
-            proposalId =
-                result
-                    .getOrNull()
-                    ?.id
-                    ?.value
-                    .orEmpty(),
-            proposedTaskCount = items.size,
-            planSource = TaskPlanSource.MODEL,
-            error =
-                result.exceptionOrNull()?.message
-                    ?: if (plan.dropped > 0) "Dropped ${plan.dropped} subtasks (cap $CAP)." else null,
-        )
+        val outcome =
+            TaskDecompositionOutcome(
+                proposalCreated = result.isSuccess,
+                proposalId =
+                    result
+                        .getOrNull()
+                        ?.id
+                        ?.value
+                        .orEmpty(),
+                proposedTaskCount = items.size,
+                planSource = TaskPlanSource.MODEL,
+                error =
+                    result.exceptionOrNull()?.message
+                        ?: if (plan.dropped > 0) "Dropped ${plan.dropped} subtasks (cap $CAP)." else null,
+            )
+
+        // The commit point of the operation: the proposal is stored, and the result that says
+        // so is recorded here and not at the end of the graph. A run that fails after this --
+        // at the terminal node, or by a stop -- must not answer that there is nothing to
+        // propose, and must not create the proposal a second time.
+        if (outcome.proposalCreated) {
+            run.committed = outcome
+        }
+        return outcome
     }
 
     /** Why the priority of the request does not read, when it does not read. */
@@ -290,9 +321,18 @@ internal class AdkTaskDecompositionWorkflow(
     /** The text of a message, which is where the request travels. */
     private fun textOf(content: Content): String = content.parts.joinToString("") { it.text.orEmpty() }
 
-    /** The result the terminal node produced, read by the graph's own run. */
+    /** What one run of the graph produced, read by the graph's own run. */
     private class DecompositionRun {
+        /** The result the terminal node produced. */
         var outcome: TaskDecompositionOutcome? = null
+
+        /**
+         * The result the proposal creation committed.
+         *
+         * It is recorded the moment the proposal is stored, so that a run which fails after
+         * that does not lose the proposal the user already holds.
+         */
+        var committed: TaskDecompositionOutcome? = null
     }
 
     private companion object {

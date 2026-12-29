@@ -54,10 +54,30 @@ and the cut is reported rather than hidden.
 | the model could not be reached | no proposal, and the assistant falls back to a plan of its own |
 | the model named no sub-tasks | no proposal, and the assistant is told there is nothing to propose |
 | the priority of the request does not read | no proposal, and the reason why |
-| the run was cancelled | nothing at all — a stop is not an empty plan |
+| the proposal could not be stored | no proposal, and the reason why |
+| the run failed after the proposal was stored | the proposal, and the assistant is told what was proposed |
+| the run was cancelled before the proposal was stored | nothing at all — a stop is not an empty plan |
+| the run was cancelled after the proposal was stored | nothing at all, and the proposal stays where it is |
 
-The first three are the answers the tool has always given, and they are the
+The first four are the answers the tool has always given, and they are the
 answers the assistant's fallback is written against.
+
+Four promises are worth telling apart, because they are four different ones:
+
+1. **No half-applied tasks.** The graph never creates a task: a task appears
+   only when the user confirms a proposal. A run that fails leaves the user's
+   list of tasks exactly as it was.
+2. **The proposal is stored in one piece.** The proposal and its changes are
+   written in one transaction, so a proposal is either there in full or not
+   there at all.
+3. **A proposal that was stored stays.** The result that says "the proposal is
+   there" is recorded the moment the proposal is stored, and not at the end of
+   the run. A run that fails afterwards does not take the proposal back and does
+   not answer that there is nothing to propose: the user already holds the
+   proposal, and the assistant is told about it.
+4. **A stop is a stop.** A cancelled run answers nothing at all, before the
+   proposal was stored and after it. A cancellation is never turned into an
+   empty plan, and it is not a rollback of what the run has already proposed.
 
 ## How long it may take, and how often it is tried again
 
