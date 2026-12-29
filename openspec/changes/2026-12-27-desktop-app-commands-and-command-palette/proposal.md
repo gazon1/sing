@@ -73,6 +73,7 @@ mean two identities, two execution paths and two copies of the answer to
   table for the rows that are commands: "New Task", "Settings…" and "Find" run
   their command through the same dispatcher, and the shortcut printed beside
   them comes from the same table of chords. The other rows — the tabs of the
-  View menu, "External Agent…", "Quit", "About", "GitHub" — are not commands
-  and do not go through the dispatcher. What the menu does not do is offer the
-  commands of the screen on top — a menu item is about the app.
+  View menu, "External Agent…", "Quit", "About Singularity Todo",
+  "Open GitHub…" — are not commands and do not go through the dispatcher. What
+  the menu does not do is offer the commands of the screen on top — a menu item
+  is about the app.

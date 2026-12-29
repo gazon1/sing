@@ -27,9 +27,12 @@ to the app.
 | `task.priority.open` | Change priority | `Ctrl+P` | the task detail screen | no |
 | `task.delete` | Delete task | `Ctrl+Backspace` | the task detail screen | no |
 
-The titles are localized; the ids are not. An id names the command for as long as
-the command exists, and it is what a test and a palette row name the same thing
-by.
+The titles are localized; the ids are not. An id is the *name* of a command for
+as long as the command exists, and it is what a test and a palette row name
+the same thing by — but a name is not an identity. The identity of a command
+is its `CommandKey`, the instance a publisher hands over, and a lookup that
+found a handler by id would be a lookup by name: two commands may carry the
+same id, and dispatch must not confuse them.
 
 `task.title.edit` is the command that **takes the focus for itself** by
 turning the title of the task on screen into a field and putting the caret in
