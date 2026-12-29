@@ -70,7 +70,9 @@ mean two identities, two execution paths and two copies of the answer to
 - **Quick Add.** The palette's "New task" command opens the existing full
   create flow, which is the flow the menu item opens too.
 - **Menus as adapters.** The window menu is an adapter of the same command
-  table today: its items run the commands through the same dispatcher, and the
-  shortcut it prints beside them comes from the same table of chords. What it
-  does not do is offer the commands of the screen on top — a menu item is
-  about the app.
+  table for the rows that are commands: "New Task", "Settings…" and "Find" run
+  their command through the same dispatcher, and the shortcut printed beside
+  them comes from the same table of chords. The other rows — the tabs of the
+  View menu, "External Agent…", "Quit", "About", "GitHub" — are not commands
+  and do not go through the dispatcher. What the menu does not do is offer the
+  commands of the screen on top — a menu item is about the app.

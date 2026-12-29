@@ -18,6 +18,7 @@ import com.singularity.todo.test.helpers.tapTab
 import com.singularity.todo.test.helpers.tasks
 import com.singularity.todo.test.helpers.typeIntoTag
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import org.junit.jupiter.api.DisplayName
@@ -112,19 +113,22 @@ class TaskScheduleCommandTest {
      * The write is asynchronous — the detail writes the task through its own
      * scope — so the wait is a poll for the due date to move. A command that
      * wrote nothing leaves the due date where it was, and the assertion below
-     * says so by name.
+     * says so by name. The poll is bounded: a write that never lands fails
+     * the test instead of hanging it.
      */
     private suspend fun awaitWrittenDueDate(
         koin: Koin,
         taskId: TaskId,
     ): Task? {
         val repository = koin.get<TaskRepository>()
-        repeat(200) {
-            val task = repository.get(taskId)
-            if (task?.dueDate != OPENED_ON) return task
-            delay(50)
+        return withTimeout(10_000) {
+            var task = repository.get(taskId)
+            while (task?.dueDate == OPENED_ON) {
+                delay(50)
+                task = repository.get(taskId)
+            }
+            task
         }
-        return repository.get(taskId)
     }
 
     private companion object {
