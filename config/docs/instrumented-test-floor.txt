@@ -204,8 +204,12 @@
 # adapter. The full API 36 run recorded 28 classes and 86 tests with zero skips.
 # https://github.com/gazon1/sing/actions/runs/52343934345
 #
+# The cancellation and database reopen replay case brings the API 36 run to 87
+# tests across 28 classes with zero skips.
+# https://github.com/gazon1/sing/actions/runs/52410768862
+#
 # GENERATED:BEGIN — rewritten by --update-floor; do not hand-edit
 classes 28
-tests 86
+tests 87
 skipped 0
 # GENERATED:END
