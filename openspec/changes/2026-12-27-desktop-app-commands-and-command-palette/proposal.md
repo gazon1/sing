@@ -48,7 +48,9 @@ mean two identities, two execution paths and two copies of the answer to
   deterministic and empty.
 - **The palette is an overlay, not a destination.** It takes the focus once,
   keeps it while it is open, and gives it back to the control it came from —
-  unless the command it ran navigated away, in which case the destination's own
+  unless the command it ran took the focus for itself, in which case nothing is
+  handed back and the focus belongs to the field or the sheet the command
+  opened, or unless it navigated away, in which case the destination's own
   focus policy decides.
 - **Text entry keeps its keys.** A field that holds the focus owns the
   keyboard, and the app-wide shortcuts stand down while it does.

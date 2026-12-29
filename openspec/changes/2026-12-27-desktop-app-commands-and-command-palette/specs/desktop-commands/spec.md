@@ -105,9 +105,10 @@ present after the palette closes.
 
 Opening the palette **SHALL** capture the current focus owner, **SHALL** move the
 focus into the palette's search field exactly once, and **SHALL** return the
-focus to the captured owner when the palette closes without navigating. When the
-captured owner no longer exists, the palette **SHALL** give the focus to a
-deterministic fallback that is always present.
+focus to the captured owner when the palette closes without running a command
+that takes the focus for itself and without navigating. When the captured owner
+no longer exists, the palette **SHALL** give the focus to a deterministic
+fallback that is always present.
 
 **Rationale:** a palette that pulled the focus back on every keystroke would
 fight the person who moved it, and a palette that dropped the focus on the

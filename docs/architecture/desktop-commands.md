@@ -13,19 +13,19 @@ to the app.
 
 ## The table
 
-| Command id | Title | Shortcut | Published by | Navigates |
-|---|---|---|---|---|
-| `palette.open` | Command palette | `Ctrl+Shift+P` | the shell | no |
-| `task.create` | New task | `Ctrl+N` | the shell | yes |
-| `search.open` | Search | `Ctrl+F` | the shell | yes |
-| `settings.open` | Settings | `Ctrl+,` | the shell | yes |
-| `task.toggleComplete` | Complete task / Reopen task | `Ctrl+Enter` | the task detail screen | no |
-| `task.title.edit` | Edit title | `Ctrl+E` | the task detail screen | no |
-| `task.schedule.today` | Schedule for today | `Ctrl+1` | the task detail screen | no |
-| `task.schedule.tomorrow` | Schedule for tomorrow | `Ctrl+2` | the task detail screen | no |
-| `task.schedule.open` | Open the date picker | `Ctrl+D` | the task detail screen | no |
-| `task.priority.open` | Change priority | `Ctrl+P` | the task detail screen | no |
-| `task.delete` | Delete task | `Ctrl+Backspace` | the task detail screen | no |
+| Command id | Title | Shortcut | Published by | Navigates | Takes the focus |
+|---|---|---|---|---|---|
+| `palette.open` | Command palette | `Ctrl+Shift+P` | the shell | no | no |
+| `task.create` | New task | `Ctrl+N` | the shell | yes | no |
+| `search.open` | Search | `Ctrl+F` | the shell | yes | no |
+| `settings.open` | Settings | `Ctrl+,` | the shell | yes | no |
+| `task.toggleComplete` | Complete task / Reopen task | `Ctrl+Enter` | the task detail screen | no | no |
+| `task.title.edit` | Edit title | `Ctrl+E` | the task detail screen | no | yes |
+| `task.schedule.today` | Schedule for today | `Ctrl+1` | the task detail screen | no | no |
+| `task.schedule.tomorrow` | Schedule for tomorrow | `Ctrl+2` | the task detail screen | no | no |
+| `task.schedule.open` | Open the date picker | `Ctrl+D` | the task detail screen | no | yes |
+| `task.priority.open` | Change priority | `Ctrl+P` | the task detail screen | no | yes |
+| `task.delete` | Delete task | `Ctrl+Backspace` | the task detail screen | no | no |
 
 The titles are localized; the ids are not. An id is the *name* of a command for
 as long as the command exists, and it is what a test and a palette row name
