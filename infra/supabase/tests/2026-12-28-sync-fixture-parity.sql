@@ -55,13 +55,13 @@ begin
         pg_temp.patch('parity-p2', 'parity-a', 'parity-one', 2000,
                       '[{"field":"description","op":"set","value":"First update"}]')
     )) #> '{results,0}';
-    perform pg_temp.check_eq('first update returns stored version one', answer ->> 'newVersion', '1');
+    perform pg_temp.check_eq('first update returns stored version two', answer ->> 'newVersion', '2');
 
     answer := sync_batch_apply(jsonb_build_array(
         pg_temp.patch('parity-p3', 'parity-a', 'parity-one', 3000,
                       '[{"field":"title","op":"set","value":"Later update"}]')
     )) #> '{results,0}';
-    perform pg_temp.check_eq('later update returns stored version two', answer ->> 'newVersion', '2');
+    perform pg_temp.check_eq('later update returns stored version three', answer ->> 'newVersion', '3');
 
     answer := sync_batch_apply(jsonb_build_array(
         pg_temp.patch('parity-flag-only', 'parity-flag-only', 'parity-one', 4000, '[]', 'note')
@@ -85,10 +85,12 @@ begin
     perform pg_temp.check_eq('owner A sees three writes and one delete', jsonb_array_length(feed), 4);
     perform pg_temp.check_eq('feed shows the allowed field of the mixed patch',
                              feed #>> '{0,data,title}', 'Buy milk');
-    perform pg_temp.check_eq('feed omits the forbidden field',
-                             (feed #> '{0,data}') ? 'serverVersion', false);
+    perform pg_temp.check_eq('the revision is assigned by the server', feed #>> '{0,data,serverVersion}', '1');
+    perform pg_temp.check_eq('first update carries its own revision', feed #>> '{1,data,serverVersion}', '2');
+    perform pg_temp.check_eq('later update carries its own revision', feed #>> '{2,data,serverVersion}', '3');
     perform pg_temp.check_eq('missing row produces an update event carrying the tombstone', feed #>> '{3,eventType}', 'updated');
     perform pg_temp.check_eq('event carries the tombstone', feed #>> '{3,data,deletedAt}', '1970-01-01T00:00:04Z');
+    perform pg_temp.check_eq('event carries the tombstone revision', feed #>> '{3,data,serverVersion}', '1');
 
     perform set_config('request.jwt.claim.sub', owner_b::text, true);
     perform pg_temp.check_eq('owner B cannot see owner A events', sync_events_since(0, 50), '[]'::jsonb);
@@ -106,14 +108,13 @@ begin
     perform pg_temp.check_eq('only writable fields have clocks', row_a.field_versions,
                              '{"title":{"p":3000,"c":0,"n":"fixture"},
                                "description":{"p":2000,"c":0,"n":"fixture"}}'::jsonb);
-    perform pg_temp.check_eq('stored version', row_a.server_version, 2::bigint);
+    perform pg_temp.check_eq('stored version', row_a.server_version, 3::bigint);
 
     select * into strict tombstone from sync_notes where id = 'parity-missing';
     perform pg_temp.check_eq('the bare delete flag did not create a row',
                              (select count(*) from sync_notes where id = 'parity-flag-only'), 0::bigint);
     perform pg_temp.check_eq('missing row persists a tombstone', tombstone.deleted_at, 4000::bigint);
-    perform pg_temp.check_eq('create response is distinct from the stored initial version',
-                             tombstone.server_version, 0::bigint);
+    perform pg_temp.check_eq('create response matches the stored initial version', tombstone.server_version, 1::bigint);
     perform pg_temp.check_eq('stored tombstone clock', tombstone.field_versions,
                              '{"deletedAt":{"p":4000,"c":0,"n":"fixture"}}'::jsonb);
     perform pg_temp.check_eq('no row was written by the same-owner replay',

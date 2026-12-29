@@ -58,23 +58,22 @@ between Apply and the cursor commit. The measured work is concentrated in
 per-document writes and Room invalidation. A conditional upsert needs its own
 equivalence checks for newer rows, missing rows and preserved in-flight fields.
 
-## Wire version gap
+## Wire revision compatibility
 
 A disposable Supabase/PostgREST run with a signed account token accepted a
 create and two updates and returned versions `[1, 1, 2]`. The pull delivered
-all three document states without `serverVersion` in `data`. The SQL parity
-test independently checks the create's stored version 0 and the latest
-stored version 2. `SyncEngineWireMapper.toEngineEvent` uses
-`data.serverVersion` when present and otherwise uses 0.
+all three document states without `serverVersion` in `data`. The old counter
+started at 0, although the create reported 1. A newer pulled document could
+therefore leave the confirmed shadow at an earlier state.
 
-`RoomSyncSettlement.settleAccepted` persists the positive push response
-version into the same shadow guarded by the pull confirmation. A real later
-update can therefore leave the application's document current while the
-confirmation returns `Superseded` and leaves an older confirmed shadow.
-This gap blocks acceptance of the [consumer adapters](https://github.com/gazon1/sing/issues/3752)
-for cutover. The proof requires comparable versions for push and pull and
-defined replay behavior for existing versionless events.
-[Comparable push and pull revisions](https://github.com/gazon1/sing/issues/4133).
+The [revision migration](../decisions/2026-12-29-sync-document-revisions-travel-with-the-event.md)
+starts new rows at one and writes the resulting revision into each event's
+snapshot. Clients resume from their existing cursor and receive fresh versioned
+snapshots of old rows. `PostgrestAuthorizationIntegrationTest` compares the
+JSON and Protobuf feeds, preserves cached results, and runs the released Push
+and Pull phases against Room through a confirmation failure and replay. The
+[consumer adapter acceptance](https://github.com/gazon1/sing/issues/3752)
+and production composition switch have their own criteria.
 
 ## Reproduce the evidence
 

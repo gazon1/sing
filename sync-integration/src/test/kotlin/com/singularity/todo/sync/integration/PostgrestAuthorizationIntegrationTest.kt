@@ -1,5 +1,9 @@
 package com.singularity.todo.sync.integration
 
+import androidx.room3.executeSQL
+import androidx.room3.useWriterConnection
+import com.singularity.todo.core.database.AppDatabase
+import com.singularity.todo.core.database.NoteEntity
 import com.singularity.todo.core.database.buildInMemoryAppDatabase
 import com.singularity.todo.core.database.contract.createSqlDriver
 import com.singularity.todo.core.error.AppError
@@ -17,6 +21,8 @@ import com.singularity.todo.core.sync.SyncRpc
 import com.singularity.todo.core.sync.binary.ProtobufSyncApiClient
 import com.singularity.todo.core.sync.binary.SyncBinaryResponse
 import com.singularity.todo.core.sync.binary.SyncBinaryTransport
+import com.singularity.todo.core.sync.engine.AppSyncEventApplier
+import com.singularity.todo.core.sync.engine.PulledDocumentSink
 import com.singularity.todo.core.sync.engine.RoomSyncCursorStore
 import com.singularity.todo.core.sync.engine.RoomSyncStorage
 import com.singularity.todo.core.sync.engine.SupabaseSyncTransport
@@ -30,6 +36,7 @@ import com.singularity.todo.sync.ingress.syncIngressRoutes
 import io.github.gazon1.syncengine.contract.HlcTimestamp
 import io.github.gazon1.syncengine.contract.PatchOperation
 import io.github.gazon1.syncengine.contract.PushOutcome
+import io.github.gazon1.syncengine.contract.SyncCursor
 import io.github.gazon1.syncengine.contract.SyncDiagnosticEvent
 import io.github.gazon1.syncengine.contract.SyncDiagnosticOutcome
 import io.github.gazon1.syncengine.contract.SyncDiagnostics
@@ -42,6 +49,8 @@ import io.github.gazon1.syncengine.contract.SyncShadowRecord
 import io.github.gazon1.syncengine.contract.SyncTransport
 import io.github.gazon1.syncengine.contract.SyncValue
 import io.github.gazon1.syncengine.contract.WallClock
+import io.github.gazon1.syncengine.engine.PullPhase
+import io.github.gazon1.syncengine.engine.PullStatus
 import io.github.gazon1.syncengine.engine.PushPhase
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
@@ -79,6 +88,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.singularity.todo.core.sync.SyncScope as AppSyncScope
 import com.singularity.todo.sync.proto.v1.HealthRequest as ProtoHealthRequest
 import com.singularity.todo.sync.proto.v1.HealthResponse as ProtoHealthResponse
 
@@ -174,9 +184,11 @@ class PostgrestAuthorizationIntegrationTest {
     fun cleanUp() {
         http.close()
         listOf(jsonOwner, protobufOwner, strangerOwner).forEach { owner ->
-            observer.prepareStatement("delete from sync_tasks where owner_id = ?::uuid").use {
-                it.setString(1, owner)
-                it.executeUpdate()
+            for (table in listOf("sync_tasks", "sync_notes")) {
+                observer.prepareStatement("delete from $table where owner_id = ?::uuid").use {
+                    it.setString(1, owner)
+                    it.executeUpdate()
+                }
             }
             observer.prepareStatement("delete from auth.users where id = ?::uuid").use {
                 it.setString(1, owner)
@@ -206,6 +218,9 @@ class PostgrestAuthorizationIntegrationTest {
             val transport = publishedTransport()
             val task = entity("already-written")
             transport.push(scope, listOf(scopedPatch(scope, "seed", task, clock = 9000)), engineLease)
+            val badField = scopedPatch(scope, "refused", entity("bad-field"), clock = 1000)
+            val ownerOperation = PatchOperation.Set("owner_id", SyncValue.Text("refused"))
+            val refused = badField.patch.copy(operations = listOf(ownerOperation))
 
             val response =
                 transport.push(
@@ -213,7 +228,7 @@ class PostgrestAuthorizationIntegrationTest {
                     listOf(
                         scopedPatch(scope, "accepted", entity("new-task"), clock = 1000),
                         scopedPatch(scope, "stale", task, clock = 1000),
-                        scopedPatch(scope, "refused", entity("bad-field"), clock = 1000, field = "owner_id"),
+                        SyncScopedPatch(scope, refused),
                     ),
                     engineLease,
                 )
@@ -291,25 +306,51 @@ class PostgrestAuthorizationIntegrationTest {
         }
 
     @Test
-    fun `push and pull expose different version information on the current wire`() =
+    fun `the feed keeps the revision of each state accepted by push`() =
         runTest {
             val scope = SyncScope(jsonOwner, "profile-1")
             val push = publishedTransport()
             val document = entity("versioned-task")
-            push.push(scope, listOf(scopedPatch(scope, "create", document, clock = 1000)), engineLease)
-            push.push(scope, listOf(scopedPatch(scope, "first-update", document, clock = 2000)), engineLease)
-
-            val latest =
-                push.push(
-                    scope,
-                    listOf(scopedPatch(scope, "second-update", document, clock = 3000)),
-                    engineLease,
-                )
-            assertEquals(PushOutcome.Accepted("second-update", 2L), latest.outcomes.single())
+            seedVersionlessEventAndOldCache(observer, scope, document)
+            for ((index, patchId) in listOf("create", "first-update", "second-update").withIndex()) {
+                val answer =
+                    push.push(
+                        scope,
+                        listOf(scopedPatch(scope, patchId, document, clock = (index + 1) * 1000L)),
+                        engineLease,
+                    )
+                assertEquals(PushOutcome.Accepted(patchId, index + 1L), answer.outcomes.single())
+            }
 
             val page = push.pull(null, 50, engineLease)
-            assertEquals(listOf(document, document, document), page.events.map { it.documentId })
-            assertEquals(listOf(0L, 0L, 0L), page.events.map { it.version })
+            assertEquals(List(4) { document }, page.events.map { it.documentId })
+            assertEquals(listOf(0L, 1L, 2L, 3L), page.events.map { it.version })
+            assertEquals(
+                listOf("historical", "create", "first-update", "second-update").map { SyncValue.Text(it) },
+                page.events.map { (it.payload as SyncValue.ObjectValue).fields["title"] },
+            )
+            val json = SupabaseSyncApiClient(jsonRpc(token(jsonOwner)))
+            val binary = protobufClient(token(jsonOwner))
+            val jsonEvents = json.getEventsSince(0L, 50)
+            assertEquals(jsonEvents, binary.getEventsSince(0L, 50))
+            assertNull((jsonEvents.first().data as JsonObject)["serverVersion"])
+
+            val retry = patch("old-acceptance", document)
+            val cached = json.batchPush(retry).results.single()
+            assertTrue(cached.ok && cached.cached)
+            assertEquals(1L, cached.newVersion)
+            assertEquals(cached, binary.batchPush(retry).results.single())
+            assertEquals(jsonEvents, json.getEventsSince(0L, 50))
+        }
+
+    @Test
+    fun `a newer PostgREST revision confirms a pushed Room shadow after a failed confirmation`() =
+        runTest {
+            val scope = SyncScope(jsonOwner, DEFAULT_PROFILE_ID)
+            val document = entity("room-revisions")
+            val original = scopedPatch(scope, "from-push", document, 1000, documentType = "note")
+            val remote = scopedPatch(scope, "from-pull", document, 2000, documentType = "note")
+            verifyRoomConfirmation(original, remote) { lease -> publishedTransport(lease) }
         }
 
     @Test
@@ -676,16 +717,16 @@ class PostgrestAuthorizationIntegrationTest {
         patchId: String,
         document: String,
         clock: Long,
-        field: String = "title",
+        documentType: String = "task",
     ): SyncScopedPatch =
         SyncScopedPatch(
             scope,
             SyncPatch(
                 patchId = patchId,
-                documentType = "task",
+                documentType = documentType,
                 documentId = document,
                 baseVersion = null,
-                operations = listOf(PatchOperation.Set(field, SyncValue.Text(patchId))),
+                operations = listOf(PatchOperation.Set("title", SyncValue.Text(patchId))),
                 timestamp = HlcTimestamp(clock, 0, "device-1"),
             ),
         )
@@ -898,3 +939,154 @@ class PostgrestAuthorizationIntegrationTest {
 
 /** The base64 of the bytes, as a token carries it: no padding, and the URL alphabet. */
 private fun base64Url(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+
+private fun seedVersionlessEventAndOldCache(
+    observer: Connection,
+    scope: SyncScope,
+    document: String,
+) {
+    observer
+        .prepareStatement(
+            """
+            with historical as (
+                insert into sync_events (owner_id, profile_id, entity_type, entity_id, event_type,
+                                         protocol_version, data, server_ts)
+                values (?::uuid, ?, 'task', ?, 'updated', 1, '{"title":"historical"}', 1000)
+                returning owner_id, entity_id
+            )
+            insert into sync_applied_patches (owner_id, patch_id, entity_id, entity_type, applied_at, result)
+            select owner_id, 'old-acceptance', entity_id, 'task', 1000,
+                   '{"patchId":"old-acceptance","ok":true,"cached":false,"lost":false,"legacy":false,"newVersion":1}'
+            from historical
+            """.trimIndent(),
+        ).use {
+            it.setString(1, scope.ownerId)
+            it.setString(2, scope.profileId)
+            it.setString(3, document)
+            it.executeUpdate()
+        }
+}
+
+private suspend fun verifyRoomConfirmation(
+    original: SyncScopedPatch,
+    remote: SyncScopedPatch,
+    transportFor: (SyncScopeLease) -> SyncTransport,
+) {
+    val scope = original.scope
+    val document = original.patch.documentId
+    val patchId = original.patch.patchId
+    val fields = mapOf("title" to SyncValue.Text("from-push"))
+    val queued = SyncOutboxRecord(scope, original.patch, createdAtEpochMillis = 1L, attempt = 0)
+    val database = buildInMemoryAppDatabase(createSqlDriver())
+    try {
+        val leases = SyncScopeLeaseIssuer(database.syncStateDao())
+        val cursors = RoomSyncCursorStore(database, leases)
+        val storage = RoomSyncStorage(database, leases)
+        val lease = checkNotNull(cursors.capture(scope)).lease
+        val transport = transportFor(lease)
+        val clock =
+            object : WallClock {
+                override fun nowEpochMillis() = 1000L
+            }
+        val push = PushPhase(transport, storage, cursors, clock)
+        val applier = AppSyncEventApplier(database, leases, roomNoteSink(database))
+        val pull = PullPhase(transport, cursors, applier, storage, clock)
+        val initial = SyncShadowRecord(scope, "note", document, null, emptyMap(), patchId, fields)
+        storage.enqueueWithShadow(queued, initial)
+        assertEquals(1, push.run(scope).accepted)
+        assertEquals(1L, storage.loadShadow(scope, "note", document)?.confirmedVersion)
+        assertEquals(PullStatus.COMMITTED, pull.run(scope).status)
+        val before = checkNotNull(cursors.capture(scope)?.cursor)
+
+        assertEquals(
+            PushOutcome.Accepted(remote.patch.patchId, 2L),
+            transport.push(scope, listOf(remote), lease).outcomes.single(),
+        )
+        val pending = initial.copy(confirmedVersion = 1L, confirmedFields = fields)
+        storage.enqueueWithShadow(queued, pending)
+        failConfirmation(database, pull, scope) {
+            assertEquals(before, cursors.capture(scope)?.cursor)
+            assertEquals("from-pull", database.noteDao().getByIdForUser(document, scope.ownerId)?.title)
+            assertEquals(pending, storage.loadShadow(scope, "note", document))
+        }
+        assertEquals(PullStatus.COMMITTED, pull.run(scope).status)
+        val confirmed =
+            pending.copy(
+                confirmedVersion = 2L,
+                confirmedFields =
+                    mapOf("title" to SyncValue.Text("from-pull")),
+            )
+        assertEquals(confirmed, storage.loadShadow(scope, "note", document))
+        assertEquals(transport.pull(before, 1, lease).nextCursor, cursors.capture(scope)?.cursor)
+
+        // Re-deliver only the first event so the second cannot repair a regressed shadow.
+        cursors.commit(checkNotNull(cursors.capture(scope)), SyncCursor("0"))
+        PullPhase(transport, cursors, applier, storage, clock, pageLimit = 1, maxPages = 1).run(scope)
+        assertEquals(before, cursors.capture(scope)?.cursor)
+        assertEquals(confirmed, storage.loadShadow(scope, "note", document))
+
+        assertEquals(1, push.run(scope).accepted)
+        assertEquals(
+            confirmed.copy(inFlightPatchId = null, inFlightFields = null),
+            storage.loadShadow(scope, "note", document),
+        )
+        assertNull(database.syncOutboxDao().getByPatchId(patchId))
+        assertEquals(listOf(1L, 2L), transport.pull(null, 50, lease).events.map { it.version })
+    } finally {
+        database.close()
+    }
+}
+
+private suspend fun failConfirmation(
+    database: AppDatabase,
+    pull: PullPhase,
+    scope: SyncScope,
+    checkRolledBackShadow: suspend () -> Unit,
+) {
+    database.useWriterConnection {
+        it.executeSQL(
+            "CREATE TRIGGER blocked_confirmation BEFORE UPDATE OF confirmed_json ON sync_shadow " +
+                "BEGIN SELECT RAISE(ABORT, 'confirmation blocked'); END",
+        )
+    }
+    try {
+        val failure = assertFailsWith<Exception> { pull.run(scope) }
+        assertTrue(failure.message.orEmpty().contains("confirmation blocked"))
+        checkRolledBackShadow()
+    } finally {
+        database.useWriterConnection { it.executeSQL("DROP TRIGGER blocked_confirmation") }
+    }
+}
+
+private fun roomNoteSink(database: AppDatabase): PulledDocumentSink =
+    object : PulledDocumentSink {
+        override suspend fun upsert(
+            type: DocType,
+            documentId: String,
+            row: JsonObject,
+            scope: AppSyncScope,
+        ): Result<Unit> {
+            check(type == DocType.Note)
+            database.noteDao().upsert(
+                NoteEntity(
+                    id = documentId,
+                    userId = scope.ownerId,
+                    title = row.getValue("title").jsonPrimitive.content,
+                    bodyMarkdown = null,
+                    bodyHtml = null,
+                    parentNoteId = null,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    deletedAt = null,
+                    archivedAt = null,
+                ),
+            )
+            return Result.success(Unit)
+        }
+
+        override suspend fun delete(
+            type: DocType,
+            documentId: String,
+            scope: AppSyncScope,
+        ): Result<Unit> = error("This scenario only delivers note upserts")
+    }

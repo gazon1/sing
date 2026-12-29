@@ -272,6 +272,7 @@ class SupabaseSyncTransportTest {
             assertEquals("task", event.documentType)
             assertEquals("task-1", event.documentId)
             assertEquals(7L, event.version)
+            assertEquals(SyncValue.ObjectValue(mapOf("title" to SyncValue.Text("buy milk"))), event.payload)
             assertEquals(SyncEventKind.UPDATED, event.kind)
             assertEquals("42", page.nextCursor?.value)
             assertTrue(!page.hasMore)
@@ -280,6 +281,25 @@ class SupabaseSyncTransportTest {
             assertEquals("sync_events_since", call.function)
             assertEquals("0", call.params["p_since_lsn"]!!.jsonPrimitive.content)
             assertEquals("50", call.params["p_limit"]!!.jsonPrimitive.content)
+        }
+
+    @Test
+    fun `a stated but invalid revision fails the page`() =
+        runTest {
+            val rpc =
+                FakeRpc(
+                    mapOf(
+                        "sync_events_since" to
+                            """{"events":[{"serverLsn":41,"entityId":"task-1","entityType":"task",
+                            "eventType":"updated","createdAt":1000,
+                            "data":{"title":"buy milk","serverVersion":"unreadable"}}],"nextLsn":41,"hasMore":false}""",
+                    ),
+                )
+            val transport = transport(rpc, sessionFor(SyncSession(OWNER, TOKEN)))
+
+            val failure = assertFailsWith<AppError.Network> { transport.pull(null, 50, lease) }
+            assertEquals("sync.malformed_response", failure.code)
+            assertTrue(failure.message.orEmpty().contains("invalid document revision"))
         }
 
     @Test

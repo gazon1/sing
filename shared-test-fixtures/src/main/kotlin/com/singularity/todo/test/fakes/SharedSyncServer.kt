@@ -400,13 +400,12 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
             if (row.write(op, clock)) applied += 1
         }
         if (applied == 0) {
-            // The writable operations left the row as it was. The fixture reports
-            // the current version for a lost patch when the row exists.
+            // The server's zero for a lost write does not name a committed revision.
             return PatchResult(
                 patchId = patch.patchId,
                 ok = true,
                 lost = true,
-                newVersion = existing?.serverVersion,
+                newVersion = existing?.let { 0L },
             )
         }
         if (existing != null) row.serverVersion += 1
@@ -415,7 +414,7 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
         return PatchResult(
             patchId = patch.patchId,
             ok = true,
-            newVersion = row.serverVersion.coerceAtLeast(1),
+            newVersion = row.serverVersion,
         )
     }
 
@@ -510,7 +509,7 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
     private class ServerRow(private val entityType: DocType) {
         val doc = mutableMapOf<String, JsonElement>()
         val fieldVersions = mutableMapOf<String, Hlc>()
-        var serverVersion: Long = 0L
+        var serverVersion: Long = 1L
 
         /**
          * Writes one operation, when its clock beats the stored clock for that
@@ -646,7 +645,10 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
          */
         fun snapshot(): JsonObject {
             val fields = (SyncContract.serverFieldsFor(entityType) + doc.keys).toSet()
-            return JsonObject(fields.associateWith { field -> doc[field] ?: JsonNull })
+            return JsonObject(
+                fields.associateWith { field -> doc[field] ?: JsonNull } +
+                    ("serverVersion" to JsonPrimitive(serverVersion)),
+            )
         }
 
         fun storedDocument(): Map<String, JsonElement> = doc.toMap()

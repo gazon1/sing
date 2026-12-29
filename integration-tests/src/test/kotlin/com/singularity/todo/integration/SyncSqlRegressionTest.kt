@@ -34,12 +34,17 @@ internal fun runSyncSqlScript(
     script: Path,
 ) {
     val postgres = environment.container as SupabasePostgres
-    if (script.fileName.toString() == LEGACY_PROFILE_MIGRATION) {
-        // The upgrade case must seed the legacy column layout before migrating it.
+    val file = script.fileName.toString()
+    if (file == LEGACY_PROFILE_MIGRATION || file == DOCUMENT_REVISION_UPGRADE) {
+        // Each upgrade case seeds rows using the previous schema and RPCs.
         SupabaseEnvironment().use { legacy ->
             val legacyPostgres = SupabasePostgres(password = postgres.password, jwtSecret = postgres.jwtSecret)
             legacy.container = legacyPostgres
             legacy.start()
+            if (file == DOCUMENT_REVISION_UPGRADE) {
+                val revisionMigration = Migrations.fileNamed("2026-12-29-sync-document-revisions.sql")
+                legacy.applyChain(Migrations.files.takeWhile { it != revisionMigration })
+            }
             runScript(legacyPostgres, script, migrated = false)
         }
     } else {
@@ -91,3 +96,4 @@ private fun runScript(
 }
 
 private const val LEGACY_PROFILE_MIGRATION = "2026-12-16-profile-migration-regression.sql"
+private const val DOCUMENT_REVISION_UPGRADE = "2026-12-29-sync-document-revision-upgrade.sql"

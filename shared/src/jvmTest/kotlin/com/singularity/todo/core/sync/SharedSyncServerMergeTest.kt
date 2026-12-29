@@ -89,13 +89,17 @@ class SharedSyncServerMergeTest {
             assertEquals(1L, first.newVersion)
 
             val second = push(b, patch("p2", Hlc.of(2_000L, 0, "dev-b"), set("description", "Two")))
-            assertEquals(1L, second.newVersion)
+            assertEquals(2L, second.newVersion)
 
             val third = push(a, patch("p3", Hlc.of(3_000L, 0, "dev-a"), set("title", "Three")))
-            assertEquals(2L, third.newVersion)
+            assertEquals(3L, third.newVersion)
 
             val lost = push(b, patch("p4", Hlc.of(500L, 0, "dev-b"), set("title", "Too old")))
-            assertEquals(2L, lost.newVersion)
+            assertEquals(0L, lost.newVersion)
+            assertEquals(
+                listOf(1L, 2L, 3L).map { JsonPrimitive(it) },
+                a.getEventsSince(0L).map { it.mergedDocument()["serverVersion"] },
+            )
         }
 
     @Test
@@ -176,7 +180,7 @@ class SharedSyncServerMergeTest {
             assertEquals(1L, answer.newVersion)
             val event = a.getEventsSince(0L).single()
             assertEquals(JsonPrimitive("Buy milk"), event.mergedDocument()["title"])
-            assertNull(event.mergedDocument()["serverVersion"])
+            assertEquals(JsonPrimitive(1), event.mergedDocument()["serverVersion"])
             assertTrue(server.client("account-b").getEventsSince(0L).isEmpty())
         }
 
@@ -427,7 +431,7 @@ class SharedSyncServerMergeTest {
 
             assertTrue(cleared.ok)
             assertFalse(cleared.lost)
-            assertEquals(1L, cleared.newVersion)
+            assertEquals(2L, cleared.newVersion)
             assertEquals(JsonNull, a.getEventsSince(0L).last().mergedDocument()["title"])
 
             // Cleared by `set null`, the field is as closed to an older clock as
@@ -435,7 +439,7 @@ class SharedSyncServerMergeTest {
             val stale =
                 push(a, patch("p3", Hlc.of(1_500L, 0, "dev-a"), set("title", "Older than the clear")))
             assertTrue(stale.lost)
-            assertEquals(1L, stale.newVersion)
+            assertEquals(0L, stale.newVersion)
             assertEquals(JsonNull, a.getEventsSince(0L).last().mergedDocument()["title"])
         }
 
@@ -454,7 +458,7 @@ class SharedSyncServerMergeTest {
                 push(a, patch("p3", Hlc.of(3_000L, 0, "dev-a"), FieldChange("title", FieldOp.UNSET)))
             assertTrue(unset.ok)
             assertTrue(unset.lost)
-            assertEquals(1L, unset.newVersion)
+            assertEquals(0L, unset.newVersion)
             assertEquals(2, a.getEventsSince(0L).size)
 
             val setNull =

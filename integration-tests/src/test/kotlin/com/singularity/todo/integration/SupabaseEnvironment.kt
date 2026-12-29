@@ -149,8 +149,8 @@ class SupabaseEnvironment(private val addPublicBucketColumn: Boolean = false) : 
      * because a test may want a database WITHOUT the chain — the test that
      * applies the broken file itself needs exactly that.
      */
-    fun applyChain() {
-        withWorkDirectory { root -> cli.reset(cliUrl, root) }
+    fun applyChain(files: List<Path> = Migrations.files) {
+        withWorkDirectory(files) { root -> cli.reset(cliUrl, root) }
     }
 
     fun appliedMigrationVersions(): List<String?> =
@@ -164,9 +164,12 @@ class SupabaseEnvironment(private val addPublicBucketColumn: Boolean = false) : 
      * succeeded, failed, or the assertion after it failed. A directory that
      * outlives the work it was made for is a directory nobody looks after.
      */
-    fun <T> withWorkDirectory(block: (Path) -> T): T =
+    fun <T> withWorkDirectory(
+        files: List<Path> = Migrations.files,
+        block: (Path) -> T,
+    ): T =
         withOwnedDirectory { root ->
-            Migrations.writeWorkDirectory(root)
+            Migrations.writeWorkDirectory(root, files)
             block(root)
         }
 
