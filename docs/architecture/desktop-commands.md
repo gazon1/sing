@@ -24,7 +24,7 @@ to the app.
 | `task.schedule.today` | Schedule for today | `Ctrl+1` | the task detail screen | no |
 | `task.schedule.tomorrow` | Schedule for tomorrow | `Ctrl+2` | the task detail screen | no |
 | `task.schedule.open` | Open the date picker | `Ctrl+D` | the task detail screen | no |
-| `task.priority.open` | Open the priority picker | `Ctrl+P` | the task detail screen | no |
+| `task.priority.open` | Change priority | `Ctrl+P` | the task detail screen | no |
 | `task.delete` | Delete task | `Ctrl+Backspace` | the task detail screen | no |
 
 The titles are localized; the ids are not. An id names the command for as long as

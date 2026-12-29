@@ -18,7 +18,7 @@ import com.singularity.todo.test.helpers.tapTab
 import com.singularity.todo.test.helpers.tasks
 import com.singularity.todo.test.helpers.typeIntoTag
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import org.junit.jupiter.api.DisplayName
@@ -121,14 +121,18 @@ class TaskScheduleCommandTest {
         taskId: TaskId,
     ): Task? {
         val repository = koin.get<TaskRepository>()
-        return withTimeout(10_000) {
-            var task = repository.get(taskId)
-            while (task?.dueDate == OPENED_ON) {
-                delay(50)
-                task = repository.get(taskId)
+        val written =
+            withTimeoutOrNull(10_000) {
+                var task = repository.get(taskId)
+                while (task?.dueDate == OPENED_ON) {
+                    delay(50)
+                    task = repository.get(taskId)
+                }
+                task
             }
-            task
-        }
+        // A write that never lands is read once more, so that the assertion
+        // below names the day that was written and not a timeout.
+        return written ?: repository.get(taskId)
     }
 
     private companion object {

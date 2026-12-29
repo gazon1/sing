@@ -94,8 +94,8 @@ once, on appearance, while the field is there.
 palette is a Desktop overlay: it takes the focus while it is open and gives it
 back when it closes — unless the command that ran took the focus for itself, in
 which case the palette hands nothing back. A field that is blurred by it stays a field — the person
-is still in that field, one layer down, and the palette hands the focus back
-when it closes. The shell says that an overlay is up
+is still in that field, one layer down, and the field under the palette is the
+one the focus goes back to. The shell says that an overlay is up
 (`LocalFocusOverlayHolder`), and the field asks before it closes. The rule is
 one line in the field and one in the shell, and it is the same rule on both
 platforms: on Android there is no overlay, the holder is null, and the field

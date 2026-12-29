@@ -3,13 +3,12 @@ package com.singularity.todo.shell.commands
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.isFocused
 import androidx.compose.ui.test.performClick
 import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.helpers.assertTagFocused
+import com.singularity.todo.test.helpers.assertTagNotFocused
 import com.singularity.todo.test.helpers.awaitAnyDisplayed
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.awaitTagGone
@@ -26,7 +25,6 @@ import org.junit.jupiter.api.Tag
 import org.koin.core.Koin
 import org.koin.dsl.module
 import kotlin.test.Test
-import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 /**
@@ -65,7 +63,7 @@ class CommandPaletteModalSheetTest {
 
             // The control the palette was opened from does not take the focus
             // back: the focus belongs to the sheet that is up.
-            assertTagDoesNotHoldFocus(TestTags.TASK_EDITOR_TITLE_INPUT)
+            assertTagNotFocused(TestTags.TASK_EDITOR_TITLE_INPUT)
         }
 
     @Test
@@ -83,7 +81,7 @@ class CommandPaletteModalSheetTest {
 
             awaitAnyDisplayed(TestTags.EDITOR_SHEET_CLOSE)
 
-            assertTagDoesNotHoldFocus(TestTags.TASK_EDITOR_TITLE_INPUT)
+            assertTagNotFocused(TestTags.TASK_EDITOR_TITLE_INPUT)
         }
 
     @Test
@@ -103,23 +101,6 @@ class CommandPaletteModalSheetTest {
             // back to the control it was opened from.
             assertTagFocused(TestTags.TASK_EDITOR_TITLE_INPUT)
         }
-
-    /**
-     * Asserts that no node with [tag] holds the focus.
-     *
-     * The counterpart of assertTagFocused, and it does not wait for the node
-     * to exist: a control that turned back into text is not a control that
-     * holds the focus, and the assertion is about the focus and not about the
-     * shape of the screen.
-     */
-    private fun DesktopComposeUiTest.assertTagDoesNotHoldFocus(tag: String) {
-        waitForIdle()
-        val focused = onAllNodes(hasTestTag(tag) and isFocused()).fetchSemanticsNodes()
-        assertTrue(
-            focused.isEmpty(),
-            "node with testTag '$tag' holds the focus, and the sheet that was opened owns it",
-        )
-    }
 
     /**
      * Opens the task and leaves the focus on its title.
