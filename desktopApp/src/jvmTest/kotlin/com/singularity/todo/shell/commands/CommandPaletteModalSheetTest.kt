@@ -10,6 +10,7 @@ import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.helpers.assertTagFocused
+import com.singularity.todo.test.helpers.awaitAnyDisplayed
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.awaitTagGone
 import com.singularity.todo.test.helpers.pressShortcut
@@ -60,7 +61,7 @@ class CommandPaletteModalSheetTest {
 
             // The sheet is up and it is usable: it is the sheet the command
             // opened, not a screen the palette left behind.
-            awaitTag(TestTags.TASK_SCHEDULING_SHEET)
+            awaitAnyDisplayed(TestTags.TASK_SCHEDULING_SHEET)
 
             // The control the palette was opened from does not take the focus
             // back: the focus belongs to the sheet that is up.
@@ -80,7 +81,7 @@ class CommandPaletteModalSheetTest {
 
             awaitTagGone(TestTags.COMMAND_PALETTE)
 
-            awaitTag(TestTags.EDITOR_SHEET_CLOSE)
+            awaitAnyDisplayed(TestTags.EDITOR_SHEET_CLOSE)
 
             assertTagDoesNotHoldFocus(TestTags.TASK_EDITOR_TITLE_INPUT)
         }

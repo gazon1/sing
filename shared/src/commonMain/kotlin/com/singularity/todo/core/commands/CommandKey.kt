@@ -43,7 +43,7 @@ data object NoPayload
  * What a command does when it runs.
  *
  * The handler receives the payload of its own type and nothing else: a
- * handler of a command that takes a date cannot be handed a task id, because
+ * handler of a command that takes a day cannot be handed a task id, because
  * the compiler reads the key of the command and the payload of the call at
  * the same place.
  *
