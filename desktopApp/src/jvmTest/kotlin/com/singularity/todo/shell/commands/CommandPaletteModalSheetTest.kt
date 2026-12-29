@@ -63,6 +63,10 @@ class CommandPaletteModalSheetTest {
 
             // The control the palette was opened from does not take the focus
             // back: the focus belongs to the sheet that is up.
+            // The shared helper is the right one here: the title field is in
+            // the tree in both states — with the sheet up and with it down —
+            // so "not focused" here is a statement about the focus and not
+            // about a node that is not there.
             assertTagNotFocused(TestTags.TASK_EDITOR_TITLE_INPUT)
         }
 

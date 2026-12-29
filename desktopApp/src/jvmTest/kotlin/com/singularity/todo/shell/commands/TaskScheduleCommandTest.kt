@@ -17,7 +17,9 @@ import com.singularity.todo.test.helpers.runDesktopAppTest
 import com.singularity.todo.test.helpers.tapTab
 import com.singularity.todo.test.helpers.tasks
 import com.singularity.todo.test.helpers.typeIntoTag
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -114,7 +116,9 @@ class TaskScheduleCommandTest {
      * scope — so the wait is a poll for the due date to move. A command that
      * wrote nothing leaves the due date where it was, and the assertion below
      * says so by name. The poll is bounded: a write that never lands fails
-     * the test instead of hanging it.
+     * the test instead of hanging it. It runs on real time, because the
+     * harness's own scheduler is virtual and a wait inside it burns its
+     * budget without giving the write's dispatcher a chance to run.
      */
     private suspend fun awaitWrittenDueDate(
         koin: Koin,
@@ -122,13 +126,15 @@ class TaskScheduleCommandTest {
     ): Task? {
         val repository = koin.get<TaskRepository>()
         val written =
-            withTimeoutOrNull(10_000) {
-                var task = repository.get(taskId)
-                while (task?.dueDate == OPENED_ON) {
-                    delay(50)
-                    task = repository.get(taskId)
+            withContext(Dispatchers.Default.limitedParallelism(1)) {
+                withTimeoutOrNull(10_000) {
+                    var task = repository.get(taskId)
+                    while (task?.dueDate == OPENED_ON) {
+                        delay(50)
+                        task = repository.get(taskId)
+                    }
+                    task
                 }
-                task
             }
         // A write that never lands is read once more, so that the assertion
         // below names the day that was written and not a timeout.
