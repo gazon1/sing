@@ -821,6 +821,46 @@
         <item quantity="other">Последние %1$d дней</item>
     </plurals>
 
+    <!-- The recaps: what the user did, period by period. -->
+    <string name="recap_title">Итоги</string>
+
+    <string name="recap_period_day">За день</string>
+
+    <string name="recap_period_week">За неделю</string>
+
+    <string name="recap_current_day">Сегодня</string>
+
+    <string name="recap_current_week">Эта неделя</string>
+
+    <string name="recap_empty_title">Итогов пока нет</string>
+
+    <string name="recap_empty_subtitle">Здесь появятся итоги за каждый закрытый день и неделю</string>
+
+    <string name="recap_failed">Итоги не удалось записать</string>
+
+    <string name="recap_refresh">Записать итоги заново</string>
+
+    <plurals name="recap_tasks_completed">
+        <item quantity="one">%1$d задача выполнена</item>
+        <item quantity="few">%1$d задачи выполнено</item>
+        <item quantity="many">%1$d задач выполнено</item>
+        <item quantity="other">%1$d задачи выполнено</item>
+    </plurals>
+
+    <plurals name="recap_notes_created">
+        <item quantity="one">%1$d заметка написана</item>
+        <item quantity="few">%1$d заметки написано</item>
+        <item quantity="many">%1$d заметок написано</item>
+        <item quantity="other">%1$d заметки написано</item>
+    </plurals>
+
+    <plurals name="recap_minutes_tracked">
+        <item quantity="one">%1$d минута учтена</item>
+        <item quantity="few">%1$d минуты учтено</item>
+        <item quantity="many">%1$d минут учтено</item>
+        <item quantity="other">%1$d минуты учтено</item>
+    </plurals>
+
     <plurals name="statistics_range_days">
         <item quantity="one">%1$d день</item>
         <item quantity="few">%1$d дня</item>

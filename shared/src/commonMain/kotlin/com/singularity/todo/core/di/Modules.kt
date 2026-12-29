@@ -13,6 +13,7 @@ import com.singularity.todo.feature.nav.deeplink.deepLinkModule
 import com.singularity.todo.feature.profile.ProfileId
 import com.singularity.todo.feature.profile.profileModule
 import com.singularity.todo.feature.proposals.proposalModule
+import com.singularity.todo.feature.recap.recapModule
 import com.singularity.todo.feature.search.searchModule
 import com.singularity.todo.feature.whatsnew.di.whatsNewModule
 import org.koin.core.module.Module
@@ -57,6 +58,7 @@ fun domainModule(fixedProfileId: ProfileId? = null): List<Module> =
         add(agendaModule())
         add(deepLinkModule())
         add(proposalModule())
+        add(recapModule())
         add(calendarSyncModule())
         add(backgroundWorkModule())
         // Profile bindings. Added to this list, NOT included: an included module creates a

@@ -36,6 +36,7 @@ class ScreenFamilyTest {
         assertFamily(ScreenFamily.Tasks, AppDestination.TasksByProject(ProjectId("p1")))
         assertFamily(ScreenFamily.Pomodoro, AppDestination.Pomodoro)
         assertFamily(ScreenFamily.Statistics, AppDestination.Statistics)
+        assertFamily(ScreenFamily.Recaps, AppDestination.Recaps)
         assertFamily(ScreenFamily.Calendar, AppDestination.Calendar)
         assertFamily(ScreenFamily.Notes, AppDestination.Notes)
         assertFamily(ScreenFamily.AiChat, AppDestination.AiChat)

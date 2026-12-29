@@ -822,6 +822,40 @@
         <item quantity="other">Last %1$d days</item>
     </plurals>
 
+    <!-- The recaps: what the user did, period by period. -->
+    <string name="recap_title">Recaps</string>
+
+    <string name="recap_period_day">Daily</string>
+
+    <string name="recap_period_week">Weekly</string>
+
+    <string name="recap_current_day">Today</string>
+
+    <string name="recap_current_week">This week</string>
+
+    <string name="recap_empty_title">No recaps yet</string>
+
+    <string name="recap_empty_subtitle">Every day and week that closes is recapped here</string>
+
+    <string name="recap_failed">The recaps could not be written</string>
+
+    <string name="recap_refresh">Write the recaps again</string>
+
+    <plurals name="recap_tasks_completed">
+        <item quantity="one">%1$d task completed</item>
+        <item quantity="other">%1$d tasks completed</item>
+    </plurals>
+
+    <plurals name="recap_notes_created">
+        <item quantity="one">%1$d note written</item>
+        <item quantity="other">%1$d notes written</item>
+    </plurals>
+
+    <plurals name="recap_minutes_tracked">
+        <item quantity="one">%1$d minute tracked</item>
+        <item quantity="other">%1$d minutes tracked</item>
+    </plurals>
+
     <plurals name="statistics_range_days">
         <item quantity="one">%1$d day</item>
         <item quantity="other">%1$d days</item>

@@ -183,6 +183,7 @@ object TestTags {
     const val MENU_PROFILES = "menu_profiles"
     const val MENU_QUICK_SEARCH = "menu_quick_search"
     const val MENU_STATISTICS = "menu_statistics"
+    const val MENU_RECAPS = "menu_recaps"
     const val MENU_NOTES = "menu_notes"
     const val MENU_AI_CHAT = "menu_aichat"
     const val MENU_SEARCH = "menu_search"

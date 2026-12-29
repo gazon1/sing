@@ -121,6 +121,7 @@ class AppEntryParityTest {
             setOf(
                 "Pomodoro",
                 "Statistics",
+                "Recaps",
                 "Calendar",
                 "Notes",
                 "AiChat",

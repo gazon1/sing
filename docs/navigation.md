@@ -72,6 +72,7 @@ ADR `2026-12-24-the-navigation-boundary-is-mechanically-enforced.md`.
 | `Pomodoro` | `PomodoroScreen` | menu sheet / desktop menu |
 | `Calendar` | `CalendarNavGraph(Month(today))` | bottom bar tab, desktop drawer — `Pomodoro` is in the menu instead |
 | `Statistics` | `StatisticsScreen` | menu sheet / desktop menu |
+| `Recaps` | `RecapsScreen` | menu sheet / desktop menu |
 | `Notes` | `NotesNavGraph(List)` | menu sheet / desktop menu |
 | `AiChat` | `ChatScreen` | menu sheet / desktop menu |
 | `Search` | `SearchNavGraph` | menu sheet, Ctrl+F, top-bar search icon — deliberately not a tab, so the bar's fifth slot stays free for a place-shaped destination (decision `2026-11-04-the-fifth-tab-slot-stays-empty.md`) |

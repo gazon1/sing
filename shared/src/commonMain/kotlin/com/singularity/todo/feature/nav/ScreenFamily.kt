@@ -27,6 +27,8 @@ sealed interface ScreenFamily {
 
     data object Statistics : ScreenFamily
 
+    data object Recaps : ScreenFamily
+
     data object Search : ScreenFamily
 
     data object Settings : ScreenFamily
@@ -100,6 +102,10 @@ private fun familyOfDestination(key: AppDestination): ScreenFamily =
         AppDestination.Pomodoro -> ScreenFamily.Pomodoro
 
         AppDestination.Statistics -> ScreenFamily.Statistics
+
+        // The recaps stand on their own: they are opened from the menu and are
+        // not a drill-down of any other screen.
+        AppDestination.Recaps -> ScreenFamily.Recaps
 
         AppDestination.Calendar,
         is AppDestination.CalendarGraph,

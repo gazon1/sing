@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.FolderShared
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.HourglassEmpty
 import androidx.compose.material.icons.filled.Insights
 import androidx.compose.material.icons.filled.LocalOffer
@@ -85,6 +86,18 @@ sealed interface AppDestination : AppNavKey {
     @Serializable
     data object Statistics : AppDestination {
         override val title = "Statistics"
+    }
+
+    /**
+     * The recaps: what the user did, period by period.
+     *
+     * A menu destination rather than a tab: the recaps are read occasionally —
+     * a day is looked at after it has closed — and the bottom bar has no room
+     * for a screen that is opened once a week.
+     */
+    @Serializable
+    data object Recaps : AppDestination {
+        override val title = "Recaps"
     }
 
     @Serializable
@@ -462,6 +475,10 @@ val AppDestination.icon: ImageVector
 
             AppDestination.Statistics -> Icons.Filled.Insights
 
+            // The history glyph: a recap is a look back, and nothing else in the
+            // menu is drawn as one.
+            AppDestination.Recaps -> Icons.Filled.History
+
             AppDestination.Calendar -> Icons.Filled.CalendarMonth
 
             AppDestination.Notes -> Icons.AutoMirrored.Filled.Note
@@ -598,6 +615,7 @@ object DestinationKind {
     val menuEntries: List<AppDestination> =
         listOf(
             AppDestination.Statistics,
+            AppDestination.Recaps,
             AppDestination.Notes,
             AppDestination.AiChat,
             AppDestination.Proposals,

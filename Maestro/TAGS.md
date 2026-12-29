@@ -75,6 +75,7 @@ non-alphanumeric characters with `_`.
 | `MENU_PROJECTS_SECTION` | `menu_projects_section` | |
 | `MENU_PROPOSALS` | `menu_proposals` | |
 | `MENU_QUICK_SEARCH` | `menu_quick_search` | |
+| `MENU_RECAPS` | `menu_recaps` | |
 | `MENU_SEARCH` | `menu_search` | |
 | `MENU_SETTINGS` | `menu_settings` | |
 | `MENU_SHEET` | `menu_sheet` | |

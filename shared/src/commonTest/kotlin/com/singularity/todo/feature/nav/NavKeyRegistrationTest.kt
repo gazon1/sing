@@ -44,6 +44,7 @@ class NavKeyRegistrationTest {
         assertRoundTrips(AppDestination.AgendaGraph(AgendaStartRoute.Inbox))
         assertRoundTrips(AppDestination.AgendaGraph(AgendaStartRoute.Today))
         assertRoundTrips(AppDestination.Statistics)
+        assertRoundTrips(AppDestination.Recaps)
     }
 
     @Test

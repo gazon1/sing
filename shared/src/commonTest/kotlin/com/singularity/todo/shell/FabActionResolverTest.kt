@@ -368,6 +368,7 @@ class FabActionResolverTest {
             AppDestination.Settings,
             AppDestination.AiUsage,
             AppDestination.ProfileSwitcher,
+            AppDestination.Recaps,
             AppDestination.AttachAccount,
             AppDestination.ChangePassword,
             AppDestination.MagicLinkConfirm(),
@@ -442,6 +443,7 @@ class FabActionResolverTest {
             AppDestination.AiUsage,
             AppDestination.Settings,
             AppDestination.ProfileSwitcher,
+            AppDestination.Recaps,
             -> {
                 ExpectedFab.none("the screen reads or configures existing work rather than starting it")
             }

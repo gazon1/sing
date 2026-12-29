@@ -142,6 +142,10 @@ object AppMenu {
                 TestTags.MENU_STATISTICS
             }
 
+            AppDestination.Recaps -> {
+                TestTags.MENU_RECAPS
+            }
+
             AppDestination.Notes -> {
                 TestTags.MENU_NOTES
             }
