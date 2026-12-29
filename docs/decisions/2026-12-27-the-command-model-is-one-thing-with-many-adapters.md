@@ -134,6 +134,14 @@ compose) are all guesses about a fact the navigation already knows.
 > identity: the identity is the `CommandKey`, and two keys may carry the same
 > name. Every surface addresses the command by the key — see
 > `2026-12-28-the-keyboard-belongs-to-the-keymap-runtime.md`.
+>
+> **Amended 2026-12-29.** The flag `takesFocus` covers a command that opens a
+> modal surface and not only a command that opens a field. A sheet is a surface
+> of its own, and on the Desktop it is a window of its own that owns the focus
+> while it is up. The rule is the one the field already had — the command runs
+> first, and the palette hands nothing back — and the reason is the same too: a
+> hand-back would take the focus out of the surface the command had just
+> opened, or be refused by the window that holds it.
 
 **Nothing in `core/commands` knows what a command does.** A command's action is
 the closure the publisher gave it. The task commands are built in
@@ -194,16 +202,23 @@ captured control while it is still there, and to the shell's own menu button
 when it is not. A command that navigates hands nothing back — the destination's
 own policy (#3922) decides where the focus goes there.
 
-**A command that opens a field takes the focus for itself.** Some commands do
-not navigate and do not stay either: they open a field to type into. The task
-detail's title is text until it is tapped, and `task.title.edit` is the
-keyboard's way of the same tap — the title becomes a field and the caret goes
-into it. The focus there belongs to the command, so `CommandAction` carries a
-`takesFocus` flag, and the palette hands nothing back when it is set: a
-hand-back would move the focus to the control the palette was opened from and
-take the caret straight out of the field the command had just opened. The
-command runs first and the palette closes afterwards, because a palette that
-closed first would take the field's focus with it.
+**A command that opens a field or a modal surface takes the focus for
+itself.** Some commands do not navigate and do not stay either: they open a
+field to type into. The task detail's title is text until it is tapped, and
+`task.title.edit` is the keyboard's way of the same tap — the title becomes a
+field and the caret goes into it. The focus there belongs to the command, so
+`CommandAction` carries a `takesFocus` flag, and the palette hands nothing back
+when it is set: a hand-back would move the focus to the control the palette was
+opened from and take the caret straight out of the field the command had just
+opened. The command runs first and the palette closes afterwards, because a
+palette that closed first would take the field's focus with it.
+
+A sheet is the same case with a different shape: the commands that open the
+date sheet and the priority sheet open a surface of their own, and on the
+Desktop that surface is a window of its own that holds the focus while it is
+up. They take the focus for themselves for the same reason, and the hand-back
+that the field forbids would either be refused by that window or take the
+focus out of the sheet.
 
 Three details of that hand-back are decisions rather than implementation:
 
@@ -293,8 +308,8 @@ the focus back when it closes. The shell says that an overlay is up
   the palette restores the focus differently for them: a command that stays
   gives the focus back to the control the palette was opened from, and a
   command that navigates leaves the focus to the destination's own policy.
-- A command that opens a field is told apart from both: it takes the focus for
-  itself, and the palette gives it nothing back.
+- A command that opens a field or a modal surface is told apart from both: it
+  takes the focus for itself, and the palette gives it nothing back.
 - The focus the palette takes and gives back is owned by the shell
   (`FocusRestoreRegistry`), and it integrates with the primary-input policy
   (#3922) rather than replacing it: the palette asks for the focus of its own
