@@ -181,6 +181,11 @@ private fun testDataLayerModule(): Module =
         single { get<AppDatabase>().timeEntryDao() }
         single { get<AppDatabase>().proposalDao() }
         single { get<AppDatabase>().proposalItemDao() }
+        // The recaps: the table of the written recaps and the queries that read what happened
+        // inside a window. `FakeAppDatabase` implements both, and the production platform
+        // module binds both, so the mirror has to carry them too.
+        single { get<AppDatabase>().recapDao() }
+        single { get<AppDatabase>().recapActivityDao() }
         // Attachment annotations. `26316f2b` added the DAO and bound it in the production
         // `platformModule`, but not here — so `TestPlatformModuleParityTest` reported the
         // mirror as incomplete, and a graph resolving the annotation repository would throw

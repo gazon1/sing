@@ -283,6 +283,9 @@ internal val tablesWithoutABackupRow: Map<String, String> =
             "a proposal the AI made that the user has not accepted yet — a draft, not the account's data",
         "ai_proposal_item" to
             "a row of a proposal the AI made that the user has not accepted yet — a draft, not the account's data",
+        "recaps" to
+            "the summaries of closed periods — a recap is rebuilt from the tasks, the notes and the " +
+            "tracked time it is made of, and a second copy of the work would only disagree with the first",
     )
 
 // ── the reflection the two checks share ──────────────────────────────────────

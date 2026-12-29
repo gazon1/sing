@@ -57,6 +57,7 @@ import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.projects.data.ProjectsRepositoryImpl
 import com.singularity.todo.feature.proposals.data.AiProposalEntity
 import com.singularity.todo.feature.proposals.data.ProposalItemEntity
+import com.singularity.todo.feature.recap.data.RecapEntity
 import com.singularity.todo.feature.tags.TagsRepository
 import com.singularity.todo.feature.tags.data.TagGroupRepositoryImpl
 import com.singularity.todo.feature.tags.data.TagsRepositoryImpl
@@ -1740,6 +1741,13 @@ class ProfileResetReachesTheWholeProfileTest {
             "project_reminders" to { db.projectReminderDao().listAllForUser(uid.value).size },
             "projects" to { db.projectDao().listAllForUser(uid.value).size },
             "project_tag_groups" to { db.projectInheritedTagGroupDao().listAllForUser(uid.value).size },
+            "recaps" to {
+                db
+                    .recapDao()
+                    .watchAll(uid.value)
+                    .first()
+                    .size
+            },
             "saved_searches" to { db.savedSearchDao().listAllForUser(uid.value).size },
             "tag_groups" to { db.tagGroupDao().listAllForUser(uid.value).size },
             "tags" to { db.tagDao().listAllForUser(uid.value).size },
@@ -1874,6 +1882,25 @@ class ProfileResetReachesTheWholeProfileTest {
         seedProposals(uid)
         seedCalendar(uid)
         seedChat(uid)
+        seedRecaps(uid)
+    }
+
+    /** A recap of a closed period, so the reset has a row of the recaps to take. */
+    private suspend fun seedRecaps(uid: String) {
+        db.recapDao().upsert(
+            RecapEntity(
+                id = "recap-$uid",
+                userId = uid,
+                period = "day",
+                periodStart = 0L,
+                periodEnd = 86_400_000L,
+                generatedAt = 0L,
+                tasksCompleted = 1,
+                notesCreated = 0,
+                minutesTracked = 0,
+                highlights = "[]",
+            ),
+        )
     }
 
     private suspend fun seedChat(uid: String) {
@@ -2349,6 +2376,7 @@ class ProfileResetReachesTheWholeProfileTest {
                 calendarImportEventDao = db.calendarImportEventDao(),
                 calendarSyncTaskMapDao = db.calendarSyncTaskMapDao(),
                 googleEventShadowDao = db.googleEventShadowDao(),
+                recapDao = db.recapDao(),
                 chatConversationDao = db.chatConversationDao(),
                 chatMessageDao = db.chatMessageDao(),
                 profileCleanupObligationDao = db.profileCleanupObligationDao(),

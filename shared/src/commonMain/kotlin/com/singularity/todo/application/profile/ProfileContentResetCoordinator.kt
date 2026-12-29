@@ -27,6 +27,7 @@ import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.projects.domain.port.ProjectsRepository
 import com.singularity.todo.feature.proposals.data.ProposalDao
 import com.singularity.todo.feature.proposals.data.ProposalItemDao
+import com.singularity.todo.feature.recap.data.RecapDao
 import com.singularity.todo.feature.tags.TagsRepository
 import com.singularity.todo.feature.tags.domain.port.TagGroupRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskDraftKeys
@@ -60,6 +61,14 @@ data class ProfileResetDeps(
     val calendarImportEventDao: CalendarImportEventDao,
     val calendarSyncTaskMapDao: CalendarSyncTaskMapDao,
     val googleEventShadowDao: GoogleEventShadowDao,
+    /**
+     * The recaps of the profile.
+     *
+     * A recap is the profile's own record of what it did, so a profile that has
+     * just been reset must have none of them: a leftover recap would show the
+     * next flow a summary of work the profile no longer has.
+     */
+    val recapDao: RecapDao,
     val chatConversationDao: ChatConversationDao,
     val chatMessageDao: ChatMessageDao,
     /**
@@ -208,6 +217,7 @@ class ProfileContentResetCoordinator(
         deps.calendarImportEventDao.deleteAllForUser(uid.value)
         deps.calendarSyncTaskMapDao.clearAll(uid.value)
         deps.googleEventShadowDao.deleteAllForUser(uid.value)
+        deps.recapDao.deleteAllForUser(uid.value)
         // Messages carry a foreign key to conversations, so wipe them first.
         deps.chatMessageDao.deleteAllForUser(uid.value)
         deps.chatConversationDao.deleteAllForUser(uid.value)

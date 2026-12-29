@@ -51,6 +51,7 @@ object ProfileWipePlan {
             "project_reminders" to "projectReminderDao.deleteAllForUser",
             "projects" to "projectsRepository.deleteAllForUser",
             "project_tag_groups" to "projectsRepository.deleteAllForUser",
+            "recaps" to "recapDao.deleteAllForUser",
             "saved_searches" to "savedSearchDao.deleteAllForUser",
             "tag_groups" to "tagGroupRepository.deleteAllForUser",
             "tags" to "tagsRepository.deleteAllForUser",

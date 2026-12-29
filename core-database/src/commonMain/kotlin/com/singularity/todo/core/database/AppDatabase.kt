@@ -43,6 +43,9 @@ import com.singularity.todo.feature.proposals.data.AiProposalEntity
 import com.singularity.todo.feature.proposals.data.ProposalDao
 import com.singularity.todo.feature.proposals.data.ProposalItemDao
 import com.singularity.todo.feature.proposals.data.ProposalItemEntity
+import com.singularity.todo.feature.recap.data.RecapActivityDao
+import com.singularity.todo.feature.recap.data.RecapDao
+import com.singularity.todo.feature.recap.data.RecapEntity
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
 import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
 
@@ -58,7 +61,7 @@ import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
  * The tests now read this. A migration that forgot to bump the annotation still
  * fails them, which is the behaviour worth keeping.
  */
-const val SCHEMA_VERSION = 61
+const val SCHEMA_VERSION = 62
 
 /**
  * The oldest schema version this build can upgrade a database from.
@@ -114,6 +117,7 @@ const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5
         TimeEntryEntity::class,
         AiProposalEntity::class,
         ProposalItemEntity::class,
+        RecapEntity::class,
         SyncShadowEntity::class,
         CalendarSyncStateEntity::class,
         GoogleEventShadowEntity::class,
@@ -199,6 +203,9 @@ const val OLDEST_SUPPORTED_SCHEMA_VERSION = 5
         // legacy rows are carried forward unassigned rather than guessed at.
         // See Migration59To60.
         AutoMigration(from = 59, to = 60, spec = Migration59To60::class),
+        // 61 -> 62 adds the recaps table: one row per period that has been
+        // recapped. Room derives the table and its indices from the entity.
+        AutoMigration(from = 61, to = 62, spec = Migration61To62::class),
     ],
     exportSchema = true,
 )
@@ -269,6 +276,10 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun proposalDao(): ProposalDao
 
     abstract fun proposalItemDao(): ProposalItemDao
+
+    abstract fun recapDao(): RecapDao
+
+    abstract fun recapActivityDao(): RecapActivityDao
 
     abstract fun chatConversationDao(): ChatConversationDao
 
