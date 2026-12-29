@@ -3,26 +3,31 @@ change: desktop-app-commands-and-command-palette
 verdict: pass
 date: 2026-12-29
 pr: https://github.com/gazon1/sing/pull/4047
-reviewed: 162790df6216c257c12d2638d202f00c041c5d12
-documents: sha256:7fa204d94eba7c30fe847950d09fa561b9cbd74d4cf385c18568da14c177045c
+reviewed: bcaa0c7dfa92c4cb976b3fff1c37dd0f50f8a501
+documents: sha256:0b8552c1177bc2255ce7a2ebf1fa308a42dbc1599857ba1860a74c2e5646bce2
 ---
 
 ## What was reviewed
 
 This verdict re-issues the review of the change on the tree of
-`162790df6216c257c12d2638d202f00c041c5d12`, the code head of the branch. The
-previous verdict named `6a6cf81872a7155863b1fd1c75f45a7c1840d9a7`, which is
-several commits behind, and the contract of the change moved after it, so it
-said nothing about the code that is on the branch now. The commit that carries
-this verdict touches this file only; the code it speaks about is the code of
-the reviewed commit.
+`bcaa0c7dfa92c4cb976b3fff1c37dd0f50f8a501`. The previous verdict named
+`162790df6216c257c12d2638d202f00c041c5d12`, which is five commits behind, and
+two things moved after it: the contract of the change (`proposal.md` and the
+spec delta) and the sentence of `docs/architecture/desktop-commands.md` that
+describes when the palette gives the focus back. The commit that carries this
+verdict touches this file only; the code it speaks about is the code of the
+reviewed commit.
 
-The review was read-only. Five independent passes read the change, each with
+The review was read-only. Nine independent passes read the change, each with
 the same brief and each against the same contract: the first pass read the
 whole change, the two defects and the documents that describe them; the
 second, third and fourth passes read the follow-ups that answer the findings
-of the pass before; the fifth pass read the last follow-up and the code it
-rests on.
+of the pass before; the fifth pass ended with a pass, and the sixth found a
+blocking defect in the wait of the scheduling test; the seventh, eighth and
+ninth passes read the follow-ups that answer the findings of the pass before.
+Each pass read the contract as it stood at that tree — the contract itself
+moved while the review went on, and a verdict that names a digest of the
+contract is a verdict about the contract of that tree.
 
 No pass changed the repository and no pass ran Gradle: the machine was loaded,
 so the review says nothing about the test run. The test run is a separate fact
@@ -45,11 +50,12 @@ and the app's own `TimeZoneProvider` — through the project's
 through the coordinator's own `TaskDetailIntent.Domain.SetSchedule`, and no
 second time source was introduced.
 
-**The palette handed the focus back under a sheet it had opened.** The two
-commands that open a modal surface own the focus while the surface is up, so
-they declare `takesFocus`: the palette runs such a command before it closes
-and hands nothing back. `navigates` was not faked to get the same effect, and
-the commands that do not own the focus — and a palette dismissed without a
+**The palette handed the focus back under a sheet it had opened.** The three
+commands that open a field or a sheet own the focus while that surface is up,
+so they declare `takesFocus`: `task.title.edit`, `task.schedule.open` and
+`task.priority.open`. The palette runs such a command before it closes and
+hands nothing back. `navigates` was not faked to get the same effect, and the
+commands that do not own the focus — and a palette dismissed without a
 command — still get the focus restored.
 
 ## What the review checked
@@ -67,14 +73,37 @@ command — still get the focus restored.
   adapter hands over a command id, the fallback of the focus is the menu
   button of the shell and not the content of the screen, and the menu rows
   the proposal names are the rows the window menu shows.
+- The rule of the hand-back is stated once and is the rule the code follows:
+  the focus goes back to the captured control when the palette is dismissed
+  or when the command that ran neither took the focus for itself nor
+  navigated.
 
 ## Findings
 
 The fourth pass returned one blocking finding — the wait of the scheduling
 test ran on the harness's virtual clock, so it could pass or fail on the
 virtual clock rather than on the write — and three items about the documents.
-The last follow-up answers all four: the wait runs on a real dispatcher now,
+The next follow-up answers all four: the wait runs on a real dispatcher now,
 and the three sentences of the documents say what the code says.
+
+The seventh pass returned a pass with two items to fix and two niceties: the
+proposal named the navigation but not the command that takes the focus for
+itself, the requirement REQ-CMD-005 said "without navigating" where it had to
+say "without running a command that takes the focus for itself and without
+navigating", and the table of the shortcuts had no column for the focus. The
+follow-up answered all of them.
+
+The eighth pass returned a pass with one item to fix and one nicety: the
+sentence of the hand-back in `docs/architecture/desktop-commands.md` said that
+a command that leaves the person on the same screen gives the focus back,
+which is wrong for the commands that open a field or a sheet — they stay on
+the same screen and take the focus for themselves — and the order of the two
+exceptions in the proposal could be read as ambiguous for a command that both
+takes the focus and navigates. The last follow-up answers the item: the
+sentence now reads "a command that neither takes the focus for itself nor
+navigates", which is what `runPaletteCommand` does. The order of the two
+exceptions in the proposal is left as it is: the focus exception is already
+named first, which is the precedence the code has.
 
 No blocking finding remains. What is left is a nicety:
 
@@ -95,5 +124,7 @@ order the function returns them.
 ## Verdict
 
 Pass. The two defects are fixed without a change of the command model, the
-new tests reproduce them, the documents say what the code says, and the one
-finding that is left is a wording of a failure message.
+new tests reproduce them, the documents say what the code says, and the two
+items that are left are a wording of a failure message and the order of the two
+exceptions in the proposal — the second of which the review read as
+acceptable and left as it is.
