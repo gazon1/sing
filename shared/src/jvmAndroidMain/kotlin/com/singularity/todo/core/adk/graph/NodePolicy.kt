@@ -109,6 +109,11 @@ internal data class NodeRetry(
  *
  * The budget is finite, it is written down here and in the ADR, and the layers multiply into
  * it rather than into each other without limit.
+ *
+ * The transport's own budget is ADK's, and the app does not configure it: the number of
+ * retries it allows is declared once, in `AdkRetryingModel`, and it is proven over the wire
+ * in `AdkRuntimeTest` (three HTTP attempts per model call). The node budget above is the
+ * app's own, and `NodePolicyTest` is where it is checked.
  */
 internal data class NodePolicies(
     /** The policy of a node that reads and changes nothing. */

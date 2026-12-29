@@ -91,6 +91,14 @@ The layers multiply into a number, and the number is finite:
 | transport attempts per model call | 3 — the call and the two retries the transport allows |
 | **transport attempts in one run** | **6** |
 
+The two halves of the budget are owned by two different layers, and each is
+checked where it lives. The node's budget is the app's own policy, and
+`NodePolicyTest` is where it is checked. The transport's budget is ADK's, and the
+app does not configure it: the number of retries it allows is declared once, in
+`AdkRetryingModel`, and `AdkRuntimeTest` proves it over the wire by counting the
+HTTP requests a failing endpoint receives. The six is therefore a number the
+code produces, and not a number a test repeats.
+
 The budget does not grow with the number of nodes: only the node that asks the
 model retries, and only the transport retries under it.
 

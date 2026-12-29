@@ -1,6 +1,7 @@
 package com.singularity.todo.core.adk.graph
 
 import com.google.adk.kt.workflow.NodeTimeoutException
+import com.singularity.todo.core.adk.AdkRetryingModel
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -21,6 +22,13 @@ import kotlin.time.Duration
  *
  * The budget is written down as well, because an unbounded retry is a failure that only shows
  * up when the endpoint is down and the user's battery is empty.
+ *
+ * ## The two halves of the budget
+ *
+ * The budget has two halves, and they are checked apart. The node's own budget is the app's
+ * policy, and it is checked here. The transport's budget is ADK's -- the app does not configure
+ * it: the number of retries it allows is declared once, in `AdkRetryingModel`, and it is proven
+ * over the wire in `AdkRuntimeTest`, which counts the HTTP requests a failing endpoint gets.
  */
 @Tag("fast")
 class NodePolicyTest {
@@ -28,7 +36,12 @@ class NodePolicyTest {
 
     @Test
     fun `every attempt of every node is bounded in time`() {
-        listOf(policies.readOnly, policies.model, policies.proposal, policies.sideEffecting).forEach { policy ->
+        listOf(
+            policies.readOnly,
+            policies.model,
+            policies.proposal,
+            policies.sideEffecting,
+        ).forEach { policy ->
             assertTrue(
                 policy.timeout > Duration.ZERO,
                 "a node's attempt is bounded: ${policy.timeout}",
@@ -76,20 +89,26 @@ class NodePolicyTest {
     }
 
     @Test
-    fun `the attempt budget of a run is finite and does not multiply without limit`() {
+    fun `the node that asks the model spends at most two attempts`() {
         val nodeAttempts = requireNotNull(policies.model.retry).maxAttempts
-        val transportAttempts = 3
 
         assertEquals(
             2,
             nodeAttempts,
             "the node asks the model at most twice: one try and one retry",
         )
+        assertNull(policies.proposal.retry, "the proposal node adds no attempts of its own")
+    }
+
+    @Test
+    fun `the transport attempts of one run are counted from the transport's own budget`() {
+        val nodeAttempts = requireNotNull(policies.model.retry).maxAttempts
+        val transportAttempts = AdkRetryingModel.TRANSPORT_RETRIES + 1
+
         assertEquals(
             6,
             nodeAttempts * transportAttempts,
             "the most transport attempts one run may spend",
         )
-        assertNull(policies.proposal.retry, "the proposal node adds no attempts of its own")
     }
 }

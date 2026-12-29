@@ -92,8 +92,11 @@ again are:
 | report | 30 s | yes |
 
 One run asks the model at most twice, and the transport tries each call at
-most three times: six transport attempts at most, and no more. The reasoning
-is in ADR
+most three times: six transport attempts at most, and no more. The two halves
+of that budget live in two places: the node's own budget is the app's policy
+(`core/adk/graph/NodePolicy.kt`), and the transport's budget is ADK's — the app
+declares it once, in `core/adk/AdkRetryingModel.kt`, and it is proven over the
+wire in `AdkRuntimeTest`. The reasoning is in ADR
 `2026-12-28-a-node-of-a-workflow-is-bounded-and-only-safe-nodes-are-tried-again.md`.
 
 ## Where the code is
