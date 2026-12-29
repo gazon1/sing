@@ -376,9 +376,9 @@ the availability is asked again before the typed path runs anything.
 
 #### Scenario: A command runs with the payload its key names
 
-- **Given** a command that takes a date
-- **When** it is run with a date
-- **Then** its handler receives that date
+- **Given** a command that takes the day it schedules for
+- **When** it is run with that day
+- **Then** its handler receives that day
 
 #### Scenario: Two commands with the same name are two commands
 
