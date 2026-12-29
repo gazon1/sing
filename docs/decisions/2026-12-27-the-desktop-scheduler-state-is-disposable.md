@@ -125,15 +125,23 @@ disposable, because it was never persisted.
    execution for any background job — the guarantee is at-least-once, and the sync
    engine's own idempotency rules are what make that safe.
 
-4. **Rollback / downgrade.** The scheduler tables are not Room entities, so an older
-   build opens the same database file, validates the same identity hash and ignores
-   the extra tables. **Downgrading the application does not break the application.**
-   What it does is leave the scheduler rows behind: the old build has no scheduler
-   and cannot act on them, so they are inert rather than lost, and rolling forward
-   again finds them again under the backend's own schema version. The accepted
-   consequence is written down rather than papered over: after a downgrade the
-   pending work does not run on the old build, and a roll-forward may execute a task
-   whose trigger has passed — at-least-once, and bounded by the trigger.
+4. **Rollback / downgrade.** The scheduler tables are not Room entities, so a build
+   whose Room schema is the one this cutover leaves untouched opens the same database
+   file, validates the same identity hash and ignores the extra tables.
+   **Downgrading the application does not break the application.** What it does is
+   leave the scheduler rows behind: the old build has no scheduler and cannot act on
+   them, so they are inert rather than lost, and rolling forward again finds them
+   again under the backend's own schema version. The accepted consequence is written
+   down rather than papered over: after a downgrade the pending work does not run on
+   the old build, and a roll-forward may execute a task whose trigger has passed —
+   at-least-once, and bounded by the trigger.
+
+   The scope of that promise is the schema of the application, and it is the schema of
+   the application that this cutover does not touch: the exported schemas under
+   `core-database/schemas/` are unchanged by it, so the identity hash of the file is
+   the one the released build wrote. A build with a *different* Room schema version is
+   refused by Room's own identity-hash rule — a rule of Room's that every schema change
+   of the application carries, scheduler or not.
 
 5. **The application's migrations must stay additive.** The backend's contract
    prohibits a destructive all-tables Room migration, and so does this application:
@@ -240,15 +248,43 @@ over the pre-states a real machine can be in when the new build starts.
 
 | # | The database the new build opens | What the new build does | Evidence |
 |---|---|---|---|
-| 1 | A file written by the last released desktop build: the application's own tables, no `kmp_*` table | The backend creates its seven tables and its schema row (version 4) in the same file. The application's schema and its identity hash do not change, so the application's own migrations are untouched | `KmpWorkManagerBackgroundWorkSchedulerTest.theArmedScheduleSurvivesTheSchedulerThatArmedIt`; the exported application schemas under `core-database/schemas/` are unchanged by this change |
+| 1 | A file written by the last released desktop build: the application's own tables, no `kmp_*` table | The backend creates its seven tables and its schema row (version 4) in the same file. The application's schema and its identity hash do not change, so the application's own migrations are untouched | `KmpWorkManagerBackgroundWorkSchedulerTest.theArmedScheduleSurvivesTheSchedulerThatArmedIt`; `DesktopSchedulerDatabaseCompatibilityTest.theSchedulerTablesDoNotDisturbTheApplicationSchemaOrItsData` — the version and the identity hash of the file are the same after the scheduler wrote its tables, and the application opens the file again and reads its own data; the exported application schemas under `core-database/schemas/` are unchanged by this change, and the released desktop tags (`v0.3.0`, `v0.3.1`, `v0.4.0`) all carry that very schema version |
 | 2 | No file at all (a first start) | The same as row 1, from empty | The same test, on a fresh file |
 | 3 | A file with scheduler tables but no `kmp_work_schema` row — not reachable from any released build, only from a hand-edited file | The backend **fails closed** (`StorageUnavailableException`): it does not recreate over durable work | The library's own contract (`SchedulerSchema.initialize`), which the adapter reports as `background_job.backend_unavailable` rather than swallowing |
-| 4 | A file the new build has written, then the application is downgraded to the old build | The old build opens the same file, validates its own identity hash and ignores the extra tables: the application still opens and still works. The pending work does **not** run on the old build — it has no scheduler | Decision point 4; the old build's Room schema does not mention the scheduler tables |
+| 4 | A file the new build has written, then the application is downgraded to the old build | A build whose Room schema is unchanged by this cutover opens the same file, validates its own identity hash and ignores the extra tables: the application still opens and still works. The pending work does **not** run on the old build — it has no scheduler | Decision point 4; `DesktopSchedulerDatabaseCompatibilityTest.theSchedulerTablesDoNotDisturbTheApplicationSchemaOrItsData` — the extra tables are not the application's own and the application opens the file and reads its data over them |
 | 5 | A file the new build has written, then the application is rolled forward again | The backend finds its schema row at version 4, adopts nothing, and finds the armed chain still there | `KmpWorkManagerBackgroundWorkSchedulerTest.theArmedScheduleSurvivesTheSchedulerThatArmedIt` |
 | 6 | The same file, opened by a second process (the desktop runs the tool server beside the GUI) | The second engine is **refused** the ownership lease (`DurableOwnershipException`), reports it, and schedules nothing. The first owner keeps the scheduler | `KmpWorkManagerBackgroundWorkSchedulerTest.aSecondSchedulerOverTheSameDatabaseIsRefusedTheOwnership` |
 | 7 | A file carrying the *library's own* legacy table `scheduled_tasks` (the JDBC db-scheduler of the library, task name `kmp-work`) | The library adopts those rows in its own format. Sing never had that table — its old scheduler was in-process — so the adoption path is a no-op here | `SchedulerSchema.migrateFrom` of v4.2.1; the absence of `scheduled_tasks` in the application's own schema exports |
 | 8 | A file the new build has written, then the application is closed normally | The scheduler is closed on the way out, the ownership lease is released, and the next start takes the ownership at once instead of waiting for the lease to expire | `KmpWorkManagerBackgroundWorkSchedulerTest.theSchedulerReleasesTheOwnershipOnClose`; `installBackgroundSchedulerShutdownHook` in the desktop entry point |
 | 9 | A file the new build has written, then the process is killed outright | The lease is left to expire (eight seconds), the next start is refused the ownership while the lease is valid, and takes it once the lease has expired — the fence is what makes the crash recoverable, and the window is bounded and expected | `KmpWorkManagerBackgroundWorkSchedulerTest.aSecondSchedulerOverTheSameDatabaseIsRefusedTheOwnership`; `KmpWorkManagerBackgroundWorkSchedulerTest.aNewOwnerTakesOverAfterTheOwnerCrashed` |
+
+### What the matrix proves, and what it cannot
+
+The rows are pre-states, and each one is answered by a test that opens a real file with
+the real backend over it — not by an assertion about the library's contract. The two
+rows that are about the *file* rather than about the scheduler are answered by
+`DesktopSchedulerDatabaseCompatibilityTest`, which plants the exported schema of the
+application in a file, lets the application open it, lets the scheduler write its tables
+into it, and reads the file back: the version of the file, the identity hash Room wrote
+in it, the rows of the application, and the tables of the scheduler. The application's own
+migration is in the picture as well — a file of an older release is migrated by the
+application's own chain, and the scheduler's tables land in the migrated file without
+being part of that chain.
+
+The schema the test plants is the schema of the *released* desktop build, and that is a
+fact about the tags rather than an assumption: `v0.3.0`, `v0.3.1` and `v0.4.0` all carry
+`SCHEMA_VERSION = 61`, which is the version the head declares and the one this cutover
+leaves untouched. The file of the last release is therefore the file of that schema, and
+the exported schema under `core-database/schemas/` is what Room itself wrote for it.
+
+What no test does is execute a *released* desktop build against such a file. The suite
+has no old binary to run, and building one would be a project of its own. The two facts
+that stand in for it are the ones above: the exported schemas of the application are
+unchanged by this cutover — so the identity hash of the file is the one the released
+build wrote — and a build that knows only the application's schema opens a file that
+carries the scheduler's tables and reads its own data over them, which is what the test
+shows. That a released build's own migrations are unaffected follows from the schemas
+being unchanged.
 
 ## Rationale
 
