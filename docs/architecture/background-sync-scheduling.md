@@ -211,6 +211,11 @@ exactly one of them.
 - `cancelPush` cancels the push and nothing else.
 - `cancelPeriodic` cancels the polling and leaves a pending push alone.
 
+Both directions are read off the published backend over a file-backed database, and not
+off the calls a fake scheduler received (`SyncLifecycleAgainstTheDurableBackendTest`):
+cancelling the polling leaves the push running to the end, and cancelling the push stops
+the work it carries and leaves the polling armed under the very same registration.
+
 That last one is what the two identities bought. While the desktop addressed one job id
 for all four verbs, the runner's cancellation of the polling — the scope went away, or the
 user turned auto-sync off — also removed the pending sign-in push, and the sync cycle the

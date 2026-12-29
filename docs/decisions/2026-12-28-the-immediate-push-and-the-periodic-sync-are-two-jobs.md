@@ -64,6 +64,12 @@ day done — that changes the identity of the work without saying what the two i
    polling leaves a pending push alone, and cancelling the push leaves the armed polling
    alone.
 
+   Both directions are measured against the published backend over a file-backed database
+   (`SyncLifecycleAgainstTheDurableBackendTest`), and not against the calls a fake
+   scheduler received: cancelling the polling leaves the push running to the end, and
+   cancelling the push stops the work it carries and leaves the polling armed under the
+   very same registration.
+
 3. **The identity is the same on both platforms; the mechanism is not.** Android
    registers the one-shot under `SyncOutboxWorker.WORK_NAME` and the polling under
    `SyncOutboxWorker.PERIODIC_WORK_NAME`; the desktop registers the push under

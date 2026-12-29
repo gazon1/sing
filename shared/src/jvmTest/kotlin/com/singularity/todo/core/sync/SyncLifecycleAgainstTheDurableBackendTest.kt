@@ -33,6 +33,7 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue
 import kotlin.time.Duration
 import kotlin.time.Instant
@@ -288,6 +289,118 @@ class SyncLifecycleAgainstTheDurableBackendTest {
             )
         }
 
+    /**
+     * The cancellation of the polling leaves the push alone.
+     *
+     * This is the first direction of the independence the two identities promise, and it
+     * is the direction the desktop actually takes in production: the runner cancels the
+     * polling when the user turns the automatic sync off, and the bridge cancels the push
+     * when the session goes away. The two are separate resources, so the cancellation of
+     * one must not reach the other.
+     *
+     * The proof is the state of the backend and the fate of the work: the push is held
+     * still by the test, the polling is cancelled, and the push is neither cancelled nor
+     * stopped — it runs to the end afterwards.
+     */
+    @Test
+    fun turningAutoSyncOffCancelsThePollingAndNotThePush() =
+        runBlocking {
+            val world = world(autoSyncEnabled = true, blocking = true)
+
+            world.auth.set(signedIn())
+
+            // The push is running: the cycle it carries is held still by the test.
+            awaitCycles(world, atLeast = 1)
+            // The polling is armed beside it.
+            awaitArmedChain(world)
+
+            // The user turns the automatic sync off: the runner cancels the polling.
+            world.state.setAutoSyncEnabled(world.scope, false)
+            awaitCancelledChain(world)
+
+            // The push is not the polling: the cancellation of the polling left it where
+            // it was, and the work it carries was not stopped.
+            val immediate =
+                world.rows().firstOrNull { it.id == IMMEDIATE_ID }
+                    ?: error("the push is not registered any more: ${world.rows()}")
+            assertNotEquals(
+                TaskState.Kind.CANCELLED,
+                immediate.state.kind,
+                "the cancellation of the polling cancelled the push: ${world.rows()}",
+            )
+            assertEquals(
+                0,
+                world.repository.cancelledCycles,
+                "the cancellation of the polling cancelled the work of the push",
+            )
+            assertEquals(
+                0,
+                world.repository.completedCycles,
+                "the push ended before it was released: ${world.rows()}",
+            )
+
+            // And the push runs to the end: it was not stopped by anything but the test.
+            world.repository.releaseTheCycle()
+            awaitCompletedCycles(world, atLeast = 1)
+            assertEquals(
+                1,
+                world.repository.completedCycles,
+                "the push did not run after the polling was cancelled: ${world.rows()}",
+            )
+        }
+
+    /**
+     * The cancellation of the push leaves the polling alone.
+     *
+     * The other direction, and the one the shared identity broke: the bridge cancels the
+     * push when the session goes away, and with one identity that cancellation took the
+     * polling with it — and the polling the runner had armed was never armed again.
+     *
+     * The cancellation here is the real verb of the production path — the session is not
+     * changed, because a session that goes away takes the scope with it and the polling
+     * would be cancelled anyway: this asks the scheduler the one question the split is
+     * about, which is whether the two identities are really two resources.
+     *
+     * The proof is again the state of the backend and the fate of the work: the push is
+     * cancelled while it runs — the cancellation reaches the work itself — and the
+     * polling is still armed, under the very same registration.
+     */
+    @Test
+    fun cancellingThePushLeavesThePollingArmed() =
+        runBlocking {
+            val world = world(autoSyncEnabled = true, blocking = true)
+
+            world.auth.set(signedIn())
+
+            // The push is running and the polling is armed beside it.
+            awaitCycles(world, atLeast = 1)
+            val chain = awaitArmedChain(world).single()
+
+            // The push is cancelled while it runs.
+            world.workScheduler.cancelPush()
+
+            // The cancellation reached the work itself: it was stopped, not finished.
+            awaitCancelledCycles(world, atLeast = 1)
+            assertEquals(
+                0,
+                world.repository.completedCycles,
+                "the cancelled push ran to the end: ${world.rows()}",
+            )
+
+            // And the polling is where it was: armed, under the same registration.
+            val armed = world.armedChains()
+            assertEquals(
+                1,
+                armed.size,
+                "the cancellation of the push took the polling with it: ${world.chainRows()}",
+            )
+            assertEquals(
+                chain.id,
+                armed.single().id,
+                "the polling was re-armed by the cancellation of the push: ${world.chainRows()}",
+            )
+        }
+
     // ─── The world the tests run in ──────────────────────────────────────────
 
     /**
@@ -372,6 +485,7 @@ class SyncLifecycleAgainstTheDurableBackendTest {
             scope = syncScope,
             bridge = bridge,
             runner = runner,
+            workScheduler = workScheduler,
         ).also { worlds += it }
     }
 
@@ -384,6 +498,8 @@ class SyncLifecycleAgainstTheDurableBackendTest {
         val scope: SyncScope,
         val bridge: SyncAuthBridge,
         val runner: SyncRunner,
+        /** The production scheduler the bridge and the runner drive. */
+        val workScheduler: JvmSyncWorkScheduler,
     ) {
         /** Every registration the backend holds for either sync identity. */
         suspend fun rows(): List<QueriedTask> =
@@ -412,6 +528,10 @@ class SyncLifecycleAgainstTheDurableBackendTest {
         var completedCycles = 0
             private set
 
+        /** The cycles that were cancelled while they ran. */
+        var cancelledCycles = 0
+            private set
+
         /** Lets the cycle finish. */
         fun releaseTheCycle() {
             release.complete(Unit)
@@ -419,9 +539,21 @@ class SyncLifecycleAgainstTheDurableBackendTest {
 
         override suspend fun syncOnce(): SyncOutcome {
             syncOnceCallCount++
-            release.await()
-            completedCycles++
-            return syncOnceResult.getOrThrow()
+            var finished = false
+            try {
+                release.await()
+                finished = true
+                completedCycles++
+                return syncOnceResult.getOrThrow()
+            } finally {
+                // The cycle was stopped while it ran: the work was cancelled rather
+                // than failed. The cancellation itself is not caught here — it travels
+                // on to the caller, which is what makes the caller see a cancelled
+                // cycle and not a failed one.
+                if (!finished) {
+                    cancelledCycles++
+                }
+            }
         }
     }
     // ─── Waiting for the state, never for a second ───────────────────────────
@@ -478,6 +610,16 @@ class SyncLifecycleAgainstTheDurableBackendTest {
             }
             immediate
         }
+
+    /** Waits until [atLeast] cycles were cancelled while they ran. */
+    private suspend fun awaitCancelledCycles(
+        world: World,
+        atLeast: Int,
+    ) = withTimeout(RUN_TIMEOUT) {
+        while (world.repository.cancelledCycles < atLeast) {
+            delay(POLL_MILLIS)
+        }
+    }
 
     private fun signedIn() = Session.SignedIn(UserId(OWNER), "owner@example.com", "access", "refresh")
 
