@@ -7,8 +7,19 @@ import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.test.fakes.FakeClock
+import dev.brewkits.kmpworkmanager.backend.BackendLogger
+import dev.brewkits.kmpworkmanager.backend.BackendResult
+import dev.brewkits.kmpworkmanager.backend.BackendRuntime
+import dev.brewkits.kmpworkmanager.backend.BackendTaskQuery
+import dev.brewkits.kmpworkmanager.backend.BackendTaskRequest
+import dev.brewkits.kmpworkmanager.background.domain.Constraints
+import dev.brewkits.kmpworkmanager.background.domain.ExistingPolicy
 import dev.brewkits.kmpworkmanager.background.domain.TaskState
+import dev.brewkits.kmpworkmanager.background.domain.TaskTrigger
+import dev.brewkits.kmpworkmanager.background.domain.Worker
+import dev.brewkits.kmpworkmanager.background.domain.WorkerFactory
 import dev.brewkits.kmpworkmanager.background.domain.kind
+import dev.brewkits.kmpworkmanager.jvm.durable.DurableJvmBackend
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -971,6 +982,48 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         }
 
     @Test
+    fun aRegistrationOfABuildThatPredatesTheGenerationIsDisposedOfAndNeverRuns() =
+        runBlocking {
+            // A registration that carries no generation — the id of a build that predates
+            // the generation, and a payload of a build that predates it too — cannot
+            // prove that its chain is the current one: the chain it belonged to was
+            // replaced long ago, by a build that is not this one. Such a registration may
+            // neither do the work nor arm a successor, and the state it lives in is
+            // exactly the state a desktop can meet when it is upgraded over its own
+            // database.
+            //
+            // The registration is planted with the backend's own API and not with the
+            // adapter's: the adapter cannot write an id or a payload of that shape, and
+            // the shape is the thing under test.
+            val fixture = newFixture()
+            val job = TestJob("sync-push")
+            val planted = plantRegistrationWithoutAGeneration(fixture.database(), job.id)
+
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            // The first question the scheduler asks the backend opens it — and the
+            // recovery that goes with the opening is what disposes of the old chain.
+            assertEquals(
+                TaskState.Kind.ENQUEUED,
+                planted,
+                "the registration of the old build was not armed in the first place",
+            )
+            val rows = scheduler.registrationsOf(job.id)
+            val old = rows.single { it.id == LEGACY_ID }
+            assertEquals(
+                TaskState.Kind.CANCELLED,
+                old.state.kind,
+                "the registration of the old build is still armed: $rows",
+            )
+            assertEquals(0, job.runs.get(), "the registration of the old build did the work")
+            assertEquals(
+                1,
+                rows.size,
+                "the chain of the old build armed a successor: $rows",
+            )
+        }
+
+    @Test
     fun theCurrentChainArmsItsSuccessor() =
         runBlocking {
             // The other half of the veto: the chain that *is* the current one continues
@@ -1784,6 +1837,62 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         override fun all(): List<BackgroundJob> = jobs
     }
 
+    /**
+     * Plants a registration of a build that predates the generation.
+     *
+     * The registration is written with the backend's own API, in the shape a build from
+     * before the generation wrote it: an id that carries no generation, and a payload
+     * that carries no generation either. The adapter has no way to write that shape —
+     * and the shape is the state the adapter has to survive.
+     *
+     * The registration is due far in the future, so that the engine that plants it does
+     * not claim it before the scheduler takes the database over: what is under test is
+     * what the scheduler does with the registration it finds, not who runs it first.
+     */
+    private suspend fun plantRegistrationWithoutAGeneration(
+        database: AppDatabase,
+        jobId: String,
+    ): TaskState.Kind {
+        val runtime =
+            BackendRuntime.create(
+                backend = DurableJvmBackend(database = database),
+                workerFactory =
+                    object : WorkerFactory {
+                        override fun createWorker(workerClassName: String): Worker? = null
+
+                        override fun supportedWorkerKeys(): Set<String> = emptySet()
+                    },
+                logger = BackendLogger { _, _, _, _ -> },
+                scope = newScope(),
+            )
+        try {
+            val planted =
+                runtime.operations.enqueue(
+                    BackendTaskRequest(
+                        id = LEGACY_ID,
+                        trigger = TaskTrigger.Exact(LEGACY_DUE),
+                        workerKey = jobId,
+                        inputJson = LEGACY_PAYLOAD,
+                        constraints = Constraints(),
+                        tags = setOf(LEGACY_TAG),
+                        policy = ExistingPolicy.KEEP,
+                    ),
+                )
+            assertTrue(planted is BackendResult.Success, "the registration was not planted: $planted")
+            val rows = runtime.operations.queryTasks(BackendTaskQuery(workerKeys = setOf(jobId)))
+            assertTrue(rows is BackendResult.Success, "the planted registration is not there: $rows")
+            val armed = rows.value.single { it.id == LEGACY_ID }
+            assertEquals(
+                TaskState.Kind.ENQUEUED,
+                armed.state.kind,
+                "the planted registration is not armed: $armed",
+            )
+            return armed.state.kind
+        } finally {
+            runtime.close()
+        }
+    }
+
     private companion object {
         /** How long a test waits for the engine to pick the work up. */
         val RUN_TIMEOUT: Duration = Duration.parse("30s")
@@ -1819,6 +1928,18 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
 
         /** The id of the immediate run of the `sync-push` job. */
         const val IMMEDIATE_ID: String = "bg-sync-push@ondemand@0@first"
+
+        /** The id of a registration of a build that predates the generation. */
+        const val LEGACY_ID: String = "bg-sync-push@d3:0@4102444800000"
+
+        /** The tag of the schedule that registration was armed with. */
+        const val LEGACY_TAG: String = "d3:0"
+
+        /** The moment that registration was due at: far enough that no engine claims it. */
+        const val LEGACY_DUE: Long = 4102444800000L
+
+        /** The payload of that registration: a schedule, a boundary and no generation. */
+        const val LEGACY_PAYLOAD: String = "daily:3:0|4102444800000"
 
         /** The states a registration does not leave any more. */
         val TERMINAL_STATES: Set<TaskState.Kind> =
