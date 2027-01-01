@@ -129,11 +129,11 @@ class SyncLifecycleAgainstTheDurableBackendTest {
         runBlocking {
             val world = world(autoSyncEnabled = true)
             world.auth.set(signedIn())
-            awaitArmedChain(world)
+            val chain = awaitArmedChain(world).first()
 
             world.auth.set(Session.SignedOut)
 
-            awaitCancelledChain(world)
+            awaitCancelledChain(world, chain)
             assertTrue(
                 world.armedChains().isEmpty(),
                 "a signed-out device kept a periodic chain: ${world.chainRows()}",
@@ -146,11 +146,11 @@ class SyncLifecycleAgainstTheDurableBackendTest {
             listOf(Session.Anonymous(UserId.generate()), Session.Loading).forEach { session ->
                 val world = world(autoSyncEnabled = true)
                 world.auth.set(signedIn())
-                awaitArmedChain(world)
+                val chain = awaitArmedChain(world).first()
 
                 world.auth.set(session)
 
-                awaitCancelledChain(world)
+                awaitCancelledChain(world, chain)
                 assertTrue(
                     world.armedChains().isEmpty(),
                     "$session kept a periodic chain armed: ${world.chainRows()}",
@@ -163,11 +163,11 @@ class SyncLifecycleAgainstTheDurableBackendTest {
         runBlocking {
             val world = world(autoSyncEnabled = true)
             world.auth.set(signedIn())
-            awaitArmedChain(world)
+            val chain = awaitArmedChain(world).first()
 
             world.state.setAutoSyncEnabled(world.scope, false)
 
-            awaitCancelledChain(world)
+            awaitCancelledChain(world, chain)
             assertTrue(
                 world.armedChains().isEmpty(),
                 "auto-sync was turned off and the periodic chain stayed armed: ${world.chainRows()}",
@@ -182,7 +182,7 @@ class SyncLifecycleAgainstTheDurableBackendTest {
             val first = awaitArmedChain(world).single()
 
             world.auth.set(Session.SignedOut)
-            awaitCancelledChain(world)
+            awaitCancelledChain(world, first)
 
             world.auth.set(signedIn())
             val second = awaitArmedChain(world).single()
@@ -205,9 +205,9 @@ class SyncLifecycleAgainstTheDurableBackendTest {
 
             repeat(3) {
                 world.auth.set(signedIn())
-                awaitArmedChain(world)
+                val chain = awaitArmedChain(world).first()
                 world.auth.set(Session.SignedOut)
-                awaitCancelledChain(world)
+                awaitCancelledChain(world, chain)
             }
             world.auth.set(signedIn())
             awaitArmedChain(world)
@@ -312,11 +312,11 @@ class SyncLifecycleAgainstTheDurableBackendTest {
             // The push is running: the cycle it carries is held still by the test.
             awaitCycles(world, atLeast = 1)
             // The polling is armed beside it.
-            awaitArmedChain(world)
+            val chain = awaitArmedChain(world).first()
 
             // The user turns the automatic sync off: the runner cancels the polling.
             world.state.setAutoSyncEnabled(world.scope, false)
-            awaitCancelledChain(world)
+            awaitCancelledChain(world, chain)
 
             // The push is not the polling: the cancellation of the polling left it where
             // it was, and the work it carries was not stopped.
@@ -592,13 +592,20 @@ class SyncLifecycleAgainstTheDurableBackendTest {
      *
      * "Nothing is armed" is proved by the state of the registration that was: a
      * registration the backend cancelled is in a state it does not leave.
+     *
+     * The registration is named, and not "any registration that was cancelled": a test
+     * that waits for a cancellation an earlier step already caused observes a state of
+     * the past and moves on while the cancellation it is waiting for is still on its
+     * way — and the next step then races the one it did not wait for.
      */
-    private suspend fun awaitCancelledChain(world: World) =
-        withTimeout(RUN_TIMEOUT) {
-            while (world.chainRows().none { it.state.kind == TaskState.Kind.CANCELLED }) {
-                delay(POLL_MILLIS)
-            }
+    private suspend fun awaitCancelledChain(
+        world: World,
+        chain: QueriedTask,
+    ) = withTimeout(RUN_TIMEOUT) {
+        while (world.chainRows().none { it.id == chain.id && it.state.kind == TaskState.Kind.CANCELLED }) {
+            delay(POLL_MILLIS)
         }
+    }
 
     /** Waits until the immediate run is registered, and answers it. */
     private suspend fun awaitImmediateRegistration(world: World): QueriedTask =
