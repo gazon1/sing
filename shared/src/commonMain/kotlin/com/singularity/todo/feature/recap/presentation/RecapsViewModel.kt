@@ -177,6 +177,13 @@ class RecapsViewModel(
                 generatingFlow.value = true
                 try {
                     val failure = ensureRecaps(period).exceptionOrNull()
+                    if (failure != null) {
+                        // The failure is reported while the turn is still ours. The
+                        // report does not wait for anything — the port says so —
+                        // so it cannot be lost to a cancellation: a failure that is
+                        // not reported is a failure nobody hears about.
+                        crashReporter.report(failure, RECAPS_FAILED)
+                    }
                     currentFlow.value = currentRecap(period).getOrNull()
                     failure
                 } finally {
@@ -188,10 +195,9 @@ class RecapsViewModel(
                 }
             }
         if (failure != null) {
-            // The failure is reported after the lock is given back: the report may
-            // wait for the screen, and a screen that waits must not hold the write
-            // of the next period back.
-            crashReporter.report(failure, RECAPS_FAILED)
+            // The event is handed on after the lock is given back: handing it on
+            // waits for the screen, and a screen that waits must not hold the
+            // write of the next period back.
             val cause = failure.message ?: failure::class.simpleName.orEmpty()
             emit(RecapsUiEvent.ShowError("The recaps could not be written: " + cause))
         }

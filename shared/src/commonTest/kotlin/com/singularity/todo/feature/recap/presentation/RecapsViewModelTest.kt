@@ -166,6 +166,37 @@ class RecapsViewModelTest {
         }
 
     /**
+     * A failure that happened is a failure that is reported.
+     *
+     * The write of a period fails, and the write is then cancelled while it
+     * reads the running period. The failure happened before the cancellation,
+     * so it has to be reported: a failure that is swallowed is a failure that
+     * nobody hears about, and the screen says that nothing is wrong.
+     */
+    @Test
+    fun `a failure is reported even when the write is cancelled afterwards`() =
+        runTest {
+            val reporter = RecordingCrashReportingPort()
+            repository.failNextSave = true
+            // The facts of the closed period are read and the write of it fails;
+            // the facts of the running period are read afterwards, and that read
+            // is the one the cancellation catches.
+            activity.waits = true
+            activity.waitsFromCall = 1
+            val vm = createVm(reporter)
+            runCurrent()
+
+            vm.onIntent(RecapsIntent.SelectPeriod(RecapPeriod.Week))
+            runCurrent()
+            runCurrent()
+
+            assertTrue(
+                reporter.reports.isNotEmpty(),
+                "the failure of the write was reported before the write was cancelled",
+            )
+        }
+
+    /**
      * The write that is cancelled has to put the flag of the generation down.
      *
      * The write of a period is dropped when the user reads another period, and
@@ -370,6 +401,9 @@ private class FakeRecapActivitySource : RecapActivitySource {
     /** Whether every call waits, or only the first one does. */
     var onlyFirstCallWaits: Boolean = false
 
+    /** The call the waiting starts at — the calls before it go through. */
+    var waitsFromCall: Int? = null
+
     /** How many times the facts were asked for. */
     var callCount: Int = 0
         private set
@@ -386,7 +420,11 @@ private class FakeRecapActivitySource : RecapActivitySource {
         inFlight++
         maxInFlight = maxOf(maxInFlight, inFlight)
         try {
-            if (waits && !(onlyFirstCallWaits && index > 0)) {
+            val waitsHere =
+                waits &&
+                    !(onlyFirstCallWaits && index > 0) &&
+                    (waitsFromCall == null || index >= waitsFromCall!!)
+            if (waitsHere) {
                 gates.getOrPut(index) { CompletableDeferred() }.await()
             }
             return RecapActivity(
