@@ -132,6 +132,7 @@ tasks.register<Test>("syncDatabaseTest") {
     inputs.file(rootProject.file("docs/sync-server-integration-test.sql")).withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.upToDateWhen { false }
     outputs.doNotCacheIf("Requires a running database for every invocation") { true }
+    reports.junitXml.required.set(true)
     testLogging { events("passed", "failed", "skipped") }
     afterSuite(
         KotlinClosure2<TestDescriptor, TestResult, Unit>({ suite, result ->

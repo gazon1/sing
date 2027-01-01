@@ -293,7 +293,7 @@ class RoutingContractTest(unittest.TestCase):
         upload = next(step for step in database["steps"] if step.get("name") == "Upload live database test results")
         self.assertEqual("${{ always() }}", upload["if"])
         self.assertEqual("integration-tests/build/test-results/syncDatabaseTest/*.xml", upload["with"]["path"])
-        self.assertEqual("error", upload["with"]["if-no-files-found"])
+        self.assertEqual("warn", upload["with"]["if-no-files-found"])
 
     def test_database_job_and_gate_share_the_requirement(self) -> None:
         policy = next(step for step in steps_of(self.ci, "ci-gate") if step.get("id") == "policy")

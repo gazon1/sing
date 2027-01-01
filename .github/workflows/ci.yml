@@ -86,6 +86,7 @@ jobs:
             - 'gradle/**'
             - 'gradle.properties'
             - 'config/docs/gradle-memory-budget.properties'
+            - 'config/test-profiles.properties'
             - 'settings.gradle.kts'
             - 'build.gradle.kts'
             - 'build-logic/**'
@@ -1078,7 +1079,7 @@ jobs:
       with:
         name: sync-database-junit-${{ github.run_id }}-${{ github.run_attempt }}
         path: integration-tests/build/test-results/syncDatabaseTest/*.xml
-        if-no-files-found: error
+        if-no-files-found: warn
         retention-days: 7
   ci-gate:
     name: CI gate

@@ -52,6 +52,7 @@ filters: Mapping<String, Listing<String>> = new {
     "gradle/**"
     "gradle.properties"
     "config/docs/gradle-memory-budget.properties"
+    "config/test-profiles.properties"
     "settings.gradle.kts"
     "build.gradle.kts"
     "build-logic/**"

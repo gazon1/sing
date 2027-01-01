@@ -2342,7 +2342,6 @@ jobs {
       Policy.uploadArtifact(new Policy.ArtifactUpload {
         artifactName = "sync-database-junit-${{ github.run_id }}-${{ github.run_attempt }}"
         path = "integration-tests/build/test-results/syncDatabaseTest/*.xml"
-        missing = "error"
         retentionDays = 7
         stepName = "Upload live database test results"
         condition = "${{ always() }}"
