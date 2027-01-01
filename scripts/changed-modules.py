@@ -733,7 +733,7 @@ class ModuleChecks(dict):
         """The modules that have a detekt verdict, in name order."""
         return sorted(
             name for name, checks in dict.items(self)
-            if any(check.endswith(':detekt') for check in checks)
+            if f':{name}:detekt' in checks
         )
 
     def all_modules(self) -> list[str]:
