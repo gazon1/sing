@@ -42,6 +42,6 @@ class RecapRepositoryImpl(private val dao: RecapDao, private val currentUser: Pr
     override suspend fun save(recap: Recap): Result<Unit> =
         runCatchingCancellable {
             val userId = currentUser.scopedUserId.value
-            dao.upsert(recap.toEntity(userId.value))
+            dao.insert(recap.toEntity(userId.value))
         }
 }

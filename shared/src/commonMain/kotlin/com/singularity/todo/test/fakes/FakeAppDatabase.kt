@@ -5469,8 +5469,8 @@ private class FakeChatMessageDao(
  * The recaps of a user — one row per period that has been recapped.
  *
  * The same shape as the Room table: the unique key is `(user_id, period,
- * period_start)`, so a second recap of the same period replaces the first
- * rather than sitting next to it.
+ * period_start)`, so a second recap of the same period is refused rather than
+ * sitting next to the first.
  */
 private class FakeRecapDao(private val store: MutableStateFlow<Map<String, RecapEntity>>) : RecapDao {
     override fun watchAll(userId: String): Flow<List<RecapEntity>> =
@@ -5489,15 +5489,23 @@ private class FakeRecapDao(private val store: MutableStateFlow<Map<String, Recap
             it.userId == userId && it.period == period && it.periodStart == periodStart
         }
 
-    override suspend fun upsert(entity: RecapEntity) {
+    override suspend fun insert(entity: RecapEntity) {
         store.update { rows ->
-            val samePeriod =
+            val sameKey =
                 rows.values.filter {
-                    it.userId == entity.userId &&
-                        it.period == entity.period &&
-                        it.periodStart == entity.periodStart
+                    it.id == entity.id ||
+                        (
+                            it.userId == entity.userId &&
+                                it.period == entity.period &&
+                                it.periodStart == entity.periodStart
+                        )
                 }
-            (rows - samePeriod.map { it.id }.toSet()) + (entity.id to entity)
+            if (sameKey.isNotEmpty()) {
+                // The Room table refuses the write: the unique index says that
+                // a period holds one recap, and the refusal is the index's own.
+                error("UNIQUE constraint failed: recaps.user_id, recaps.period, recaps.period_start")
+            }
+            rows + (entity.id to entity)
         }
     }
 

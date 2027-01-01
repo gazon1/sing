@@ -4,9 +4,9 @@ import androidx.room3.ColumnInfo
 import androidx.room3.Dao
 import androidx.room3.Entity
 import androidx.room3.Index
+import androidx.room3.Insert
 import androidx.room3.PrimaryKey
 import androidx.room3.Query
-import androidx.room3.Upsert
 import kotlinx.coroutines.flow.Flow
 
 /**
@@ -72,8 +72,16 @@ interface RecapDao {
         periodStart: Long,
     ): RecapEntity?
 
-    @Upsert
-    suspend fun upsert(entity: RecapEntity)
+    /**
+     * Writes the recap of one period.
+     *
+     * The write is refused when the period already has one: the unique index
+     * on `(user_id, period, period_start)` says so, and the refusal is the
+     * index's own. A recap of a closed period is a record of that period, so
+     * a write that comes second does not rewrite the one that came first.
+     */
+    @Insert
+    suspend fun insert(entity: RecapEntity)
 
     /** Drops every recap of the user — used when a profile is erased. */
     @Query("DELETE FROM recaps WHERE user_id = :userId")

@@ -337,7 +337,7 @@ class RecapQueryTest {
     @Test
     fun `a recap of a period is read back`() =
         runTest {
-            db.recapDao().upsert(recap("r1"))
+            db.recapDao().insert(recap("r1"))
 
             val found = db.recapDao().find(USER_ID, "day", start)
 
@@ -348,7 +348,7 @@ class RecapQueryTest {
     @Test
     fun `a period without a recap is not there`() =
         runTest {
-            db.recapDao().upsert(recap("r1"))
+            db.recapDao().insert(recap("r1"))
 
             assertNull(db.recapDao().find(USER_ID, "day", start + 86_400_000L))
         }
@@ -356,11 +356,11 @@ class RecapQueryTest {
     @Test
     fun `one period holds one recap, whoever writes it`() =
         runTest {
-            db.recapDao().upsert(recap("r1"))
+            db.recapDao().insert(recap("r1"))
 
             val failure =
                 assertFailsWith<Exception> {
-                    db.recapDao().upsert(recap("r2"))
+                    db.recapDao().insert(recap("r2"))
                 }
 
             assertTrue(
@@ -372,8 +372,8 @@ class RecapQueryTest {
     @Test
     fun `the recaps of one profile are not the recaps of another`() =
         runTest {
-            db.recapDao().upsert(recap("r1"))
-            db.recapDao().upsert(recap("r2", userId = OTHER_USER_ID))
+            db.recapDao().insert(recap("r1"))
+            db.recapDao().insert(recap("r2", userId = OTHER_USER_ID))
 
             assertEquals(
                 listOf("r1"),
@@ -388,8 +388,8 @@ class RecapQueryTest {
     @Test
     fun `the erase of a profile takes its recaps with it`() =
         runTest {
-            db.recapDao().upsert(recap("r1"))
-            db.recapDao().upsert(recap("r2", userId = OTHER_USER_ID))
+            db.recapDao().insert(recap("r1"))
+            db.recapDao().insert(recap("r2", userId = OTHER_USER_ID))
 
             val erased = db.recapDao().deleteAllForUser(USER_ID)
 

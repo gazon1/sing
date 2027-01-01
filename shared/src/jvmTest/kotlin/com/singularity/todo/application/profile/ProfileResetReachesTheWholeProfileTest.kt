@@ -1887,7 +1887,7 @@ class ProfileResetReachesTheWholeProfileTest {
 
     /** A recap of a closed period, so the reset has a row of the recaps to take. */
     private suspend fun seedRecaps(uid: String) {
-        db.recapDao().upsert(
+        db.recapDao().insert(
             RecapEntity(
                 id = "recap-$uid",
                 userId = uid,
