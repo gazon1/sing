@@ -6,6 +6,11 @@ import "../lib/CiPathFilters.pkl" as CiPathFilters
 
 name = "CI"
 
+// Unknown classification still requires live verification. The job and the
+// aggregate use the same decision so a skipped required job fails the gate.
+local syncDatabaseRequired =
+  "${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || needs.changes.outputs.sync_database != 'false') }}"
+
 // `dev` is the integration/default branch and `main` is production. Both are
 // protected: the required status checks are `CI gate` (this workflow's aggregate
 // job) and `easement` (the easement workflow's job), with strict and
@@ -1167,7 +1172,7 @@ jobs {
       // coverage job is where the measurement belongs.
       new {
         name = "Run the sync contract and ingress tests"
-        `if` = "needs.changes.outputs.sync_database == 'true' || needs.changes.outputs.build == 'true'"
+        `if` = "needs.changes.outputs.sync_database != 'false' || needs.changes.outputs.build == 'true'"
         run = "./gw :sync-proto:jvmTest :sync-proto:testAndroidHostTest :sync-ingress:test -Pcoverage.enabled=false"
       }
       new {
@@ -2324,7 +2329,7 @@ jobs {
   ["sync-database"] {
     name = "Sync database"
     needs { "changes" }
-    `if` = "${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || needs.changes.outputs.sync_database == 'true' || needs.changes.outputs.build == 'true') }}"
+    `if` = syncDatabaseRequired
     `runs-on` = "ubuntu-24.04"
     `timeout-minutes` = 35
     steps {
@@ -2332,11 +2337,12 @@ jobs {
       Policy.setupJvmGradleWithKey("${{ secrets.GRADLE_ENCRYPTION_KEY }}")
       new {
         name = "Run SQL, PostgreSQL and PostgREST sync tests"
-        run = "bash scripts/test-sync-database.sh"
+        run = "./gw :integration-tests:syncDatabaseTest -Pcoverage.enabled=false"
       }
       Policy.uploadArtifact(new Policy.ArtifactUpload {
         artifactName = "sync-database-junit-${{ github.run_id }}-${{ github.run_attempt }}"
-        path = "sync-integration/build/test-results/**/*.xml"
+        path = "integration-tests/build/test-results/syncDatabaseTest/*.xml"
+        missing = "error"
         retentionDays = 7
         stepName = "Upload live database test results"
         condition = "${{ always() }}"
@@ -2454,7 +2460,7 @@ jobs {
           ["BASE"] = "${{ github.event.pull_request.base.ref }}"
           ["REF"] = "${{ github.ref }}"
           ["BUILD"] = "${{ needs.changes.outputs.build }}"
-          ["SYNC_DATABASE"] = "${{ needs.changes.outputs.sync_database }}"
+          ["SYNC_DATABASE_REQUIRED"] = syncDatabaseRequired
         }
         run =
 """
@@ -2479,15 +2485,11 @@ jobs {
                   if [ "${BUILD:-false}" != "true" ]; then
                     skips="${skips},toolchain"
                   fi
-                  if [ "${BUILD:-}" = "false" ] && [ "${SYNC_DATABASE:-}" = "false" ]; then
-                    skips="${skips},sync-database"
-                  fi
-                  echo "allowed_skips=${skips}" >> "$GITHUB_OUTPUT"
                   ;;
                 main)
                   # The release pull request proves everything but the fast lane.
                   # The title check runs here too, and is not a skip either.
-                  echo "allowed_skips=quick,toolchain" >> "$GITHUB_OUTPUT"
+                  skips="quick,toolchain"
                   ;;
                 *)
                   echo "::error::unexpected pull_request base '${BASE:-<missing>}'"
@@ -2501,13 +2503,13 @@ jobs {
                   # The integration push: the four lanes below may not be skipped.
                   # There is no pull request on a push, so there is no title
                   # to lint: the title lane is skipped here, and only here.
-                  echo "allowed_skips=quick,detekt,toolchain,pr-title,sync-database" >> "$GITHUB_OUTPUT"
+                  skips="quick,detekt,toolchain,pr-title"
                   ;;
                 refs/heads/main)
                   # The release-critical post-merge gate for the exact final
                   # SHA: none of static, tests, concurrency or android may be
                   # skipped.
-                  echo "allowed_skips=quick,detekt,toolchain,pr-title,sync-database" >> "$GITHUB_OUTPUT"
+                  skips="quick,detekt,toolchain,pr-title"
                   ;;
                 *)
                   echo "::error::unexpected push ref '${REF:-<missing>}'"
@@ -2517,13 +2519,17 @@ jobs {
               ;;
             schedule|workflow_dispatch)
               # No pull request, no title: the title lane is skipped here too.
-              echo "allowed_skips=quick,toolchain,pr-title,sync-database" >> "$GITHUB_OUTPUT"
+              skips="quick,toolchain,pr-title"
               ;;
             *)
               echo "::error::unsupported event '${EVENT:-<missing>}'"
               exit 1
               ;;
           esac
+          if [ "${SYNC_DATABASE_REQUIRED:-}" = "false" ]; then
+            skips="${skips},sync-database"
+          fi
+          echo "allowed_skips=${skips}" >> "$GITHUB_OUTPUT"
 
           """
       }

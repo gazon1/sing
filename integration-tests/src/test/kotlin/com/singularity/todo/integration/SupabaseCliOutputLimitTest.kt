@@ -6,7 +6,9 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.writeText
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
@@ -30,17 +32,36 @@ class SupabaseCliOutputLimitTest {
     @Test
     fun `the CLI failure keeps its diagnostics without printing connection credentials`() {
         val script = tempDir.resolve("refuse-migration.sh")
-        script.writeText("#!/bin/sh\necho \"migration refused: \$*\" >&2\nexit 1\n")
+        val url = "postgresql://test-user:encoded%40password@localhost:1/none"
+        val jwt = "synthetic-jwt-secret"
+        script.writeText("#!/bin/sh\necho \"migration refused: \$*\" >&2\necho 'encoded@password $jwt'\nexit 23\n")
         script.toFile().setExecutable(true)
-        val url = "postgresql://test-user:synthetic-migration-password@localhost:1/none"
 
+        val result = SupabaseCli(script, secrets = SecretRedactor(jwt)).migrationUpAllowingFailure(url, tempDir)
+
+        assertEquals(23, result.exitCode)
+        assertTrue(result.output.contains("migration refused"))
+        for (secret in listOf(url, "encoded%40password", "encoded@password", jwt)) {
+            assertFalse(result.toString().contains(secret))
+        }
+    }
+
+    @Test
+    fun `diagnostic redaction covers causes and suppressed failures`() {
+        val url = "postgresql://localhost:1/none?password=encoded%40password"
+        val cause = IllegalArgumentException("invalid endpoint: $url")
         val failure =
-            assertFailsWith<IllegalStateException> {
-                SupabaseCli(script).migrationUp(url, tempDir)
+            IllegalStateException("output reader failed", cause).apply {
+                addSuppressed(IllegalStateException("underlying error: encoded@password"))
             }
 
-        assertTrue(failure.message.orEmpty().contains("migration refused"))
-        assertTrue(!failure.message.orEmpty().contains("synthetic-migration-password"))
+        val diagnostic = SecretRedactor().withDatabaseUrl(url).diagnostic(failure).stackTraceToString()
+        assertTrue(diagnostic.contains("output reader failed"))
+        assertTrue(diagnostic.contains("invalid endpoint"))
+        assertTrue(diagnostic.contains("underlying error"))
+        assertFalse(diagnostic.contains(url))
+        assertFalse(diagnostic.contains("encoded@password"))
+        assertFalse(diagnostic.contains("encoded%40password"))
     }
 
     @Test

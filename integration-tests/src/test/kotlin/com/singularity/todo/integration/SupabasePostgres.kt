@@ -1,107 +1,107 @@
 package com.singularity.todo.integration
 
+import org.slf4j.Logger
+import org.slf4j.helpers.NOPLogger
 import org.testcontainers.containers.GenericContainer
 import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.utility.DockerImageName
+import org.testcontainers.utility.MountableFile
+import java.nio.file.Path
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.ResultSet
 import java.time.Duration
+import java.util.UUID
 
-/**
- * The PostgreSQL the migrations are applied to.
- *
- * The image is the one the project's infrastructure pins
- * (`supabase/postgres:15.8.1.085`): the migrations this repository ships run
- * against a Supabase database, so they are checked against a Supabase
- * database and not against a plain `postgres:` image that has no `auth`
- * schema, no `storage` schema and no `auth.uid()`.
- *
- * The image is pinned by tag, and the tag is the whole pin: there is no
- * `latest` here, and there is none in the infrastructure either.
- */
-class SupabasePostgres(override val password: String = PASSWORD, internal val jwtSecret: String = JWT_SECRET) :
-    GenericContainer<SupabasePostgres>(DockerImageName.parse(IMAGE)),
-    PostgresContainer {
+/** The pinned database image initializes the auth and storage schemas. */
+internal class SupabasePostgres :
+    GenericContainer<SupabasePostgres>(DockerImageName.parse("supabase/postgres:15.8.1.085")) {
+    val password: String = UUID.randomUUID().toString()
+    val jwtSecret: String = UUID.randomUUID().toString() + UUID.randomUUID()
+    val redactor = SecretRedactor(password, jwtSecret)
+
     init {
         withExposedPorts(PORT)
-        withEnv("POSTGRES_USER", CONTAINER_USER)
+        withEnv("POSTGRES_USER", SUPERUSER)
         withEnv("POSTGRES_PASSWORD", password)
         withEnv("POSTGRES_DB", DATABASE)
         withEnv("JWT_SECRET", jwtSecret)
-        // The port is the readiness signal, and the connection is checked by
-        // the caller: the image runs an init phase that opens a socket before
-        // the database is ready to answer a query, and a socket that is open is
-        // not the same fact as a database that answers.
-        waitingFor(Wait.forListeningPort()).withStartupTimeout(Duration.ofMinutes(5))
+        waitingFor(Wait.forSuccessfulCommand(READY)).withStartupTimeout(Duration.ofMinutes(5))
     }
 
-    /** The JDBC URL of the running container. */
-    override fun jdbcUrl(): String = "jdbc:postgresql://$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable"
+    // Testcontainers prints unfiltered container output on startup failure.
+    override fun logger(): Logger = NOPLogger.NOP_LOGGER
 
-    /** Everything the container printed — the diagnosis when it fails. */
-    override fun diagnostics(): String =
+    fun jdbcUrl(): String = "jdbc:postgresql://$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable&connectTimeout=5"
+
+    fun cliUrl(): String = "postgresql://$USER:$password@$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable"
+
+    fun serviceUrl(role: String): String = "postgresql://$role:$password@$ALIAS:$PORT/$DATABASE"
+
+    fun executeSql(
+        script: Path,
+        currentSchema: Boolean,
+    ) {
+        val name = script.fileName.toString()
         try {
-            logs.replace(password, "[redacted]").replace(jwtSecret, "[redacted]")
+            copyFileToContainer(MountableFile.forHostPath(script), "$WORK/$name")
+            if (!currentSchema) {
+                copyFileToContainer(
+                    MountableFile.forHostPath(Migrations.repositoryRoot.resolve(Migrations.MIGRATIONS_DIRECTORY)),
+                    "$WORK/${Migrations.MIGRATIONS_DIRECTORY}",
+                )
+            }
+            val result =
+                execInContainer(
+                    "sh",
+                    "-ec",
+                    RUN_SQL,
+                    "sync-sql",
+                    if (currentSchema) "-vmigrated=1" else "-vstandalone=1",
+                    "-f",
+                    name,
+                )
+            check(result.exitCode == 0) {
+                "psql exited with ${result.exitCode}\n${result.stdout}\n${result.stderr}"
+            }
         } catch (failure: Exception) {
-            "the container's log could not be read: $failure"
+            throw IllegalStateException("SQL scenario $name failed", redactor.diagnostic(failure))
         }
-
-    /** The URL the Supabase CLI takes. It speaks PostgreSQL, not JDBC. */
-    override fun cliUrl(): String =
-        "postgresql://$USER:$password@$host:${getMappedPort(PORT)}/$DATABASE?sslmode=disable"
-
-    override fun start() {
-        super.start()
     }
-
-    override fun stop() {
-        super.stop()
-    }
-
-    /**
-     * Whether the container is still running.
-     *
-     * The name is not the one Testcontainers uses, because the JVM sees
-     * `isRunning()` as a method and this class has to implement an
-     * interface — a property and a method of the same name would be two
-     * different things to the compiler.
-     */
-    override fun isAlive(): Boolean = isRunning()
 
     companion object {
-        /** The image the project's infrastructure pins. */
-        const val IMAGE = "supabase/postgres:15.8.1.085"
-
-        /**
-         * The role the image initialises itself with.
-         *
-         * The image's own init script connects as `supabase_admin`, and it
-         * fails to start if that role does not exist — the container exits
-         * with code 2 and the reason is in its log. The role the suite
-         * connects with afterwards is [USER]; the role the image starts as
-         * is a property of the image, not a choice of the suite.
-         */
-        const val CONTAINER_USER = "supabase_admin"
-
         const val USER = "postgres"
-        const val PASSWORD = "postgres"
-        const val DATABASE = "postgres"
-        const val JWT_SECRET = "sb-secret"
-
-        /**
-         * The superuser of this image.
-         *
-         * The image creates `supabase_storage_admin` as the owner of
-         * `storage.buckets` — and gives it no password, so nobody can connect
-         * as it. The superuser, on the other hand, has the password the image
-         * was started with, and a superuser may change a table it does not
-         * own. So the column is added as [SUPERUSER]: the same effect as the
-         * owner would have had, and a connection that can be made.
-         */
         const val SUPERUSER = "supabase_admin"
+        const val ALIAS = "sync-db"
 
+        private const val DATABASE = "postgres"
         private const val PORT = 5432
+        private const val WORK = "/tmp/sync-sql"
+        private const val READY =
+            "export PGPASSWORD=\$POSTGRES_PASSWORD PGCONNECT_TIMEOUT=2; " +
+                "psql -X -h 127.0.0.1 -U postgres -d postgres -Atc \"select " +
+                "to_regclass('storage.buckets') is not null and to_regprocedure('auth.uid()') is not null and " +
+                "to_regprocedure('extensions.grant_pg_cron_access()') is not null\" | grep -qx t"
+        private const val RUN_SQL =
+            "cd /tmp/sync-sql; export PGPASSWORD=\$POSTGRES_PASSWORD; " +
+                "export PGOPTIONS='-c statement_timeout=60s -c lock_timeout=20s'; " +
+                "exec psql -X -U supabase_admin -d postgres -v ON_ERROR_STOP=1 " +
+                "-v \"dblink_connstr=host=/var/run/postgresql dbname=postgres user=supabase_admin " +
+                "password=\$POSTGRES_PASSWORD\" \"\$@\""
+    }
+}
+
+internal fun GenericContainer<*>.startSafely(redactor: SecretRedactor) {
+    try {
+        start()
+    } catch (failure: Exception) {
+        val diagnostics =
+            try {
+                redactor(logs.takeLast(32_768))
+            } catch (unavailable: Exception) {
+                redactor(unavailable.toString())
+            }
+        throw IllegalStateException("Could not start $dockerImageName:\n$diagnostics", redactor.diagnostic(failure))
     }
 }
 
@@ -113,9 +113,9 @@ class SupabasePostgres(override val password: String = PASSWORD, internal val jw
  * than as JDBC boilerplate: `scalar` for a single value, `rows` for a list,
  * `execute` for a statement that changes something.
  */
-class Database(container: PostgresContainer, private val user: String = SupabasePostgres.USER) {
-    private val url = container.jdbcUrl()
-    private val password = container.password
+class Database internal constructor(private val url: String, private val user: String, private val password: String) {
+    internal constructor(container: SupabasePostgres, user: String = SupabasePostgres.USER) :
+        this(container.jdbcUrl(), user, container.password)
 
     fun connect(): Connection = DriverManager.getConnection(url, user, password)
 

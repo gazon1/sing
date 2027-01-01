@@ -203,36 +203,25 @@ docker exec supabase-db psql -U postgres -d postgres -tAc \
 Из корня этого репозитория запустите:
 
 ```bash
-bash scripts/test-sync-database.sh
+./gw :integration-tests:syncDatabaseTest -Pcoverage.enabled=false
 ```
 
-Набор поднимает временный Supabase PostgreSQL, GoTrue v2.186.0 и PostgREST v14.8.
-GoTrue применяет штатные миграции auth, включая поддержку JWT claims в `auth.uid()`.
-База запускается тем же кодом, что и тесты миграций. Версии образа PostgreSQL 15
-и Supabase CLI закреплены в таблице выше. CLI применяет полную цепочку перед запуском `docs/sync-server-integration-test.sql`
-и сценариев из `infra/supabase/tests/`. Тест обновления legacy-профиля
-использует отдельный чистый контейнер, чтобы создать строку в старой схеме.
-Проверка перехода на ревизии документов также использует отдельный контейнер.
-Она создаёт историю и кэш через прежний RPC, применяет миграцию и проверяет replay.
-Сценарии на `dblink` открывают отдельные соединения с той же временной базой.
-В конце они закрывают соединения и удаляют расширение, если установили его сами.
+Gradle запускает один JUnit-набор. Хранилище корневого контекста JUnit владеет
+временными PostgreSQL, GoTrue и PostgREST. Для каждого прогона создаются своя
+Docker-сеть, случайные пароль и ключ JWT. GoTrue применяет миграции auth,
+а Supabase CLI применяет и сверяет полную цепочку миграций приложения.
 
-Для прогона нужны локальный Docker и JDK 21 или новее. Контейнеры создаются
-заново при каждом запуске, используют тестовые данные и удаляются после
-прогона. Пароль базы и ключ подписи JWT генерируются для каждого запуска.
-JDBC-соединения `postgres` и `supabase_admin` получают пароль запущенного
-контейнера. Runner передаёт реквизиты транспортным тестам через окружение
-дочернего Gradle-процесса. Статус каждого SQL-файла печатается в журнале.
-Тесты двух транспортов
-(`:sync-integration:integrationTest` и `:sync-integration:postgrestIntegrationTest`)
-используют ту же базу. HTML-отчёты лежат в `sync-integration/build/reports/tests/`.
-CI загружает JUnit XML из `sync-integration/build/test-results/`.
-Только SQL можно проверить командой
-`./gw :integration-tests:syncSqlTest -Pcoverage.enabled=false`.
+SQL через `psql`, JDBC и настоящий PostgREST проверяют одну базу. Скрипты
+из `infra/supabase/tests/upgrades/` объявляют исходную схему в каталоге
+`SyncSqlRegressionTest` и получают отдельные контейнеры. Скрипты с `dblink`
+открывают дополнительные соединения с той же тестовой базой.
 
-В CI задание `Sync database` входит в обязательный `CI gate` для PR в
-`main` и для PR в `dev`, которые меняют синхронизацию, SQL или сборку.
-Гейт миграций и статические проверки работают отдельно.
+Для запуска нужны Docker и JDK 21. Gradle оставляет HTML-отчёт в
+`integration-tests/build/reports/tests/syncDatabaseTest/` и JUnit XML в
+`integration-tests/build/test-results/syncDatabaseTest/`. CI загружает XML
+после прогона, включая падения. Пропуск обязательной проверки виден в
+`CI gate`. `Sync database` требуется для PR в `main` и для затронутых PR в
+`dev`, включая случаи с неизвестным результатом классификации.
 
 ## Приложение — на этот стек
 

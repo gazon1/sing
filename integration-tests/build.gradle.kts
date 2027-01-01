@@ -1,3 +1,4 @@
+import org.gradle.kotlin.dsl.KotlinClosure2
 import java.util.Properties
 
 plugins {
@@ -47,6 +48,16 @@ dependencies {
     testImplementation(libs.testcontainers)
     // The PostgreSQL JDBC driver — the connection that reads the result.
     testImplementation(libs.postgresql.jdbc)
+
+    testImplementation(project(":shared"))
+    testImplementation(project(":core-database"))
+    testImplementation(project(":sync-ingress"))
+    testImplementation(project(":sync-proto"))
+    testImplementation(libs.sync.contract)
+    testImplementation(libs.sync.engine)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.ktor.server.test.host)
+    testImplementation(libs.ktor.client.cio)
 }
 
 // ── The heap of this module's test JVM ─────────────────────────────────────
@@ -104,27 +115,34 @@ tasks.withType<Test>().configureEach {
 }
 
 tasks.named<Test>("test") {
-    useJUnitPlatform { excludeTags("sync-sql") }
+    useJUnitPlatform { excludeTags("sync-database") }
 }
 
-tasks.register<Test>("syncSqlTest") {
+tasks.register<Test>("syncDatabaseTest") {
     group = "verification"
-    description = "Runs sync RPC and SQL regression scenarios on the pinned Supabase image."
+    description = "Verifies sync SQL, JDBC and PostgREST against one disposable Supabase environment."
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
-    useJUnitPlatform { includeTags("sync-sql") }
+    useJUnitPlatform { includeTags("sync-database") }
+    systemProperty("junit.jupiter.execution.parallel.enabled", true)
+    systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")
+    systemProperty("junit.jupiter.execution.parallel.config.strategy", "fixed")
+    systemProperty("junit.jupiter.execution.parallel.config.fixed.parallelism", 4)
     inputs.dir(rootProject.file("infra/supabase/tests")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(rootProject.file("docs/sync-server-integration-test.sql")).withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.upToDateWhen { false }
     outputs.doNotCacheIf("Requires a running database for every invocation") { true }
     testLogging { events("passed", "failed", "skipped") }
-}
-
-// A standalone runner keeps the database alive across the two Gradle Test tasks.
-tasks.register<Sync>("prepareSyncDatabaseRunner") {
-    into(layout.buildDirectory.dir("sync-database-runner"))
-    from(sourceSets["test"].output) { into("classes") }
-    from(configurations["testRuntimeClasspath"]) { into("lib") }
+    afterSuite(
+        KotlinClosure2<TestDescriptor, TestResult, Unit>({ suite, result ->
+            if (suite.parent == null && result.resultType != TestResult.ResultType.FAILURE) {
+                check(result.successfulTestCount >= 29 && result.skippedTestCount == 0L) {
+                    "Expected the complete sync database suite (at least 29 passing cases, no skips); " +
+                        "got ${result.successfulTestCount} passes and ${result.skippedTestCount} skips."
+                }
+            }
+        }),
+    )
 }
 
 detekt {

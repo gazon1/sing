@@ -10,7 +10,7 @@
 -- Run from the repository root against the local Supabase database:
 --
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
---     -f infra/supabase/tests/2026-12-16-profile-migration-regression.sql
+--     -f infra/supabase/tests/upgrades/2026-12-16-profile-migration-regression.sql
 
 \set ON_ERROR_STOP on
 

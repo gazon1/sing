@@ -1043,8 +1043,3 @@ tasks.withType<Test>().configureEach {
     // the fetching runs with the suite — for the same reason.
     dependsOn(verifySupabaseCliFetching)
 }
-
-tasks.named<Sync>("prepareSyncDatabaseRunner") {
-    dependsOn(downloadSupabaseCli, verifySupabaseCliDownload, verifySupabaseCliUnpacking, verifySupabaseCliFetching)
-    from(supabaseCliBinary)
-}

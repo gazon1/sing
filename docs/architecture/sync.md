@@ -308,7 +308,7 @@ two merges drift.
 | The shared arguments | `shared/src/commonMain/.../core/sync/SyncRpcPayload.kt` | The builders and readers of the RPC arguments. BOTH transports use them, so the server reads one request shape. |
 | The client | `shared/src/commonMain/.../core/sync/binary/ProtobufSyncApiClient.kt` | `SyncApiClient` over the Protobuf wire. Same protocol model, same refusals, same `toAppError()` as the JSON client. |
 | The ingress | module `:sync-ingress` | A small Ktor service that decodes the contract's bytes, calls the SAME Postgres functions, and answers with the contract's bytes. |
-| The proof | module `:sync-integration` | The PostgreSQL suite: the same patch over both wires, against a real database. |
+| The proof | module `:integration-tests` | The PostgreSQL suite: the same patch over both wires, against a real database. |
 
 ### The rules the second wire lives by
 
@@ -399,7 +399,7 @@ they are measured.
   the same scenario through the JSON client and through the Protobuf client (the
   latter through the real ingress codec) and compares both the answers and the
   arguments that reached the database.
-- `:sync-integration`'s `PostgresSyncTransportIntegrationTest` is the same claim
+- `:integration-tests`'s `PostgresSyncTransportIntegrationTest` is the same claim
   against a real PostgreSQL with this repository's sync schema applied: the same
   document, the same event, the same cursor, ONE idempotency cache across the
   wires, and the same owner isolation. The suite needs a DSN
@@ -796,7 +796,7 @@ ENGINE with `implementation`: the engine's types are the composition root's
 business, and neither application shell has a use for them.
 
 The modules of this repository that are named `:sync-proto`, `:sync-ingress`
-and `:sync-integration` are NOT the published library and are not aliases of
+and `:integration-tests` are NOT the published library and are not aliases of
 it. They are the application's own Protobuf contract, the binary ingress
 service and the PostgreSQL proof of the transport. The name `:sync-contract`
 is reserved for the published contract of the reusable library — see ADR

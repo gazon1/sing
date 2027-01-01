@@ -12,6 +12,10 @@ import com.singularity.todo.core.sync.SyncRpc
 import com.singularity.todo.core.sync.binary.ProtobufSyncApiClient
 import com.singularity.todo.core.sync.binary.SyncBinaryResponse
 import com.singularity.todo.core.sync.binary.SyncBinaryTransport
+import com.singularity.todo.integration.Database
+import com.singularity.todo.integration.SYNC_SCHEMA_RESOURCE
+import com.singularity.todo.integration.SyncDatabaseEnvironment
+import com.singularity.todo.integration.SyncDatabaseTest
 import com.singularity.todo.sync.ingress.AuthenticatedSyncRpc
 import com.singularity.todo.sync.ingress.SyncIngressCodec
 import com.singularity.todo.sync.ingress.syncIngressRoutes
@@ -30,10 +34,12 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceAccessMode
+import org.junit.jupiter.api.parallel.ResourceLock
 import java.sql.Connection
-import java.sql.DriverManager
 import java.sql.PreparedStatement
 import java.sql.Types
 import java.util.UUID
@@ -92,34 +98,11 @@ import com.singularity.todo.sync.proto.v1.HealthResponse as ProtoHealthResponse
  * `PostgrestAuthorizationIntegrationTest` asks a REAL PostgREST, with REAL
  * signed tokens, and this suite's stand-in is not evidence for it.
  *
- * ## Why this class carries no CI tag
- *
- * The tag vocabulary of this repository is `fast` and `slow`, and both of them
- * name a CI POPULATION: `fast` is what the default run executes, `slow` is what
- * the full population executes. This suite is in neither one: the module's
- * `test` task is switched off and the suite is run by name, with a database
- * (see `sync-integration/build.gradle.kts`). A tag here would claim a run that
- * does not happen - `slow` would promise the full population a report that
- * nobody produces, and the gate that holds every slow class to its report
- * (`scripts/check-slow-tests-ran.py`) would then hold this one to a report
- * that cannot exist.
- *
- * So the class states the truth instead: no tag, no population, no CI run.
- * The gap that leaves - a suite that proves the Protobuf wire against a real
- * PostgreSQL and is run by hand - is declared, not hidden: it is written down
- * in `specs/018-protobuf-sync-transport/spec.md` (the row about the opt-in
- * suite) and in the module's build file, and it is closed when the CI job
- * grows a database to run it against.
  */
-class PostgresSyncTransportIntegrationTest {
-    /** The database. The run fails without it - it never skips. */
-    private val dsn: String =
-        requireNotNull(
-            System.getProperty("sync.postgres.dsn")?.takeIf { it.isNotBlank() },
-        ) {
-            "The integration suite needs a PostgreSQL with this repository's sync schema " +
-                "applied. Pass it explicitly: -Psync.postgres.dsn=jdbc:postgresql://host:port/postgres"
-        }
+@SyncDatabaseTest
+@ResourceLock(SYNC_SCHEMA_RESOURCE, mode = ResourceAccessMode.READ)
+class PostgresSyncTransportIntegrationTest internal constructor(environment: SyncDatabaseEnvironment) {
+    private val database = environment.database
 
     /** The accounts this test uses. Fresh ones, so a run cannot lean on a previous one. */
     private val jsonOwner: String = UUID.randomUUID().toString()
@@ -131,16 +114,18 @@ class PostgresSyncTransportIntegrationTest {
     /** The tag that makes this run's entity ids its own. */
     private val runTag: String = UUID.randomUUID().toString().take(8)
 
+    @AutoClose
     private lateinit var observer: Connection
 
     @BeforeEach
     fun createAccounts() {
-        observer = DriverManager.getConnection(dsn)
+        observer = database.connect()
         listOf(jsonOwner, protobufOwner, otherOwner).forEach { account(it) }
     }
 
     @AfterEach
     fun dropAccounts() {
+        if (!::observer.isInitialized) return
         listOf(jsonOwner, protobufOwner, otherOwner).forEach { owner ->
             observer.prepareStatement("delete from sync_tasks where owner_id = ?::uuid").use {
                 it.setString(1, owner)
@@ -153,14 +138,13 @@ class PostgresSyncTransportIntegrationTest {
                 it.executeUpdate()
             }
         }
-        observer.close()
     }
 
     @Test
     fun `the same patch lands the same document and the same event on both wires`() =
         runTest {
-            val json = SupabaseSyncApiClient(JdbcSyncBackend(dsn, jsonOwner))
-            val protobuf = protobufClient(JdbcSyncBackend(dsn, null), protobufOwner)
+            val json = SupabaseSyncApiClient(JdbcSyncBackend(database, jsonOwner))
+            val protobuf = protobufClient(JdbcSyncBackend(database, null), protobufOwner)
 
             val jsonAnswer = json.batchPush(patch("patch-1", entity("task-json")))
             val protobufAnswer = protobuf.batchPush(patch("patch-1", entity("task-proto")))
@@ -178,8 +162,8 @@ class PostgresSyncTransportIntegrationTest {
     @Test
     fun `accepted conflicts and refusals agree across the JSON and Protobuf wires`() =
         runTest {
-            val json = SupabaseSyncApiClient(JdbcSyncBackend(dsn, jsonOwner))
-            val protobuf = protobufClient(JdbcSyncBackend(dsn, null), protobufOwner)
+            val json = SupabaseSyncApiClient(JdbcSyncBackend(database, jsonOwner))
+            val protobuf = protobufClient(JdbcSyncBackend(database, null), protobufOwner)
 
             fun mixed(suffix: String): BatchPushRequest {
                 val accepted = patch("accepted", entity("accepted-$suffix"))
@@ -213,8 +197,8 @@ class PostgresSyncTransportIntegrationTest {
     @Test
     fun `the idempotency cache is one cache on both wires`() =
         runTest {
-            val json = SupabaseSyncApiClient(JdbcSyncBackend(dsn, jsonOwner))
-            val protobuf = protobufClient(JdbcSyncBackend(dsn, null), jsonOwner)
+            val json = SupabaseSyncApiClient(JdbcSyncBackend(database, jsonOwner))
+            val protobuf = protobufClient(JdbcSyncBackend(database, null), jsonOwner)
 
             val first = json.batchPush(patch("patch-1", entity("task-json")))
             val versionAfterFirst = version(entity("task-json"))
@@ -236,8 +220,8 @@ class PostgresSyncTransportIntegrationTest {
     @Test
     fun `the caller's identity reaches the database on both wires`() =
         runTest {
-            val json = SupabaseSyncApiClient(JdbcSyncBackend(dsn, jsonOwner))
-            val protobuf = protobufClient(JdbcSyncBackend(dsn, null), jsonOwner)
+            val json = SupabaseSyncApiClient(JdbcSyncBackend(database, jsonOwner))
+            val protobuf = protobufClient(JdbcSyncBackend(database, null), jsonOwner)
 
             json.batchPush(patch("patch-1", entity("task-json")))
             protobuf.batchPush(patch("patch-2", entity("task-proto")))
@@ -248,17 +232,17 @@ class PostgresSyncTransportIntegrationTest {
             assertEquals(jsonOwner, ownerOf(entity("task-proto")))
 
             // And the health answer names the same account on both wires.
-            assertEquals(jsonOwner, healthOwnerOverJson(JdbcSyncBackend(dsn, jsonOwner)))
-            assertEquals(jsonOwner, healthOwnerOverProtobuf(JdbcSyncBackend(dsn, null), jsonOwner))
+            assertEquals(jsonOwner, healthOwnerOverJson(JdbcSyncBackend(database, jsonOwner)))
+            assertEquals(jsonOwner, healthOwnerOverProtobuf(JdbcSyncBackend(database, null), jsonOwner))
         }
 
     @Test
     fun `one account's traffic is invisible to another on both wires`() =
         runTest {
-            val json = SupabaseSyncApiClient(JdbcSyncBackend(dsn, jsonOwner))
-            val protobuf = protobufClient(JdbcSyncBackend(dsn, null), jsonOwner)
-            val strangerJson = SupabaseSyncApiClient(JdbcSyncBackend(dsn, otherOwner))
-            val strangerProtobuf = protobufClient(JdbcSyncBackend(dsn, null), otherOwner)
+            val json = SupabaseSyncApiClient(JdbcSyncBackend(database, jsonOwner))
+            val protobuf = protobufClient(JdbcSyncBackend(database, null), jsonOwner)
+            val strangerJson = SupabaseSyncApiClient(JdbcSyncBackend(database, otherOwner))
+            val strangerProtobuf = protobufClient(JdbcSyncBackend(database, null), otherOwner)
 
             json.batchPush(patch("patch-1", entity("task-json")))
             // The first account writes on the binary wire too, so "both
@@ -286,8 +270,8 @@ class PostgresSyncTransportIntegrationTest {
     @Test
     fun `the cursor moves the same way on both wires`() =
         runTest {
-            val json = SupabaseSyncApiClient(JdbcSyncBackend(dsn, jsonOwner))
-            val protobuf = protobufClient(JdbcSyncBackend(dsn, null), jsonOwner)
+            val json = SupabaseSyncApiClient(JdbcSyncBackend(database, jsonOwner))
+            val protobuf = protobufClient(JdbcSyncBackend(database, null), jsonOwner)
 
             json.batchPush(patch("patch-1", entity("task-json")))
             protobuf.batchPush(patch("patch-2", entity("task-proto")))
@@ -485,11 +469,9 @@ class PostgresSyncTransportIntegrationTest {
  * `Authorization` header, and the header is what this backend reads - which is
  * the point: the header is the ONLY thing that says who the caller is.
  */
-private class JdbcSyncBackend(dsn: String, private val sessionOwner: String?) :
+private class JdbcSyncBackend(private val database: Database, private val sessionOwner: String?) :
     SyncRpc,
     AuthenticatedSyncRpc {
-    private val connection: Connection = DriverManager.getConnection(dsn)
-
     override suspend fun call(
         function: String,
         params: JsonObject,
@@ -505,22 +487,22 @@ private class JdbcSyncBackend(dsn: String, private val sessionOwner: String?) :
         function: String,
         params: JsonObject,
         owner: String?,
-    ): String {
-        connection.autoCommit = true
-        owner?.let {
-            connection.prepareStatement("select set_config('request.jwt.claim.sub', ?, false)").use { statement ->
-                statement.setString(1, it)
-                statement.execute()
+    ): String =
+        database.withConnection { connection ->
+            owner?.let {
+                connection.prepareStatement("select set_config('request.jwt.claim.sub', ?, false)").use { statement ->
+                    statement.setString(1, it)
+                    statement.execute()
+                }
+            }
+            connection.prepareStatement(sqlFor(function)).use { statement ->
+                bind(statement, function, params)
+                statement.executeQuery().use { rows ->
+                    check(rows.next()) { "The function $function answered with no row." }
+                    rows.getString(1)
+                }
             }
         }
-        connection.prepareStatement(sqlFor(function)).use { statement ->
-            bind(statement, function, params)
-            statement.executeQuery().use { rows ->
-                check(rows.next()) { "The function $function answered with no row." }
-                return rows.getString(1)
-            }
-        }
-    }
 
     private fun sqlFor(function: String): String =
         when (function) {
@@ -567,9 +549,7 @@ private class JdbcSyncBackend(dsn: String, private val sessionOwner: String?) :
                 }
             }
 
-            else -> {
-                Unit
-            }
+            else -> {}
         }
     }
 }

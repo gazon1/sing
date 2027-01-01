@@ -24,12 +24,11 @@ import kotlin.test.assertTrue
  */
 @Tag("slow")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
-@SupabaseIntegrationTest(withDatabase = false, applyChain = false)
 class WorkDirectoryCleanupTest {
     @Test
-    fun `the work directory is gone when the work is done`(environment: SupabaseEnvironment) {
+    fun `the work directory is gone when the work is done`() {
         var work: Path? = null
-        environment.withWorkDirectory { directory ->
+        withMigrationDirectory { directory ->
             work = directory
             assertTrue(
                 Files.exists(directory.resolve("supabase").resolve("migrations")),
@@ -44,11 +43,11 @@ class WorkDirectoryCleanupTest {
     }
 
     @Test
-    fun `the work directory is gone even when the work fails`(environment: SupabaseEnvironment) {
+    fun `the work directory is gone even when the work fails`() {
         var work: Path? = null
         val failure =
             assertFailsWith<IllegalStateException> {
-                environment.withWorkDirectory<Unit> { directory ->
+                withMigrationDirectory<Unit> { directory ->
                     work = directory
                     error("the CLI failed")
                 }

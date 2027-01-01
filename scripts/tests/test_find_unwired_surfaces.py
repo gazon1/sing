@@ -638,6 +638,8 @@ class TestSourceRootsCoverProduction(unittest.TestCase):
             "detekt-rules",
             "build-logic",
             "integration-tests",
+            # Legacy Gradle task names only. The transport tests moved to :integration-tests.
+            "sync-integration",
             "shared-test-fixtures",
             # `:spike:protobuf` is not covered for the same kind of reason: it holds
             # no production Kotlin at all. Its schema is a `.proto` file and its

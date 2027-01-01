@@ -115,7 +115,6 @@ SOURCE_ROOTS = [
     "pro/src",
     "sync-proto/src",
     "sync-ingress/src",
-    "sync-integration/src",
     "tools/unwritten-properties/src",
 ]
 

@@ -3,21 +3,23 @@ package com.singularity.todo.integration
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
 import java.sql.SQLException
-import java.util.UUID
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 
 @Tag("slow")
 class SupabaseEnvironmentCredentialsTest {
     @Test
-    fun `the environment authenticates with the container password outside the JDBC URL`() {
-        val postgres = SupabasePostgres(password = UUID.randomUUID().toString())
-        SupabaseEnvironment(addPublicBucketColumn = true).use { environment ->
-            environment.container = postgres
-            environment.start()
+    fun `the environment authenticates with unique credentials and closes its database`() {
+        val postgres = SupabasePostgres()
+        val other = SupabasePostgres()
+        assertNotEquals(other.password, postgres.password)
+        assertNotEquals(other.jwtSecret, postgres.jwtSecret)
 
+        SupabaseEnvironment.start(emptyList(), addPublicBucketColumn = true, postgres = postgres).use { environment ->
             assertFalse(postgres.jdbcUrl().contains(postgres.password), "JDBC endpoint contains a password")
             assertEquals(SupabasePostgres.USER, environment.database.scalar("select current_user"))
             assertEquals(
@@ -31,50 +33,36 @@ class SupabaseEnvironmentCredentialsTest {
                         "where table_schema = 'storage' and table_name = 'buckets' and column_name = 'public'",
                 ),
             )
+
+            SupabaseEnvironment.start(emptyList(), postgres = other).use { second ->
+                assertNotEquals(postgres.network.id, other.network.id)
+                assertNotEquals(postgres.jdbcUrl(), other.jdbcUrl())
+                environment.database.execute("create table public.private_to_first_run(id integer)")
+                assertNull(second.database.scalar("select to_regclass('public.private_to_first_run')"))
+
+                val wrong = Database(postgres.jdbcUrl(), SupabasePostgres.USER, other.password)
+                val failure = assertFailsWith<SQLException> { wrong.connect().close() }
+                assertEquals("28P01", failure.sqlState)
+            }
         }
-        assertFalse(postgres.isAlive())
+
+        assertFalse(postgres.isRunning)
+        assertFalse(other.isRunning)
     }
 
     @Test
-    fun `a rejected password closes the container and preserves the authentication failure`() {
-        val postgres = SupabasePostgres(password = UUID.randomUUID().toString())
-        val wrongCredentials =
-            object : PostgresContainer by postgres {
-                override val password = "incorrect-fixture-password"
-            }
-
-        val failure =
-            assertFailsWith<SQLException> {
-                SupabaseEnvironment().use { environment ->
-                    environment.container = wrongCredentials
-                    environment.start()
-                }
-            }
-
-        assertEquals("28P01", failure.sqlState)
-        assertFalse(postgres.isAlive())
-    }
-
-    @Test
-    fun `a migration failure closes the container and retains the CLI diagnostic`() {
-        val postgres = SupabasePostgres(password = UUID.randomUUID().toString())
-
+    fun `a migration failure closes the started database and keeps a safe diagnostic`() {
+        val postgres = SupabasePostgres()
+        val invalid = Migrations.fileNamed("2026-12-29-sync-document-revisions.sql")
         val failure =
             assertFailsWith<IllegalStateException> {
-                SupabaseEnvironment().use { environment ->
-                    environment.container = postgres
-                    environment.start()
-                    environment.withWorkDirectoryWithPreviousSyncFile { root ->
-                        environment.cli.migrationUp(environment.cliUrl, root)
-                    }
-                }
+                // Applying this migration by itself fails in PostgreSQL: it needs the earlier sync schema.
+                SupabaseEnvironment.start(listOf(invalid), postgres = postgres)
             }
 
-        assertContains(failure.message.orEmpty(), "grant execute on function public.sync_events_since")
-        assertFalse(
-            failure.message.orEmpty().contains(postgres.password),
-            "migration failure contains the database password",
-        )
-        assertFalse(postgres.isAlive())
+        assertContains(failure.stackTraceToString(), "sync_protocol_policy")
+        assertFalse(failure.stackTraceToString().contains(postgres.password))
+        assertFalse(failure.stackTraceToString().contains(postgres.jwtSecret))
+        assertFalse(postgres.isRunning)
     }
 }

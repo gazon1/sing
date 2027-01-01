@@ -79,7 +79,7 @@ and production composition switch have their own criteria.
 
 ```bash
 ./gw :shared:jvmTest -Ptest.tags=slow --tests '*RoomSync*' -Pcoverage.enabled=false
-bash scripts/test-sync-database.sh
+./gw :integration-tests:syncDatabaseTest -Pcoverage.enabled=false
 ```
 
 The JVM pull measurement compares 1, 50 and 100 Note events on file-backed

@@ -30,6 +30,9 @@ import com.singularity.todo.core.sync.engine.SyncScopeLeaseIssuer
 import com.singularity.todo.core.sync.engine.SyncSession
 import com.singularity.todo.core.sync.engine.SyncSessionRpc
 import com.singularity.todo.core.sync.engine.SyncSessionSource
+import com.singularity.todo.integration.SYNC_SCHEMA_RESOURCE
+import com.singularity.todo.integration.SyncDatabaseEnvironment
+import com.singularity.todo.integration.SyncDatabaseTest
 import com.singularity.todo.sync.ingress.PostgrestAuthenticatedSyncRpc
 import com.singularity.todo.sync.ingress.SyncIngressCodec
 import com.singularity.todo.sync.ingress.syncIngressRoutes
@@ -76,10 +79,13 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceAccessMode
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.ResourceLockTarget
 import java.sql.Connection
-import java.sql.DriverManager
 import java.util.Base64
 import java.util.UUID
 import javax.crypto.Mac
@@ -112,52 +118,14 @@ import com.singularity.todo.sync.proto.v1.HealthResponse as ProtoHealthResponse
  * verified, because nothing verifies it there. The two suites therefore prove
  * two different things, and this one is the one that proves the token.
  *
- * ## What it runs against
- *
- * A PostgREST and a PostgreSQL, named on the command line:
- *
- *     ./gw :sync-integration:postgrestIntegrationTest \
- *         -Psync.postgres.dsn=jdbc:postgresql://user:pass@host:5432/postgres \
- *         -Psync.postgrest.url=http://127.0.0.1:3000 \
- *         -Psync.postgrest.jwt.secret=<the secret PostgREST verifies with>
- *
- * The database must carry the applied sync migrations and Supabase's API roles,
- * privileges and `auth.uid()`. The local database gate provides both services.
- *
- * ## The tokens are real
- *
- * They are signed with the secret PostgREST verifies with, by this suite, in
- * this file: a header, a payload, an HMAC-SHA256 signature. A token with a
- * signature PostgREST cannot check is refused by PostgREST - and that refusal
- * is one of the tests, because a suite that only ever sends tokens the server
- * accepts has not shown that the server checks them.
+ * The live suite provisions the database and starts the PostgREST that verifies the signed tokens.
  */
-class PostgrestAuthorizationIntegrationTest {
-    /** The database. The run fails without it - it never skips. */
-    private val dsn: String =
-        requireNotNull(
-            System.getProperty("sync.postgres.dsn")?.takeIf { it.isNotBlank() },
-        ) {
-            "The authorization suite needs the same PostgreSQL the other integration suite needs: " +
-                "-Psync.postgres.dsn=jdbc:postgresql://host:port/postgres"
-        }
-
-    /** The PostgREST that verifies the tokens. The run fails without it - it never skips. */
-    private val postgrestUrl: String =
-        requireNotNull(
-            System.getProperty("sync.postgrest.url")?.takeIf { it.isNotBlank() },
-        ) {
-            "The authorization suite needs a PostgREST to ask: -Psync.postgrest.url=http://127.0.0.1:3000"
-        }
-
-    /** The secret PostgREST verifies the tokens with. The run fails without it - it never skips. */
-    private val jwtSecret: String =
-        requireNotNull(
-            System.getProperty("sync.postgrest.jwt.secret")?.takeIf { it.isNotBlank() },
-        ) {
-            "The authorization suite needs the secret PostgREST verifies the tokens with: " +
-                "-Psync.postgrest.jwt.secret=<the secret>"
-        }
+@SyncDatabaseTest
+@ResourceLock(SYNC_SCHEMA_RESOURCE, mode = ResourceAccessMode.READ, target = ResourceLockTarget.CHILDREN)
+class PostgrestAuthorizationIntegrationTest internal constructor(environment: SyncDatabaseEnvironment) {
+    private val postgrestUrl = environment.postgrestUrl
+    private val jwtSecret = environment.jwtSecret
+    private val database = environment.database
 
     /** The accounts this test uses. Fresh ones, so a run cannot lean on a previous one. */
     private val jsonOwner: String = UUID.randomUUID().toString()
@@ -169,20 +137,21 @@ class PostgrestAuthorizationIntegrationTest {
     /** The tag that makes this run's entity ids its own. */
     private val runTag: String = UUID.randomUUID().toString().take(8)
 
+    @AutoClose
     private lateinit var observer: Connection
 
-    private lateinit var http: HttpClient
+    @AutoClose
+    private val http = HttpClient(CIO)
 
     @BeforeEach
     fun prepareThePlatform() {
-        observer = DriverManager.getConnection(dsn)
+        observer = database.connect()
         listOf(jsonOwner, protobufOwner, strangerOwner).forEach { account(it) }
-        http = HttpClient(CIO)
     }
 
     @AfterEach
     fun cleanUp() {
-        http.close()
+        if (!::observer.isInitialized) return
         listOf(jsonOwner, protobufOwner, strangerOwner).forEach { owner ->
             for (table in listOf("sync_tasks", "sync_notes")) {
                 observer.prepareStatement("delete from $table where owner_id = ?::uuid").use {
@@ -195,7 +164,6 @@ class PostgrestAuthorizationIntegrationTest {
                 it.executeUpdate()
             }
         }
-        observer.close()
     }
 
     @Test
@@ -246,6 +214,7 @@ class PostgrestAuthorizationIntegrationTest {
         }
 
     @Test
+    @ResourceLock(SYNC_SCHEMA_RESOURCE)
     fun `a database exception rolls back the whole batch over both wires`() =
         runTest {
             val backendErrors = mutableListOf<JsonObject>()
@@ -510,6 +479,7 @@ class PostgrestAuthorizationIntegrationTest {
         }
 
     @Test
+    @ResourceLock(SYNC_SCHEMA_RESOURCE)
     fun `the row-level policies keep the accounts apart`() =
         runTest {
             // The repository's migration takes the sync tables AWAY from the

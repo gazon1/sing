@@ -202,39 +202,8 @@ object Migrations {
         return versions[index]
     }
 
-    /**
-     * Builds a work directory the CLI can read.
-     *
-     * The directory holds one symlink per migration file, named the way the
-     * CLI names migrations. A file whose content has to differ from the
-     * repository's is written out instead of linked — see
-     * [writeWorkDirectoryWith].
-     */
+    /** Gives the CLI its canonical migration names and optional historical content. */
     fun writeWorkDirectory(
-        root: Path,
-        files: List<Path> = this.files,
-    ): Path {
-        val migrations = root.resolve("supabase").resolve("migrations")
-        migrations.createDirectories()
-        files.forEach { file ->
-            val link = migrations.resolve(cliName(file))
-            Files.createSymbolicLink(link, file.toAbsolutePath())
-        }
-        return root
-    }
-
-    /**
-     * Builds a work directory in which one migration file has a different
-     * content: the content of the file BEFORE it was repaired.
-     *
-     * The point of the upgrade test is that the previous version of the file
-     * failed and the current one does not. Writing the previous version out
-     * — as the current file with the two statements the repair changed
-     * replaced by the ones the repository had before it — keeps the test
-     * honest: the bytes are the repository's bytes, and the difference is the
-     * one the repair made.
-     */
-    fun writeWorkDirectoryWith(
         root: Path,
         files: List<Path>,
         changed: Map<Path, String>,

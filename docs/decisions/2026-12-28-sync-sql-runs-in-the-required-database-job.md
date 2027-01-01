@@ -21,18 +21,13 @@ database.
 
 ## Decision
 
-The `Sync database` job runs on sync and build pull requests into `dev` and on
-pull requests into `main`. The protected `CI gate` includes its verdict. The
-aggregate accepts a database-job skip on `dev` pull requests only when both
-the sync and build outputs are explicitly false. Push, scheduled and manual
-runs allow this pull-request job to be skipped.
+The protected `CI gate` requires `Sync database` on PRs into `main` and on
+affected PRs into `dev`. The job and aggregate share one requirement
+expression. Only explicit `false` from the sync path classifier permits a
+skip on a `dev` PR. Push, scheduled and manual runs may skip the PR job.
 
-The runner starts a fresh database with per-run credentials and checks the
-exact migration chain. It waits for GoTrue before running each SQL file
-through `psql` with errors enabled. It then starts the pinned PostgREST image
-and runs both Gradle integration tasks against that database. Missing SQL
-cases, undiscovered JVM tests or unavailable services fail the job. The job
-uploads any JUnit results the transport tasks produced.
+The job runs the [single Gradle database suite](2027-01-01-junit-owns-the-sync-database-environment.md)
+and uploads all SQL and transport JUnit results, including after test failures.
 
 ## Rationale
 

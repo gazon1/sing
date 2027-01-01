@@ -32,10 +32,7 @@ import kotlin.test.assertTrue
 class BrokenGrantFailsTest {
     @Test
     fun `the grant as it was fails, and the repaired file applies`(environment: SupabaseEnvironment) {
-        val failure =
-            environment.withWorkDirectoryWithPreviousSyncFile { root ->
-                environment.cli.migrationUpAllowingFailure(environment.cliUrl, root)
-            }
+        val failure = environment.applyPreviousSyncSchema()
 
         assertNotEquals(
             0,
@@ -77,7 +74,7 @@ class BrokenGrantFailsTest {
             "the failed file left its tables behind — the failure was not the file's own rollback",
         )
 
-        environment.withWorkDirectory { root -> environment.cli.migrationUp(environment.cliUrl, root) }
+        environment.applyPendingMigrations()
 
         assertEquals(
             91L,
