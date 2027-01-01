@@ -24,6 +24,8 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * The state of the recaps screen.
@@ -95,6 +97,23 @@ class RecapsViewModel(
     /** Whether the recaps of the closed periods are being written. */
     private val generatingFlow = MutableStateFlow(false)
 
+    /**
+     * The writes are one at a time.
+     *
+     * The screen writes the recaps of the closed periods when the period is
+     * read, and the person may ask for a write of their own while that one is
+     * still going. Two writes at once would write the same periods twice and
+     * would each put the flag of the generation down while the other was
+     * still writing: the flag has to say that something is being written for
+     * as long as something is being written.
+     *
+     * The lock is taken before the flag goes up and it is given back after the
+     * flag goes down, so an operation that waits for the lock and is cancelled
+     * while it waits changes nothing: the operation that holds the lock is
+     * still writing, and the flag says so.
+     */
+    private val writeMutex = Mutex()
+
     init {
         // The list on screen: the stored recaps of the selected period, the
         // running period, and whether the screen is writing at the moment.
@@ -146,13 +165,32 @@ class RecapsViewModel(
      * A failure to write is reported and does not take the screen down: the
      * recaps that were written are still there, and the user is told that the
      * rest did not make it.
+     *
+     * The flag of the generation goes up when the work starts and comes down
+     * when it ends — including when the work ends because it was cancelled.
+     * A cancelled write that left the flag up would leave the screen saying
+     * that it is writing for as long as the screen is open.
      */
     private suspend fun write(period: RecapPeriod) {
-        generatingFlow.value = true
-        val failure = ensureRecaps(period).exceptionOrNull()
-        currentFlow.value = currentRecap(period).getOrNull()
-        generatingFlow.value = false
+        val failure =
+            writeMutex.withLock {
+                generatingFlow.value = true
+                try {
+                    val failure = ensureRecaps(period).exceptionOrNull()
+                    currentFlow.value = currentRecap(period).getOrNull()
+                    failure
+                } finally {
+                    // The write ends here — and it ends here when it was cancelled
+                    // too, which is the whole point: a write that is dropped must
+                    // not leave the screen saying that it is writing for as long as
+                    // the screen is open.
+                    generatingFlow.value = false
+                }
+            }
         if (failure != null) {
+            // The failure is reported after the lock is given back: the report may
+            // wait for the screen, and a screen that waits must not hold the write
+            // of the next period back.
             crashReporter.report(failure, RECAPS_FAILED)
             val cause = failure.message ?: failure::class.simpleName.orEmpty()
             emit(RecapsUiEvent.ShowError("The recaps could not be written: " + cause))

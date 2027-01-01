@@ -18,9 +18,11 @@ import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.RecordingCrashReportingPort
 import com.singularity.todo.test.helpers.VmScope
 import com.singularity.todo.test.helpers.testVm
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -50,10 +52,21 @@ class RecapsViewModelTest {
     private val activity = FakeRecapActivitySource()
     private val settings = FakeRecapSettingsRepository(RecapPeriod.Day)
 
-    private fun TestScope.createVm(reporter: CrashReportingPort = NoOpCrashReportingPort()): RecapsViewModel =
+    private fun TestScope.createVm(
+        reporter: CrashReportingPort = NoOpCrashReportingPort(),
+        observe: ((RecapsUiState) -> Unit)? = null,
+    ): RecapsViewModel =
         testVm(
             stateAccessor = { vm: RecapsViewModel -> vm.stateFlow },
             vmScope = VmScope.Background,
+            afterInit = { vm, bgScope ->
+                // The screen is watched from the outside: the flag of the generation is
+                // a moment of the state, and a moment is only visible when every
+                // state is watched and not only the last one.
+                if (observe != null) {
+                    bgScope.launch { vm.stateFlow.collect { state -> observe(state) } }
+                }
+            },
         ) { scope ->
             RecapsViewModel(
                 repository = repository,
@@ -151,6 +164,167 @@ class RecapsViewModelTest {
             )
             assertTrue(reporter.reports.isNotEmpty(), "the failure was reported")
         }
+
+    /**
+     * The write that is cancelled has to put the flag of the generation down.
+     *
+     * The write of a period is dropped when the user reads another period, and
+     * the screen that is left behind must not say for ever that it is writing:
+     * a flag that stays up after the work is gone is a screen that never settles.
+     *
+     * The facts of the first period are held back, so the write is under way
+     * when the period is switched; the write of the new period takes its place
+     * and the flag goes up again — but it went down in between, because the
+     * write that was cancelled ended.
+     */
+    @Test
+    fun `the cancelled write does not leave the generation flag up`() =
+        runTest {
+            activity.waits = true
+            val flags = mutableListOf<Boolean>()
+            val vm =
+                createVm(observe = { state ->
+                    if (state is RecapsUiState.Content) flags += state.generating
+                })
+            runCurrent()
+
+            assertEquals(1, activity.callCount, "the write of the first period is under way")
+
+            vm.onIntent(RecapsIntent.SelectPeriod(RecapPeriod.Week))
+            runCurrent()
+            runCurrent()
+
+            assertTrue(
+                flags.contains(false),
+                "the write that was cancelled put the flag of the generation down: $flags",
+            )
+            val content = assertIs<RecapsUiState.Content>(vm.stateFlow.value)
+            assertEquals(
+                RecapPeriod.Week,
+                content.period,
+                "the period the user chose is the one the screen shows",
+            )
+        }
+
+    /**
+     * Two writes do not run at the same time.
+     *
+     * The screen writes the closed periods when it is read, and the user may
+     * ask for a write of their own while that one is still going. Both write
+     * the same periods, so one of them waits — and the flag of the generation
+     * belongs to the write that is running, not to the one that is waiting.
+     */
+    @Test
+    fun `two writes do not run at the same time`() =
+        runTest {
+            activity.waits = true
+            val vm = createVm()
+            runCurrent()
+            assertEquals(1, activity.callCount, "the write of the first period is under way")
+
+            vm.onIntent(RecapsIntent.Refresh)
+            runCurrent()
+            runCurrent()
+
+            assertEquals(
+                1,
+                activity.callCount,
+                "the second write waits for the first one to end",
+            )
+            assertEquals(1, activity.maxInFlight, "the writes are one at a time")
+        }
+
+    /**
+     * The flag of the generation belongs to the write that is running.
+     *
+     * A write that ends while another one is still going must not put the flag
+     * down: the screen would say that it is writing nothing while it is writing.
+     */
+    @Test
+    fun `the flag of the generation stays up while a write is running`() =
+        runTest {
+            activity.waits = true
+            activity.onlyFirstCallWaits = true
+            val vm = createVm()
+            runCurrent()
+
+            vm.onIntent(RecapsIntent.Refresh)
+            runCurrent()
+            runCurrent()
+
+            assertTrue(
+                generatingOf(vm),
+                "the write of the first period is still running, so the flag stays up",
+            )
+        }
+
+    /**
+     * A write that is cancelled while it waits changes nothing.
+     *
+     * The write of the period the user read is dropped when they read another
+     * one. The write that is waiting for its turn is dropped the same way, and
+     * it must not touch the flag: the write that is running still holds it.
+     */
+    @Test
+    fun `a write that is cancelled while it waits leaves the running write alone`() =
+        runTest {
+            activity.waits = true
+            val vm = createVm()
+            runCurrent()
+
+            vm.onIntent(RecapsIntent.Refresh)
+            runCurrent()
+
+            vm.onIntent(RecapsIntent.SelectPeriod(RecapPeriod.Week))
+            runCurrent()
+            runCurrent()
+
+            assertEquals(
+                2,
+                activity.callCount,
+                "the write of the refresh took the turn the cancelled write gave back",
+            )
+
+            vm.onIntent(RecapsIntent.SelectPeriod(RecapPeriod.Day))
+            runCurrent()
+            runCurrent()
+
+            assertEquals(
+                2,
+                activity.callCount,
+                "the write that was cancelled while it waited never asked for the facts",
+            )
+            assertEquals(1, activity.maxInFlight, "the writes are one at a time")
+            assertTrue(generatingOf(vm), "the write that is running still holds the flag")
+        }
+
+    /**
+     * The write that follows a cancelled one runs.
+     *
+     * The cancelled write has to give its turn back, or the screen is stuck
+     * behind a write that is not there any more.
+     */
+    @Test
+    fun `the write of the next period runs after the cancelled one`() =
+        runTest {
+            activity.waits = true
+            activity.onlyFirstCallWaits = true
+            val vm = createVm()
+            runCurrent()
+
+            vm.onIntent(RecapsIntent.SelectPeriod(RecapPeriod.Week))
+            runCurrent()
+            runCurrent()
+
+            assertTrue(
+                repository.saved.any { recap -> recap.period == RecapPeriod.Week },
+                "the turn the cancelled write gave back was used by the write of the week",
+            )
+        }
+
+    /** Whether the screen says that it is writing at the moment. */
+    private fun generatingOf(vm: RecapsViewModel): Boolean =
+        (vm.stateFlow.value as? RecapsUiState.Content)?.generating == true
 }
 
 /** The recaps, in memory. */
@@ -181,15 +355,50 @@ private class FakeRecapRepository : RecapRepository {
     }
 }
 
-/** The facts of a window, whatever the window is. */
+/**
+ * The facts of a window, whatever the window is — and the gates the test holds.
+ *
+ * The write of a period asks for the facts of every closed period, one after
+ * the other, and the test has to be able to stop that walk in the middle: a
+ * write that is under way and never ends is what a cancellation is tested
+ * against.
+ */
 private class FakeRecapActivitySource : RecapActivitySource {
-    override suspend fun activityFor(window: RecapWindow): RecapActivity =
-        RecapActivity(
-            completedTasks = listOf(CompletedTaskFact(title = "A task", projectName = null)),
-            tasksCompleted = 1,
-            notesCreated = 0,
-            trackedMinutes = 0,
-        )
+    /** Whether the calls wait for the test to let them go. */
+    var waits: Boolean = false
+
+    /** Whether every call waits, or only the first one does. */
+    var onlyFirstCallWaits: Boolean = false
+
+    /** How many times the facts were asked for. */
+    var callCount: Int = 0
+        private set
+
+    /** The most calls that were under way at the same time. */
+    var maxInFlight: Int = 0
+        private set
+
+    private var inFlight: Int = 0
+    private val gates = mutableMapOf<Int, CompletableDeferred<Unit>>()
+
+    override suspend fun activityFor(window: RecapWindow): RecapActivity {
+        val index = callCount++
+        inFlight++
+        maxInFlight = maxOf(maxInFlight, inFlight)
+        try {
+            if (waits && !(onlyFirstCallWaits && index > 0)) {
+                gates.getOrPut(index) { CompletableDeferred() }.await()
+            }
+            return RecapActivity(
+                completedTasks = listOf(CompletedTaskFact(title = "A task", projectName = null)),
+                tasksCompleted = 1,
+                notesCreated = 0,
+                trackedMinutes = 0,
+            )
+        } finally {
+            inFlight--
+        }
+    }
 }
 
 /** The period the user chose, and the choice to change it. */
