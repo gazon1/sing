@@ -389,11 +389,11 @@ class RecapsViewModelTest {
             runCurrent()
 
             val before = assertIs<RecapsUiState.Content>(vm.stateFlow.value)
-            assertNotNull(before.current, "the running period is on the screen")
+            val running = assertNotNull(before.current, "the running period is on the screen")
             assertTrue(
-                before.current?.highlights?.any { highlight -> highlight.contains(PROFILE_A.value) } == true,
+                running.highlights.any { highlight -> highlight.contains(PROFILE_A.value) },
                 "the running period on the screen is the one of the profile it was read for: " +
-                    "${before.current?.highlights}",
+                    "${running.highlights}",
             )
 
             currentUser.switchTo(PROFILE_B)
@@ -402,7 +402,10 @@ class RecapsViewModelTest {
 
             val after = assertIs<RecapsUiState.Content>(vm.stateFlow.value)
             assertTrue(
-                after.current?.highlights?.any { highlight -> highlight.contains(PROFILE_A.value) } != true,
+                after.current
+                    ?.highlights
+                    .orEmpty()
+                    .none { highlight -> highlight.contains(PROFILE_A.value) },
                 "the running period of the profile the user left is not on the screen any more",
             )
         }
@@ -418,7 +421,7 @@ class RecapsViewModelTest {
     @Test
     fun `the recaps of the profile the user switched to are written`() =
         runTest {
-            val vm = createVm()
+            createVm()
             runCurrent()
             runCurrent()
 
