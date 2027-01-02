@@ -411,10 +411,17 @@ class LinkPreviewCache(
      * The write is coalesced: a preview that is looked at again a minute later has
      * not become more used than it was, and the store is not written for every
      * recomposition that shows it again.
+     *
+     * The moment of the use is taken inside the lock, not before it. Two uses that
+     * overlap — the second one starts while the first one waits for the lock — would
+     * otherwise write their stamps in the order they *started*, and the older one
+     * would land last: the entry would carry the stamp of a use that is older than
+     * the use that really happened last, and the eviction order is built on that
+     * stamp.
      */
     suspend fun markUsed(key: String) {
-        val now = clock.now().toEpochMilliseconds()
         filesAndEntries.withLock {
+            val now = clock.now().toEpochMilliseconds()
             val record = recordOf(key) ?: return@withLock
             if (now - effectiveLastUsed(record.lastAccessedAt, now) < ACCESS_COALESCE_MILLIS) return@withLock
             dataStore.edit { prefs ->

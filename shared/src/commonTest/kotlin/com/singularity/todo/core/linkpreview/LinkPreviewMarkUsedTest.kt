@@ -9,11 +9,14 @@ import co.touchlab.kermit.Severity
 import com.singularity.todo.test.fakes.FakeClock
 import com.singularity.todo.test.fakes.FakePreviewImageStorage
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
@@ -40,8 +43,17 @@ class LinkPreviewMarkUsedTest {
         /** When set, every write fails with it. */
         var failUpdatesWith: Throwable? = null
 
+        /**
+         * When set, every write waits at this gate before it changes anything.
+         *
+         * The gate is what lets a test hold the cache's own lock: a write that is
+         * waiting here is a write that still holds it.
+         */
+        var gate: CompletableDeferred<Unit>? = null
+
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
             failUpdatesWith?.let { throw it }
+            gate?.await()
             val next = transform(state.value)
             state.value = next
             return next
@@ -174,4 +186,66 @@ class LinkPreviewMarkUsedTest {
                 "the collector keeps publishing after a use that could not be recorded; shown=$shown",
             )
         }
+
+    @Test
+    fun `two uses that overlap keep the stamp of the last one`() =
+        runTest {
+            // Two uses that overlap: the second one happens while the first one is
+            // still waiting for the lock. The stamp that ends up on disk has to be
+            // the newer of the two — an entry that carries the older stamp sits at
+            // the back of the LRU order for a use that really happened, and can be
+            // pushed out while it is being looked at.
+            val store = MemoryPreferences()
+            val cache = LinkPreviewCache(store, FakePreviewImageStorage(), clock)
+            val key = PreviewUrls.keyOf(url)
+            val page =
+                LinkPreview(
+                    url = url,
+                    siteName = "Example",
+                    title = "The page title",
+                    description = "The page description",
+                    imageUrl = null,
+                    fetchedAt = clock.now().toEpochMilliseconds(),
+                )
+            cache.put(page)
+
+            // A write that waits in the store is a write that still holds the
+            // cache's lock, so the two uses below have to wait for it.
+            store.gate = CompletableDeferred()
+            val holder = backgroundScope.async { cache.put(page) }
+            runCurrent()
+
+            // The first use happens now, and waits for the lock.
+            clock.advance(kotlin.time.Duration.parse("6m"))
+            val first = backgroundScope.async { cache.markUsed(key) }
+            runCurrent()
+
+            // The second use happens while the first one is still waiting.
+            clock.advance(kotlin.time.Duration.parse("1m"))
+            val second = backgroundScope.async { cache.markUsed(key) }
+            runCurrent()
+
+            store.gate?.complete(Unit)
+            advanceUntilIdle()
+            holder.await()
+            first.await()
+            second.await()
+
+            assertEquals(
+                clock.now().toEpochMilliseconds(),
+                stampOf(store, key),
+                "the stamp of a use has to be the newest of the uses that happened",
+            )
+        }
+
+    /** The stamp the store holds for [key], read from the store itself. */
+    private suspend fun stampOf(
+        store: MemoryPreferences,
+        key: String,
+    ): Long? {
+        val codec = PreviewRecordCodec()
+        val prefs = store.data.first()
+        val raw = prefs[codec.entryKey(key)] ?: return null
+        return codec.decode(raw)?.lastAccessedAt
+    }
 }
