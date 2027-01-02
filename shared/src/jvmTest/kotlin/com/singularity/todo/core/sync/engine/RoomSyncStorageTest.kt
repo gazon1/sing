@@ -2,14 +2,24 @@ package com.singularity.todo.core.sync.engine
 
 import androidx.room3.executeSQL
 import androidx.room3.useWriterConnection
+import androidx.room3.withWriteTransaction
 import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
+import com.singularity.todo.core.database.ObservingDriver
+import com.singularity.todo.core.database.WriteTransactionProbe
+import com.singularity.todo.core.sync.SyncDeadLetterEntity
+import com.singularity.todo.core.sync.SyncOutboxEntity
+import com.singularity.todo.core.sync.SyncShadowEntity
 import io.github.gazon1.syncengine.contract.DeadLetterKind
 import io.github.gazon1.syncengine.contract.PushOutcome
 import io.github.gazon1.syncengine.contract.SyncDeadLetterRecord
 import io.github.gazon1.syncengine.contract.SyncInFlightMarker
 import io.github.gazon1.syncengine.contract.SyncScope
 import io.github.gazon1.syncengine.contract.SyncValue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.AfterTest
@@ -17,9 +27,12 @@ import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * The storage port against a real Room database.
@@ -356,6 +369,14 @@ class RoomSyncStorageTest {
         }
 
     @Test
+    fun `outbound shelve queued behind profile recreation preserves the claimed patch`() =
+        runTest {
+            assertStaleWritePreservesStorage(false) { storage, lease ->
+                storage.shelve(lease.scope, outboundAccountDeadLetter(), lease)
+            }
+        }
+
+    @Test
     fun `the release gives the claim back and leaves the row on the queue`() =
         runTest {
             db.profileDao().upsert(profileRow(PROFILE))
@@ -380,6 +401,14 @@ class RoomSyncStorageTest {
             val row = db.syncOutboxDao().getByPatchId("patch-1")
             assertNotNull(row)
             assertNull(row.claimToken)
+        }
+
+    @Test
+    fun `releaseClaims queued behind profile recreation preserves both incarnations' claims`() =
+        runTest {
+            assertStaleWritePreservesStorage(Unit) { storage, lease ->
+                storage.releaseClaims(lease.scope, accountClaimScopes, lease)
+            }
         }
 
     @Test
@@ -489,6 +518,18 @@ class RoomSyncStorageTest {
             assertEquals(OWNER, rows.single().ownerId)
             // The record keeps the scope it was made in: the account scope, not the profile.
             assertEquals("", rows.single().profileId)
+        }
+
+    @Test
+    fun `inbound shelve queued behind profile recreation leaves the dead letter shelf unchanged`() =
+        runTest {
+            assertStaleWritePreservesStorage(false) { storage, lease ->
+                storage.shelve(
+                    lease.scope,
+                    inboundDeadLetter(accountScope(), "doc-1").copy(documentVersion = 17),
+                    lease,
+                )
+            }
         }
 
     @Test
@@ -655,26 +696,152 @@ class RoomSyncStorageTest {
             assertNotNull(db.syncOutboxDao().getByPatchId("patch-other")?.claimToken)
         }
 
-    /** An inbound dead letter: an event this device could not read. */
-    private fun inboundDeadLetter(
-        scope: SyncScope,
-        documentId: String,
-        createdAt: Long = 5L,
-        attempts: Int = 1,
-    ): SyncDeadLetterRecord =
-        SyncDeadLetterRecord(
-            scope = scope,
-            operationId = "event-$documentId",
-            kind = DeadLetterKind.UNREADABLE_INBOUND,
-            reasonCode = "unreadable_event",
-            createdAtEpochMillis = createdAt,
-            documentType = "task",
-            documentId = documentId,
-            attempts = attempts,
-        )
-
     private companion object {
         /** A profile of another account — its rows are another account's business. */
         const val FOREIGN_PROFILE: String = "profile-foreign"
     }
 }
+
+private const val OLD_ACCOUNT_PATCH = "old-account-patch"
+private const val NEW_ACCOUNT_PATCH = "new-account-patch"
+private val accountClaimScopes = mapOf(OLD_ACCOUNT_PATCH to accountScope(), NEW_ACCOUNT_PATCH to accountScope())
+
+private fun outboundAccountDeadLetter(): SyncDeadLetterRecord =
+    SyncDeadLetterRecord(
+        scope = accountScope(),
+        operationId = OLD_ACCOUNT_PATCH,
+        kind = DeadLetterKind.RETRY_BUDGET_EXHAUSTED,
+        reasonCode = "server_busy",
+        createdAtEpochMillis = 5,
+        documentType = "task",
+        documentId = "doc-1",
+        attempts = 5,
+    )
+
+/** An inbound dead letter: an event this device could not read. */
+private fun inboundDeadLetter(
+    scope: SyncScope,
+    documentId: String,
+    createdAt: Long = 5L,
+    attempts: Int = 1,
+): SyncDeadLetterRecord =
+    SyncDeadLetterRecord(
+        scope = scope,
+        operationId = "event-$documentId",
+        kind = DeadLetterKind.UNREADABLE_INBOUND,
+        reasonCode = "unreadable_event",
+        createdAtEpochMillis = createdAt,
+        documentType = "task",
+        documentId = documentId,
+        attempts = attempts,
+    )
+
+private suspend fun <T> CoroutineScope.assertStaleWritePreservesStorage(
+    expectedOutcome: T,
+    write: suspend (RoomSyncStorage, RoomSyncScopeLease) -> T,
+) {
+    DatabaseTestFixture.onDisk().use { disk ->
+        val database = disk.database()
+        val leases = SyncScopeLeaseIssuer(database.syncStateDao())
+        val storage = RoomSyncStorage(database, leases)
+        val scope = engineScope()
+        database.profileDao().upsert(profileRow(PROFILE))
+        val oldLease = assertNotNull(leases.mint(scope))
+        storage.enqueueClaimPair(accountScope(), OLD_ACCOUNT_PATCH, "doc-1", createdAt = 1)
+        storage.enqueueClaimPair(accountScope(), NEW_ACCOUNT_PATCH, "doc-2", createdAt = 2)
+        storage.enqueueClaimPair(engineScope(profileId = OTHER_PROFILE), "other-profile-patch", "doc-1", createdAt = 3)
+        storage.enqueueClaimPair(accountScope(OTHER_OWNER), "other-owner-patch", "doc-1", createdAt = 4)
+        storage.claimOneAccountPatch(oldLease, OLD_ACCOUNT_PATCH)
+        assertTrue(storage.shelve(scope, inboundDeadLetter(accountScope(), "already-shelved"), oldLease))
+
+        val probe = WriteTransactionProbe()
+        val workerDatabase = disk.anotherInstance(driver = ObservingDriver(disk.driver(), probe))
+        assertNotNull(workerDatabase.profileDao().getById(PROFILE))
+        val workerStorage = RoomSyncStorage(workerDatabase, SyncScopeLeaseIssuer(workerDatabase.syncStateDao()))
+        val before = workerDatabase.persistedStorage()
+        assertEquals(oldLease.claimToken, before.outbox.single { it.patchId == OLD_ACCOUNT_PATCH }.claimToken)
+        assertTrue(before.shadows.all { it?.inFlightPatchId != null && it.inFlightJson != null })
+        assertEquals("already-shelved", before.deadLetters.single().entityId)
+        probe.arm()
+
+        val (newLease, queued) =
+            database.withWriteTransaction {
+                database.profileDao().deleteById(PROFILE)
+                database.profileDao().upsert(profileRow(PROFILE))
+                val recreatedLease = assertNotNull(leases.mint(scope))
+                assertNotEquals(oldLease.claimToken, recreatedLease.claimToken)
+                assertFalse(leases.isLive(scope, oldLease))
+                // Account rows survive recreation and still pass the per-record owner check.
+                assertTrue(leases.isLive(accountScope(), oldLease))
+                storage.claimOneAccountPatch(recreatedLease, NEW_ACCOUNT_PATCH)
+                val operation = async(start = CoroutineStart.UNDISPATCHED) { write(workerStorage, oldLease) }
+                probe.await()
+                assertTrue(probe.awaitNativeStep(2.seconds, 10.milliseconds), probe.contentionDiagnostic())
+                assertEquals(0, probe.finishedExecutions())
+                recreatedLease to operation
+            }
+
+        val expected = before.withNewClaim(newLease.claimToken)
+        val queuedOutcome = queued.await()
+        assertEquals(expected, workerDatabase.persistedStorage(), "the queued stale write changed persisted rows")
+        assertEquals(expectedOutcome, queuedOutcome)
+
+        assertEquals(expectedOutcome, write(workerStorage, oldLease))
+        assertEquals(
+            expected,
+            workerDatabase.persistedStorage(),
+            "a retry with an already stale lease changed persisted rows",
+        )
+    }
+}
+
+private suspend fun RoomSyncStorage.enqueueClaimPair(
+    scope: SyncScope,
+    patchId: String,
+    documentId: String,
+    createdAt: Long,
+) {
+    val pendingFields = mapOf("title" to SyncValue.Text("pending edit"))
+    enqueueWithShadow(
+        engineOutbox(scope, enginePatch(patchId, documentId = documentId, baseVersion = 7), createdAt, attempt = 2),
+        engineShadow(
+            scope,
+            documentId = documentId,
+            confirmedVersion = 7,
+            inFlightPatchId = patchId,
+            inFlightFields = pendingFields,
+        ),
+    )
+}
+
+private suspend fun RoomSyncStorage.claimOneAccountPatch(
+    lease: RoomSyncScopeLease,
+    patchId: String,
+) {
+    val claimed =
+        claimOutbox(lease.scope, limit = 1, nowEpochMillis = 0, includeSameOwnerAccountScope = true, lease = lease)
+    assertEquals(accountScope(), claimed.single().scope)
+    assertEquals(patchId, claimed.single().patch.patchId)
+}
+
+private data class PersistedStorage(
+    val outbox: List<SyncOutboxEntity>,
+    val shadows: List<SyncShadowEntity?>,
+    val deadLetters: List<SyncDeadLetterEntity>,
+) {
+    fun withNewClaim(token: String): PersistedStorage =
+        copy(outbox = outbox.map { if (it.patchId == NEW_ACCOUNT_PATCH) it.copy(claimToken = token) else it })
+}
+
+private suspend fun AppDatabase.persistedStorage(): PersistedStorage =
+    PersistedStorage(
+        outbox = syncOutboxDao().watchPending().first().sortedBy { it.patchId },
+        shadows =
+            listOf(
+                syncShadowDao().get(OWNER, "", "task", "doc-1"),
+                syncShadowDao().get(OWNER, "", "task", "doc-2"),
+                syncShadowDao().get(OWNER, OTHER_PROFILE, "task", "doc-1"),
+                syncShadowDao().get(OTHER_OWNER, "", "task", "doc-1"),
+            ),
+        deadLetters = syncDeadLetterDao().getAll().sortedBy { it.patchId },
+    )
