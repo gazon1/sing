@@ -1,10 +1,10 @@
 package com.singularity.todo.feature.notes
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsDisplayed
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.notes.components.QuickNoteCaptureRow
 import com.singularity.todo.test.fakes.FakeNotesRepository
+import com.singularity.todo.test.helpers.assertTagDisplayed
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.runIsolatedComposeTest
 import com.singularity.todo.test.helpers.submitTag
@@ -90,7 +90,7 @@ class QuickNoteCaptureRowUiTest {
             typeIntoTag(TestTags.QUICK_NOTE_CAPTURE_INPUT, "buy milk")
             submitTag(TestTags.QUICK_NOTE_CAPTURE_INPUT)
 
-            awaitTag(TestTags.QUICK_NOTE_CAPTURE_ERROR).assertIsDisplayed()
+            assertTagDisplayed(TestTags.QUICK_NOTE_CAPTURE_ERROR)
             assertNull(created, "a failed write must not report a note")
         }
 }
