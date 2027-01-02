@@ -28,18 +28,20 @@ class WorkDirectoryCleanupTest {
     @Test
     fun `the work directory is gone when the work is done`() {
         var work: Path? = null
-        withMigrationDirectory { directory ->
+        val migration = Migrations.fileNamed(Migrations.SYNC_SCHEMA)
+        val originalContent = Files.readString(migration)
+        Migrations.withWorkDirectory(listOf(migration)) { directory ->
             work = directory
-            assertTrue(
-                Files.exists(directory.resolve("supabase").resolve("migrations")),
-                "the work directory does not hold the migrations the CLI reads",
-            )
+            val cliFile = directory.resolve("supabase/migrations/${Migrations.cliName(migration)}")
+            assertTrue(Files.isSymbolicLink(cliFile))
+            assertEquals(originalContent, Files.readString(cliFile))
         }
 
         assertFalse(
             Files.exists(work!!),
             "the work directory outlived the work: " + work,
         )
+        assertEquals(originalContent, Files.readString(migration))
     }
 
     @Test
@@ -47,7 +49,7 @@ class WorkDirectoryCleanupTest {
         var work: Path? = null
         val failure =
             assertFailsWith<IllegalStateException> {
-                withMigrationDirectory<Unit> { directory ->
+                Migrations.withWorkDirectory<Unit> { directory ->
                     work = directory
                     error("the CLI failed")
                 }

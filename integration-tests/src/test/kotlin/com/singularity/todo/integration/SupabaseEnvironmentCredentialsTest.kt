@@ -2,13 +2,17 @@ package com.singularity.todo.integration
 
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import org.testcontainers.DockerClientFactory
 import java.sql.SQLException
+import java.time.Duration
 import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @Tag("slow")
 class SupabaseEnvironmentCredentialsTest {
@@ -57,12 +61,50 @@ class SupabaseEnvironmentCredentialsTest {
         val failure =
             assertFailsWith<IllegalStateException> {
                 // Applying this migration by itself fails in PostgreSQL: it needs the earlier sync schema.
-                SupabaseEnvironment.start(listOf(invalid), postgres = postgres)
+                SupabaseEnvironment.start(listOf(invalid), postgres = postgres).close()
             }
 
         assertContains(failure.stackTraceToString(), "sync_protocol_policy")
         assertFalse(failure.stackTraceToString().contains(postgres.password))
         assertFalse(failure.stackTraceToString().contains(postgres.jwtSecret))
         assertFalse(postgres.isRunning)
+    }
+
+    @Test
+    fun `a PostgREST readiness failure cleans up the live environment`() {
+        val postgres = SupabasePostgres()
+        val auth = SyncService(SyncDatabaseEnvironment.AUTH_IMAGE, 9999, "/health")
+        var networkId: String? = null
+        val rest =
+            SyncService(SyncDatabaseEnvironment.REST_IMAGE, 3000, "/missing-readiness-endpoint")
+                .withStartupAttempts(1)
+                .withStartupTimeout(Duration.ofSeconds(5))
+                .withCreateContainerCmdModifier {
+                    assertTrue(postgres.isRunning)
+                    assertTrue(auth.isRunning)
+                    networkId = auth.network.id
+                }
+
+        val failure =
+            assertFailsWith<IllegalStateException> {
+                SyncDatabaseEnvironment.start(postgres, auth, rest).close()
+            }
+
+        assertContains(failure.message.orEmpty(), "Could not start postgrest/postgrest")
+        assertFalse(failure.stackTraceToString().contains(postgres.password))
+        assertFalse(failure.stackTraceToString().contains(postgres.jwtSecret))
+        assertFalse(rest.isRunning)
+        assertFalse(auth.isRunning)
+        assertFalse(postgres.isRunning)
+        val removedId = assertNotNull(networkId)
+        assertTrue(
+            DockerClientFactory
+                .instance()
+                .client()
+                .listNetworksCmd()
+                .withIdFilter(removedId)
+                .exec()
+                .isEmpty(),
+        )
     }
 }

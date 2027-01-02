@@ -3,6 +3,7 @@ package com.singularity.todo.integration
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.extension.ExtensionContext
+import org.junit.jupiter.api.extension.ExtensionContext.Store.CloseableResource
 import org.junit.jupiter.api.extension.ParameterContext
 import org.junit.jupiter.api.extension.ParameterResolver
 import org.slf4j.Logger
@@ -12,9 +13,6 @@ import org.testcontainers.containers.wait.strategy.Wait
 import org.testcontainers.utility.DockerImageName
 import java.nio.file.Path
 import java.time.Duration
-import kotlin.test.assertEquals
-
-internal const val SYNC_SCHEMA_RESOURCE = "shared-sync-database-schema"
 
 @Target(AnnotationTarget.CLASS)
 @Retention(AnnotationRetention.RUNTIME)
@@ -46,68 +44,63 @@ internal class SyncDatabaseEnvironment private constructor(
     private val postgres: SupabaseEnvironment,
     private val auth: SyncService,
     private val rest: SyncService,
-) : AutoCloseable {
+) : CloseableResource {
     val database: Database get() = postgres.database
     val jwtSecret: String get() = postgres.jwtSecret
     val postgrestUrl: String get() = rest.url
 
-    fun executeSql(script: Path) {
-        val extensions = "select extname from pg_extension order by extname"
-        val installed = database.rows(extensions).map { it.single() }
-        postgres.executeSql(script, currentSchema = true)
-        assertEquals(
-            installed,
-            database.rows(extensions).map {
-                it.single()
-            },
-            "${script.fileName} changed installed extensions",
-        )
-    }
+    fun executeSql(script: Path) = postgres.executeSql(script, currentSchema = true)
 
     override fun close() {
         postgres.use { auth.use { rest.close() } }
     }
 
     companion object {
-        fun start(): SyncDatabaseEnvironment =
-            SupabaseEnvironment.start().closeOnFailure { postgres ->
-                val authPort = 9999
-                SyncService("supabase/gotrue:v2.186.0", authPort, "/health")
-                    .apply {
-                        withEnv(
+        const val AUTH_IMAGE = "supabase/gotrue:v2.186.0"
+        const val REST_IMAGE = "postgrest/postgrest:v14.8"
+        private const val AUTH_ROLE = "supabase_auth_admin"
+        private const val REST_ROLE = "authenticator"
+
+        fun start(
+            postgres: SupabasePostgres = SupabasePostgres(),
+            auth: SyncService = SyncService(AUTH_IMAGE, 9999, "/health"),
+            rest: SyncService = SyncService(REST_IMAGE, 3000, "/"),
+        ): SyncDatabaseEnvironment =
+            SupabaseEnvironment.start(postgres = postgres).closeOnFailure { platform ->
+                platform.configureRole(AUTH_ROLE)
+                platform.configureRole(REST_ROLE)
+                auth.closeOnFailure {
+                    auth.withEnv(
+                        mapOf(
+                            "GOTRUE_API_HOST" to "0.0.0.0",
+                            "GOTRUE_API_PORT" to auth.port.toString(),
+                            "API_EXTERNAL_URL" to "http://localhost:${auth.port}",
+                            "GOTRUE_SITE_URL" to "http://localhost:${auth.port}",
+                            "GOTRUE_DB_DRIVER" to "postgres",
+                            "GOTRUE_DB_DATABASE_URL" to platform.serviceUrl(AUTH_ROLE),
+                            "GOTRUE_JWT_SECRET" to platform.jwtSecret,
+                            "GOTRUE_DISABLE_SIGNUP" to "true",
+                        ),
+                    )
+                    platform.startService(auth, AUTH_ROLE)
+                    rest.closeOnFailure {
+                        rest.withEnv(
                             mapOf(
-                                "GOTRUE_API_HOST" to "0.0.0.0",
-                                "GOTRUE_API_PORT" to authPort.toString(),
-                                "API_EXTERNAL_URL" to "http://localhost:$authPort",
-                                "GOTRUE_SITE_URL" to "http://localhost:$authPort",
-                                "GOTRUE_DB_DRIVER" to "postgres",
-                                "GOTRUE_DB_DATABASE_URL" to postgres.serviceUrl("supabase_auth_admin"),
-                                "GOTRUE_JWT_SECRET" to postgres.jwtSecret,
-                                "GOTRUE_DISABLE_SIGNUP" to "true",
+                                "PGRST_DB_URI" to platform.serviceUrl(REST_ROLE),
+                                "PGRST_DB_SCHEMAS" to "public",
+                                "PGRST_DB_ANON_ROLE" to "anon",
+                                "PGRST_JWT_SECRET" to platform.jwtSecret,
                             ),
                         )
-                    }.closeOnFailure { auth ->
-                        postgres.startService(auth, "supabase_auth_admin")
-                        SyncService("postgrest/postgrest:v14.8", 3000, "/")
-                            .apply {
-                                withEnv(
-                                    mapOf(
-                                        "PGRST_DB_URI" to postgres.serviceUrl("authenticator"),
-                                        "PGRST_DB_SCHEMAS" to "public",
-                                        "PGRST_DB_ANON_ROLE" to "anon",
-                                        "PGRST_JWT_SECRET" to postgres.jwtSecret,
-                                    ),
-                                )
-                            }.closeOnFailure { rest ->
-                                postgres.startService(rest, "authenticator")
-                                SyncDatabaseEnvironment(postgres, auth, rest)
-                            }
+                        platform.startService(rest, REST_ROLE)
+                        SyncDatabaseEnvironment(platform, auth, rest)
                     }
+                }
             }
     }
 }
 
-internal class SyncService(image: String, private val port: Int, healthPath: String) :
+internal class SyncService(image: String, val port: Int, healthPath: String) :
     GenericContainer<SyncService>(DockerImageName.parse(image)) {
     init {
         withExposedPorts(port)

@@ -13,7 +13,6 @@ import com.singularity.todo.core.sync.binary.ProtobufSyncApiClient
 import com.singularity.todo.core.sync.binary.SyncBinaryResponse
 import com.singularity.todo.core.sync.binary.SyncBinaryTransport
 import com.singularity.todo.integration.Database
-import com.singularity.todo.integration.SYNC_SCHEMA_RESOURCE
 import com.singularity.todo.integration.SyncDatabaseEnvironment
 import com.singularity.todo.integration.SyncDatabaseTest
 import com.singularity.todo.sync.ingress.AuthenticatedSyncRpc
@@ -37,8 +36,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.parallel.ResourceAccessMode
-import org.junit.jupiter.api.parallel.ResourceLock
 import java.sql.Connection
 import java.sql.PreparedStatement
 import java.sql.Types
@@ -100,7 +97,6 @@ import com.singularity.todo.sync.proto.v1.HealthResponse as ProtoHealthResponse
  *
  */
 @SyncDatabaseTest
-@ResourceLock(SYNC_SCHEMA_RESOURCE, mode = ResourceAccessMode.READ)
 class PostgresSyncTransportIntegrationTest internal constructor(environment: SyncDatabaseEnvironment) {
     private val database = environment.database
 
@@ -138,6 +134,11 @@ class PostgresSyncTransportIntegrationTest internal constructor(environment: Syn
                 it.executeUpdate()
             }
         }
+        assertEquals(
+            0L,
+            database.scalarLong("select count(*) from auth.users"),
+            "another scenario's accounts are visible",
+        )
     }
 
     @Test

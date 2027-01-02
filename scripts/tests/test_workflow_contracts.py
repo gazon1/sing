@@ -275,9 +275,14 @@ class RoutingContractTest(unittest.TestCase):
         self.assertEqual("${{ steps.filter.outputs.sync_database }}", jobs["changes"]["outputs"]["sync_database"])
         database = jobs["sync-database"]
         self.assertEqual(["changes"], database["needs"])
+        sync_inputs = "needs.changes.outputs.sync_database != 'false' || needs.changes.outputs.build != 'false'"
+        quick = next(
+            step for step in jobs["quick"]["steps"] if step.get("name") == "Run the sync contract and ingress tests"
+        )
+        self.assertEqual(sync_inputs, quick["if"])
         self.assertEqual(
             "${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || "
-            "needs.changes.outputs.sync_database != 'false') }}",
+            + sync_inputs + ") }}",
             database["if"],
         )
         runner = next(step for step in database["steps"] if step.get("run") == "./gw :integration-tests:syncDatabaseTest -Pcoverage.enabled=false")
@@ -300,14 +305,25 @@ class RoutingContractTest(unittest.TestCase):
         self.assertEqual(self.ci["jobs"]["sync-database"]["if"], policy["env"]["SYNC_DATABASE_REQUIRED"])
         with tempfile.TemporaryDirectory(prefix="database-skip-policy-") as temporary:
             output = pathlib.Path(temporary) / "output.txt"
-            for required, can_skip in (("false", True), ("true", False), ("", False), ("unknown", False)):
-                with self.subTest(required=required):
+            for event, base, ref, required, can_skip in (
+                ("pull_request", "dev", "", "false", True),
+                ("pull_request", "dev", "", "true", False),
+                ("pull_request", "dev", "", "", False),
+                ("pull_request", "dev", "", "unknown", False),
+                ("pull_request", "main", "", "true", False),
+                ("push", "", "refs/heads/dev", "false", True),
+                ("push", "", "refs/heads/main", "false", True),
+                ("schedule", "", "refs/heads/dev", "false", True),
+                ("workflow_dispatch", "", "refs/heads/dev", "false", True),
+            ):
+                with self.subTest(event=event, base=base, required=required):
                     output.write_text("", encoding="utf-8")
                     environment = dict(
                         os.environ,
                         GITHUB_OUTPUT=str(output),
-                        EVENT="pull_request",
-                        BASE="dev",
+                        EVENT=event,
+                        BASE=base,
+                        REF=ref,
                         BUILD="false",
                         SYNC_DATABASE_REQUIRED=required,
                     )

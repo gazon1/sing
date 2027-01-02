@@ -23,8 +23,9 @@ database.
 
 The protected `CI gate` requires `Sync database` on PRs into `main` and on
 affected PRs into `dev`. The job and aggregate share one requirement
-expression. Only explicit `false` from the sync path classifier permits a
-skip on a `dev` PR. Push, scheduled and manual runs may skip the PR job.
+expression. A `dev` PR may skip the job when both the sync and build path
+classifiers explicitly report `false`. Push, scheduled and manual runs may
+skip the PR job.
 
 The job runs the [single Gradle database suite](2027-01-01-junit-owns-the-sync-database-environment.md)
 and uploads all SQL and transport JUnit results, including after test failures.

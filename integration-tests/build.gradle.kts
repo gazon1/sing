@@ -124,26 +124,43 @@ tasks.register<Test>("syncDatabaseTest") {
     testClassesDirs = sourceSets["test"].output.classesDirs
     classpath = sourceSets["test"].runtimeClasspath
     useJUnitPlatform { includeTags("sync-database") }
-    systemProperty("junit.jupiter.execution.parallel.enabled", true)
-    systemProperty("junit.jupiter.execution.parallel.mode.default", "concurrent")
-    systemProperty("junit.jupiter.execution.parallel.config.strategy", "fixed")
-    systemProperty("junit.jupiter.execution.parallel.config.fixed.parallelism", 4)
+    // SQL, JDBC and PostgREST share the schema. Some scenarios change grants or
+    // constraints through independent connections. Concurrency inside a test is intentional.
+    systemProperty("junit.jupiter.execution.parallel.enabled", false)
     inputs.dir(rootProject.file("infra/supabase/tests")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(rootProject.file("docs/sync-server-integration-test.sql")).withPathSensitivity(PathSensitivity.RELATIVE)
     outputs.upToDateWhen { false }
     outputs.doNotCacheIf("Requires a running database for every invocation") { true }
     reports.junitXml.required.set(true)
+    val junitResults = reports.junitXml.outputLocation
+    val requestedTestFilter =
+        gradle.startParameter.taskRequests.flatMap { it.args }.any {
+            it == "--tests" || it.startsWith("--tests=")
+        }
     testLogging { events("passed", "failed", "skipped") }
+    doFirst {
+        check(!requestedTestFilter) { "Run syncDatabaseTest without --tests so it verifies the complete live suite." }
+    }
     afterSuite(
         KotlinClosure2<TestDescriptor, TestResult, Unit>({ suite, result ->
             if (suite.parent == null && result.resultType != TestResult.ResultType.FAILURE) {
-                check(result.successfulTestCount >= 29 && result.skippedTestCount == 0L) {
-                    "Expected the complete sync database suite (at least 29 passing cases, no skips); " +
-                        "got ${result.successfulTestCount} passes and ${result.skippedTestCount} skips."
+                check(result.skippedTestCount == 0L) {
+                    "The sync database suite skipped ${result.skippedTestCount} tests."
                 }
             }
         }),
     )
+    doLast {
+        val reportsDirectory = junitResults.get().asFile
+        val requiredSuites =
+            listOf(
+                "integration.SyncSqlRegressionTest",
+                "sync.integration.PostgresSyncTransportIntegrationTest",
+                "sync.integration.PostgrestAuthorizationIntegrationTest",
+            )
+        val missing = requiredSuites.filterNot { reportsDirectory.resolve("TEST-com.singularity.todo.$it.xml").isFile }
+        check(missing.isEmpty()) { "Missing sync database suite results: ${missing.joinToString()}" }
+    }
 }
 
 detekt {

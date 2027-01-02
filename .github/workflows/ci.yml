@@ -73,25 +73,21 @@ jobs:
             - 'infra/supabase/**'
             - 'docs/sync-server-integration-test.sql'
             - 'integration-tests/**'
-            - 'sync-integration/**'
             - 'sync-proto/**'
             - 'sync-ingress/**'
             - 'proto/sync/**'
             - 'shared/src/*Main/kotlin/com/singularity/todo/core/sync/**'
+            - 'shared/src/*Main/kotlin/com/singularity/todo/core/error/**'
+            - 'core-base/src/*Main/kotlin/com/singularity/todo/core/process/**'
             - 'core-database/src/*Main/kotlin/com/singularity/todo/core/sync/**'
             - 'core-database/src/*Main/kotlin/com/singularity/todo/core/database/**'
             - 'core-database/schemas/**'
             - 'gw'
             - 'gradlew'
-            - 'gradle/**'
-            - 'gradle.properties'
+            - 'scripts/setup-gradle-home.py'
+            - 'config/app-config/**'
             - 'config/docs/gradle-memory-budget.properties'
             - 'config/test-profiles.properties'
-            - 'settings.gradle.kts'
-            - 'build.gradle.kts'
-            - 'build-logic/**'
-            - 'shared/build.gradle.kts'
-            - 'core-*/build.gradle.kts'
             - '.github/workflows/ci.yml'
             - '.github/actions/setup-jvm-gradle/**'
             - '.github/PklProject*'
@@ -562,7 +558,7 @@ jobs:
       if: steps.selection.outputs.outcome == 'in-base'
       run: echo "the change is already in the base — there is nothing to compare"
     - name: Run the sync contract and ingress tests
-      if: needs.changes.outputs.sync_database != 'false' || needs.changes.outputs.build == 'true'
+      if: needs.changes.outputs.sync_database != 'false' || needs.changes.outputs.build != 'false'
       run: ./gw :sync-proto:jvmTest :sync-proto:testAndroidHostTest :sync-ingress:test -Pcoverage.enabled=false
     - name: Run the affected tests
       if: steps.selection.outputs.outcome == 'selected'
@@ -1059,7 +1055,7 @@ jobs:
         printf '%s\n' "$PR_TITLE" | npx commitlint --verbose
   sync-database:
     name: Sync database
-    if: ${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || needs.changes.outputs.sync_database != 'false') }}
+    if: ${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || needs.changes.outputs.sync_database != 'false' || needs.changes.outputs.build != 'false') }}
     needs:
     - changes
     runs-on: ubuntu-24.04
@@ -1105,7 +1101,7 @@ jobs:
         BASE: ${{ github.event.pull_request.base.ref }}
         REF: ${{ github.ref }}
         BUILD: ${{ needs.changes.outputs.build }}
-        SYNC_DATABASE_REQUIRED: ${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || needs.changes.outputs.sync_database != 'false') }}
+        SYNC_DATABASE_REQUIRED: ${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || needs.changes.outputs.sync_database != 'false' || needs.changes.outputs.build != 'false') }}
       run: |
         set -euo pipefail
         case "${EVENT:-}" in

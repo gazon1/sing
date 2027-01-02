@@ -1,11 +1,9 @@
 package com.singularity.todo.integration
 
+import org.junit.jupiter.api.extension.ExtensionContext.Store.CloseableResource
 import org.testcontainers.containers.Network
-import java.nio.file.Files
 import java.nio.file.Path
 import java.sql.SQLException
-import kotlin.io.path.ExperimentalPathApi
-import kotlin.io.path.deleteRecursively
 
 /** Owns one initialized PostgreSQL and its private Docker network. */
 class SupabaseEnvironment private constructor(
@@ -13,19 +11,20 @@ class SupabaseEnvironment private constructor(
     private val postgres: SupabasePostgres,
     val database: Database,
     private val cli: SupabaseCli,
-) : AutoCloseable {
+) : AutoCloseable,
+    CloseableResource {
     fun appliedMigrationVersions(): List<String?> =
         database.rows("select version from supabase_migrations.schema_migrations order by version").map { it.first() }
 
     private fun applyChain(files: List<Path>) {
-        withMigrationDirectory(files) { cli.reset(postgres.cliUrl(), it) }
+        Migrations.withWorkDirectory(files) { cli.reset(postgres.cliUrl(), it) }
         val expected = files.map(Migrations::versionOf)
         val applied = appliedMigrationVersions()
         check(applied == expected) { "Expected migration chain $expected, applied $applied" }
     }
 
     fun applyPreviousSyncSchema(): CliResult =
-        withMigrationDirectory(
+        Migrations.withWorkDirectory(
             changed =
                 mapOf(Migrations.fileNamed(Migrations.SYNC_SCHEMA) to Migrations.previousSyncSchemaContent()),
         ) {
@@ -33,21 +32,18 @@ class SupabaseEnvironment private constructor(
         }
 
     fun applyPendingMigrations() {
-        withMigrationDirectory { cli.migrationUp(postgres.cliUrl(), it) }
+        Migrations.withWorkDirectory { cli.migrationUp(postgres.cliUrl(), it) }
     }
 
     fun reapply(fileName: String) {
         val version = Migrations.versionOf(Migrations.fileNamed(fileName))
-        withMigrationDirectory { root ->
+        Migrations.withWorkDirectory { root ->
             cli.repairReverted(postgres.cliUrl(), root, version)
             cli.migrationUp(postgres.cliUrl(), root)
         }
     }
 
-    internal fun startService(
-        service: SyncService,
-        role: String,
-    ) {
+    internal fun configureRole(role: String) {
         // The role comes from the two service definitions and the password is a fixture UUID.
         try {
             val admin = Database(postgres, SupabasePostgres.SUPERUSER)
@@ -58,7 +54,13 @@ class SupabaseEnvironment private constructor(
                 postgres.redactor.diagnostic(failure),
             )
         }
-        service.withNetwork(network).startSafely(postgres.redactor)
+    }
+
+    internal fun startService(
+        service: SyncService,
+        role: String,
+    ) {
+        service.withNetwork(network).startSafely(postgres.redactor.withDatabaseUrl(serviceUrl(role)))
     }
 
     internal fun serviceUrl(role: String): String = postgres.serviceUrl(role)
@@ -100,19 +102,6 @@ class SupabaseEnvironment private constructor(
                     }
                 }
             }
-    }
-}
-
-@OptIn(ExperimentalPathApi::class)
-internal fun <T> withMigrationDirectory(
-    files: List<Path> = Migrations.files,
-    changed: Map<Path, String> = emptyMap(),
-    block: (Path) -> T,
-): T {
-    val root = Files.createTempDirectory("supabase-migrations-")
-    return AutoCloseable { root.deleteRecursively() }.use {
-        Migrations.writeWorkDirectory(root, files, changed)
-        block(root)
     }
 }
 

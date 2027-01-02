@@ -798,7 +798,6 @@ TASKS: ModuleChecks = ModuleChecks({
     # test that proves the two transports ask the database the same question.
     'sync-ingress': [':sync-ingress:test', ':sync-ingress:detekt'],
     # Compatibility task paths share the live suite in :integration-tests.
-    'sync-integration': [':integration-tests:detekt'],
 })
 
 #: What a change in a module can break.
@@ -856,7 +855,6 @@ DOWNSTREAM: dict[str, list[str]] = {
     # the ingress and the proof compile against `:shared`.
     'sync-proto': ['sync-proto', 'shared', 'sync-ingress', 'integration-tests'],
     'sync-ingress': ['sync-ingress', 'integration-tests'],
-    'sync-integration': ['integration-tests'],
 }
 
 #: The detekt runs of the modules that use the custom rules. A change in the
@@ -945,7 +943,6 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'spike:protobuf': [':spike:protobuf:compileKotlinJvm', ':spike:protobuf:compileTestKotlinJvm'],
     'sync-proto': [':sync-proto:compileKotlinJvm', ':sync-proto:compileTestKotlinJvm'],
     'sync-ingress': [':sync-ingress:compileKotlin', ':sync-ingress:compileTestKotlin'],
-    'sync-integration': [],
     'pro': [],
     # The fixtures of the source roots collector are in the build only behind
     # -PsourceRootsFixtures=true, so the tasks above do not exist in the free
@@ -971,7 +968,6 @@ COMPILE_TASKS: dict[str, list[str]] = {
 #: where the reason lives. A change in such a module is not a silent skip: the
 #: commit gate prints the reason.
 NOT_COMPILED_LOCALLY: dict[str, str] = {
-    'sync-integration': 'task aliases only, the live test sources compile in :integration-tests',
     'pro': (
         'the pro catalogue exists only in the -PwithPro build — CI compiles it, '
         'and a free clone has no pro sources to compile'

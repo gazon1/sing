@@ -30,7 +30,6 @@ import com.singularity.todo.core.sync.engine.SyncScopeLeaseIssuer
 import com.singularity.todo.core.sync.engine.SyncSession
 import com.singularity.todo.core.sync.engine.SyncSessionRpc
 import com.singularity.todo.core.sync.engine.SyncSessionSource
-import com.singularity.todo.integration.SYNC_SCHEMA_RESOURCE
 import com.singularity.todo.integration.SyncDatabaseEnvironment
 import com.singularity.todo.integration.SyncDatabaseTest
 import com.singularity.todo.sync.ingress.PostgrestAuthenticatedSyncRpc
@@ -82,9 +81,6 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.parallel.ResourceAccessMode
-import org.junit.jupiter.api.parallel.ResourceLock
-import org.junit.jupiter.api.parallel.ResourceLockTarget
 import java.sql.Connection
 import java.util.Base64
 import java.util.UUID
@@ -121,7 +117,6 @@ import com.singularity.todo.sync.proto.v1.HealthResponse as ProtoHealthResponse
  * The live suite provisions the database and starts the PostgREST that verifies the signed tokens.
  */
 @SyncDatabaseTest
-@ResourceLock(SYNC_SCHEMA_RESOURCE, mode = ResourceAccessMode.READ, target = ResourceLockTarget.CHILDREN)
 class PostgrestAuthorizationIntegrationTest internal constructor(environment: SyncDatabaseEnvironment) {
     private val postgrestUrl = environment.postgrestUrl
     private val jwtSecret = environment.jwtSecret
@@ -164,6 +159,11 @@ class PostgrestAuthorizationIntegrationTest internal constructor(environment: Sy
                 it.executeUpdate()
             }
         }
+        assertEquals(
+            0L,
+            database.scalarLong("select count(*) from auth.users"),
+            "another scenario's accounts are visible",
+        )
     }
 
     @Test
@@ -214,7 +214,6 @@ class PostgrestAuthorizationIntegrationTest internal constructor(environment: Sy
         }
 
     @Test
-    @ResourceLock(SYNC_SCHEMA_RESOURCE)
     fun `a database exception rolls back the whole batch over both wires`() =
         runTest {
             val backendErrors = mutableListOf<JsonObject>()
@@ -479,7 +478,6 @@ class PostgrestAuthorizationIntegrationTest internal constructor(environment: Sy
         }
 
     @Test
-    @ResourceLock(SYNC_SCHEMA_RESOURCE)
     fun `the row-level policies keep the accounts apart`() =
         runTest {
             // The repository's migration takes the sync tables AWAY from the

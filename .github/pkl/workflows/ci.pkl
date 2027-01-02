@@ -8,8 +8,10 @@ name = "CI"
 
 // Unknown classification still requires live verification. The job and the
 // aggregate use the same decision so a skipped required job fails the gate.
+local syncInputsChanged =
+  "needs.changes.outputs.sync_database != 'false' || needs.changes.outputs.build != 'false'"
 local syncDatabaseRequired =
-  "${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || needs.changes.outputs.sync_database != 'false') }}"
+  "${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || \(syncInputsChanged)) }}"
 
 // `dev` is the integration/default branch and `main` is production. Both are
 // protected: the required status checks are `CI gate` (this workflow's aggregate
@@ -1172,7 +1174,7 @@ jobs {
       // coverage job is where the measurement belongs.
       new {
         name = "Run the sync contract and ingress tests"
-        `if` = "needs.changes.outputs.sync_database != 'false' || needs.changes.outputs.build == 'true'"
+        `if` = syncInputsChanged
         run = "./gw :sync-proto:jvmTest :sync-proto:testAndroidHostTest :sync-ingress:test -Pcoverage.enabled=false"
       }
       new {

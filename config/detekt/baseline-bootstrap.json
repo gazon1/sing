@@ -107,11 +107,6 @@
       "reason": "The typed analysis of :sync-ingress. No findings, and the file says so."
     },
     {
-      "path": "config/detekt/baseline-sync-integration-typed.xml",
-      "entries": 0,
-      "reason": "The typed analysis of :sync-integration. No findings, and the file says so."
-    },
-    {
       "path": "config/detekt/baseline-sync-proto-typed.xml",
       "entries": 0,
       "reason": "The typed analysis of :sync-proto. No findings, and the file says so."

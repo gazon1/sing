@@ -34,6 +34,7 @@ PR #3782, `[ ]` — работа не выполнена (вне объёма э
 **Checkpoint**: модули видны сборке, инфраструктурные проверки проходят.
 
 - [x] T001 Зарегистрировать модули `:sync-proto`, `:sync-ingress`, `:sync-integration` в `settings.gradle.kts` — критерий: `./gw :sync-proto:tasks` находит модуль, сборка проекта не ломается.
+  Live-проверки транспортов объединены с SQL-регрессиями в `:integration-tests:syncDatabaseTest`.
 - [x] T002 [P] Задать новым модулям бюджет памяти в `config/docs/gradle-memory-budget.properties` — критерий: `python3 scripts/check-memory-budget.py` проходит.
 - [x] T003 [P] Обновить списки исходников и определение изменённых модулей: `config/source-roots-excluded.tsv`, `config/source-roots-compilations.tsv`, `scripts/changed-modules.py` — критерий: `python3 scripts/check-source-roots.py` проходит, а `scripts/changed-modules.py` знает новые модули.
 

@@ -143,32 +143,43 @@ class ProtobufRoutingTest(unittest.TestCase):
             'infra/supabase/tests/upgrades/upgrade.sql',
             'gw',
             'integration-tests/src/test/kotlin/com/singularity/todo/integration/SyncDatabaseEnvironment.kt',
-            'sync-integration/src/test/kotlin/PostgrestAuthorizationIntegrationTest.kt',
+            'integration-tests/src/test/kotlin/com/singularity/todo/sync/integration/PostgrestAuthorizationIntegrationTest.kt',
             'shared/src/commonMain/kotlin/com/singularity/todo/core/sync/engine/SupabaseSyncTransport.kt',
+            'shared/src/commonMain/kotlin/com/singularity/todo/core/error/AppError.kt',
             'core-database/src/commonMain/kotlin/com/singularity/todo/core/sync/engine/RoomSyncStorage.kt',
             'core-database/src/jvmMain/kotlin/com/singularity/todo/core/database/AppDatabaseFactoryJvm.kt',
             'core-database/src/jvmMain/kotlin/com/singularity/todo/core/database/contract/SqlDriverFactory.jvm.kt',
             '.github/pkl/lib/CiPathFilters.pkl',
             '.github/actions/setup-jvm-gradle/action.yml',
             '.github/workflows/ci.yml',
-            'gradle/libs.versions.toml',
             'config/docs/gradle-memory-budget.properties',
-            'build-logic/src/main/kotlin/BuildTests.kt',
-            'settings.gradle.kts',
+            'config/app-config/parts/Sync.pkl',
+            'scripts/setup-gradle-home.py',
+            'core-base/src/jvmMain/kotlin/com/singularity/todo/core/process/ProcessRunner.kt',
         ):
             with self.subTest(path=path):
                 self.assertTrue(self._selects('sync_database', path))
+
+    def test_live_verification_also_consumes_the_build_classification(self):
+        for path in (
+            'gradle/libs.versions.toml',
+            'build-logic/src/main/kotlin/BuildTests.kt',
+            'settings.gradle.kts',
+            'shared/build.gradle.kts',
+        ):
+            with self.subTest(path=path):
+                self.assertTrue(self._selects('build', path))
+        self.assertIn("needs.changes.outputs.build != 'false'", self.document['jobs']['sync-database']['if'])
 
     def test_docs_and_issue_templates_do_not_need_the_live_database(self):
         for path in (
             'docs/architecture/navigation.md',
             '.github/ISSUE_TEMPLATE/bug_report.yml',
             'shared/src/commonMain/kotlin/com/singularity/todo/feature/notes/NoteScreen.kt',
-            'androidApp/build.gradle.kts',
-            'proto/backup/v1/backup.proto',
         ):
             with self.subTest(path=path):
                 self.assertFalse(self._selects('sync_database', path))
+                self.assertFalse(self._selects('build', path))
 
     def test_the_spike_reaches_the_gradle_lane(self):
         """The spike is compiled and tested like any other module."""

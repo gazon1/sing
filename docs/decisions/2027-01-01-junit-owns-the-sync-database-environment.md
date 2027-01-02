@@ -29,15 +29,22 @@ explicit initial state and its own database.
 
 The tests share the database through constructor and parameter injection.
 Testcontainers allocates the ports and JUnit records every SQL script as a
-test. JDBC and PostgREST tests use distinct accounts per test. JUnit resource
-locks protect the scenarios that alter the shared SQL schema or grants.
+test. The shared suite runs sequentially because some tests change global
+grants, extensions and constraints across connections. JDBC and PostgREST
+tests use distinct accounts per test. Tests exercising database races still
+open concurrent sessions. Current-schema SQL regressions check shared data,
+migration history and extensions at each scenario boundary.
 
 ## Consequences
 
 The live suite uses Docker and the pinned Supabase CLI. Gradle owns discovery
-and evidence, and a partial run fails the suite minimum. The required CI
-job publishes the XML after failures. The older task names delegate to the
-same task for existing callers.
+and evidence. Skipped cases or missing XML for any of the three suites fail
+the task. The required CI job publishes the XML after failures.
+
+JUnit 5.12 closes Store entries implementing `Store.CloseableResource`.
+Both fixture types implement this contract. The live fixture closes
+PostgREST, GoTrue, PostgreSQL and its network in that order. On startup
+failure, it closes the resources it has already acquired.
 
 ## Links
 

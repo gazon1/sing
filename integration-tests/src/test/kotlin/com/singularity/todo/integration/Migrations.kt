@@ -4,7 +4,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.time.DateTimeException
 import java.time.LocalDate
+import kotlin.io.path.ExperimentalPathApi
 import kotlin.io.path.createDirectories
+import kotlin.io.path.createTempDirectory
+import kotlin.io.path.deleteRecursively
 import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.io.path.writeText
@@ -202,34 +205,36 @@ object Migrations {
         return versions[index]
     }
 
-    /** Gives the CLI its canonical migration names and optional historical content. */
-    fun writeWorkDirectory(
-        root: Path,
-        files: List<Path>,
-        changed: Map<Path, String>,
-    ): Path {
-        val migrations = root.resolve("supabase").resolve("migrations")
-        migrations.createDirectories()
-        files.forEach { file ->
-            val target = migrations.resolve(cliName(file))
-            val content = changed[file]
-            if (content == null) {
-                Files.createSymbolicLink(target, file.toAbsolutePath())
-            } else {
-                target.writeText(content)
+    /** Gives the CLI canonical filenames and optional historical content for the duration of [block]. */
+    @OptIn(ExperimentalPathApi::class)
+    internal fun <T> withWorkDirectory(
+        files: List<Path> = Migrations.files,
+        changed: Map<Path, String> = emptyMap(),
+        block: (Path) -> T,
+    ): T {
+        val root = createTempDirectory("supabase-migrations-")
+        return AutoCloseable { root.deleteRecursively() }.use {
+            val migrations = root.resolve("supabase/migrations").createDirectories()
+            for (file in files) {
+                val target = migrations.resolve(cliName(file))
+                val content = changed[file]
+                if (content == null) {
+                    Files.createSymbolicLink(target, file.toAbsolutePath())
+                } else {
+                    target.writeText(content)
+                }
             }
+            block(root)
         }
-        return root
     }
 
     /** The name the CLI gives a migration file. */
     fun cliName(file: Path): String {
-        val index = files.indexOf(file)
-        require(index >= 0) { "the migration file is not one of the repository's: ${file.fileName}" }
+        val version = versionOf(file)
         val name =
             MIGRATION_NAME.matchEntire(file.fileName.toString())?.groupValues?.get(4)
                 ?: error("not a migration file: ${file.fileName}")
-        return "${versions[index]}_$name.sql"
+        return "${version}_$name.sql"
     }
 
     /** The migration file the repository calls [name]. */

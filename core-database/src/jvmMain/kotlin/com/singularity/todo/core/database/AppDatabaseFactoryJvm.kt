@@ -12,7 +12,7 @@ import androidx.sqlite.SQLiteDriver
  * lives beside the seam, in the same package, and hands Room's in-memory builder to the
  * seam's one migration registration ([applyAppMigrations]). [AppDatabaseFactory] stays
  * the production entry point; this is a JVM-only test hook for `:shared`'s jvmTest
- * fixture and the live transport integration tests in `:sync-integration`.
+ * fixture and the live transport integration tests in `:integration-tests`.
  *
  * There is no file to tune before opening, so the file-level PRAGMA
  * (`journal_mode = WAL`) does not apply here: an in-memory database uses the `memory`

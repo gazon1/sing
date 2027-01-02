@@ -65,6 +65,37 @@ class SupabaseCliOutputLimitTest {
     }
 
     @Test
+    fun `database credentials are hidden in URL and form encodings`() {
+        val userInfo = "postgresql://tester:a%40b%2Bc%25d%20e@localhost:1/db"
+        val query = "postgresql://localhost:1/db?PASSWORD=a%40b%2bc%25d+e"
+        val variants = listOf("a@b+c%d e", "a%40b%2Bc%25d+e", "a%40b%2bc%25d%20e")
+        for (url in listOf(userInfo, query)) {
+            val redactor = SecretRedactor("jwt-fixture").withDatabaseUrl(url)
+            for (value in variants + listOf(url, "jwt-fixture")) {
+                assertEquals("failed to connect: [redacted]", redactor("failed to connect: $value"))
+            }
+        }
+    }
+
+    @Test
+    fun `invalid URLs and empty credentials keep diagnostics safe`() {
+        for (invalid in listOf(
+            "postgresql://tester:cannot-print%Z1@localhost:1/db",
+            "postgresql://tester:cannot-print@invalid@localhost:1/db",
+        )) {
+            val failure = assertFailsWith<IllegalStateException> { SecretRedactor().withDatabaseUrl(invalid) }
+            assertEquals("Invalid PostgreSQL endpoint for Supabase CLI", failure.message)
+            assertFalse(failure.stackTraceToString().contains("cannot-print"))
+        }
+
+        for (url in listOf("postgresql://localhost/db", "postgresql://tester:@localhost/db?password=")) {
+            val redactor = SecretRedactor("").withDatabaseUrl(url)
+            assertEquals("connection refused", redactor("connection refused"))
+            assertEquals("connection refused: [redacted]", redactor("connection refused: $url"))
+        }
+    }
+
+    @Test
     fun `the output that does not fit is marked as cut`() {
         val script = loudCli("loud-cli.sh")
         val cli = SupabaseCli(script, timeout = Duration.ofSeconds(30))

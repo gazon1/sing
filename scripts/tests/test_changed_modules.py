@@ -1331,7 +1331,7 @@ class DetektTasksTest(unittest.TestCase):
 
         self.assertNotIn('unwritten-properties', printed)
 
-    def test_a_task_alias_does_not_create_another_detekt_task(self):
+    def test_the_live_database_suite_has_one_detekt_task(self):
         result = subprocess.run(
             [sys.executable, str(changed.__file__), '--detekt-tasks'],
             capture_output=True,

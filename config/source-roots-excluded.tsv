@@ -41,7 +41,6 @@
 :spike	no production code	the container of the Protobuf toolchain spike
 :sync-proto	not mapped by decision	the Protobuf contract of the sync protocol (#3755) - a wire format, not application code
 :sync-ingress	not mapped by decision	the binary sync ingress service (#3756) - a service, not application code
-:sync-integration	no production code	compatibility Gradle task paths for the :integration-tests live suite
 :pro	not mapped by decision	the source-available catalogue, included by the build only behind -PwithPro=true
 :scripts:source-roots-fixtures:android	not mapped by decision	a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=true - it holds no code of the application
 :scripts:source-roots-fixtures:kmp	not mapped by decision	a fixture of the source roots collector, included by the build only behind -PsourceRootsFixtures=true - it holds no code of the application
