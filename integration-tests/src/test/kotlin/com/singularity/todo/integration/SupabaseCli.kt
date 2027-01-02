@@ -125,7 +125,7 @@ internal class SecretRedactor private constructor(private val values: Set<String
             } catch (_: java.net.URISyntaxException) {
                 error("Invalid PostgreSQL endpoint for Supabase CLI")
             }
-        check(endpoint.host != null) { "Invalid PostgreSQL endpoint for Supabase CLI" }
+        checkNotNull(endpoint.host) { "Invalid PostgreSQL endpoint for Supabase CLI" }
         val password = endpoint.rawUserInfo?.substringAfter(':', "")
         val queryPasswords =
             endpoint.rawQuery.orEmpty().split('&').mapNotNull { parameter ->
