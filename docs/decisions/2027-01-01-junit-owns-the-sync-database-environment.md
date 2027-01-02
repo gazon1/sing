@@ -22,8 +22,9 @@ root store can give them one migrated database and release it after the run.
 The native `syncDatabaseTest` task in `:integration-tests` runs all three
 suites. The root JUnit store owns one disposable PostgreSQL, GoTrue and
 PostgREST environment for the run. Ordinary migration tests keep their
-class-scoped databases. The SQL catalog assigns each upgrade script an
-explicit initial state and its own database.
+class-scoped databases. The SQL catalog assigns isolated databases to upgrade
+scripts and scenarios that commit through independent `dblink` sessions. The
+commits of a failed scenario go away with its database.
 
 ## Rationale
 

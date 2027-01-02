@@ -313,6 +313,8 @@ declare
     v_waiting  boolean;
 begin
     loop
+        -- Discard the activity snapshot before checking another session again.
+        perform pg_stat_clear_snapshot();
         select exists (
             select 1
             from pg_stat_activity a
@@ -352,6 +354,7 @@ declare
     v_deadline timestamptz := clock_timestamp() + make_interval(secs => p_seconds);
 begin
     while clock_timestamp() < v_deadline loop
+        perform pg_stat_clear_snapshot();
         if exists (
             select 1
             from pg_stat_activity a
@@ -362,6 +365,7 @@ begin
         end if;
         perform pg_sleep(0.05);
     end loop;
+    perform pg_stat_clear_snapshot();
     return exists (
         select 1
         from pg_stat_activity a
