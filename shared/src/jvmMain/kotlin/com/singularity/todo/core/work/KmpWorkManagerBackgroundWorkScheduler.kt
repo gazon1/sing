@@ -592,7 +592,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
         }
     }
 
-    private suspend fun cancelJob(jobId: String) =
+    private suspend fun cancelJob(jobId: String) {
         chainLock.withLock {
             // The job is disarmed whatever the backend says. A cancelled job must not
             // arm a successor, and it must not do the work either: the successor is
@@ -648,6 +648,7 @@ class KmpWorkManagerBackgroundWorkScheduler(
                 }
             }
         }
+    }
 
     /**
      * Runs the job now, without touching its schedule.
@@ -724,7 +725,20 @@ class KmpWorkManagerBackgroundWorkScheduler(
                     JobSchedulePayloadCodec.encode(JobSchedulePayload(schedule, due, payloadGeneration)),
                 // No network constraint: the backend refuses one, and the job's own failure
                 // is what a missing network looks like.
-                constraints = Constraints(backoffDelayMs = RETRY_DELAY_MS, maxRetries = MAX_ATTEMPTS - 1),
+                // The registration carries no budget of its own: the backend of v4.2.1
+                // reads the budget of the registration when a failure does not name an
+                // attempt cap, and that is the only way to say "this work item ends
+                // here". A failure that may pass names its own cap
+                // (`WorkerResult.Retry(attemptCap = MAX_ATTEMPTS)`), and the backend
+                // prefers that cap over the budget — so the attempts of a retryable
+                // failure do not change.
+                //
+                // The cost is named in the ADR: an execution that was interrupted by the
+                // death of the process is not replayed, because the recovery of an
+                // expired claim asks the same budget. A chain survives it — its
+                // successor is armed before the work runs — and the job re-arms what
+                // it must not miss when it starts.
+                constraints = Constraints(backoffDelayMs = RETRY_DELAY_MS, maxRetries = NO_IMPLICIT_RETRIES),
                 tags = setOf(tag),
                 policy = policy,
             )

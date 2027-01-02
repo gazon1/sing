@@ -57,6 +57,14 @@ platform's own business.
 A *partial* failure is a failure: one half of the cycle (push or pull) did not land,
 so reporting success would let the caller stand down.
 
+The registration the desktop arms carries **no retry budget of its own**: the backend
+of v4.2.1 reads the budget of the registration when the answer of the worker names no
+attempt cap, and that budget is the only way that backend has to say *terminal*. A
+failure that may pass names its own cap (four attempts), and the backend prefers that
+cap over the budget — so a failure that cannot be fixed ends its registration with its
+first attempt, as it does on Android. The decision and its evidence are in the ADR
+`docs/decisions/2027-01-02-a-failure-that-cannot-be-fixed-ends-the-desktop-work-item.md`.
+
 Cancellation is not a failure. A cancelled cycle is a cancelled cycle, and the
 scheduler is told so by the cancellation itself rather than by an outcome — a
 cancellation is propagated, never converted into an ordinary retry.

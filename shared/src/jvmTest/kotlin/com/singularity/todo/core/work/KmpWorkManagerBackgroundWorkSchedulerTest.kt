@@ -33,6 +33,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Tag
@@ -276,7 +277,7 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
             // And the next boundary is the next day: the chain is alive, one boundary
             // after the one that was missed.
             clock.setNow(Instant.parse("2026-03-04T03:00:00Z"))
-            awaitRuns(job, 2)
+            awaitRuns(job.runs, 2)
         }
 
     @Test
@@ -1214,6 +1215,67 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         }
 
     @Test
+    fun aRunNowAfterTheWorkFailedForGoodRunsTheJobAgain() =
+        runBlocking {
+            // A work item that failed for good is over: the registration of it is
+            // terminal, and the request that comes after it is a new request. The
+            // immediate run always carries the same id, so the question this asks is
+            // whether the backend lets that id be armed again once the registration
+            // that held it is over — or whether the dead registration keeps the id
+            // and silences the job for the rest of the session.
+            val fixture = newFixture()
+            val job = TerminalFailingJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            scheduler.runNow(job.id)
+            scheduler.awaitIdle()
+            awaitRuns(job.runs, 1, "the first request did not run the job")
+            // The registration of the failed run is over: it is terminal, or the
+            // backend does not hold it any more.
+            awaitSettled(scheduler, job.id, IMMEDIATE_ID)
+
+            scheduler.runNow(job.id)
+            scheduler.awaitIdle()
+            awaitRuns(job.runs, 2, "the request after the terminal failure did not run the job again")
+
+            assertEquals(2, job.runs.get(), "the request after the terminal failure was swallowed")
+        }
+
+    @Test
+    fun aWorkThatFailedForGoodIsNotRunAgain() =
+        runBlocking {
+            // A failure that no retry can fix ends the work item with its first
+            // attempt: the registration is over, and the backend does not arm another
+            // attempt behind it. The registration is the evidence — a registration that
+            // is terminal (or gone) has no attempt behind it — and the probe is the
+            // positive signal that the engine kept polling past the backoff of a
+            // retry that was not there.
+            val fixture = newFixture()
+            val failing = TerminalFailingJob("sync-push")
+            val probe = TestJob("probe")
+            val scheduler = scheduler(TestCatalog(listOf(failing, probe)), fixture.database(), newScope())
+
+            scheduler.runNow(failing.id)
+            scheduler.awaitIdle()
+            awaitRuns(failing.runs, 1, "the first request did not run the job")
+
+            val settled = awaitSettled(scheduler, failing.id, IMMEDIATE_ID)
+            assertTrue(
+                settled == TaskState.Kind.FAILED.name || settled == "gone",
+                "the registration of the work that failed for good is still armed: $settled",
+            )
+
+            // The engine keeps working: the probe is due an hour later, which is past
+            // the backoff of a retry that was not armed.
+            scheduler.schedule(probe.id, JobSchedule.Periodic(HOUR))
+            scheduler.awaitIdle()
+            clock.setNow(clock.now() + HOUR)
+            withTimeout(RUN_TIMEOUT) { probe.finished.await() }
+
+            assertEquals(1, failing.runs.get(), "the work that failed for good was run again")
+        }
+
+    @Test
     fun aRunNowDoesNotMoveThePeriodicDeadline() =
         runBlocking {
             // The immediate run is a registration of its own: the periodic chain of the
@@ -1342,20 +1404,20 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
                 "the chain succeeded without doing the work",
             )
 
-            // The chain is over: the backend spends the budget of its own on the
-            // refusal and ends the registration, so the chain does not stay armed.
+            // The chain is over: the refusal is terminal, so the registration ends with
+            // the attempt that made it and the chain does not stay armed.
             val settled = awaitTheEndOfTheChain(scheduler, job.id)
             assertTrue(
                 settled == TaskState.Kind.FAILED.name || settled == "gone",
                 "the chain is still armed: $settled",
             )
 
-            // The refusals were reported once per attempt, and the attempts are the
-            // budget of the backend: the adapter adds none of its own.
+            // The refusal was reported once: a refusal that will not pass is terminal,
+            // and the backend spends no budget of attempts on it.
             assertEquals(
-                MAX_ATTEMPTS,
+                1,
                 armFailures(),
-                "the adapter added attempts of its own to the budget of the backend",
+                "the refusal that will not pass was attempted again",
             )
         }
 
@@ -1529,13 +1591,21 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
      * Waits until the job has been run [count] times.
      *
      * The counter the job keeps is the observable state here: the wait ends when the
-     * work has happened, not when a fixed time has passed.
+     * work has happened, not when a fixed time has passed. The count the job reached
+     * is the diagnosis when the wait times out, so the failure says what happened
+     * instead of only that something did not.
      */
     private suspend fun awaitRuns(
-        job: TestJob,
+        runs: AtomicInteger,
         count: Int,
-    ) = withTimeout(RUN_TIMEOUT) {
-        while (job.runs.get() < count) delay(50)
+        why: String = "the job did not run as often as it was asked to",
+    ) {
+        val reached =
+            withTimeoutOrNull(RUN_TIMEOUT) {
+                while (runs.get() < count) delay(POLL_MILLIS)
+                true
+            } ?: false
+        assertTrue(reached, "$why: the job ran ${runs.get()} times instead of $count")
     }
 
     /** Waits for a latch without blocking the test's thread for longer than the timeout. */
@@ -1769,6 +1839,26 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         override suspend fun run(): JobOutcome {
             started.complete(Unit)
             error("the work of '$id' failed")
+        }
+    }
+
+    /**
+     * A job whose work fails for good: no retry can fix it, so the work item ends
+     * with the first attempt.
+     *
+     * It is the state a registration that cannot be armed again has to survive: the
+     * registration of the failed attempt is terminal, and the request that comes
+     * after it is a new one.
+     */
+    private class TerminalFailingJob(override val id: String) : BackgroundJob {
+        override val requiresNetwork: Boolean = false
+
+        /** How often the work was entered. */
+        val runs = AtomicInteger()
+
+        override suspend fun run(): JobOutcome {
+            runs.incrementAndGet()
+            return JobOutcome.FailedPermanently(IllegalStateException("the work of '$id' cannot be fixed"))
         }
     }
 

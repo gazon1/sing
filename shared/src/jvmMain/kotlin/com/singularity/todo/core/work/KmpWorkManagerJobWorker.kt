@@ -335,3 +335,16 @@ internal const val RETRY_DELAY_MS: Long = 30_000
 
 /** How many times a failed job is attempted in total, the original attempt included. */
 internal const val MAX_ATTEMPTS: Int = 4
+
+/**
+ * The retry budget a registration carries when the failure does not name one.
+ *
+ * Zero means "no budget": the failure that cannot be fixed ends the work item with
+ * its first attempt. The backend of v4.2.1 reads this budget of the registration when
+ * the answer of the worker carries no attempt cap, and it is the only lever that
+ * backend has to say *terminal* — the failures that may pass carry their own cap
+ * ([MAX_ATTEMPTS]), which the backend prefers over this budget.
+ *
+ * ADR: `docs/decisions/2027-01-02-a-failure-that-cannot-be-fixed-ends-the-desktop-work-item.md`.
+ */
+internal const val NO_IMPLICIT_RETRIES: Int = 0
