@@ -130,6 +130,7 @@ fun AgendaContent(
     onBack: (() -> Unit)? = null,
     overrideShell: Boolean = false,
     spotlightRegistry: SpotlightAnchorRegistry? = null,
+    quickCapture: @Composable () -> Unit = {},
     contextMenuHost: @Composable (
         taskUi: TaskUi,
         offset: DpOffset,
@@ -276,6 +277,13 @@ fun AgendaContent(
                                 containerColor = MaterialTheme.colorScheme.surface,
                             ),
                     )
+
+                    // The quick capture of a note, under the bar and above the
+                    // list: the list of tasks is where a thought arrives, and
+                    // the capture is how it is written down without leaving the
+                    // list. The screen decides what it holds — the content only
+                    // draws it, so the previews of this content stay content.
+                    quickCapture()
                 }
             }
         },

@@ -998,6 +998,18 @@ object TestTags {
     const val NOTES_QUICK_ADD_INPUT = "notes_quick_add_input"
 
     /**
+     * The quick capture of a note on a surface that is not the notes list —
+     * the task lists, the project list and the tag list.
+     *
+     * A separate tag from [NOTES_QUICK_ADD_INPUT]: the two rows live on different
+     * screens, and a test that types into one of them must not type into the other.
+     */
+    const val QUICK_NOTE_CAPTURE_INPUT = "quick_note_capture_input"
+
+    /** The message the quick capture shows when the note could not be created. */
+    const val QUICK_NOTE_CAPTURE_ERROR = "quick_note_capture_error"
+
+    /**
      * The search field of the notes list.
      *
      * The quick-add row has a tag and this one did not, which left the notes screen

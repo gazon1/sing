@@ -574,6 +574,8 @@ non-alphanumeric characters with `_`.
 | `PROJECTS_LIST_EMPTY` | `projects_list_empty` | |
 | `PROJECTS_SEARCH_INPUT` | `projects_search_input` | |
 | `PROPOSALS_EMPTY` | `proposals_empty` | |
+| `QUICK_NOTE_CAPTURE_ERROR` | `quick_note_capture_error` | |
+| `QUICK_NOTE_CAPTURE_INPUT` | `quick_note_capture_input` | |
 | `REFRESH_INDICATOR` | `refresh_indicator` | |
 | `RELATED_TASK_PICKER_ADD` | `related_task_picker_add` | |
 | `RELATED_TASK_PICKER_CLEAR` | `related_task_picker_clear` | |

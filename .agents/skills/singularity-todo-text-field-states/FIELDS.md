@@ -45,7 +45,8 @@ Paths are relative to `shared/src/commonMain/kotlin/com/singularity/todo/`.
 | `feature/genui/render/material3/input/TextFieldRenderer.kt` | bridged | the GenUI input — the server can rewrite it (see the owned source) |
 | `feature/notes/presentation/screen/NoteEditorScreen.kt` | bridged | the title — the AI rewrites it |
 | `feature/notes/presentation/screen/NoteFindState.kt` | local | the find query — the bar owns it, and the search never writes into the note |
-| `feature/notes/presentation/screen/NotesListScreen.kt` | local, bridged | the quick-add row (local) and the search query (bridged) |
+| `feature/notes/components/NoteQuickAddRow.kt` | local | the quick-add row's title — the row takes the words and hands them back |
+| `feature/notes/presentation/screen/NotesListScreen.kt` | bridged | the search query |
 | `feature/profile/ProfileSwitcherScreen.kt` | local | the profile's name |
 | `feature/profile/presentation/ChangePasswordScreen.kt` | local | the password field |
 | `feature/projects/presentation/components/IconPickerSheet.kt` | local | the custom emoji |

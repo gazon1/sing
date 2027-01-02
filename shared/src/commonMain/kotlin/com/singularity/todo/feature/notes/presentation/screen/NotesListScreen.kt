@@ -18,10 +18,8 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Sort
@@ -64,10 +62,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.error.AppError
@@ -96,6 +92,7 @@ import com.singularity.todo.feature.notes.NotesListState
 import com.singularity.todo.feature.notes.NotesUiEvent
 import com.singularity.todo.feature.notes.NotesUiState
 import com.singularity.todo.feature.notes.components.NoteCardContent
+import com.singularity.todo.feature.notes.components.NoteQuickAddRow
 import com.singularity.todo.feature.notes.components.NotesActions
 import com.singularity.todo.feature.notes.presentation.nav.LocalNotesNavigator
 import com.singularity.todo.feature.notes.presentation.nav.NotesNavigator
@@ -123,7 +120,6 @@ import singularity_todo.shared.generated.resources.notes_exit_selection
 import singularity_todo.shared.generated.resources.notes_filter_all
 import singularity_todo.shared.generated.resources.notes_filter_archived
 import singularity_todo.shared.generated.resources.notes_filter_pinned
-import singularity_todo.shared.generated.resources.notes_quick_add
 import singularity_todo.shared.generated.resources.notes_search
 import singularity_todo.shared.generated.resources.notes_selected_count
 import singularity_todo.shared.generated.resources.notes_sort
@@ -310,7 +306,7 @@ fun NotesScreenContent(
                         querySource = state.searchQuerySource,
                         onQueryChange = { actions.onSearchQueryChange(it) },
                     )
-                    QuickAddRow(onSubmit = onCreateNote)
+                    NoteQuickAddRow(onSubmit = onCreateNote)
                 }
                 HorizontalDivider()
             }
@@ -465,45 +461,6 @@ private fun NoteSearchField(
             }
         },
     )
-}
-
-@Composable
-private fun QuickAddRow(onSubmit: (String) -> Unit) {
-    val textState = rememberTextFieldState()
-    val focusManager = LocalFocusManager.current
-
-    Row(
-        modifier =
-            Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        OutlinedTextField(
-            state = textState,
-            placeholder = { Text(stringResource(Res.string.notes_quick_add)) },
-            modifier =
-                Modifier
-                    .fillMaxWidth()
-                    .testTag(TestTags.NOTES_QUICK_ADD_INPUT)
-                    // A field being typed into owns the keyboard: the
-                    // app-wide shortcuts stand down while the caret is in it.
-                    .keyboardOwnedByTextEntry(),
-            lineLimits = TextFieldLineLimits.SingleLine,
-            leadingIcon = {
-                Icon(Icons.Default.Add, contentDescription = null)
-            },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            onKeyboardAction = {
-                val text = textState.text.toString()
-                if (text.isNotBlank()) {
-                    onSubmit(text.trim())
-                    textState.clearText()
-                    focusManager.clearFocus()
-                }
-            },
-        )
-    }
 }
 
 /** The order's name, in the app's words. The order itself is data; the name is not. */

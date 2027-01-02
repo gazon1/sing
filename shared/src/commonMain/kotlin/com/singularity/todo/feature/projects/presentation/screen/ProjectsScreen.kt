@@ -56,6 +56,7 @@ import com.singularity.todo.core.ui.components.platformVerticalScrollbar
 import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.textfields.rememberBridgedTextFieldState
+import com.singularity.todo.feature.notes.components.QuickNoteCapture
 import com.singularity.todo.feature.projects.domain.model.Project
 import com.singularity.todo.feature.projects.domain.model.ProjectId
 import com.singularity.todo.feature.projects.domain.model.ProjectWithCounts
@@ -108,6 +109,11 @@ fun ProjectsScreen() {
                     onQueryChange = { viewModel.onIntent(ProjectsIntent.SetSearchQuery(it)) },
                     onSortOrderChange = { viewModel.onIntent(ProjectsIntent.SetSortOrder(it)) },
                 )
+                // The quick capture of a note: the project list is where a person
+                // is looking at what they are working on, and a thought that
+                // arrives there should not have to be walked to the notes list to
+                // be written down.
+                QuickNoteCapture()
             }
         },
     ) { padding ->
