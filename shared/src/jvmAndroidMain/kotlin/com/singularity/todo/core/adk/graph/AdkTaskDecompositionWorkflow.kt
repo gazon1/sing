@@ -9,6 +9,8 @@ import com.google.adk.kt.workflow.node
 import com.google.adk.kt.workflow.workflow
 import com.singularity.todo.core.adk.AdkRunAssembly
 import com.singularity.todo.core.adk.AdkRunRequest
+import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.llm.ModelResolver
 import com.singularity.todo.core.llm.contract.ChatMessage
@@ -21,6 +23,7 @@ import com.singularity.todo.feature.ai.prompts.Prompts
 import com.singularity.todo.feature.ai.tools.proposeChange
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.proposals.domain.logic.ProposalBuilder
+import com.singularity.todo.feature.proposals.domain.model.AiProposal
 import com.singularity.todo.feature.proposals.domain.model.ProposalItemKind
 import com.singularity.todo.feature.proposals.domain.model.ProposedTask
 import com.singularity.todo.feature.proposals.domain.model.ReadResult
@@ -29,6 +32,7 @@ import com.singularity.todo.feature.proposals.domain.port.ProposalRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskKind
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.first
 import kotlin.time.Clock
 
 /**
@@ -233,6 +237,11 @@ internal class AdkTaskDecompositionWorkflow(
      * Nothing is created: the proposal holds the sub-tasks and the user decides about them. The
      * ids of the items are the ids the tasks *will* have, so the proposal and the tasks agree
      * on what they are.
+     *
+     * The write of the proposal and the answer about it are two moments, and the store may
+     * fail between them: the proposal is in the store and the write says it failed. The id of
+     * the proposal is known before the write, so the store is asked what it holds -- a proposal
+     * that is there is not lost because the answer about it was lost.
      */
     private suspend fun proposePlan(
         run: DecompositionRun,
@@ -274,6 +283,7 @@ internal class AdkTaskDecompositionWorkflow(
                 )
             }
 
+        val proposalId = ProposalId.generate()
         val result =
             proposeChange(
                 proposals = proposals,
@@ -283,25 +293,40 @@ internal class AdkTaskDecompositionWorkflow(
                 clock = clock,
                 items = items,
                 targetId = plan.request.parentTaskId ?: items.first().targetId,
+                // The id of the proposal is known before the write: a write that fails to
+                // answer may still have left the proposal in the store, and the store is
+                // asked about it by that id.
+                proposalId = proposalId,
             )
 
+        // The write and the answer about it are two moments, and a failure between them
+        // leaves the proposal in the store and the operation without an answer. The id of
+        // the proposal is known, so the store is asked what it holds: a proposal that is
+        // there is the user's, and it is not lost because the answer about it was lost.
+        val stored = result.getOrNull() ?: storedProposal(proposalId)
+
         val outcome =
-            TaskDecompositionOutcome(
-                proposalCreated = result.isSuccess,
-                proposalId =
-                    result
-                        .getOrNull()
-                        ?.id
-                        ?.value
-                        .orEmpty(),
-                // The count is the count of the sub-tasks the proposal holds. A proposal that
-                // was not stored holds nothing, and the count says so.
-                proposedTaskCount = if (result.isSuccess) items.size else 0,
-                planSource = TaskPlanSource.MODEL,
-                error =
-                    result.exceptionOrNull()?.message
-                        ?: droppedNote(plan),
-            )
+            if (stored == null) {
+                // Nothing is in the store: the proposal was not stored, and the count says
+                // so. The reason the store gave is the tool's answer.
+                TaskDecompositionOutcome(
+                    proposalCreated = false,
+                    proposalId = "",
+                    proposedTaskCount = 0,
+                    planSource = TaskPlanSource.MODEL,
+                    error = result.exceptionOrNull()?.message ?: droppedNote(plan),
+                )
+            } else {
+                // The proposal is in the store: it is the user's, and the count is the count
+                // of the sub-tasks it holds -- the ones that were really written.
+                TaskDecompositionOutcome(
+                    proposalCreated = true,
+                    proposalId = stored.id.value,
+                    proposedTaskCount = stored.items.size,
+                    planSource = TaskPlanSource.MODEL,
+                    error = droppedNote(plan),
+                )
+            }
 
         // The commit point of the operation: the proposal is stored, and the result that says
         // so is recorded here and not at the end of the graph. A run that fails after this --
@@ -316,6 +341,16 @@ internal class AdkTaskDecompositionWorkflow(
     /** What the operation says when the model named no sub-task. */
     private fun emptyPlan(): TaskDecompositionOutcome =
         TaskDecompositionOutcome(planSource = TaskPlanSource.EMPTY, error = EMPTY_PLAN)
+
+    /**
+     * The proposal the store holds under [proposalId], if it holds one.
+     *
+     * The read-back is the answer to an ambiguous write: the store may have written the
+     * proposal and failed to say so. A stop is not swallowed here -- a cancellation travels
+     * on as itself, and a run that is stopped answers nothing at all.
+     */
+    private suspend fun storedProposal(proposalId: ProposalId): AiProposal? =
+        runCatchingCancellable { proposals.watchProposal(proposalId).first() }.getOrNull()
 
     /** Why the priority of the request does not read, when it does not read. */
     private fun priorityError(plan: DecompositionPlan): String? =
@@ -370,8 +405,10 @@ internal class DecompositionRun(val userId: UserId) {
      * does not lose the proposal the user already holds.
      *
      * It is the run's own memory and nothing more: it keeps a node that runs twice from
-     * proposing twice. It is not an idempotency contract -- a replay after a restart is the
-     * repository's business, and the repository is where such a contract belongs.
+     * proposing twice, and it is gone when the run is. It is not an idempotency contract:
+     * a second run names its own proposal, and what makes a repeated *write* of one proposal
+     * harmless is the repository's business -- a change that is already there is not written
+     * a second time.
      */
     var committed: TaskDecompositionOutcome? = null
 }

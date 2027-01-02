@@ -304,6 +304,26 @@ class AdkTaskDecompositionWorkflowTest {
         }
 
     @Test
+    fun `a proposal that was stored is not lost when the store fails after the write`() =
+        runTest {
+            // The write and the answer about it are two moments: the proposal is in the
+            // store, and the store fails before it says so. The proposal is the user's, and
+            // it must not be reported as missing.
+            proposals.afterSave = { error("the store closed after the write") }
+
+            val outcome = world.workflow().decompose(world.request())
+
+            assertTrue(
+                outcome.proposalCreated,
+                "the proposal the store holds is not lost: ${outcome.error}",
+            )
+            assertTrue(outcome.proposalId.isNotBlank(), "the proposal is named, so the user can find it")
+            assertEquals(2, outcome.proposedTaskCount, "the plan holds two sub-tasks")
+            assertEquals(1, storedProposals().size, "the store holds one proposal: ${storedProposals()}")
+            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+        }
+
+    @Test
     fun `the propose node does not propose twice in one run`() =
         runTest {
             val workflow = world.workflow()
@@ -397,6 +417,22 @@ class AdkTaskDecompositionWorkflowTest {
         }
 
     @Test
+    fun `a run that is replayed proposes again, because the workflow keeps no memory across runs`() =
+        runTest {
+            // The memory of a run is the run's own: a second run names its own proposal,
+            // and the store holds both of them. What protects a repeated *write* of the
+            // same proposal is the repository's, not this operation's.
+            world.workflow().decompose(world.request())
+            world.workflow().decompose(world.request())
+
+            assertEquals(
+                2,
+                storedProposals().size,
+                "each run proposed on its own, and the user decides about both: ${storedProposals()}",
+            )
+        }
+
+    @Test
     fun `two runs at the same time do not share their state`() =
         runTest {
             val release = CompletableDeferred<Unit>()
@@ -420,6 +456,11 @@ class AdkTaskDecompositionWorkflowTest {
                 "each run counted its own sub-tasks: ${outcomes.map { it.proposedTaskCount }}",
             )
             assertEquals(2, storedProposals().size, "each run proposed its own: ${storedProposals()}")
+            assertEquals(
+                2,
+                storedProposals().map { it.id }.toSet().size,
+                "the two runs named two proposals: ${storedProposals().map { it.id }}",
+            )
         }
 
     // ─── Whose the run is ───────────────────────────────────────────────────────────────

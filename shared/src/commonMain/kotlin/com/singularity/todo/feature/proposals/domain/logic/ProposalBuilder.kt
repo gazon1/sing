@@ -142,6 +142,11 @@ object ProposalBuilder {
      * The changes say what they are about, and a proposal holds changes about one
      * thing — so the kind of target is read from them, and a batch that mixes
      * kinds fails loudly instead of being addressed to the wrong thing.
+     *
+     * @param proposalId the id of the proposal. It is generated when the caller does
+     *   not name one, but a caller that has to look the proposal up afterwards —
+     *   to tell whether a write that failed to answer left one behind — names it
+     *   itself and knows it before the write.
      */
     fun multiForTarget(
         items: List<ProposalItem>,
@@ -149,8 +154,8 @@ object ProposalBuilder {
         userId: UserId,
         source: ProposalSource,
         clock: Clock,
+        proposalId: ProposalId = ProposalId.generate(),
     ): Pair<AiProposal, List<ProposalItem>> {
-        val proposalId = ProposalId.generate()
         val now = clock.now()
         val updatedItems = items.map { it.copy(proposalId = proposalId) }
         val proposal =
