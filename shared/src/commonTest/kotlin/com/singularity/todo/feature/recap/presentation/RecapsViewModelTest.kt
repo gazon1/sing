@@ -1,13 +1,16 @@
 package com.singularity.todo.feature.recap.presentation
 
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.platform.TimeZoneProvider
+import com.singularity.todo.core.repository.CurrentUserContext
 import com.singularity.todo.feature.recap.domain.model.CompletedTaskFact
 import com.singularity.todo.feature.recap.domain.model.Recap
 import com.singularity.todo.feature.recap.domain.model.RecapActivity
 import com.singularity.todo.feature.recap.domain.model.RecapPeriod
 import com.singularity.todo.feature.recap.domain.model.RecapWindow
+import com.singularity.todo.feature.recap.domain.model.RecapWrite
 import com.singularity.todo.feature.recap.domain.port.RecapActivitySource
 import com.singularity.todo.feature.recap.domain.port.RecapRepository
 import com.singularity.todo.feature.recap.domain.port.RecapSettingsRepository
@@ -22,6 +25,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runCurrent
@@ -48,8 +54,9 @@ import kotlin.time.Instant
 class RecapsViewModelTest {
     private val clock = FakeClock(Instant.parse("2026-03-10T12:00:00Z"))
     private val zone = TimeZone.UTC
-    private val repository = FakeRecapRepository()
-    private val activity = FakeRecapActivitySource()
+    private val currentUser = FakeCurrentUserContext(PROFILE_A)
+    private val repository = FakeRecapRepository(currentUser)
+    private val activity = FakeRecapActivitySource(currentUser)
     private val settings = FakeRecapSettingsRepository(RecapPeriod.Day)
 
     private fun TestScope.createVm(
@@ -77,18 +84,22 @@ class RecapsViewModelTest {
                                 activity = activity,
                                 repository = repository,
                                 clock = clock,
+                                currentUser = currentUser,
                             ),
                         repository = repository,
                         clock = clock,
                         timeZone = FixedZone(zone),
+                        currentUser = currentUser,
                     ),
                 currentRecap =
                     CurrentRecapUseCase(
                         activity = activity,
                         clock = clock,
                         timeZone = FixedZone(zone),
+                        currentUser = currentUser,
                     ),
                 settings = settings,
+                currentUser = currentUser,
                 crashReporter = reporter,
                 scope = scope,
             )
@@ -271,8 +282,8 @@ class RecapsViewModelTest {
      * The write of the period the user read is still going, and the refresh
      * that comes after it waits for its turn. The waiting write asks for
      * nothing and puts nothing down: the flag says that something is being
-     * written, and the thing that is being written is the write that holds
-     * the turn.
+     * written, and the thing that is being written is the write that holds the
+     * turn.
      */
     @Test
     fun `the flag of the generation stays up while a write is running`() =
@@ -361,37 +372,128 @@ class RecapsViewModelTest {
             )
         }
 
+    /**
+     * The screen of a profile shows the recaps of that profile.
+     *
+     * The screen survives a profile switch — the user reads the recaps of the
+     * other profile without the screen being built again — and the recaps of
+     * the profile the user just left are not the recaps of the screen any more:
+     * the running period on the screen has to be read again for the profile the
+     * screen is now about.
+     */
+    @Test
+    fun `the screen does not show the running period of the profile the user left`() =
+        runTest {
+            val vm = createVm()
+            runCurrent()
+            runCurrent()
+
+            val before = assertIs<RecapsUiState.Content>(vm.stateFlow.value)
+            assertNotNull(before.current, "the running period is on the screen")
+            assertTrue(
+                before.current?.highlights?.any { highlight -> highlight.contains(PROFILE_A.value) } == true,
+                "the running period on the screen is the one of the profile it was read for: " +
+                    "${before.current?.highlights}",
+            )
+
+            currentUser.switchTo(PROFILE_B)
+            runCurrent()
+            runCurrent()
+
+            val after = assertIs<RecapsUiState.Content>(vm.stateFlow.value)
+            assertTrue(
+                after.current?.highlights?.any { highlight -> highlight.contains(PROFILE_A.value) } != true,
+                "the running period of the profile the user left is not on the screen any more",
+            )
+        }
+
+    /**
+     * The recaps of the profile the user switched to are written.
+     *
+     * The catch-up belongs to the profile the screen is about: the recaps of the
+     * profile the user just left are not the recaps of the other profile, and a
+     * screen that never writes them shows an empty history for a profile that
+     * has one.
+     */
+    @Test
+    fun `the recaps of the profile the user switched to are written`() =
+        runTest {
+            val vm = createVm()
+            runCurrent()
+            runCurrent()
+
+            currentUser.switchTo(PROFILE_B)
+            runCurrent()
+            runCurrent()
+
+            assertTrue(
+                repository.savedFor(PROFILE_B).isNotEmpty(),
+                "the recaps of the profile the user switched to were written",
+            )
+            assertTrue(
+                repository.savedFor(PROFILE_A).isNotEmpty(),
+                "the recaps of the profile the user left are still where they were",
+            )
+        }
+
     /** Whether the screen says that it is writing at the moment. */
     private fun generatingOf(vm: RecapsViewModel): Boolean =
         (vm.stateFlow.value as? RecapsUiState.Content)?.generating == true
+
+    private companion object {
+        val PROFILE_A = UserId.fromString("profile-a")
+        val PROFILE_B = UserId.fromString("profile-b")
+    }
 }
 
-/** The recaps, in memory. */
-private class FakeRecapRepository : RecapRepository {
-    private val rows = MutableStateFlow<List<Recap>>(emptyList())
+/** The recaps, in memory — one list per profile, the way the rows are kept. */
+private class FakeRecapRepository(private val currentUser: FakeCurrentUserContext) : RecapRepository {
+    private val rows = MutableStateFlow<Map<UserId, List<Recap>>>(emptyMap())
 
     /** The recaps that were written, in the order they were written. */
     val saved: MutableList<Recap> = mutableListOf()
 
+    /** The recaps that were written, per profile. */
+    private val savedByProfile = mutableMapOf<UserId, MutableList<Recap>>()
+
     /** Whether the next write fails. */
     var failNextSave: Boolean = false
 
-    override fun watchRecaps(): Flow<List<Recap>> = rows
+    override fun watchRecaps(): Flow<List<Recap>> =
+        currentUser.liveScopedUserId.flatMapLatest { profile ->
+            rows.map { byProfile -> byProfile[profile].orEmpty() }
+        }
 
     override suspend fun find(
         period: RecapPeriod,
         window: RecapWindow,
-    ): Recap? = rows.value.firstOrNull { it.period == period && it.window.start == window.start }
+    ): Recap? =
+        rows.value[currentUser.liveScopedUserId.first()]
+            ?.firstOrNull { it.period == period && it.window.start == window.start }
 
-    override suspend fun save(recap: Recap): Result<Unit> {
+    override suspend fun save(recap: Recap): Result<RecapWrite> {
         if (failNextSave) {
             failNextSave = false
             return Result.failure(IllegalStateException("the write failed"))
         }
+        val profile = currentUser.liveScopedUserId.first()
+        val existing =
+            rows.value[profile]
+                ?.firstOrNull { it.period == recap.period && it.window.start == recap.window.start }
+        if (existing != null) {
+            return Result.success(RecapWrite.Existing(existing))
+        }
         saved += recap
-        rows.value = rows.value.filterNot { it.period == recap.period && it.window.start == recap.window.start } + recap
-        return Result.success(Unit)
+        savedByProfile.getOrPut(profile) { mutableListOf() } += recap
+        rows.value =
+            rows.value.toMutableMap().apply {
+                put(profile, (this[profile].orEmpty()) + recap)
+            }
+        return Result.success(RecapWrite.Written(recap))
     }
+
+    /** The recaps that were written for the given profile. */
+    fun savedFor(profile: UserId): List<Recap> = savedByProfile[profile].orEmpty()
 }
 
 /**
@@ -404,7 +506,7 @@ private class FakeRecapRepository : RecapRepository {
  * every one from a given call on — the last of them is how a test holds the
  * read of the running period while the write of the closed ones is done.
  */
-private class FakeRecapActivitySource : RecapActivitySource {
+private class FakeRecapActivitySource(private val currentUser: FakeCurrentUserContext) : RecapActivitySource {
     /** Whether the calls wait for the test to let them go. */
     var waits: Boolean = false
 
@@ -438,7 +540,10 @@ private class FakeRecapActivitySource : RecapActivitySource {
                 gates.getOrPut(index) { CompletableDeferred() }.await()
             }
             return RecapActivity(
-                completedTasks = listOf(CompletedTaskFact(title = "A task", projectName = null)),
+                completedTasks =
+                    listOf(
+                        CompletedTaskFact(title = "A task of ${currentUser.current.value}", projectName = null),
+                    ),
                 tasksCompleted = 1,
                 notesCreated = 0,
                 trackedMinutes = 0,
@@ -463,4 +568,20 @@ private class FakeRecapSettingsRepository(initial: RecapPeriod) : RecapSettingsR
 /** A zone the test chose, rather than the machine's. */
 private class FixedZone(private val zone: TimeZone) : TimeZoneProvider {
     override fun current(): TimeZone = zone
+}
+
+/** The profile the screen is about, and the choice to change it. */
+private class FakeCurrentUserContext(initial: UserId) : CurrentUserContext {
+    private val identity = MutableStateFlow(initial)
+
+    override val scopedUserId = identity
+
+    override val liveScopedUserId: Flow<UserId> = identity
+
+    override val current: UserId get() = identity.value
+
+    /** The user switches to the other profile. */
+    fun switchTo(profile: UserId) {
+        identity.value = profile
+    }
 }

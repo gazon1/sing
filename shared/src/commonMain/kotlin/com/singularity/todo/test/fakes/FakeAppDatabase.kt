@@ -5489,7 +5489,8 @@ private class FakeRecapDao(private val store: MutableStateFlow<Map<String, Recap
             it.userId == userId && it.period == period && it.periodStart == periodStart
         }
 
-    override suspend fun insert(entity: RecapEntity) {
+    override suspend fun insert(entity: RecapEntity): Long {
+        var written = false
         store.update { rows ->
             val sameKey =
                 rows.values.filter {
@@ -5503,10 +5504,13 @@ private class FakeRecapDao(private val store: MutableStateFlow<Map<String, Recap
             if (sameKey.isNotEmpty()) {
                 // The Room table refuses the write: the unique index says that
                 // a period holds one recap, and the refusal is the index's own.
-                error("UNIQUE constraint failed: recaps.user_id, recaps.period, recaps.period_start")
+                rows
+            } else {
+                written = true
+                rows + (entity.id to entity)
             }
-            rows + (entity.id to entity)
         }
+        return if (written) 1L else -1L
     }
 
     override suspend fun deleteAllForUser(userId: String): Int {

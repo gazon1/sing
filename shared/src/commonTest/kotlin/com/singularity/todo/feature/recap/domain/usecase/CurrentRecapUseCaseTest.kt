@@ -1,6 +1,8 @@
 package com.singularity.todo.feature.recap.domain.usecase
 
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.platform.TimeZoneProvider
+import com.singularity.todo.core.repository.CurrentUserContext
 import com.singularity.todo.feature.recap.domain.logic.RecapWindows
 import com.singularity.todo.feature.recap.domain.model.CompletedTaskFact
 import com.singularity.todo.feature.recap.domain.model.RecapActivity
@@ -8,6 +10,8 @@ import com.singularity.todo.feature.recap.domain.model.RecapPeriod
 import com.singularity.todo.feature.recap.domain.model.RecapWindow
 import com.singularity.todo.feature.recap.domain.port.RecapActivitySource
 import com.singularity.todo.test.fakes.FakeClock
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -42,6 +46,7 @@ class CurrentRecapUseCaseTest {
             activity = activity,
             clock = clock,
             timeZone = FixedZone(zone),
+            currentUser = FakeCurrentRecapUserContext(),
         )
 
     @Test
@@ -123,4 +128,15 @@ private class RecordingActivitySource : RecapActivitySource {
 /** A zone the test chose, rather than the machine's. */
 private class FixedZone(private val zone: TimeZone) : TimeZoneProvider {
     override fun current(): TimeZone = zone
+}
+
+/** The profile the operation belongs to — one profile, and it does not move. */
+private class FakeCurrentRecapUserContext : CurrentUserContext {
+    private val identity = MutableStateFlow(UserId.fromString("test-user"))
+
+    override val scopedUserId = identity
+
+    override val liveScopedUserId: Flow<UserId> = identity
+
+    override val current: UserId get() = identity.value
 }

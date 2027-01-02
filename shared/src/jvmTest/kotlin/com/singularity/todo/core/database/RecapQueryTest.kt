@@ -2,6 +2,7 @@ package com.singularity.todo.core.database
 
 import com.singularity.todo.feature.recap.data.RecapEntity
 import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AutoClose
@@ -9,9 +10,7 @@ import org.junit.jupiter.api.Tag
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 /**
  * The queries the recaps are made of, run against a **real** Room/SQLite database.
@@ -358,14 +357,41 @@ class RecapQueryTest {
         runTest {
             db.recapDao().insert(recap("r1"))
 
-            val failure =
-                assertFailsWith<Exception> {
-                    db.recapDao().insert(recap("r2"))
-                }
+            val rowId = db.recapDao().insert(recap("r2"))
 
-            assertTrue(
-                failure.message?.contains("UNIQUE") == true,
-                "the refusal must be the unique index's own: ${failure.message}",
+            assertEquals(
+                -1L,
+                rowId,
+                "the write that comes second is refused by the unique index, and it says so",
+            )
+            assertEquals(
+                "r1",
+                db.recapDao().find(USER_ID, "day", start)?.id,
+                "the recap that came first is the one that is kept",
+            )
+        }
+
+    @Test
+    fun `two writes of one period at the same time leave one recap`() =
+        runTest {
+            val first = async { db.recapDao().insert(recap("r1")) }
+            val second = async { db.recapDao().insert(recap("r2")) }
+
+            val rowIds = listOf(first.await(), second.await())
+
+            assertEquals(
+                1,
+                rowIds.count { rowId -> rowId != -1L },
+                "one of the two writes wrote the recap, and the other one was told that it was there",
+            )
+            assertEquals(
+                1,
+                db
+                    .recapDao()
+                    .watchAll(USER_ID)
+                    .first()
+                    .size,
+                "the period holds one recap, whichever write landed first",
             )
         }
 

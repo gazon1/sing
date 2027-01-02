@@ -5,6 +5,7 @@ import androidx.room3.Dao
 import androidx.room3.Entity
 import androidx.room3.Index
 import androidx.room3.Insert
+import androidx.room3.OnConflictStrategy
 import androidx.room3.PrimaryKey
 import androidx.room3.Query
 import kotlinx.coroutines.flow.Flow
@@ -79,9 +80,17 @@ interface RecapDao {
      * on `(user_id, period, period_start)` says so, and the refusal is the
      * index's own. A recap of a closed period is a record of that period, so
      * a write that comes second does not rewrite the one that came first.
+     *
+     * The refusal is a row that was not written rather than an error: two
+     * generations of the same period race, and the second one is told that the
+     * period has its recap instead of failing as if it had been a mistake.
+     * Every other failure of the database is still a failure.
+     *
+     * @return the row id of the written recap, or `-1` when the period already
+     *   had one and nothing was written.
      */
-    @Insert
-    suspend fun insert(entity: RecapEntity)
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insert(entity: RecapEntity): Long
 
     /** Drops every recap of the user — used when a profile is erased. */
     @Query("DELETE FROM recaps WHERE user_id = :userId")

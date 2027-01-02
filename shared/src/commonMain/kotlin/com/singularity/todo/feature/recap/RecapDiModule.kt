@@ -49,6 +49,7 @@ fun recapModule(): Module =
                 activity = get(),
                 repository = get(),
                 clock = get(),
+                currentUser = get(),
             )
         }
 
@@ -58,6 +59,7 @@ fun recapModule(): Module =
                 repository = get(),
                 clock = get(),
                 timeZone = get(),
+                currentUser = get(),
             )
         }
 
@@ -66,6 +68,7 @@ fun recapModule(): Module =
                 activity = get(),
                 clock = get(),
                 timeZone = get(),
+                currentUser = get(),
             )
         }
 
@@ -75,6 +78,7 @@ fun recapModule(): Module =
                 ensureRecaps = get(),
                 currentRecap = get(),
                 settings = get(),
+                currentUser = get(),
                 crashReporter = get(),
             )
         }

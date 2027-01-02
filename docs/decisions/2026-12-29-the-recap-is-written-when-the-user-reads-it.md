@@ -71,7 +71,9 @@ user completed something.
 period, keyed by the profile, the period and the start of the period. The
 unique index on `(user_id, period, period_start)` is what makes "one recap per
 period" a fact of the database rather than a fact of the caller: two
-generations of the same period race, and the second one loses.
+generations of the same period race, and the second one does not rewrite the
+record the first one wrote - it is told that the period already has its recap
+and is given the one that is there.
 
 **The recap is not synced and is not backed up.** The table is not in the sync
 allowlist and not in the backup payload. The recap is derived: it can be rebuilt
@@ -96,6 +98,15 @@ change, and that is the day the user lived in.
 **The recap belongs to the profile.** Every read of the table and every query
 that counts what happened inside a window is scoped to the profile, and the
 profile reset deletes the profile's recaps.
+
+**One operation is about one profile.** A generation is several reads - the
+stored recap of the period, the facts of the window, the write of the record -
+and the user can switch to the other profile between them. The profile is
+therefore taken once, at the boundary of the operation, and every read and the
+write happen under it. An operation that read the facts of one profile and
+wrote them into the other would put one person's week into another person's
+record, and the unique index would not even notice: the row it wrote is a
+legal row of the wrong profile.
 
 ## Rationale
 

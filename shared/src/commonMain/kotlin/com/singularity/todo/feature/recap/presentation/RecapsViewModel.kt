@@ -1,15 +1,18 @@
 package com.singularity.todo.feature.recap.presentation
 
 import com.singularity.todo.core.coroutines.AutoCloseableCoroutineScope
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.observability.CrashReportingPort
 import com.singularity.todo.core.observability.NoOpCrashReportingPort
 import com.singularity.todo.core.observability.reportingScope
+import com.singularity.todo.core.repository.CurrentUserContext
 import com.singularity.todo.core.ui.AppMviDiagnostics
 import com.singularity.todo.core.ui.MviEvent
 import com.singularity.todo.core.ui.MviIntent
 import com.singularity.todo.core.ui.MviViewModel
 import com.singularity.todo.feature.recap.domain.model.Recap
 import com.singularity.todo.feature.recap.domain.model.RecapPeriod
+import com.singularity.todo.feature.recap.domain.port.RecapProfileScope
 import com.singularity.todo.feature.recap.domain.port.RecapRepository
 import com.singularity.todo.feature.recap.domain.port.RecapSettingsRepository
 import com.singularity.todo.feature.recap.domain.usecase.CurrentRecapUseCase
@@ -19,6 +22,7 @@ import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.launchIn
@@ -26,6 +30,7 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * The state of the recaps screen.
@@ -84,6 +89,7 @@ class RecapsViewModel(
     private val ensureRecaps: EnsureRecapsUseCase,
     private val currentRecap: CurrentRecapUseCase,
     private val settings: RecapSettingsRepository,
+    private val currentUser: CurrentUserContext,
     private val crashReporter: CrashReportingPort = NoOpCrashReportingPort(),
     private val scope: AutoCloseableCoroutineScope = reportingScope(crashReporter),
 ) : MviViewModel<RecapsUiState, RecapsIntent, RecapsUiEvent>(
@@ -91,8 +97,15 @@ class RecapsViewModel(
         diagnostics = AppMviDiagnostics(crashReporter),
         scope = scope,
     ) {
-    /** The period the user is living in, as it is now. */
-    private val currentFlow = MutableStateFlow<Recap?>(null)
+    /**
+     * The period the user is living in, as it is now — and the profile it is
+     * about.
+     *
+     * The profile is part of the value because the profile can change under the
+     * screen: a recap that was read for the profile the user just left must not
+     * stay on the screen, and the profile it was read for is what says so.
+     */
+    private val currentFlow = MutableStateFlow<CurrentRecap?>(null)
 
     /** Whether the recaps of the closed periods are being written. */
     private val generatingFlow = MutableStateFlow(false)
@@ -114,6 +127,9 @@ class RecapsViewModel(
      */
     private val writeMutex = Mutex()
 
+    /** The running period of one profile. */
+    private data class CurrentRecap(val profileId: UserId, val recap: Recap)
+
     init {
         // The list on screen: the stored recaps of the selected period, the
         // running period, and whether the screen is writing at the moment.
@@ -122,10 +138,13 @@ class RecapsViewModel(
             repository.watchRecaps(),
             currentFlow,
             generatingFlow,
-        ) { period, recaps, current, generating ->
+            currentUser.liveScopedUserId,
+        ) { period, recaps, current, generating, profileId ->
             RecapsUiState.Content(
                 period = period,
-                current = current,
+                // The recap of another profile is not this screen's recap: the
+                // profile the screen is about is the one the live identity names.
+                current = current?.takeIf { it.profileId == profileId }?.recap,
                 recaps =
                     recaps
                         .filter { recap -> recap.period == period }
@@ -139,8 +158,13 @@ class RecapsViewModel(
         // period is read: flatMapLatest drops the work of the period the user
         // has just left, so a switch in the middle of a catch-up does not write
         // the recaps of a period nobody is looking at.
-        settings.period
-            .flatMapLatest { period -> flow<Unit> { write(period) } }
+        //
+        // The profile is part of the trigger: the recaps of the profile the
+        // user just switched to are written as well, and the write of the old
+        // profile is dropped rather than finished under a profile nobody is on.
+        combine(settings.period, currentUser.liveScopedUserId) { period, profileId ->
+            period to profileId
+        }.flatMapLatest { (period, profileId) -> flow<Unit> { write(period, profileId) } }
             .launchIn(scope)
     }
 
@@ -154,7 +178,7 @@ class RecapsViewModel(
 
             is RecapsIntent.Refresh -> {
                 val period = (currentState as? RecapsUiState.Content)?.period ?: return
-                scope.launch { write(period) }
+                scope.launch { write(period, currentUser.liveScopedUserId.first()) }
             }
         }
     }
@@ -171,12 +195,21 @@ class RecapsViewModel(
      * A cancelled write that left the flag up would leave the screen saying
      * that it is writing for as long as the screen is open.
      */
-    private suspend fun write(period: RecapPeriod) {
+    private suspend fun write(
+        period: RecapPeriod,
+        profileId: UserId,
+    ) {
         val failure =
             writeMutex.withLock {
                 generatingFlow.value = true
                 try {
-                    val failure = ensureRecaps(period).exceptionOrNull()
+                    // The write is about one profile: the scope is installed
+                    // here, so the generation and the read of the running period
+                    // both happen under the profile the screen is about.
+                    val failure =
+                        withContext(RecapProfileScope(profileId)) {
+                            ensureRecaps(period).exceptionOrNull()
+                        }
                     if (failure != null) {
                         // The failure is reported while the turn is still ours. The
                         // report does not wait for anything — the port says so —
@@ -184,7 +217,11 @@ class RecapsViewModel(
                         // not reported is a failure nobody hears about.
                         crashReporter.report(failure, RECAPS_FAILED)
                     }
-                    currentFlow.value = currentRecap(period).getOrNull()
+                    val current =
+                        withContext(RecapProfileScope(profileId)) {
+                            currentRecap(period).getOrNull()
+                        }
+                    currentFlow.value = current?.let { recap -> CurrentRecap(profileId, recap) }
                     failure
                 } finally {
                     // The write ends here — and it ends here when it was cancelled

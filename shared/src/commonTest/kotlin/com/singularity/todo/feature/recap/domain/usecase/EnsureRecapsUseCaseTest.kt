@@ -1,11 +1,14 @@
 package com.singularity.todo.feature.recap.domain.usecase
 
+import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.platform.TimeZoneProvider
+import com.singularity.todo.core.repository.CurrentUserContext
 import com.singularity.todo.feature.recap.domain.model.CompletedTaskFact
 import com.singularity.todo.feature.recap.domain.model.Recap
 import com.singularity.todo.feature.recap.domain.model.RecapActivity
 import com.singularity.todo.feature.recap.domain.model.RecapPeriod
 import com.singularity.todo.feature.recap.domain.model.RecapWindow
+import com.singularity.todo.feature.recap.domain.model.RecapWrite
 import com.singularity.todo.feature.recap.domain.port.RecapActivitySource
 import com.singularity.todo.feature.recap.domain.port.RecapRepository
 import com.singularity.todo.test.fakes.FakeClock
@@ -37,6 +40,7 @@ class EnsureRecapsUseCaseTest {
     private val zone = TimeZone.UTC
     private val repository = FakeRecapRepository()
     private val activity = FakeRecapActivitySource()
+    private val currentUser = FakeEnsureRecapsUserContext()
 
     private fun useCase() =
         EnsureRecapsUseCase(
@@ -45,10 +49,12 @@ class EnsureRecapsUseCaseTest {
                     activity = activity,
                     repository = repository,
                     clock = clock,
+                    currentUser = currentUser,
                 ),
             repository = repository,
             clock = clock,
             timeZone = FixedTimeZone(zone),
+            currentUser = currentUser,
         )
 
     @Test
@@ -158,10 +164,14 @@ private class FakeRecapRepository : RecapRepository {
         window: RecapWindow,
     ): Recap? = rows.value.firstOrNull { it.period == period && it.window.start == window.start }
 
-    override suspend fun save(recap: Recap): Result<Unit> {
+    override suspend fun save(recap: Recap): Result<RecapWrite> {
+        val existing = rows.value.firstOrNull { it.period == recap.period && it.window.start == recap.window.start }
+        if (existing != null) {
+            return Result.success(RecapWrite.Existing(existing))
+        }
         saved += recap
-        rows.value = rows.value.filterNot { it.period == recap.period && it.window.start == recap.window.start } + recap
-        return Result.success(Unit)
+        rows.value = rows.value + recap
+        return Result.success(RecapWrite.Written(recap))
     }
 }
 
@@ -179,4 +189,15 @@ private class FakeRecapActivitySource : RecapActivitySource {
 /** A zone the test chose, rather than the machine's. */
 private class FixedTimeZone(private val zone: TimeZone) : TimeZoneProvider {
     override fun current(): TimeZone = zone
+}
+
+/** The profile the operation belongs to — one profile, and it does not move. */
+private class FakeEnsureRecapsUserContext : CurrentUserContext {
+    private val identity = MutableStateFlow(UserId.fromString("test-user"))
+
+    override val scopedUserId = identity
+
+    override val liveScopedUserId: Flow<UserId> = identity
+
+    override val current: UserId get() = identity.value
 }

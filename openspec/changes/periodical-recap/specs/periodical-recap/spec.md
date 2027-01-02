@@ -148,6 +148,14 @@ recap would make it disagree with itself over time.
 - The user opens the recaps again
 - The recap of that week is unchanged
 
+#### Scenario: Two generations of one period leave one recap
+
+- The recaps of a closed period are generated twice at the same time
+- The first generation that lands writes the recap of that period
+- The second generation does not rewrite it, and is told that the period
+  already has its recap
+- The period holds one recap, and it is the one that was written first
+
 ---
 
 ### Requirement: REQ-RC-009
@@ -164,6 +172,14 @@ longer has.
 - The profile has recaps
 - The profile's content is reset
 - The recaps of that profile are gone
+
+#### Scenario: A profile switch during the generation changes nothing
+
+- The recaps of a closed period are being written for the profile the user is
+  looking at
+- The user switches to the other profile while the facts of the period are
+  being read
+- The recap that is written belongs to the profile the generation started for
 
 ---
 
