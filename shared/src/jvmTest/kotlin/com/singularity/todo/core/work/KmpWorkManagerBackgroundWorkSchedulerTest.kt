@@ -1242,6 +1242,40 @@ class KmpWorkManagerBackgroundWorkSchedulerTest {
         }
 
     @Test
+    fun aRunNowAfterTheJobWasCancelledRunsTheJobAgain() =
+        runBlocking {
+            // A cancellation is the end of the registration that was there — not the end
+            // of the job. The request that comes after it is a new request and has to
+            // run: otherwise one cancellation would silence the job until the
+            // application is started again.
+            //
+            // The work that is running when the cancellation arrives is stopped by the
+            // adapter, and the registration it belonged to stays where it is: that is
+            // the state the new request meets.
+            val fixture = newFixture()
+            val job = BlockingJob("sync-push")
+            val scheduler = scheduler(TestCatalog(listOf(job)), fixture.database(), newScope())
+
+            scheduler.runNow(job.id)
+            scheduler.awaitIdle()
+            withTimeout(RUN_TIMEOUT) { job.started.await() }
+
+            scheduler.cancel(job.id)
+            scheduler.awaitIdle()
+            withTimeout(RUN_TIMEOUT) { job.stopped.await() }
+
+            val before = job.runs.get()
+            scheduler.runNow(job.id)
+            scheduler.awaitIdle()
+            awaitRuns(job.runs, before + 1, "the request after the cancellation did not run the job again")
+
+            assertTrue(
+                job.runs.get() > before,
+                "the cancelled registration kept the id and swallowed the new request",
+            )
+        }
+
+    @Test
     fun aWorkThatFailedForGoodIsNotRunAgain() =
         runBlocking {
             // A failure that no retry can fix ends the work item with its first

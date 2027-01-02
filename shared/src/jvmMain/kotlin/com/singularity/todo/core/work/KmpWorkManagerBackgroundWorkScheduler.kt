@@ -24,15 +24,18 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.datetime.TimeZone
 import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.time.Clock
+import kotlin.time.Duration
 
 /**
  * The desktop [BackgroundWorkScheduler], backed by the Room-backed KMP WorkManager backend.
@@ -646,6 +649,47 @@ class KmpWorkManagerBackgroundWorkScheduler(
                     logger.e(result.cause) { "$jobId: the cancellation failed" }
                     crashReporter.report(result.cause, "background_job.cancel_failed")
                 }
+            }
+        }
+        // A request that comes after a cancellation is a new request, and it must not
+        // be swallowed by the registration the cancellation is about.
+        //
+        // The backend does not cancel a registration that is running: it answers
+        // `WORK_ITEM_CURRENTLY_EXECUTING`, and the adapter stops the work itself. The
+        // backend deletes that registration when the worker answers, and until it does
+        // the registration still holds the id of the immediate run — and the *keep*
+        // policy keeps the registration that is there, so a request that arrives in
+        // that window is coalesced into a registration that is dying and is lost.
+        //
+        // So the cancellation waits for the registration it cancelled to be over. The
+        // wait is bounded, and a backend that cannot answer ends it: an unknown state
+        // is not a state to wait for.
+        awaitTheSettledImmediateRun(jobId)
+    }
+
+    /**
+     * Waits until the registration of the immediate run of [jobId] is over.
+     *
+     * A registration is over when it is not armed any more: the backend deletes the row
+     * of a work item that is done, and the id it held is free for the next request.
+     */
+    private suspend fun awaitTheSettledImmediateRun(jobId: String) {
+        val runtime = runtime() ?: return
+        val id = plan.registrationId(jobId, plan.tagOf(JobSchedule.OnDemand), IMMEDIATE_GENERATION, null)
+        withTimeoutOrNull(SETTLE_TIMEOUT) {
+            while (true) {
+                val row =
+                    when (val query = allRegistrations(runtime, jobId)) {
+                        is RegistrationQuery.Rows -> query.rows.firstOrNull { it.id == id }
+
+                        // The state is unknown: there is nothing to wait for, and the
+                        // wait must not become a hang.
+                        is RegistrationQuery.Failed -> return@withTimeoutOrNull
+
+                        is RegistrationQuery.Unavailable -> return@withTimeoutOrNull
+                    }
+                if (row == null || !isArmed(row)) return@withTimeoutOrNull
+                delay(SETTLE_POLL_MILLIS)
             }
         }
     }
@@ -1447,6 +1491,28 @@ private class JavaClockAdapter(private val clock: Clock) : java.time.Clock() {
  * generation — is never mistaken for a chain.
  */
 private const val FIRST_GENERATION: Long = 1
+
+/**
+ * The generation of the immediate run: it is not a chain, and it carries none.
+ *
+ * The generations count upwards from one, so that a registration which carries no
+ * generation at all — an immediate run, or a registration of a build that predates the
+ * generation — is never mistaken for a chain.
+ */
+private const val IMMEDIATE_GENERATION: Long = 0
+
+/**
+ * How long a cancellation waits for the registration it cancelled to be over.
+ *
+ * The wait is short: the work was stopped, and the backend answers as soon as the
+ * worker did. It is bounded because a work that does not stop must not hold the
+ * scheduler — the request that comes after the cancellation is then coalesced into the
+ * registration that is still there, which is the lesser evil.
+ */
+private val SETTLE_TIMEOUT: Duration = Duration.parse("5s")
+
+/** How long the wait between two questions to the backend lasts. */
+private const val SETTLE_POLL_MILLIS: Long = 50
 
 /**
  * The library's log levels, on the application's own logger.
