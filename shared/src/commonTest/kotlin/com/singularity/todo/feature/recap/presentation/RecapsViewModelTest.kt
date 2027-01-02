@@ -268,8 +268,11 @@ class RecapsViewModelTest {
     /**
      * The flag of the generation belongs to the write that is running.
      *
-     * A write that ends while another one is still going must not put the flag
-     * down: the screen would say that it is writing nothing while it is writing.
+     * The write of the period the user read is still going, and the refresh
+     * that comes after it waits for its turn. The waiting write asks for
+     * nothing and puts nothing down: the flag says that something is being
+     * written, and the thing that is being written is the write that holds
+     * the turn.
      */
     @Test
     fun `the flag of the generation stays up while a write is running`() =
@@ -283,6 +286,11 @@ class RecapsViewModelTest {
             runCurrent()
             runCurrent()
 
+            assertEquals(
+                1,
+                activity.callCount,
+                "the write of the refresh waits for its turn and asks for nothing",
+            )
             assertTrue(
                 generatingOf(vm),
                 "the write of the first period is still running, so the flag stays up",
@@ -392,7 +400,9 @@ private class FakeRecapRepository : RecapRepository {
  * The write of a period asks for the facts of every closed period, one after
  * the other, and the test has to be able to stop that walk in the middle: a
  * write that is under way and never ends is what a cancellation is tested
- * against.
+ * against. Which call waits is the test's choice: the first one, every one, or
+ * every one from a given call on — the last of them is how a test holds the
+ * read of the running period while the write of the closed ones is done.
  */
 private class FakeRecapActivitySource : RecapActivitySource {
     /** Whether the calls wait for the test to let them go. */
