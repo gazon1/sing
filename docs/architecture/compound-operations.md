@@ -62,6 +62,7 @@ and the cut is reported rather than hidden.
 | the model named no sub-tasks | no proposal, and the assistant is told there is nothing to propose |
 | the priority of the request does not read | no proposal, and the reason why |
 | the proposal could not be stored | no proposal, and the reason why |
+| the store failed after it wrote the proposal | the proposal, and the assistant is told what was proposed |
 | the run failed after the proposal was stored | the proposal, and the assistant is told what was proposed |
 | the run was cancelled before the proposal was stored | nothing at all — a stop is not an empty plan |
 | the run was cancelled after the proposal was stored | nothing at all, and the proposal stays where it is |
@@ -81,10 +82,38 @@ Four promises are worth telling apart, because they are four different ones:
    there" is recorded the moment the proposal is stored, and not at the end of
    the run. A run that fails afterwards does not take the proposal back and does
    not answer that there is nothing to propose: the user already holds the
-   proposal, and the assistant is told about it.
+   proposal, and the assistant is told about it. The write and the answer about
+   it are two moments, and the store may fail between them: the id of the
+   proposal is known before the write, so a store that fails to answer is asked
+   what it holds, and a proposal that is there is not reported as missing.
 4. **A stop is a stop.** A cancelled run answers nothing at all, before the
    proposal was stored and after it. A cancellation is never turned into an
    empty plan, and it is not a rollback of what the run has already proposed.
+
+## What is guaranteed, and what is not
+
+The run's own memory is the run's own. The result that says "the proposal is
+there" is held in the run, and it is gone when the run is — so it keeps a
+second attempt inside one run from proposing twice, and it keeps a failure or
+a stop after the write from taking the proposal back. It is not a persistent
+idempotency record, and it does not pretend to be one.
+
+What the store answers is the part that outlives a run:
+
+- the proposal and its changes are written in one transaction, so a proposal is
+  either there in full or not there at all;
+- the same proposal written twice holds one set of changes — a change that is
+  already there is not written a second time — so a repeated *write* cannot
+  duplicate what the user is asked to decide about;
+- a write that failed to answer is asked again by the id of the proposal, which
+  is known before the write: a proposal that is there is not reported as
+  missing.
+
+What is **not** guaranteed is stated as plainly: two runs of the operation are
+two proposals. A second run — after a restart, or at the same time as the first
+— names its own proposal, and the user decides about both of them. The app has
+no exactly-once contract for the operation, and none is claimed: the operation
+proposes, and a proposal is a thing the user can turn down.
 
 ## How long it may take, and who tries it again
 

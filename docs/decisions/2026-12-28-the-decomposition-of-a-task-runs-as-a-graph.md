@@ -134,7 +134,9 @@ model did before it.
 The result of a run is checked where it is fixed, and not only at the end of
 it: a run that fails after the proposal was created answers with the proposal
 and does not lose it, a run that is cancelled before the proposal was stored
-leaves none, and a run that is cancelled after it keeps the one it had.
+leaves none, and a run that is cancelled after it keeps the one it had. A store
+that fails to answer after it wrote the proposal is asked what it holds, and
+the proposal it holds is not lost.
 
 The chat path is untouched: the decomposition is reached through a tool, the
 tool is in the catalogue as it was, and the tool's constructor takes the
@@ -174,6 +176,15 @@ happens afterwards. The proposal is the point of no return: after it, the run
 does not take it back, and it does not say that there is nothing to propose.
 A stop is not a rollback either — a cancelled run leaves the proposal it had
 already stored, and answers nothing at all.
+
+The write of the proposal and the answer about it are two moments as well, and
+the store may fail between them: the proposal is in the store and the write
+says it failed. So the id of the proposal is named before the write, and a store
+that failed to answer is asked what it holds — a proposal that is there is not
+reported as missing, and a proposal that is not there is not reported as
+stored. The read-back is the store's own, and the run's memory of what it wrote
+stays what it is: the memory of one run, and not a persistent idempotency
+record.
 
 ## Consequences
 
