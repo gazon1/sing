@@ -2,11 +2,16 @@
 
 package com.singularity.todo.feature.settings
 
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.performTextInput
 import com.singularity.todo.core.backup.BackupRepository
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.feature.nav.LocalAppNavigator
+import com.singularity.todo.feature.nav.NavCallbacks
+import com.singularity.todo.feature.notes.domain.port.NotesRepository
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
 import com.singularity.todo.feature.tags.TagId
 import com.singularity.todo.feature.tags.TagsRepository
@@ -14,6 +19,7 @@ import com.singularity.todo.feature.tags.domain.model.TagGroup
 import com.singularity.todo.feature.tags.domain.model.TagGroupId
 import com.singularity.todo.feature.tags.domain.port.TagGroupRepository
 import com.singularity.todo.test.fakes.FakeBackupRepository
+import com.singularity.todo.test.fakes.FakeNotesRepository
 import com.singularity.todo.test.fakes.FakeProfileAwareCurrentUser
 import com.singularity.todo.test.fakes.FakeTagGroupRepository
 import com.singularity.todo.test.fakes.FakeTagsRepository
@@ -74,8 +80,22 @@ class SettingsEntryPointsIntegrationTest {
         runIsolatedComposeTest(width = 1024, height = 1400) {
             val currentUser = FakeProfileAwareCurrentUser()
             setContent {
-                KoinIsolatedContext(buildDesktopAppKoin(overrides = featureFakes(currentUser))) {
-                    SettingsScreen()
+                // The shell provides the navigator to every screen it draws, and
+                // the tags section draws the quick capture of a note, which
+                // opens the note it wrote through it. The host under test is
+                // mounted on its own, so the navigator is provided here the way
+                // the shell provides it.
+                CompositionLocalProvider(
+                    LocalAppNavigator provides
+                        NavCallbacks(
+                            navigate = {},
+                            goBack = {},
+                            close = {},
+                        ),
+                ) {
+                    KoinIsolatedContext(buildDesktopAppKoin(overrides = featureFakes(currentUser))) {
+                        SettingsScreen()
+                    }
                 }
             }
 
@@ -101,7 +121,11 @@ class SettingsEntryPointsIntegrationTest {
             assertTextDisplayed("Errands")
             clickTag(TestTags.TAGS_FAB)
             assertTextDisplayed("New Tag")
-            onNode(hasSetTextAction()).performTextInput("Groceries")
+            // The tag dialog's name field, not the quick capture's field that
+            // the tags section draws above the list: both take text, and the
+            // dialog's field is the one the tag is written through.
+            onNode(hasSetTextAction() and hasTestTag(TestTags.QUICK_NOTE_CAPTURE_INPUT).not())
+                .performTextInput("Groceries")
             clickText("Create")
             assertTextDisplayed("Groceries")
 
@@ -161,5 +185,9 @@ class SettingsEntryPointsIntegrationTest {
                 }
             }
             single<BackupRepository> { FakeBackupRepository() }
+            // The quick capture of a note draws on the notes list's own
+            // repository; the graph answers it with the fake, so the test
+            // writes no note and touches no database.
+            single<NotesRepository> { FakeNotesRepository(currentUser = currentUser) }
         }
 }
