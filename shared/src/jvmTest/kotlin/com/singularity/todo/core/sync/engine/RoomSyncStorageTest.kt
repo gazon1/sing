@@ -239,22 +239,40 @@ class RoomSyncStorageTest {
             val scope = engineScope()
             storage.enqueueWithShadow(
                 engineOutbox(scope, enginePatch("patch-1")),
-                engineShadow(scope, inFlightPatchId = "patch-2"),
+                engineShadow(scope, inFlightPatchId = "patch-1"),
             )
-            val lease = leases.mint(scope)
-            assertNotNull(lease)
-
-            storage.settlePushOutcomes(
-                scope = scope,
-                outcomes = listOf(PushOutcome.Accepted("patch-1", serverVersion = 7)),
-                expectedInFlightMarkers = mapOf("patch-1" to SyncInFlightMarker("patch-1")),
-                recordScopes = mapOf("patch-1" to scope),
-                lease = lease,
+            val lease = assertNotNull(leases.mint(scope))
+            assertEquals(
+                "patch-1",
+                storage
+                    .claimOutbox(scope, 1, 0L, false, lease)
+                    .single()
+                    .patch.patchId,
             )
+            val current =
+                engineShadow(
+                    scope,
+                    confirmedVersion = 9L,
+                    inFlightPatchId = "patch-2",
+                    inFlightFields = mapOf("title" to SyncValue.Text("newer local edit")),
+                )
+            storage.enqueueWithShadow(engineOutbox(scope, enginePatch("patch-2")), current)
+            val oldClaim = assertNotNull(db.syncOutboxDao().getByPatchId("patch-1"))
+            val pending = assertNotNull(db.syncOutboxDao().getByPatchId("patch-2"))
 
-            // The row is still queued and the marker still belongs to the other patch.
-            assertNotNull(db.syncOutboxDao().getByPatchId("patch-1"))
-            assertEquals("patch-2", storage.loadShadow(scope, "task", "doc-1")?.inFlightPatchId)
+            for (version in listOf(7L, null)) {
+                storage.settlePushOutcomes(
+                    scope = scope,
+                    outcomes = listOf(PushOutcome.Accepted("patch-1", serverVersion = version)),
+                    expectedInFlightMarkers = mapOf("patch-1" to SyncInFlightMarker("patch-1")),
+                    recordScopes = mapOf("patch-1" to scope),
+                    lease = lease,
+                )
+
+                assertEquals(oldClaim, db.syncOutboxDao().getByPatchId("patch-1"))
+                assertEquals(pending, db.syncOutboxDao().getByPatchId("patch-2"))
+                assertEquals(current, storage.loadShadow(scope, "task", "doc-1"))
+            }
         }
 
     @Test

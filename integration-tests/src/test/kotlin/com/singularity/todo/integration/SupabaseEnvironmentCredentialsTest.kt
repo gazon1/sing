@@ -12,6 +12,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 @Tag("slow")
@@ -106,5 +107,17 @@ class SupabaseEnvironmentCredentialsTest {
                 .exec()
                 .isEmpty(),
         )
+    }
+
+    @Test
+    fun `startup failure stays primary when cleanup also fails`() {
+        val startup = IllegalStateException("startup failed")
+        val cleanup = IllegalArgumentException("cleanup failed")
+        val resource = AutoCloseable { throw cleanup }
+
+        val reported = assertFailsWith<IllegalStateException> { resource.closeOnFailure { throw startup } }
+
+        assertSame(startup, reported)
+        assertSame(cleanup, reported.suppressed.single())
     }
 }

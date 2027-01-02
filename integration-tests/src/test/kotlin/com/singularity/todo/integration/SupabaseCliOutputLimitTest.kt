@@ -9,6 +9,7 @@ import kotlin.io.path.writeText
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -47,15 +48,18 @@ class SupabaseCliOutputLimitTest {
     }
 
     @Test
-    fun `diagnostic redaction covers causes and suppressed failures`() {
+    fun `diagnostic redaction preserves interruption and sanitizes causes and suppressed failures`() {
         val url = "postgresql://localhost:1/none?password=encoded%40password"
         val cause = IllegalArgumentException("invalid endpoint: $url")
         val failure =
-            IllegalStateException("output reader failed", cause).apply {
+            InterruptedException("output reader failed").apply {
+                initCause(cause)
                 addSuppressed(IllegalStateException("underlying error: encoded@password"))
             }
 
-        val diagnostic = SecretRedactor().withDatabaseUrl(url).diagnostic(failure).stackTraceToString()
+        val sanitized = SecretRedactor().withDatabaseUrl(url).diagnostic(failure)
+        assertIs<InterruptedException>(sanitized)
+        val diagnostic = sanitized.stackTraceToString()
         assertTrue(diagnostic.contains("output reader failed"))
         assertTrue(diagnostic.contains("invalid endpoint"))
         assertTrue(diagnostic.contains("underlying error"))

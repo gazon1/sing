@@ -1,3 +1,5 @@
+import org.gradle.api.internal.tasks.testing.filter.DefaultTestFilter
+import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
 import org.gradle.kotlin.dsl.KotlinClosure2
 import java.util.Properties
 
@@ -129,17 +131,32 @@ tasks.register<Test>("syncDatabaseTest") {
     systemProperty("junit.jupiter.execution.parallel.enabled", false)
     inputs.dir(rootProject.file("infra/supabase/tests")).withPathSensitivity(PathSensitivity.RELATIVE)
     inputs.file(rootProject.file("docs/sync-server-integration-test.sql")).withPathSensitivity(PathSensitivity.RELATIVE)
+    // Keep the verification action reachable when a file filter removes every candidate.
+    inputs
+        .file(layout.projectDirectory.file("build.gradle.kts"))
+        .withPropertyName("liveSuiteDefinition")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .skipWhenEmpty()
     outputs.upToDateWhen { false }
     outputs.doNotCacheIf("Requires a running database for every invocation") { true }
     reports.junitXml.required.set(true)
     val junitResults = reports.junitXml.outputLocation
-    val requestedTestFilter =
-        gradle.startParameter.taskRequests.flatMap { it.args }.any {
-            it == "--tests" || it.startsWith("--tests=")
-        }
     testLogging { events("passed", "failed", "skipped") }
     doFirst {
-        check(!requestedTestFilter) { "Run syncDatabaseTest without --tests so it verifies the complete live suite." }
+        val suite = this as Test
+        val selection = suite.filter
+        val platform = suite.options as? JUnitPlatformOptions
+        // The pinned Gradle filter exposes command-line and configured patterns together.
+        check(selection is DefaultTestFilter && !selection.hasPatterns()) {
+            "Run syncDatabaseTest without --tests or configured test filters."
+        }
+        check(suite.candidateClassFiles.files == suite.testClassesDirs.asFileTree.files) {
+            "Run syncDatabaseTest without test class file filters."
+        }
+        check(
+            platform != null && platform.includeTags == setOf("sync-database") && platform.excludeTags.isEmpty() &&
+                platform.includeEngines.isEmpty() && platform.excludeEngines.isEmpty() && !suite.dryRun.get(),
+        ) { "syncDatabaseTest requires its complete JUnit selection and a real test run." }
     }
     afterSuite(
         KotlinClosure2<TestDescriptor, TestResult, Unit>({ suite, result ->

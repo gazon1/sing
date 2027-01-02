@@ -67,6 +67,7 @@ internal class SupabaseCli(
                     }
 
                     is InterruptedException -> {
+                        Thread.currentThread().interrupt()
                         redactor.diagnostic(failure)
                     }
 

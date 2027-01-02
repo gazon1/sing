@@ -1,6 +1,5 @@
 package com.singularity.todo.integration
 
-import org.junit.jupiter.api.extension.ExtensionContext.Store.CloseableResource
 import org.testcontainers.containers.Network
 import java.nio.file.Path
 import java.sql.SQLException
@@ -11,8 +10,7 @@ class SupabaseEnvironment private constructor(
     private val postgres: SupabasePostgres,
     val database: Database,
     private val cli: SupabaseCli,
-) : AutoCloseable,
-    CloseableResource {
+) : AutoCloseable {
     fun appliedMigrationVersions(): List<String?> =
         database.rows("select version from supabase_migrations.schema_migrations order by version").map { it.first() }
 

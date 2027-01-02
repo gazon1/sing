@@ -7,6 +7,9 @@ import com.singularity.todo.core.database.AppDatabase
 import com.singularity.todo.core.database.DatabaseTestFixture
 import com.singularity.todo.core.database.ObservingDriver
 import com.singularity.todo.core.database.WriteTransactionProbe
+import com.singularity.todo.core.ids.UserId
+import com.singularity.todo.feature.auth.OwnerRowIdResolver
+import com.singularity.todo.feature.auth.OwnerScopedEraser
 import io.github.gazon1.syncengine.contract.SyncScope
 import io.github.gazon1.syncengine.contract.SyncShadowConfirmation
 import io.github.gazon1.syncengine.contract.SyncShadowConfirmationOutcome
@@ -150,6 +153,60 @@ class RoomSyncConfirmPulledDocumentLeaseTest {
 
                 assertEquals(SyncShadowConfirmationOutcome.ScopeGone, delayed.await())
                 assertNull(pullStorage.loadShadow(scope, "task", "doc-1"))
+            }
+        }
+
+    @Test
+    fun `an account confirmation queued behind owner erasure leaves the new incarnation intact`() =
+        runTest {
+            DatabaseTestFixture.onDisk().use { disk ->
+                val lifecycle = disk.database()
+                lifecycle.profileDao().upsert(profileRow(PROFILE))
+                val scope = engineScope()
+                val target = accountScope()
+                val resolver = SyncDocumentScopeResolver { _, _ -> target }
+                val issuer = SyncScopeLeaseIssuer(lifecycle.syncStateDao())
+                val storage = RoomSyncStorage(lifecycle, issuer, resolver)
+                val stale = assertNotNull(issuer.mint(scope))
+                assertEquals(
+                    SyncShadowConfirmationOutcome.Confirmed,
+                    storage.confirmPulledDocument(scope, confirmation(), stale),
+                )
+
+                val probe = WriteTransactionProbe()
+                val reader = disk.anotherInstance(driver = ObservingDriver(disk.driver(), probe))
+                val pull = RoomSyncStorage(reader, SyncScopeLeaseIssuer(reader.syncStateDao()), resolver)
+                assertNotNull(pull.loadShadow(target, "task", "doc-1"))
+                val pending = mapOf("title" to SyncValue.Text("new local edit"))
+                val fresh =
+                    engineShadow(
+                        target,
+                        confirmedVersion = 4L,
+                        inFlightPatchId = "fresh-patch",
+                        inFlightFields = pending,
+                    )
+                probe.arm()
+
+                val queued =
+                    lifecycle.withWriteTransaction {
+                        OwnerScopedEraser(lifecycle).erase(OwnerRowIdResolver(lifecycle).resolve(UserId(OWNER)))
+                        assertNull(storage.loadShadow(target, "task", "doc-1"))
+                        val renewed = assertNotNull(issuer.mint(scope))
+                        assertEquals(stale.profileToken, renewed.profileToken)
+                        assertTrue(stale.ownerToken != renewed.ownerToken)
+                        storage.enqueueWithShadow(engineOutbox(target, enginePatch("fresh-patch")), fresh)
+
+                        async(start = CoroutineStart.UNDISPATCHED) {
+                            pull.confirmPulledDocument(scope, confirmation(version = 9L), stale)
+                        }.also {
+                            probe.await()
+                            assertTrue(probe.awaitNativeStep(2.seconds, 10.milliseconds), probe.contentionDiagnostic())
+                        }
+                    }
+
+                assertEquals(SyncShadowConfirmationOutcome.ScopeGone, queued.await())
+                assertEquals(fresh, pull.loadShadow(target, "task", "doc-1"))
+                assertNull(pull.loadShadow(scope, "task", "doc-1"))
             }
         }
 

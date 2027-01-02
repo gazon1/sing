@@ -39,11 +39,14 @@ migration history and extensions at each scenario boundary.
 ## Consequences
 
 The live suite uses Docker and the pinned Supabase CLI. Gradle owns discovery
-and evidence. Skipped cases or missing XML for any of the three suites fail
-the task. The required CI job publishes the XML after failures.
+and evidence. The task checks Gradle's effective test selection before running.
+Empty discovery, skipped cases and missing XML for any of the three suites
+fail independently. The task runs on every invocation and never restores its
+results from the build cache. The required CI job publishes XML after failures.
 
 JUnit 5.12 closes Store entries implementing `Store.CloseableResource`.
-Both fixture types implement this contract. The live fixture closes
+The live fixture implements this contract. The migration extension registers
+a Store close callback for its `AutoCloseable` fixture. The live fixture closes
 PostgREST, GoTrue, PostgreSQL and its network in that order. On startup
 failure, it closes the resources it has already acquired.
 

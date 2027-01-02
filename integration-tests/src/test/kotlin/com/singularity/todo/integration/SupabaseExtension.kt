@@ -3,6 +3,7 @@ package com.singularity.todo.integration
 import org.junit.jupiter.api.extension.BeforeAllCallback
 import org.junit.jupiter.api.extension.ExtendWith
 import org.junit.jupiter.api.extension.ExtensionContext
+import org.junit.jupiter.api.extension.ExtensionContext.Store.CloseableResource
 import org.junit.jupiter.api.extension.ParameterContext
 import org.junit.jupiter.api.extension.ParameterResolver
 import java.lang.annotation.Inherited
@@ -24,7 +25,10 @@ class SupabaseExtension :
                 migrations = if (options.applyChain) Migrations.files else emptyList(),
                 addPublicBucketColumn = options.addPublicBucketColumn,
             )
-        context.getStore(namespace).put(SupabaseEnvironment::class.java, environment)
+        val store = context.getStore(namespace)
+        // Jupiter 5.12 closes Store resources through this contract.
+        store.put(CloseableResource::class.java, CloseableResource(environment::close))
+        store.put(SupabaseEnvironment::class.java, environment)
     }
 
     override fun supportsParameter(

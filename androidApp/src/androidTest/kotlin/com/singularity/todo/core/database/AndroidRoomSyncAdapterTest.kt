@@ -161,6 +161,28 @@ class AndroidRoomSyncAdapterTest : InstrumentedTestBase() {
         }
 
     @Test
+    fun aProfileLeaseCannotConfirmInANewOwnerIncarnation() =
+        runBlocking {
+            withDatabase { db ->
+                val leases = SyncScopeLeaseIssuer(db.syncStateDao())
+                val storage = RoomSyncStorage(db, leases, SyncDocumentScopeResolver { _, _ -> accountScope })
+                val stale = checkNotNull(leases.mint(profileScope))
+                db.syncStateDao().rotateOwnerIncarnation(profileScope.ownerId)
+                val fresh = checkNotNull(leases.mint(profileScope))
+                assertEquals(
+                    SyncShadowConfirmationOutcome.Confirmed,
+                    storage.confirmPulledDocument(profileScope, confirmation(4), fresh),
+                )
+
+                val result = storage.confirmPulledDocument(profileScope, confirmation(9), stale)
+
+                assertEquals(SyncShadowConfirmationOutcome.ScopeGone, result)
+                assertEquals(4L, storage.loadShadow(accountScope, "profile", DOCUMENT)?.confirmedVersion)
+                assertNull(storage.loadShadow(profileScope, "profile", DOCUMENT))
+            }
+        }
+
+    @Test
     fun aFailedMarkerWriteRollsBackTheEnqueuedPatch() =
         runBlocking {
             withDatabase { db ->

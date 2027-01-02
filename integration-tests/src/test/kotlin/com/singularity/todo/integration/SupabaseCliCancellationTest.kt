@@ -51,6 +51,7 @@ class SupabaseCliCancellationTest {
         script.writeText(
             """
             #!/bin/sh
+            printf '%s\n' "${'$'}*" >&2
             sleep 300 &
             echo ${'$'}! > '$childPidFile'
             echo ${'$'}${'$'} > '$cliPidFile'
@@ -60,16 +61,15 @@ class SupabaseCliCancellationTest {
         script.toFile().setExecutable(true)
 
         val cli = SupabaseCli(script, timeout = Duration.ofMinutes(5))
+        val databaseUrl = "postgresql://nobody:fixture%40password@localhost:1/none"
         val thrown = CopyOnWriteArrayList<Throwable>()
         val interruptStatus = CopyOnWriteArrayList<Boolean>()
         val caller =
             Thread({
                 try {
-                    cli.migrationUpAllowingFailure("postgresql://nobody@localhost:1/none", tempDir)
+                    cli.migrationUpAllowingFailure(databaseUrl, tempDir)
                 } catch (failure: Throwable) {
                     thrown.add(failure)
-                    // The interrupt status of a thread that caught an
-                    // interruption is cleared — the exception IS the signal.
                     interruptStatus.add(Thread.currentThread().isInterrupted)
                 }
             }, "cli-caller")
@@ -77,11 +77,13 @@ class SupabaseCliCancellationTest {
 
         // The CLI has to be RUNNING before the call is interrupted: an
         // interruption of a call that has not started yet proves nothing.
-        val cliPid = awaitPid(cliPidFile)
-        val childPid = awaitPid(childPidFile)
-
-        caller.interrupt()
-        caller.join(CALLER_GRACE_MILLIS)
+        val (cliPid, childPid) =
+            try {
+                awaitPid(cliPidFile) to awaitPid(childPidFile)
+            } finally {
+                caller.interrupt()
+                caller.join(CALLER_GRACE_MILLIS)
+            }
 
         assertFalse(
             caller.isAlive,
@@ -92,10 +94,14 @@ class SupabaseCliCancellationTest {
             "the interruption was lost — the call ended with ${thrown.singleOrNull()}",
         )
         assertEquals(
-            listOf(false),
+            listOf(true),
             interruptStatus.toList(),
-            "the interrupt status of the thread was not left as the platform leaves it",
+            "the CLI did not restore the caller's interrupt status",
         )
+        val diagnostic = thrown.single().stackTraceToString()
+        assertFalse(diagnostic.contains(databaseUrl))
+        assertFalse(diagnostic.contains("fixture%40password"))
+        assertFalse(diagnostic.contains("fixture@password"))
         assertFalse(
             isAlive(cliPid),
             "the CLI is still running — the interruption stopped the waiting, not the process",
