@@ -1,8 +1,16 @@
 package com.singularity.todo.sync.integration
 
+import androidx.room3.executeSQL
+import androidx.room3.useWriterConnection
+import com.singularity.todo.core.database.AppDatabase
+import com.singularity.todo.core.database.NoteEntity
+import com.singularity.todo.core.database.buildInMemoryAppDatabase
+import com.singularity.todo.core.database.contract.createSqlDriver
 import com.singularity.todo.core.error.AppError
 import com.singularity.todo.core.sync.BatchPushRequest
+import com.singularity.todo.core.sync.DEFAULT_PROFILE_ID
 import com.singularity.todo.core.sync.DeltaPatch
+import com.singularity.todo.core.sync.DeviceIdProvider
 import com.singularity.todo.core.sync.DocType
 import com.singularity.todo.core.sync.FieldChange
 import com.singularity.todo.core.sync.FieldOp
@@ -13,11 +21,42 @@ import com.singularity.todo.core.sync.SyncRpc
 import com.singularity.todo.core.sync.binary.ProtobufSyncApiClient
 import com.singularity.todo.core.sync.binary.SyncBinaryResponse
 import com.singularity.todo.core.sync.binary.SyncBinaryTransport
+import com.singularity.todo.core.sync.engine.AppSyncEventApplier
+import com.singularity.todo.core.sync.engine.PulledDocumentSink
+import com.singularity.todo.core.sync.engine.RoomSyncCursorStore
+import com.singularity.todo.core.sync.engine.RoomSyncStorage
+import com.singularity.todo.core.sync.engine.SupabaseSyncTransport
+import com.singularity.todo.core.sync.engine.SyncScopeLeaseIssuer
+import com.singularity.todo.core.sync.engine.SyncSession
+import com.singularity.todo.core.sync.engine.SyncSessionRpc
+import com.singularity.todo.core.sync.engine.SyncSessionSource
+import com.singularity.todo.integration.SyncDatabaseEnvironment
+import com.singularity.todo.integration.SyncDatabaseTest
 import com.singularity.todo.sync.ingress.PostgrestAuthenticatedSyncRpc
 import com.singularity.todo.sync.ingress.SyncIngressCodec
 import com.singularity.todo.sync.ingress.syncIngressRoutes
+import io.github.gazon1.syncengine.contract.HlcTimestamp
+import io.github.gazon1.syncengine.contract.PatchOperation
+import io.github.gazon1.syncengine.contract.PushOutcome
+import io.github.gazon1.syncengine.contract.SyncCursor
+import io.github.gazon1.syncengine.contract.SyncDiagnosticEvent
+import io.github.gazon1.syncengine.contract.SyncDiagnosticOutcome
+import io.github.gazon1.syncengine.contract.SyncDiagnostics
+import io.github.gazon1.syncengine.contract.SyncOutboxRecord
+import io.github.gazon1.syncengine.contract.SyncPatch
+import io.github.gazon1.syncengine.contract.SyncScope
+import io.github.gazon1.syncengine.contract.SyncScopeLease
+import io.github.gazon1.syncengine.contract.SyncScopedPatch
+import io.github.gazon1.syncengine.contract.SyncShadowRecord
+import io.github.gazon1.syncengine.contract.SyncTransport
+import io.github.gazon1.syncengine.contract.SyncValue
+import io.github.gazon1.syncengine.contract.WallClock
+import io.github.gazon1.syncengine.engine.PullPhase
+import io.github.gazon1.syncengine.engine.PullStatus
+import io.github.gazon1.syncengine.engine.PushPhase
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.HttpResponseValidator
 import io.ktor.client.request.get
 import io.ktor.client.request.header
 import io.ktor.client.request.post
@@ -26,6 +65,7 @@ import io.ktor.client.statement.bodyAsBytes
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
+import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import io.ktor.server.testing.testApplication
 import kotlinx.coroutines.test.runTest
@@ -38,10 +78,10 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.AutoClose
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import java.sql.Connection
-import java.sql.DriverManager
 import java.util.Base64
 import java.util.UUID
 import javax.crypto.Mac
@@ -50,6 +90,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import com.singularity.todo.core.sync.SyncScope as AppSyncScope
 import com.singularity.todo.sync.proto.v1.HealthRequest as ProtoHealthRequest
 import com.singularity.todo.sync.proto.v1.HealthResponse as ProtoHealthResponse
 
@@ -73,54 +114,13 @@ import com.singularity.todo.sync.proto.v1.HealthResponse as ProtoHealthResponse
  * verified, because nothing verifies it there. The two suites therefore prove
  * two different things, and this one is the one that proves the token.
  *
- * ## What it runs against
- *
- * A PostgREST and a PostgreSQL, named on the command line:
- *
- *     ./gw :sync-integration:postgrestIntegrationTest \
- *         -Psync.postgres.dsn=jdbc:postgresql://user:pass@host:5432/postgres \
- *         -Psync.postgrest.url=http://127.0.0.1:3000 \
- *         -Psync.postgrest.jwt.secret=<the secret PostgREST verifies with>
- *
- * The database must carry this repository's sync schema (the same one the
- * other suite needs) and the PLATFORM's part - the API roles, the identity
- * function and the privileges - which the suite installs itself, because the
- * platform provides them and the repository does not.
- *
- * ## The tokens are real
- *
- * They are signed with the secret PostgREST verifies with, by this suite, in
- * this file: a header, a payload, an HMAC-SHA256 signature. A token with a
- * signature PostgREST cannot check is refused by PostgREST - and that refusal
- * is one of the tests, because a suite that only ever sends tokens the server
- * accepts has not shown that the server checks them.
+ * The live suite provisions the database and starts the PostgREST that verifies the signed tokens.
  */
-class PostgrestAuthorizationIntegrationTest {
-    /** The database. The run fails without it - it never skips. */
-    private val dsn: String =
-        requireNotNull(
-            System.getProperty("sync.postgres.dsn")?.takeIf { it.isNotBlank() },
-        ) {
-            "The authorization suite needs the same PostgreSQL the other integration suite needs: " +
-                "-Psync.postgres.dsn=jdbc:postgresql://host:port/postgres"
-        }
-
-    /** The PostgREST that verifies the tokens. The run fails without it - it never skips. */
-    private val postgrestUrl: String =
-        requireNotNull(
-            System.getProperty("sync.postgrest.url")?.takeIf { it.isNotBlank() },
-        ) {
-            "The authorization suite needs a PostgREST to ask: -Psync.postgrest.url=http://127.0.0.1:3000"
-        }
-
-    /** The secret PostgREST verifies the tokens with. The run fails without it - it never skips. */
-    private val jwtSecret: String =
-        requireNotNull(
-            System.getProperty("sync.postgrest.jwt.secret")?.takeIf { it.isNotBlank() },
-        ) {
-            "The authorization suite needs the secret PostgREST verifies the tokens with: " +
-                "-Psync.postgrest.jwt.secret=<the secret>"
-        }
+@SyncDatabaseTest
+class PostgrestAuthorizationIntegrationTest internal constructor(environment: SyncDatabaseEnvironment) {
+    private val postgrestUrl = environment.postgrestUrl
+    private val jwtSecret = environment.jwtSecret
+    private val database = environment.database
 
     /** The accounts this test uses. Fresh ones, so a run cannot lean on a previous one. */
     private val jsonOwner: String = UUID.randomUUID().toString()
@@ -132,32 +132,38 @@ class PostgrestAuthorizationIntegrationTest {
     /** The tag that makes this run's entity ids its own. */
     private val runTag: String = UUID.randomUUID().toString().take(8)
 
+    @AutoClose
     private lateinit var observer: Connection
 
-    private lateinit var http: HttpClient
+    @AutoClose
+    private val http = HttpClient(CIO)
 
     @BeforeEach
     fun prepareThePlatform() {
-        observer = DriverManager.getConnection(dsn)
-        installThePlatform()
+        observer = database.connect()
         listOf(jsonOwner, protobufOwner, strangerOwner).forEach { account(it) }
-        http = HttpClient(CIO)
     }
 
     @AfterEach
     fun cleanUp() {
-        http.close()
+        if (!::observer.isInitialized) return
         listOf(jsonOwner, protobufOwner, strangerOwner).forEach { owner ->
-            observer.prepareStatement("delete from sync_tasks where owner_id = ?::uuid").use {
-                it.setString(1, owner)
-                it.executeUpdate()
+            for (table in listOf("sync_tasks", "sync_notes")) {
+                observer.prepareStatement("delete from $table where owner_id = ?::uuid").use {
+                    it.setString(1, owner)
+                    it.executeUpdate()
+                }
             }
             observer.prepareStatement("delete from auth.users where id = ?::uuid").use {
                 it.setString(1, owner)
                 it.executeUpdate()
             }
         }
-        observer.close()
+        assertEquals(
+            0L,
+            database.scalarLong("select count(*) from auth.users"),
+            "another scenario's accounts are visible",
+        )
     }
 
     @Test
@@ -171,6 +177,215 @@ class PostgrestAuthorizationIntegrationTest {
             // token. The answer names the same kind of account - the caller's,
             // and not one the ingress chose.
             assertEquals(protobufOwner, healthOwnerOverProtobuf(protobufOwner))
+        }
+
+    @Test
+    fun `the released adapter maps a mixed PostgREST response without losing patch identity`() =
+        runTest {
+            val scope = SyncScope(jsonOwner, "profile-1")
+            val transport = publishedTransport()
+            val task = entity("already-written")
+            transport.push(scope, listOf(scopedPatch(scope, "seed", task, clock = 9000)), engineLease)
+            val badField = scopedPatch(scope, "refused", entity("bad-field"), clock = 1000)
+            val ownerOperation = PatchOperation.Set("owner_id", SyncValue.Text("refused"))
+            val refused = badField.patch.copy(operations = listOf(ownerOperation))
+
+            val response =
+                transport.push(
+                    scope,
+                    listOf(
+                        scopedPatch(scope, "accepted", entity("new-task"), clock = 1000),
+                        scopedPatch(scope, "stale", task, clock = 1000),
+                        SyncScopedPatch(scope, refused),
+                    ),
+                    engineLease,
+                )
+
+            assertEquals(
+                listOf(
+                    PushOutcome.Accepted("accepted", 1L),
+                    PushOutcome.Conflict("stale", 0L),
+                    PushOutcome.TerminalRejected("refused", "field_not_writable"),
+                ),
+                response.outcomes,
+            )
+            assertEquals(jsonOwner, ownerOf(entity("new-task")))
+            assertNull(ownerOf(entity("bad-field")))
+        }
+
+    @Test
+    fun `a database exception rolls back the whole batch over both wires`() =
+        runTest {
+            val backendErrors = mutableListOf<JsonObject>()
+            val recordingClient =
+                http.config {
+                    HttpResponseValidator {
+                        validateResponse { response ->
+                            if (response.status == HttpStatusCode.BadRequest) {
+                                backendErrors += Json.parseToJsonElement(response.bodyAsText()).jsonObject
+                            }
+                        }
+                    }
+                }
+            recordingClient.use { client ->
+                val json = SupabaseSyncApiClient(jsonRpc(token(jsonOwner)))
+                val protobuf = protobufClient(token(protobufOwner), client)
+                val jsonBatch = rollbackBatch("json")
+                val protobufBatch = rollbackBatch("protobuf")
+                val constraint = "fail_sync_batch_$runTag"
+                val jsonSecond = jsonBatch.patches.last().entityId
+                val protobufSecond = protobufBatch.patches.last().entityId
+                observer.createStatement().use {
+                    it.execute(
+                        "alter table sync_tasks add constraint $constraint " +
+                            "check (id not in ('$jsonSecond', '$protobufSecond')) not valid",
+                    )
+                }
+                try {
+                    val jsonFailure = assertFailsWith<AppError> { json.batchPush(jsonBatch) }
+                    assertTrue(jsonFailure.message.orEmpty().contains(constraint))
+                    val protobufFailure = assertFailsWith<AppError> { protobuf.batchPush(protobufBatch) }
+                    assertTrue(protobufFailure.message.orEmpty().contains("HTTP 400"), protobufFailure.message)
+                    val backendError = backendErrors.single()
+                    assertEquals("23514", backendError.getValue("code").jsonPrimitive.content)
+                    assertTrue(
+                        backendError
+                            .getValue("message")
+                            .jsonPrimitive.content
+                            .contains(constraint),
+                    )
+                    for (patch in jsonBatch.patches + protobufBatch.patches) {
+                        assertNull(ownerOf(patch.entityId), "the failed request left ${patch.entityId}")
+                        assertEquals("0", query("select count(*) from sync_events where entity_id = ?", patch.entityId))
+                        assertEquals(
+                            "0",
+                            query("select count(*) from sync_applied_patches where patch_id = ?", patch.patchId),
+                        )
+                    }
+                } finally {
+                    observer.createStatement().use { it.execute("alter table sync_tasks drop constraint $constraint") }
+                }
+
+                assertTrue(json.batchPush(jsonBatch).results.all { it.ok })
+                assertTrue(protobuf.batchPush(protobufBatch).results.all { it.ok })
+                assertEquals(jsonOwner, ownerOf(jsonSecond))
+                assertEquals(protobufOwner, ownerOf(protobufSecond))
+            }
+        }
+
+    @Test
+    fun `the feed keeps the revision of each state accepted by push`() =
+        runTest {
+            val scope = SyncScope(jsonOwner, "profile-1")
+            val push = publishedTransport()
+            val document = entity("versioned-task")
+            seedVersionlessEventAndOldCache(observer, scope, document)
+            for ((index, patchId) in listOf("create", "first-update", "second-update").withIndex()) {
+                val answer =
+                    push.push(
+                        scope,
+                        listOf(scopedPatch(scope, patchId, document, clock = (index + 1) * 1000L)),
+                        engineLease,
+                    )
+                assertEquals(PushOutcome.Accepted(patchId, index + 1L), answer.outcomes.single())
+            }
+
+            val page = push.pull(null, 50, engineLease)
+            assertEquals(List(4) { document }, page.events.map { it.documentId })
+            assertEquals(listOf(0L, 1L, 2L, 3L), page.events.map { it.version })
+            assertEquals(
+                listOf("historical", "create", "first-update", "second-update").map { SyncValue.Text(it) },
+                page.events.map { (it.payload as SyncValue.ObjectValue).fields["title"] },
+            )
+            val json = SupabaseSyncApiClient(jsonRpc(token(jsonOwner)))
+            val binary = protobufClient(token(jsonOwner))
+            val jsonEvents = json.getEventsSince(0L, 50)
+            assertEquals(jsonEvents, binary.getEventsSince(0L, 50))
+            assertNull((jsonEvents.first().data as JsonObject)["serverVersion"])
+
+            val retry = patch("old-acceptance", document)
+            val cached = json.batchPush(retry).results.single()
+            assertTrue(cached.ok && cached.cached)
+            assertEquals(1L, cached.newVersion)
+            assertEquals(cached, binary.batchPush(retry).results.single())
+            assertEquals(jsonEvents, json.getEventsSince(0L, 50))
+        }
+
+    @Test
+    fun `a newer PostgREST revision confirms a pushed Room shadow after a failed confirmation`() =
+        runTest {
+            val scope = SyncScope(jsonOwner, DEFAULT_PROFILE_ID)
+            val document = entity("room-revisions")
+            val original = scopedPatch(scope, "from-push", document, 1000, documentType = "note")
+            val remote = scopedPatch(scope, "from-pull", document, 2000, documentType = "note")
+            verifyRoomConfirmation(original, remote) { lease -> publishedTransport(lease) }
+        }
+
+    @Test
+    fun `retrying the same patch after the response is lost does not duplicate the SQL write`() =
+        runTest {
+            val scope = SyncScope(jsonOwner, DEFAULT_PROFILE_ID)
+            val document = entity("response-lost")
+            val patch = scopedPatch(scope, "retry-me", document, clock = 1000).patch
+            val fields = mapOf("title" to SyncValue.Text(patch.patchId))
+            val database = buildInMemoryAppDatabase(createSqlDriver())
+            try {
+                val leases = SyncScopeLeaseIssuer(database.syncStateDao())
+                val cursors = RoomSyncCursorStore(database, leases)
+                val storage = RoomSyncStorage(database, leases)
+                val lease = checkNotNull(cursors.capture(scope)).lease
+                val requests = mutableListOf<JsonObject>()
+                val diagnostics = mutableListOf<SyncDiagnosticEvent>()
+                val transport =
+                    publishedTransport(lease) { payload ->
+                        requests += payload
+                        if (requests.size == 1) throw AppError.Network("Response lost after PostgreSQL committed")
+                    }
+                val phase =
+                    PushPhase(
+                        transport,
+                        storage,
+                        cursors,
+                        object : WallClock {
+                            override fun nowEpochMillis(): Long = 1000L
+                        },
+                        diagnostics =
+                            object : SyncDiagnostics {
+                                override fun record(event: SyncDiagnosticEvent) {
+                                    diagnostics += event
+                                }
+                            },
+                    )
+                storage.enqueueWithShadow(
+                    SyncOutboxRecord(scope, patch, createdAtEpochMillis = 1L, attempt = 0),
+                    SyncShadowRecord(scope, "task", document, null, emptyMap(), patch.patchId, fields),
+                )
+
+                val first = phase.run(scope)
+                assertEquals(1, first.retried)
+                assertEquals(0, first.accepted)
+                assertEquals(
+                    SyncDiagnosticOutcome.UNKNOWN,
+                    diagnostics.single { it.operationId == patch.patchId }.outcome,
+                )
+                assertEquals(jsonOwner, ownerOf(document), "the first request committed before its response was lost")
+                assertEquals(1, database.syncOutboxDao().getByPatchId(patch.patchId)?.attempts)
+                assertEquals(patch.patchId, storage.loadShadow(scope, "task", document)?.inFlightPatchId)
+
+                val retry = phase.run(scope)
+                assertEquals(1, retry.accepted)
+                assertNull(database.syncOutboxDao().getByPatchId(patch.patchId))
+                val confirmed = storage.loadShadow(scope, "task", document)
+                assertEquals(1L, confirmed?.confirmedVersion)
+                assertEquals(fields, confirmed?.confirmedFields)
+                assertNull(confirmed?.inFlightPatchId)
+                assertEquals(2, requests.size)
+                assertEquals(requests.first(), requests.last(), "the retry must send the original patch and clock")
+                val events = SupabaseSyncApiClient(jsonRpc(token(jsonOwner))).getEventsSince(0L, 50)
+                assertEquals(listOf(document), events.map { it.entityId })
+            } finally {
+                database.close()
+            }
         }
 
     @Test
@@ -407,8 +622,11 @@ class PostgrestAuthorizationIntegrationTest {
      * the codec behind it. The codec's backend is the production PostgREST
      * caller, so the token the caller sent is the token PostgREST verifies.
      */
-    private fun protobufClient(bearer: String): ProtobufSyncApiClient {
-        val backend = PostgrestAuthenticatedSyncRpc(postgrestUrl, anonKey(), http)
+    private fun protobufClient(
+        bearer: String,
+        backendHttp: HttpClient = http,
+    ): ProtobufSyncApiClient {
+        val backend = PostgrestAuthenticatedSyncRpc(postgrestUrl, anonKey(), backendHttp)
         return ProtobufSyncApiClient(
             object : SyncBinaryTransport {
                 override suspend fun post(
@@ -430,6 +648,61 @@ class PostgrestAuthorizationIntegrationTest {
                 }
             },
         )
+    }
+
+    private val engineLease = object : SyncScopeLease {}
+
+    private fun publishedTransport(
+        acceptedLease: SyncScopeLease = engineLease,
+        afterResponse: (JsonObject) -> Unit = {},
+    ): SyncTransport =
+        SupabaseSyncTransport(
+            rpc =
+                object : SyncSessionRpc {
+                    override suspend fun call(
+                        function: String,
+                        params: JsonObject,
+                        accessToken: String,
+                    ): String {
+                        val response = jsonRpc(accessToken).call(function, params)
+                        afterResponse(params)
+                        return response
+                    }
+                },
+            sessions =
+                object : SyncSessionSource {
+                    override suspend fun capture(lease: SyncScopeLease): SyncSession? =
+                        if (lease == acceptedLease) SyncSession(jsonOwner, token(jsonOwner)) else null
+                },
+            deviceIdProvider =
+                object : DeviceIdProvider {
+                    override suspend fun getOrInitDeviceId(): String = "device-1"
+                },
+        )
+
+    private fun scopedPatch(
+        scope: SyncScope,
+        patchId: String,
+        document: String,
+        clock: Long,
+        documentType: String = "task",
+    ): SyncScopedPatch =
+        SyncScopedPatch(
+            scope,
+            SyncPatch(
+                patchId = patchId,
+                documentType = documentType,
+                documentId = document,
+                baseVersion = null,
+                operations = listOf(PatchOperation.Set("title", SyncValue.Text(patchId))),
+                timestamp = HlcTimestamp(clock, 0, "device-1"),
+            ),
+        )
+
+    private fun rollbackBatch(wire: String): BatchPushRequest {
+        val first = patch(entity("$wire-first-patch"), entity("$wire-first-task"))
+        val second = patch(entity("$wire-second-patch"), entity("$wire-second-task"))
+        return first.copy(patches = first.patches + second.patches)
     }
 
     /** The patch every transport pushes: the same shape, the same clock, the same field. */
@@ -588,27 +861,6 @@ class PostgrestAuthorizationIntegrationTest {
     }
 
     /**
-     * The platform's part of the database.
-     *
-     * The API roles, the identity function the schema reads, and the
-     * usage of the public schema. None of it belongs to this repository:
-     * Supabase provides it, and a plain PostgreSQL does not - so the suite
-     * installs what the schema expects, and says in the schema's own terms what
-     * it is.
-     *
-     * What the API roles may DO with the sync tables and the sync functions is
-     * NOT installed here: that is this repository's own, and its migrations say
-     * it - the functions are reachable by `authenticated` and the tables are
-     * not. A suite that granted the tables to make its life easy would be
-     * proving a configuration the product does not have.
-     */
-    private fun installThePlatform() {
-        observer.createStatement().use { statement ->
-            statement.execute(PLATFORM)
-        }
-    }
-
-    /**
      * A signed token for the caller.
      *
      * The token is signed with the secret PostgREST verifies with, so the server
@@ -651,58 +903,158 @@ class PostgrestAuthorizationIntegrationTest {
      * is the whole point of the proof.
      */
     private fun anonKey(): String = token(null, role = "anon")
-
-    private companion object {
-        /**
-         * The platform's part, in one script.
-         *
-         * The identity function reads the claims the way Supabase's does today:
-         * the whole claims document PostgREST sets, and the single claim the
-         * older PostgREST set. A token that says who the caller is therefore
-         * becomes `auth.uid()` - which is what every row-level policy and every
-         * sync function reads.
-         */
-        const val PLATFORM =
-            """
-            do $$
-            begin
-                if not exists (select 1 from pg_roles where rolname = 'anon') then
-                    create role anon nologin noinherit;
-                end if;
-                if not exists (select 1 from pg_roles where rolname = 'authenticated') then
-                    create role authenticated nologin noinherit;
-                end if;
-                if not exists (select 1 from pg_roles where rolname = 'service_role') then
-                    create role service_role nologin noinherit bypassrls;
-                end if;
-            end
-            $$;
-
-            create schema if not exists auth;
-
-            create table if not exists auth.users (
-                id uuid primary key,
-                aud text,
-                role text,
-                email text,
-                raw_app_meta_data jsonb,
-                raw_user_meta_data jsonb,
-                created_at timestamptz,
-                updated_at timestamptz,
-                instance_id uuid
-            );
-
-            create or replace function auth.uid() returns uuid language sql stable as $$
-                select coalesce(
-                    nullif(current_setting('request.jwt.claim.sub', true), ''),
-                    (nullif(current_setting('request.jwt.claims', true), '')::jsonb ->> 'sub')
-                )::uuid
-            $$;
-
-            grant usage on schema public to anon, authenticated, service_role;
-            """
-    }
 }
 
 /** The base64 of the bytes, as a token carries it: no padding, and the URL alphabet. */
 private fun base64Url(bytes: ByteArray): String = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
+
+private fun seedVersionlessEventAndOldCache(
+    observer: Connection,
+    scope: SyncScope,
+    document: String,
+) {
+    observer
+        .prepareStatement(
+            """
+            with historical as (
+                insert into sync_events (owner_id, profile_id, entity_type, entity_id, event_type,
+                                         protocol_version, data, server_ts)
+                values (?::uuid, ?, 'task', ?, 'updated', 1, '{"title":"historical"}', 1000)
+                returning owner_id, entity_id
+            )
+            insert into sync_applied_patches (owner_id, patch_id, entity_id, entity_type, applied_at, result)
+            select owner_id, 'old-acceptance', entity_id, 'task', 1000,
+                   '{"patchId":"old-acceptance","ok":true,"cached":false,"lost":false,"legacy":false,"newVersion":1}'
+            from historical
+            """.trimIndent(),
+        ).use {
+            it.setString(1, scope.ownerId)
+            it.setString(2, scope.profileId)
+            it.setString(3, document)
+            it.executeUpdate()
+        }
+}
+
+private suspend fun verifyRoomConfirmation(
+    original: SyncScopedPatch,
+    remote: SyncScopedPatch,
+    transportFor: (SyncScopeLease) -> SyncTransport,
+) {
+    val scope = original.scope
+    val document = original.patch.documentId
+    val patchId = original.patch.patchId
+    val fields = mapOf("title" to SyncValue.Text("from-push"))
+    val queued = SyncOutboxRecord(scope, original.patch, createdAtEpochMillis = 1L, attempt = 0)
+    val database = buildInMemoryAppDatabase(createSqlDriver())
+    try {
+        val leases = SyncScopeLeaseIssuer(database.syncStateDao())
+        val cursors = RoomSyncCursorStore(database, leases)
+        val storage = RoomSyncStorage(database, leases)
+        val lease = checkNotNull(cursors.capture(scope)).lease
+        val transport = transportFor(lease)
+        val clock =
+            object : WallClock {
+                override fun nowEpochMillis() = 1000L
+            }
+        val push = PushPhase(transport, storage, cursors, clock)
+        val applier = AppSyncEventApplier(database, leases, roomNoteSink(database))
+        val pull = PullPhase(transport, cursors, applier, storage, clock)
+        val initial = SyncShadowRecord(scope, "note", document, null, emptyMap(), patchId, fields)
+        storage.enqueueWithShadow(queued, initial)
+        assertEquals(1, push.run(scope).accepted)
+        assertEquals(1L, storage.loadShadow(scope, "note", document)?.confirmedVersion)
+        assertEquals(PullStatus.COMMITTED, pull.run(scope).status)
+        val before = checkNotNull(cursors.capture(scope)?.cursor)
+
+        assertEquals(
+            PushOutcome.Accepted(remote.patch.patchId, 2L),
+            transport.push(scope, listOf(remote), lease).outcomes.single(),
+        )
+        val pending = initial.copy(confirmedVersion = 1L, confirmedFields = fields)
+        storage.enqueueWithShadow(queued, pending)
+        failConfirmation(database, pull, scope) {
+            assertEquals(before, cursors.capture(scope)?.cursor)
+            assertEquals("from-pull", database.noteDao().getByIdForUser(document, scope.ownerId)?.title)
+            assertEquals(pending, storage.loadShadow(scope, "note", document))
+        }
+        assertEquals(PullStatus.COMMITTED, pull.run(scope).status)
+        val confirmed =
+            pending.copy(
+                confirmedVersion = 2L,
+                confirmedFields =
+                    mapOf("title" to SyncValue.Text("from-pull")),
+            )
+        assertEquals(confirmed, storage.loadShadow(scope, "note", document))
+        assertEquals(transport.pull(before, 1, lease).nextCursor, cursors.capture(scope)?.cursor)
+
+        // Re-deliver only the first event so the second cannot repair a regressed shadow.
+        cursors.commit(checkNotNull(cursors.capture(scope)), SyncCursor("0"))
+        PullPhase(transport, cursors, applier, storage, clock, pageLimit = 1, maxPages = 1).run(scope)
+        assertEquals(before, cursors.capture(scope)?.cursor)
+        assertEquals(confirmed, storage.loadShadow(scope, "note", document))
+
+        assertEquals(1, push.run(scope).accepted)
+        assertEquals(
+            confirmed.copy(inFlightPatchId = null, inFlightFields = null),
+            storage.loadShadow(scope, "note", document),
+        )
+        assertNull(database.syncOutboxDao().getByPatchId(patchId))
+        assertEquals(listOf(1L, 2L), transport.pull(null, 50, lease).events.map { it.version })
+    } finally {
+        database.close()
+    }
+}
+
+private suspend fun failConfirmation(
+    database: AppDatabase,
+    pull: PullPhase,
+    scope: SyncScope,
+    checkRolledBackShadow: suspend () -> Unit,
+) {
+    database.useWriterConnection {
+        it.executeSQL(
+            "CREATE TRIGGER blocked_confirmation BEFORE UPDATE OF confirmed_json ON sync_shadow " +
+                "BEGIN SELECT RAISE(ABORT, 'confirmation blocked'); END",
+        )
+    }
+    try {
+        val failure = assertFailsWith<Exception> { pull.run(scope) }
+        assertTrue(failure.message.orEmpty().contains("confirmation blocked"))
+        checkRolledBackShadow()
+    } finally {
+        database.useWriterConnection { it.executeSQL("DROP TRIGGER blocked_confirmation") }
+    }
+}
+
+private fun roomNoteSink(database: AppDatabase): PulledDocumentSink =
+    object : PulledDocumentSink {
+        override suspend fun upsert(
+            type: DocType,
+            documentId: String,
+            row: JsonObject,
+            scope: AppSyncScope,
+        ): Result<Unit> {
+            check(type == DocType.Note)
+            database.noteDao().upsert(
+                NoteEntity(
+                    id = documentId,
+                    userId = scope.ownerId,
+                    title = row.getValue("title").jsonPrimitive.content,
+                    bodyMarkdown = null,
+                    bodyHtml = null,
+                    parentNoteId = null,
+                    createdAt = 1L,
+                    updatedAt = 1L,
+                    deletedAt = null,
+                    archivedAt = null,
+                ),
+            )
+            return Result.success(Unit)
+        }
+
+        override suspend fun delete(
+            type: DocType,
+            documentId: String,
+            scope: AppSyncScope,
+        ): Result<Unit> = error("This scenario only delivers note upserts")
+    }

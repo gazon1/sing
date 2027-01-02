@@ -10,11 +10,11 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
-import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Tag
 import org.junit.jupiter.api.Test
+import kotlin.time.Instant
 
 /**
  * The merge the real server performs, proved on the fixture that stands in for
@@ -79,7 +79,7 @@ class SharedSyncServerMergeTest {
         }
 
     @Test
-    fun `the version counts the patches that landed`() =
+    fun `create returns one and updates return the stored version`() =
         runTest {
             val server = SharedSyncServer()
             val a = server.client(ACCOUNT)
@@ -91,8 +91,15 @@ class SharedSyncServerMergeTest {
             val second = push(b, patch("p2", Hlc.of(2_000L, 0, "dev-b"), set("description", "Two")))
             assertEquals(2L, second.newVersion)
 
-            val lost = push(b, patch("p3", Hlc.of(500L, 0, "dev-b"), set("title", "Too old")))
-            assertEquals(2L, lost.newVersion)
+            val third = push(a, patch("p3", Hlc.of(3_000L, 0, "dev-a"), set("title", "Three")))
+            assertEquals(3L, third.newVersion)
+
+            val lost = push(b, patch("p4", Hlc.of(500L, 0, "dev-b"), set("title", "Too old")))
+            assertEquals(0L, lost.newVersion)
+            assertEquals(
+                listOf(1L, 2L, 3L).map { JsonPrimitive(it) },
+                a.getEventsSince(0L).map { it.mergedDocument()["serverVersion"] },
+            )
         }
 
     @Test
@@ -107,6 +114,28 @@ class SharedSyncServerMergeTest {
             assertTrue(second.cached)
             assertEquals(first.newVersion, second.newVersion)
             assertEquals(1, a.getEventsSince(0L).size)
+        }
+
+    @Test
+    fun `one patch ID has one answer within an account across documents and profiles`() =
+        runTest {
+            val server = SharedSyncServer()
+            val a = server.client(ACCOUNT)
+            val b = server.client("account-b")
+            val initial = patch("p1", Hlc.of(1_000L, 0, "dev-a"), set("title", "One"))
+            val reused = patch("p1", Hlc.of(2_000L, 0, "dev-b"), set("title", "Two"), entityId = "t2")
+
+            val first = push(a, initial)
+            assertEquals(first.copy(cached = true), push(a, reused, profileId = "prof-2"))
+            assertEquals(listOf(ENTITY), a.getEventsSince(0L).map { it.entityId })
+
+            val otherOwner = push(b, reused, profileId = "prof-2")
+            assertTrue(otherOwner.ok)
+            assertFalse(otherOwner.cached)
+            val event = b.getEventsSince(0L).single()
+            assertEquals("t2", event.entityId)
+            assertEquals("prof-2", event.profileId)
+            assertEquals(JsonPrimitive("Two"), event.mergedDocument()["title"])
         }
 
     @Test
@@ -131,7 +160,7 @@ class SharedSyncServerMergeTest {
         }
 
     @Test
-    fun `a patch that mixes a server-owned field with a writable one is refused whole and changes nothing`() =
+    fun `a mixed patch writes only the writable field`() =
         runTest {
             val server = SharedSyncServer()
             val a = server.client(ACCOUNT)
@@ -147,9 +176,12 @@ class SharedSyncServerMergeTest {
                     ),
                 )
 
-            assertFalse(answer.ok)
-            assertEquals(SyncProtocol.FIELD_NOT_WRITABLE, answer.error)
-            assertTrue(a.getEventsSince(0L).isEmpty())
+            assertTrue(answer.ok)
+            assertEquals(1L, answer.newVersion)
+            val event = a.getEventsSince(0L).single()
+            assertEquals(JsonPrimitive("Buy milk"), event.mergedDocument()["title"])
+            assertEquals(JsonPrimitive(1), event.mergedDocument()["serverVersion"])
+            assertTrue(server.client("account-b").getEventsSince(0L).isEmpty())
         }
 
     @Test
@@ -210,17 +242,17 @@ class SharedSyncServerMergeTest {
             val server = SharedSyncServer()
             val a = server.client(ACCOUNT)
 
-            push(a, patch("p1", Hlc.of(1_000L, 0, "dev-a"), set("title", "Buy milk")))
+            push(a, patch("p1", Hlc.of(1_000L, 0, "dev-a"), set("title", "Buy milk"), entityType = DocType.Note))
             val answer = push(a, deletePatch("p2", Hlc.of(2_000L, 0, "dev-a")))
 
             assertTrue(answer.ok)
             val events = a.getEventsSince(0L)
             assertEquals(2, events.size)
             val deletion = events.last()
-            assertEquals(SyncEventType.DELETED, deletion.eventType)
+            assertEquals(SyncEventType.UPDATED, deletion.eventType)
             val doc = deletion.mergedDocument()
             // The deletion is a field in the merged row, not just an event type.
-            assertEquals(JsonPrimitive(2_000L), doc["deletedAt"])
+            assertEquals(JsonPrimitive("1970-01-01T00:00:02Z"), doc["deletedAt"])
             // The row keeps what it held: the tombstone is a field, not a wipe.
             assertEquals(JsonPrimitive("Buy milk"), doc["title"])
         }
@@ -231,7 +263,7 @@ class SharedSyncServerMergeTest {
             val server = SharedSyncServer()
             val a = server.client(ACCOUNT)
 
-            push(a, patch("p1", Hlc.of(1_000L, 0, "dev-a"), set("title", "Buy milk")))
+            push(a, patch("p1", Hlc.of(1_000L, 0, "dev-a"), set("title", "Buy milk"), entityType = DocType.Note))
             push(a, deletePatch("p2", Hlc.of(2_000L, 0, "dev-a")))
             val edit =
                 push(
@@ -239,15 +271,16 @@ class SharedSyncServerMergeTest {
                     patch(
                         "p3",
                         Hlc.of(3_000L, 0, "dev-b"),
-                        set("description", "Edited after the delete"),
+                        set("bodyMarkdown", "Edited after the delete"),
+                        entityType = DocType.Note,
                     ),
                 )
 
             assertTrue(edit.ok)
             assertFalse(edit.lost)
             val doc = a.getEventsSince(0L).last().mergedDocument()
-            assertEquals(JsonPrimitive(2_000L), doc["deletedAt"])
-            assertEquals(JsonPrimitive("Edited after the delete"), doc["description"])
+            assertEquals(JsonPrimitive("1970-01-01T00:00:02Z"), doc["deletedAt"])
+            assertEquals(JsonPrimitive("Edited after the delete"), doc["bodyMarkdown"])
         }
 
     @Test
@@ -259,9 +292,11 @@ class SharedSyncServerMergeTest {
             val answer = push(a, deletePatch("p1", Hlc.of(1_000L, 0, "dev-a")))
 
             assertTrue(answer.ok)
-            assertNotNull(answer.newVersion)
+            assertEquals(1L, answer.newVersion)
             val event = a.getEventsSince(0L).single()
-            assertEquals(JsonPrimitive(1_000L), event.mergedDocument()["deletedAt"])
+            assertEquals(SyncEventType.UPDATED, event.eventType)
+            assertEquals(JsonPrimitive("1970-01-01T00:00:01Z"), event.mergedDocument()["deletedAt"])
+            assertTrue(server.client("account-b").getEventsSince(0L).isEmpty())
         }
 
     @Test
@@ -270,7 +305,7 @@ class SharedSyncServerMergeTest {
             val server = SharedSyncServer()
             val a = server.client(ACCOUNT)
 
-            push(a, patch("p1", Hlc.of(1_000L, 0, "dev-a"), set("title", "Buy milk")))
+            push(a, patch("p1", Hlc.of(1_000L, 0, "dev-a"), set("title", "Buy milk"), entityType = DocType.Note))
             push(a, deletePatch("p2", Hlc.of(3_000L, 0, "dev-a")))
             val older = push(a, deletePatch("p3", Hlc.of(2_000L, 0, "dev-b")))
 
@@ -278,7 +313,7 @@ class SharedSyncServerMergeTest {
             assertTrue(older.lost)
             assertEquals(2, a.getEventsSince(0L).size)
             assertEquals(
-                JsonPrimitive(3_000L),
+                JsonPrimitive("1970-01-01T00:00:03Z"),
                 a.getEventsSince(0L).last().mergedDocument()["deletedAt"],
             )
         }
@@ -346,19 +381,19 @@ class SharedSyncServerMergeTest {
         }
 
     @Test
-    fun `a delete patch with no clock is ordered by its timestamp`() =
+    fun `a patch without operations is refused with or without a delete flag`() =
         runTest {
             val server = SharedSyncServer()
             val a = server.client(ACCOUNT)
+            val flagOnly = deletePatch("p1", Hlc.of(1_000L, 0, "dev-a")).copy(ops = emptyList())
 
-            push(a, patch("p1", Hlc.of(1_000L, 0, "dev-a"), set("title", "Buy milk")))
-            val answer = push(a, clocklessDeletePatch("p2", timestampMs = 2_000L))
+            for (isDelete in listOf(false, true)) {
+                val answer = push(a, flagOnly.copy(isDelete = isDelete))
 
-            assertTrue(answer.ok)
-            assertEquals(
-                JsonPrimitive(2_000L),
-                a.getEventsSince(0L).last().mergedDocument()["deletedAt"],
-            )
+                assertFalse(answer.ok)
+                assertEquals(SyncProtocol.FIELD_NOT_WRITABLE, answer.error)
+            }
+            assertTrue(a.getEventsSince(0L).isEmpty())
         }
 
     @Test
@@ -404,7 +439,7 @@ class SharedSyncServerMergeTest {
             val stale =
                 push(a, patch("p3", Hlc.of(1_500L, 0, "dev-a"), set("title", "Older than the clear")))
             assertTrue(stale.lost)
-            assertEquals(2L, stale.newVersion)
+            assertEquals(0L, stale.newVersion)
             assertEquals(JsonNull, a.getEventsSince(0L).last().mergedDocument()["title"])
         }
 
@@ -423,7 +458,7 @@ class SharedSyncServerMergeTest {
                 push(a, patch("p3", Hlc.of(3_000L, 0, "dev-a"), FieldChange("title", FieldOp.UNSET)))
             assertTrue(unset.ok)
             assertTrue(unset.lost)
-            assertEquals(2L, unset.newVersion)
+            assertEquals(0L, unset.newVersion)
             assertEquals(2, a.getEventsSince(0L).size)
 
             val setNull =
@@ -492,11 +527,12 @@ class SharedSyncServerMergeTest {
         clock: Hlc,
         vararg ops: FieldChange,
         entityId: String = ENTITY,
+        entityType: DocType = DocType.Task,
     ): DeltaPatch =
         DeltaPatch(
             patchId = patchId,
             entityId = entityId,
-            entityType = DocType.Task,
+            entityType = entityType,
             baseVersion = 0L,
             ops = ops.toList(),
             hlc = clock,
@@ -521,27 +557,12 @@ class SharedSyncServerMergeTest {
         patchId: String,
         clock: Hlc,
     ): DeltaPatch =
-        DeltaPatch(
-            patchId = patchId,
-            entityId = ENTITY,
-            entityType = DocType.Task,
-            baseVersion = 0L,
-            isDelete = true,
-            hlc = clock,
-        )
-
-    private fun clocklessDeletePatch(
-        patchId: String,
-        timestampMs: Long,
-    ): DeltaPatch =
-        DeltaPatch(
-            patchId = patchId,
-            entityId = ENTITY,
-            entityType = DocType.Task,
-            baseVersion = 0L,
-            isDelete = true,
-            timestampMs = timestampMs,
-        )
+        patch(
+            patchId,
+            clock,
+            set("deletedAt", Instant.fromEpochMilliseconds(clock.physical).toString()),
+            entityType = DocType.Note,
+        ).copy(isDelete = true)
 
     private companion object {
         const val ACCOUNT = "account-a"

@@ -40,6 +40,10 @@
 
 \set ON_ERROR_STOP on
 
+-- Standalone runs can bootstrap their original schema. The CI gate has
+-- already applied the complete migration chain with the Supabase CLI.
+\if :{?migrated}
+\else
 \i infra/supabase/migrations/2026-10-07-sync_schema.sql
 \i infra/supabase/migrations/2026-12-16-sync_profile_documents.sql
 \i infra/supabase/migrations/2026-12-17-sync-capabilities-devices.sql
@@ -55,6 +59,7 @@
 \i infra/supabase/migrations/2026-12-18-sync-protocol-compatibility.sql
 \i infra/supabase/migrations/2026-12-21-profile-tombstone-refusal.sql
 \i infra/supabase/migrations/2026-12-21-sync-protocol-policy-acl.sql
+\endif
 
 create or replace function pg_temp.assert_eq(
     p_label    text,
@@ -204,7 +209,10 @@ rollback;
 \set dblink_connstr 'host=/var/run/postgresql dbname=postgres user=supabase_admin password=postgres'
 \endif
 
-create extension if not exists dblink;
+select not exists (select from pg_extension where extname = 'dblink') as install_dblink \gset
+\if :install_dblink
+create extension dblink;
+\endif
 
 -- Opens one of the connections and tells it who it is. 'auth.uid()' reads the
 -- subject out of the session's settings, so a connection has to be told which
@@ -305,6 +313,8 @@ declare
     v_waiting  boolean;
 begin
     loop
+        -- Discard the activity snapshot before checking another session again.
+        perform pg_stat_clear_snapshot();
         select exists (
             select 1
             from pg_stat_activity a
@@ -344,6 +354,7 @@ declare
     v_deadline timestamptz := clock_timestamp() + make_interval(secs => p_seconds);
 begin
     while clock_timestamp() < v_deadline loop
+        perform pg_stat_clear_snapshot();
         if exists (
             select 1
             from pg_stat_activity a
@@ -354,6 +365,7 @@ begin
         end if;
         perform pg_sleep(0.05);
     end loop;
+    perform pg_stat_clear_snapshot();
     return exists (
         select 1
         from pg_stat_activity a
@@ -736,6 +748,8 @@ $$;
 -- documents are there for the account, and 'auth.users' owns them.
 -- Only the tables with a foreign key on 'auth.users' go with the account. The
 -- task table has no such key, so its rows are removed here.
+select pg_temp.close_sessions();
+
 delete from sync_tasks
 where owner_id in ('22222222-2222-2222-2222-222222222222',
                    '33333333-3333-3333-3333-333333333333');
@@ -743,3 +757,7 @@ where owner_id in ('22222222-2222-2222-2222-222222222222',
 delete from auth.users
 where id in ('22222222-2222-2222-2222-222222222222',
             '33333333-3333-3333-3333-333333333333');
+
+\if :install_dblink
+drop extension dblink;
+\endif

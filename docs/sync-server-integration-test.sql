@@ -5,8 +5,7 @@
 -- rather than as ad-hoc probes because the version that found the four defects below
 -- was run by hand, and a hand-run test is a test that stops being run.
 --
--- How to run: paste the two `create auth user` statements, then the probe block, into
--- a session with the service role.
+-- Run as the database administrator on the disposable, fully migrated stack.
 --
 -- **The run fails.** Every check goes through `pg_temp.sq_check`, which raises an
 -- exception on a mismatch and aborts the block, so a wrong result is a failed run
@@ -20,28 +19,11 @@
 -- named no message at all for a refusal that is really
 -- 'ownership can only be claimed by its current owner' (SQLSTATE 42501).
 --
--- **Wrap the whole thing in a transaction and roll it back** if the project has data
--- you care about: the block truncates the sync tables on the way in.
---
---   begin;
---   -- ...paste here...
---   rollback;
---
--- Setup (once, as a privileged role — `authenticated` has no INSERT on auth.users):
---
---   insert into auth.users (id, aud, role, email, encrypted_password, email_confirmed_at,
---                           raw_app_meta_data, raw_user_meta_data, created_at, updated_at, instance_id)
---   values ('11111111-1111-1111-1111-111111111111', 'authenticated', 'authenticated',
---           'sync-test-a@example.com', '', now(),
---           '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb,
---           now(), now(), '00000000-0000-0000-0000-000000000000')
---   on conflict (id) do nothing;
---   -- and the same for ...2222...2222 for account B.
---
--- Reset between runs:
---
---   truncate sync_tasks, sync_notes, sync_projects, sync_tags, sync_tag_groups,
---            sync_time_entries, sync_events, sync_applied_patches restart identity;
+begin;
+
+insert into auth.users (id, aud, role, email)
+values ('11111111-1111-1111-1111-111111111111', 'authenticated', 'authenticated', 'sync-test-a@example.invalid'),
+       ('22222222-2222-2222-2222-222222222222', 'authenticated', 'authenticated', 'sync-test-b@example.invalid');
 
 -- ═══════════════════════════════════════════════════════════════════════════
 -- The assertion helper, and why the file has one at all
@@ -84,6 +66,7 @@ declare
     v_r jsonb;
     v_scenario text;
 begin
+    perform set_config('request.jwt.claim.sub', '11111111-1111-1111-1111-111111111111', true);
     perform set_config('request.jwt.claims',
         json_build_object('sub', '11111111-1111-1111-1111-111111111111')::text, true);
     perform set_config('role', 'authenticated', true);
@@ -171,6 +154,7 @@ begin
     perform pg_temp.sq_check(v_scenario, 'ok',      v_r #>> '{results,0,ok}', 'true');
 
     -- REQ-OS-005: another account's data is neither visible nor writable.
+    perform set_config('request.jwt.claim.sub', '22222222-2222-2222-2222-222222222222', true);
     perform set_config('request.jwt.claims',
         json_build_object('sub', '22222222-2222-2222-2222-222222222222')::text, true);
     v_scenario := 'SQ-07 other account sees nothing';
@@ -352,6 +336,7 @@ declare
     v_owner_b text := '22222222-2222-2222-2222-222222222222';
 begin
     perform set_config('role', 'authenticated', true);
+    perform set_config('request.jwt.claim.sub', v_owner_a::text, true);
     perform set_config('request.jwt.claims', json_build_object('sub', v_owner_a)::text, true);
 
     -- Existing feed for account A: remember the cursor before this block.
@@ -509,6 +494,7 @@ begin
 
     -- SQ-21: another account cannot read or delete this account's devices.
     v_scenario := 'SQ-21 account isolation';
+    perform set_config('request.jwt.claim.sub', v_owner_b::text, true);
     perform set_config('request.jwt.claims', json_build_object('sub', v_owner_b)::text, true);
     v_r := sync_list_devices();
     perform pg_temp.sq_check(v_scenario, 'other account devices', jsonb_array_length(v_r -> 'devices'), 0);
@@ -520,6 +506,7 @@ begin
 
     -- SQ-22: deleting own device removes only the named row, not documents or events.
     v_scenario := 'SQ-22 delete own device';
+    perform set_config('request.jwt.claim.sub', v_owner_a::text, true);
     perform set_config('request.jwt.claims', json_build_object('sub', v_owner_a)::text, true);
     v_r := sync_delete_device('device-2');
     perform pg_temp.sq_check(v_scenario, 'deleted', (v_r ->> 'deleted')::boolean, true);
@@ -531,6 +518,7 @@ begin
 
     -- SQ-23: unauthenticated callers cannot register, list or delete.
     v_scenario := 'SQ-23 unauthenticated';
+    perform set_config('request.jwt.claim.sub', '', true);
     perform set_config('request.jwt.claims', '{}'::text, true);
     begin
         v_r := sync_list_devices();
@@ -542,6 +530,7 @@ begin
             perform pg_temp.sq_check(v_scenario, 'message', sqlerrm, 'not authenticated');
             perform pg_temp.sq_check(v_scenario, 'sqlstate', sqlstate, '42501');
     end;
+    perform set_config('request.jwt.claim.sub', v_owner_a::text, true);
     perform set_config('request.jwt.claims', json_build_object('sub', v_owner_a)::text, true);
 
     -- SQ-24: legacy observation expires and an offline device is inactive until it
@@ -610,9 +599,11 @@ begin
           where p ->> 'id' = 'cap-deleted' and p ->> 'deletedAt' = '2026-01-02T00:00:00.000Z')::int,
         1
     );
+    perform set_config('request.jwt.claim.sub', v_owner_b::text, true);
     perform set_config('request.jwt.claims', json_build_object('sub', v_owner_b)::text, true);
     v_r := sync_profile_snapshot();
     perform pg_temp.sq_check(v_scenario, 'other account snapshot empty', jsonb_array_length(v_r -> 'profiles'), 0);
+    perform set_config('request.jwt.claim.sub', v_owner_a::text, true);
     perform set_config('request.jwt.claims', json_build_object('sub', v_owner_a)::text, true);
 
     -- SQ-26: deleting a device is not permanent against a still-running client;
@@ -725,6 +716,7 @@ $$;
 
 -- Summary. Run as a privileged role: `authenticated` has no direct SELECT on any
 -- synchronised table, which is the point.
+reset role;
 --
 --   expected:
 --     doc     {"title": "Buy oat milk", "dueDate": "2026-10-05T00:00:00Z", "updatedAt": ...}
@@ -743,3 +735,5 @@ select
   (select count(distinct owner_id) from sync_tasks)                        as distinct_task_owners,
   (select string_agg(patch_id, ',' order by patch_id) from sync_applied_patches) as ledger,
   (select count(*) from sync_events)                                       as events;
+
+rollback;

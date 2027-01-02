@@ -39,6 +39,7 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       scripts: ${{ steps.filter.outputs.scripts }}
+      sync_database: ${{ steps.filter.outputs.sync_database }}
       android: ${{ steps.filter.outputs.android }}
       shared: ${{ steps.filter.outputs.shared }}
       build: ${{ steps.filter.outputs.build }}
@@ -68,6 +69,31 @@ jobs:
             - '.github/**'
             - '.githooks/**'
             - 'infra/supabase/migrations/**'
+          sync_database:
+            - 'infra/supabase/**'
+            - 'docs/sync-server-integration-test.sql'
+            - 'integration-tests/**'
+            - 'sync-proto/**'
+            - 'sync-ingress/**'
+            - 'proto/sync/**'
+            - 'shared/src/*Main/kotlin/com/singularity/todo/core/sync/**'
+            - 'shared/src/*Main/kotlin/com/singularity/todo/core/error/**'
+            - 'core-base/src/*Main/kotlin/com/singularity/todo/core/process/**'
+            - 'core-database/src/*Main/kotlin/com/singularity/todo/core/sync/**'
+            - 'core-database/src/*Main/kotlin/com/singularity/todo/core/database/**'
+            - 'core-database/schemas/**'
+            - 'gw'
+            - 'gradlew'
+            - 'scripts/setup-gradle-home.py'
+            - 'config/app-config/**'
+            - 'config/docs/gradle-memory-budget.properties'
+            - 'config/test-profiles.properties'
+            - '.github/workflows/ci.yml'
+            - '.github/actions/setup-jvm-gradle/**'
+            - '.github/PklProject*'
+            - '.github/pkl/actions.lock.yml'
+            - '.github/pkl/lib/**'
+            - '.github/pkl/workflows/ci.pkl'
           android:
             - 'androidApp/**'
             - 'shared/src/android*/**'
@@ -531,6 +557,9 @@ jobs:
     - name: The change is already in the base
       if: steps.selection.outputs.outcome == 'in-base'
       run: echo "the change is already in the base — there is nothing to compare"
+    - name: Run the sync contract and ingress tests
+      if: needs.changes.outputs.sync_database != 'false' || needs.changes.outputs.build != 'false'
+      run: ./gw :sync-proto:jvmTest :sync-proto:testAndroidHostTest :sync-ingress:test -Pcoverage.enabled=false
     - name: Run the affected tests
       if: steps.selection.outputs.outcome == 'selected'
       run: |
@@ -608,6 +637,7 @@ jobs:
           :spike:protobuf:testAndroidHostTest \
           :sync-proto:jvmTest \
           :sync-proto:testAndroidHostTest \
+          :sync-ingress:test \
           :tools:unwritten-properties:test \
           -Ptest.population="$TEST_POPULATION" \
           -Pcoverage.enabled=false \
@@ -1023,6 +1053,30 @@ jobs:
         PR_TITLE: ${{ github.event.pull_request.title }}
       run: |
         printf '%s\n' "$PR_TITLE" | npx commitlint --verbose
+  sync-database:
+    name: Sync database
+    if: ${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || needs.changes.outputs.sync_database != 'false' || needs.changes.outputs.build != 'false') }}
+    needs:
+    - changes
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/setup-jvm-gradle
+      with:
+        cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+    - name: Run SQL, PostgreSQL and PostgREST sync tests
+      run: ./gw :integration-tests:syncDatabaseTest -Pcoverage.enabled=false
+    - name: Upload live database test results
+      if: ${{ always() }}
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+      with:
+        name: sync-database-junit-${{ github.run_id }}-${{ github.run_attempt }}
+        path: integration-tests/build/test-results/syncDatabaseTest/*.xml
+        if-no-files-found: warn
+        retention-days: 7
   ci-gate:
     name: CI gate
     if: ${{ always() }}
@@ -1036,6 +1090,7 @@ jobs:
     - detekt
     - toolchain
     - pr-title
+    - sync-database
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     steps:
@@ -1046,6 +1101,7 @@ jobs:
         BASE: ${{ github.event.pull_request.base.ref }}
         REF: ${{ github.ref }}
         BUILD: ${{ needs.changes.outputs.build }}
+        SYNC_DATABASE_REQUIRED: ${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || needs.changes.outputs.sync_database != 'false' || needs.changes.outputs.build != 'false') }}
       run: |
         set -euo pipefail
         case "${EVENT:-}" in
@@ -1068,12 +1124,11 @@ jobs:
                 if [ "${BUILD:-false}" != "true" ]; then
                   skips="${skips},toolchain"
                 fi
-                echo "allowed_skips=${skips}" >> "$GITHUB_OUTPUT"
                 ;;
               main)
                 # The release pull request proves everything but the fast lane.
                 # The title check runs here too, and is not a skip either.
-                echo "allowed_skips=quick,toolchain" >> "$GITHUB_OUTPUT"
+                skips="quick,toolchain"
                 ;;
               *)
                 echo "::error::unexpected pull_request base '${BASE:-<missing>}'"
@@ -1087,13 +1142,13 @@ jobs:
                 # The integration push: the four lanes below may not be skipped.
                 # There is no pull request on a push, so there is no title
                 # to lint: the title lane is skipped here, and only here.
-                echo "allowed_skips=quick,detekt,toolchain,pr-title" >> "$GITHUB_OUTPUT"
+                skips="quick,detekt,toolchain,pr-title"
                 ;;
               refs/heads/main)
                 # The release-critical post-merge gate for the exact final
                 # SHA: none of static, tests, concurrency or android may be
                 # skipped.
-                echo "allowed_skips=quick,detekt,toolchain,pr-title" >> "$GITHUB_OUTPUT"
+                skips="quick,detekt,toolchain,pr-title"
                 ;;
               *)
                 echo "::error::unexpected push ref '${REF:-<missing>}'"
@@ -1103,13 +1158,17 @@ jobs:
             ;;
           schedule|workflow_dispatch)
             # No pull request, no title: the title lane is skipped here too.
-            echo "allowed_skips=quick,toolchain,pr-title" >> "$GITHUB_OUTPUT"
+            skips="quick,toolchain,pr-title"
             ;;
           *)
             echo "::error::unsupported event '${EVENT:-<missing>}'"
             exit 1
             ;;
         esac
+        if [ "${SYNC_DATABASE_REQUIRED:-}" = "false" ]; then
+          skips="${skips},sync-database"
+        fi
+        echo "allowed_skips=${skips}" >> "$GITHUB_OUTPUT"
     - name: Every required job succeeded
       uses: re-actors/alls-green@b5b5b37504aa4183270bd3d855c52a67f212be35 # v1.3.0
       with:

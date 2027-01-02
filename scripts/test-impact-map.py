@@ -417,16 +417,6 @@ TEST_SOURCE_DIRS: dict[str, str] = {
 #: on a test. The pro lane runs those tests, and the map does not answer for
 #: a build it is not in.
 #:
-#: `:sync-integration` is in the default build, but its suite is not part of
-#: it: the PostgreSQL proof needs a database with this repository's sync
-#: schema applied, it FAILS when the DSN is missing instead of skipping, and
-#: it is run by hand
-#: (`./gw :sync-integration:integrationTest -Psync.postgres.dsn=...`). A map
-#: that named its task would send the affected-tests lane after a database the
-#: lane does not have — and the lane would go red on a suite that is supposed
-#: to be red without one. The map answers for the builds that run the suite,
-#: and this one does not.
-#:
 #: `:integration-tests` is in the default build too, and its suite is not part
 #: of it either: the migrations are applied to a REAL PostgreSQL, so the
 #: suite needs Docker and the Supabase CLI, it is the `migrations` profile
@@ -438,7 +428,6 @@ TEST_SOURCE_DIRS: dict[str, str] = {
 #: a suite that is meant to run where a database exists.
 CONDITIONAL_SOURCE_SETS: tuple[str, ...] = (
     'pro/src/test',
-    'sync-integration/src/test',
     'integration-tests/src/test',
 )
 

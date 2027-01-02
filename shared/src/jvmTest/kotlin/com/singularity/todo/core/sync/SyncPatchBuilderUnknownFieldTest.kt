@@ -186,8 +186,7 @@ class SyncPatchBuilderUnknownFieldTest {
             assertEquals(
                 setOf("title"),
                 patch.ops.map { it.field }.toSet(),
-                "a field the contract does not name is not sent — the server would refuse the " +
-                    "whole patch for it, and the client has no business writing it",
+                "a field outside the contract is omitted because the server ignores it",
             )
         }
 
@@ -224,8 +223,7 @@ class SyncPatchBuilderUnknownFieldTest {
             val writable = SyncContract.serverFieldsFor(DocType.Task).toSet()
             assertTrue(
                 patch.ops.all { it.field in writable },
-                "the patch names only the fields the server accepts for a task, so it cannot be " +
-                    "refused whole for a field it does not know",
+                "every operation in the patch must pass the server allowlist",
             )
         }
 

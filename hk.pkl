@@ -456,6 +456,12 @@ hooks {
         check = "./gw :sync-proto:testAndroidHostTest --quiet -Pcoverage.enabled=false"
       }
 
+      ["sync-ingress:test"] {
+        exclusive = true
+        profiles = List("full")
+        check = "./gw :sync-ingress:test --quiet -Pcoverage.enabled=false"
+      }
+
       // The source roots inventory against the build that declares them. The
       // check needs the model of the build, and the model comes from Gradle —
       // so this step runs the Gradle task that writes the model and judges the
@@ -530,6 +536,12 @@ hooks {
         exclusive = true
         profiles = List("full")
         check = "./gw :integration-tests:test --quiet -Pcoverage.enabled=false"
+      }
+
+      ["Sync database"] {
+        exclusive = true
+        profiles = List("full")
+        check = "bash scripts/test-sync-database.sh"
       }
 
       ["androidApp:assembleDebug"] {

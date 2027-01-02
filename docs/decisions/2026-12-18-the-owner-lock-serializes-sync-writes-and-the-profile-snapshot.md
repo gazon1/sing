@@ -52,9 +52,13 @@ advanced, and the data was simply not there.
 Every write of an account and the snapshot of that account take the same
 transaction advisory lock, keyed by the account, before they touch anything.
 
-- `sync_batch_apply()` takes it before the first row is written and before any
-  event is numbered. It is held until the transaction ends, so an account's
-  events are numbered and committed in the same order.
+- `sync_batch_apply()` takes it before reading the patch ledger, writing any
+  row, or numbering any event. It is held until the transaction ends. A
+  concurrent request from the same owner sees the committed ledger entry for
+  each duplicate patch ID and returns that entry with `cached=true`. The
+  first transaction that commits chooses the payload. If it rolls back, the
+  waiting call can apply its payload. A SQL exception rolls back document
+  mutations, field clocks, events and ledger inserts from the failed call.
 - `sync_profile_snapshot()` takes it before it reads the boundary and the profile
   rows. It is `volatile` for this reason: it waits, and a `stable` function is
   allowed to be evaluated once per statement, which is not a promise this

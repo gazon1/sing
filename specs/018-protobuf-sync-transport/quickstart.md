@@ -48,20 +48,17 @@ feature-модуль не называет сгенерированный Protob
 ## 5. Проверка против настоящей PostgreSQL (opt-in)
 
 ```bash
-./gw :sync-integration:integrationTest \
-    -Psync.postgres.dsn=jdbc:postgresql://localhost:5432/postgres
+./gw :integration-tests:syncDatabaseTest -Pcoverage.enabled=false
 ```
 
-Ожидание: пять проверок зелёные — одинаковые документ, событие и курсор, общий кэш
-идемпотентности, одинаковый вызывающий, изоляция аккаунтов.
-
-Без DSN набор **падает**, а не пропускает: тихий зелёный здесь означал бы «ничего не проверено».
+Набор поднимает собственную базу и публикует JUnit-результаты SQL, JDBC и PostgREST.
+Подробности в [локальном runbook](../../docs/architecture/local-stack.md).
 
 ## 6. Общие гейты репозитория
 
 ```bash
 easement check
-./gw :shared:detekt :sync-proto:detekt :sync-ingress:detekt :sync-integration:detekt
+./gw :shared:detekt :sync-proto:detekt :sync-ingress:detekt :integration-tests:detekt
 ```
 
 Ожидание: ноль нарушений.

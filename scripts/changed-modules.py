@@ -733,7 +733,7 @@ class ModuleChecks(dict):
         """The modules that have a detekt verdict, in name order."""
         return sorted(
             name for name, checks in dict.items(self)
-            if any(check.endswith(':detekt') for check in checks)
+            if f':{name}:detekt' in checks
         )
 
     def all_modules(self) -> list[str]:
@@ -797,11 +797,7 @@ TASKS: ModuleChecks = ModuleChecks({
     # The binary sync ingress (#3756): a service, and its suite is the contract
     # test that proves the two transports ask the database the same question.
     'sync-ingress': [':sync-ingress:test', ':sync-ingress:detekt'],
-    # The PostgreSQL proof for the Protobuf transport (#3757). Its suite is NOT
-    # here on purpose: it needs a database, and a task that needs a database the
-    # local loop does not have would fail in every run that touched this module.
-    # The detekt run is what the local loop judges.
-    'sync-integration': [':sync-integration:detekt'],
+    # Compatibility task paths share the live suite in :integration-tests.
 })
 
 #: What a change in a module can break.
@@ -839,7 +835,7 @@ DOWNSTREAM: dict[str, list[str]] = {
         'mcp-server',
         'import-cli',
         'sync-ingress',
-        'sync-integration',
+        'integration-tests',
     ],
     # The fixtures are doubles of the application's own types, so a change in the
     # application can break them - and a change in them breaks the tests of the two
@@ -857,9 +853,8 @@ DOWNSTREAM: dict[str, list[str]] = {
     'spike:protobuf': ['spike:protobuf'],
     # The contract is a leaf of its own, but `:shared` compiles against it, and
     # the ingress and the proof compile against `:shared`.
-    'sync-proto': ['sync-proto', 'shared', 'sync-ingress', 'sync-integration'],
-    'sync-ingress': ['sync-ingress', 'sync-integration'],
-    'sync-integration': ['sync-integration'],
+    'sync-proto': ['sync-proto', 'shared', 'sync-ingress', 'integration-tests'],
+    'sync-ingress': ['sync-ingress', 'integration-tests'],
 }
 
 #: The detekt runs of the modules that use the custom rules. A change in the
@@ -880,7 +875,6 @@ DETEKT_CONSUMERS: list[str] = [
     ':spike:protobuf:detekt',
     ':sync-proto:detekt',
     ':sync-ingress:detekt',
-    ':sync-integration:detekt',
 ]
 
 #: What the plan does with a module the build includes CONDITIONALLY.
@@ -949,7 +943,6 @@ COMPILE_TASKS: dict[str, list[str]] = {
     'spike:protobuf': [':spike:protobuf:compileKotlinJvm', ':spike:protobuf:compileTestKotlinJvm'],
     'sync-proto': [':sync-proto:compileKotlinJvm', ':sync-proto:compileTestKotlinJvm'],
     'sync-ingress': [':sync-ingress:compileKotlin', ':sync-ingress:compileTestKotlin'],
-    'sync-integration': [':sync-integration:compileTestKotlin'],
     'pro': [],
     # The fixtures of the source roots collector are in the build only behind
     # -PsourceRootsFixtures=true, so the tasks above do not exist in the free

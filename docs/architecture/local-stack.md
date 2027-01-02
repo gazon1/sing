@@ -95,6 +95,7 @@ done
 | `2026-12-18-sync-protocol-compatibility.sql` | `sync_protocol_policy()` — версии протокола, которые сервер принимает и которые он отдаёт; таблица политики наполняется значениями по умолчанию |
 | `2026-12-21-profile-tombstone-refusal.sql` | `sync_batch_apply()` читает tombstone профиля до применения: патч, адресованный удалённому профилю, отклоняется с `profile_deleted` вместо применения; «чисткой» считается только `set` поля `deletedAt` со значением, которое сервер читает как дату; `sync_profile_snapshot()` отвечает из серверной колонки `deleted_at`, поэтому документ не может спрятать tombstone (ADR `docs/decisions/2026-12-21-the-server-refuses-to-resurrect-a-deleted-profile.md`) |
 | `2026-12-21-sync-protocol-policy-acl.sql` | права на `sync_protocol_policy()`: `service_role` — читать, `public`/`anon`/`authenticated` — отозвать; политика протокола это серверная настройка, а не то, что читает клиент |
+| `2026-12-29-sync-document-revisions.sql` | общая ревизия push и pull, снимки старых документов для возобновления с прежнего курсора |
 
 `infra/supabase/sync_field_allowlist_seed.sql` — описание, а не миграция: он
 перечисляет имена полей, которые сервер принимает в патче, и лежит вне
@@ -199,64 +200,30 @@ docker exec supabase-db psql -U postgres -d postgres -tAc \
 
 ## SQL-тесты сети синхронизации
 
-После применения миграций можно прогнать серверные проверки:
+Из корня этого репозитория запустите:
 
 ```bash
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -f docs/sync-server-integration-test.sql
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -f infra/supabase/tests/2026-12-16-profile-migration-regression.sql
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -f infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -f infra/supabase/tests/2026-12-18-sync-cursor-hold-replay-regression.sql
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -f infra/supabase/tests/2026-12-18-sync-unknown-field-preserved.sql
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
-  -v dblink_connstr='host=/var/run/postgresql dbname=postgres user=supabase_admin password=postgres' \
-  -f infra/supabase/tests/2026-12-21-profile-tombstone-refusal-regression.sql
+./gw :integration-tests:syncDatabaseTest -Pcoverage.enabled=false
 ```
 
-Первый файл проверяет RPC синхронизации (включая capabilities и реестр устройств) на
-подготовленных пользователях из своего заголовка; второй создаёт legacy-строку
-`sync_profiles`, применяет миграцию документов и проверяет перенос данных, после чего
-откатывает транзакцию; третий проверяет, что snapshot профилей называет границу
-(`boundaryLsn`) и что фильтр capabilities ничего не удаляет с сервера; четвёртый
-проверяет, что сервер отдаёт событие, которое клиент не может прочитать, и что отказ
-клиента его не расходует: следующий pull с той же позиции отдаёт его снова. Запускать
-их следует на базе без пользовательских данных или в обёртке `begin; … rollback;`.
+Gradle запускает один JUnit-набор. Хранилище корневого контекста JUnit владеет
+временными PostgreSQL, GoTrue и PostgREST. Для каждого прогона создаются своя
+Docker-сеть, случайные пароль и ключ JWT. GoTrue применяет миграции auth,
+а Supabase CLI применяет и сверяет полную цепочку миграций приложения.
 
-Пятый файл проверяет, что правка старого клиента не удаляет поле, которого этот
-клиент не знает: в строке лежит поле, написанное более новой сборкой, и патч старого
-клиента (он называет только известное ему поле) оставляет его на месте. Там же
-показано, что `unset` этого поля сервер принимает и значение удаляет — поэтому правило
-живёт на клиенте, а не на сервере.
+Транзакционные SQL-сценарии, JDBC и настоящий PostgREST последовательно проверяют
+общую базу. SQL-сценарии сверяют число записей в общих таблицах, расширения
+и историю миграций после выполнения. Upgrade-сценарии и скрипты, которые
+коммитят изменения через `dblink`, получают отдельный контейнер на сценарий.
+Исходную схему для них задаёт каталог `SyncSqlRegressionTest`.
 
-Шестой файл проверяет отказ сервера воскресить удалённый профиль: отказ по патчу
-(не по батчу), правило «чистка» (операция удаления должна быть `set` поля
-`deletedAt` со значением, которое сервер читает как дату — пустое или нечитаемое
-значение отклоняется и не оставляет строки; пустой набор операций чисткой не
-является), авторитетный tombstone в snapshot (документ не может его спрятать),
-owner-lock (запись и snapshot сериализованы) и права на `sync_protocol_policy()`. Он применяет **всю** цепочку миграций — включая
-миграцию совместимости протокола, которая когда-то сняла owner-lock с
-`sync_batch_apply`, — и поэтому проверяет восстановление блокировки на той цепочке,
-которая есть сейчас. Конкурентные сценарии настоящие: независимые соединения и
-транзакции через `dblink`, а ожидание читается из `pg_locks` и `pg_stat_activity`, а
-не выводится из задержки. Ему нужен `dblink_connstr` — как и файлу границы snapshot.
-
-Третий файл (граница snapshot) — исключение из правила выше: он применяет миграции
-**закоммиченными** (другие соединения должны видеть схему) и проверяет гонку
-конкурентно — через `dblink`, независимыми соединениями и транзакциями. Соединение
-передаётся параметром `dblink_connstr`:
-
-```bash
-docker exec -i supabase-db psql -U postgres -d postgres -v ON_ERROR_STOP=1   -v dblink_connstr='host=/var/run/postgresql dbname=postgres user=postgres password=postgres'   -f infra/supabase/tests/2026-12-18-sync-profile-snapshot-boundary-regression.sql
-```
-
-Проверяет он ровно то, что ломалось: snapshot ждёт начатую ранее запись, запись ждёт
-snapshot, разные владельцы не блокируют друг друга, граница покрывает только то, что
-snapshot действительно несёт, tombstone в snapshot есть, а фильтр capabilities ничего
-не теряет.
+Для запуска нужны Docker и JDK 21. Gradle оставляет HTML-отчёт в
+`integration-tests/build/reports/tests/syncDatabaseTest/` и JUnit XML в
+`integration-tests/build/test-results/syncDatabaseTest/`. CI загружает XML
+после прогона, включая падения. Пропуск обязательной проверки виден в
+`CI gate`. `Sync database` требуется для PR в `main` и для затронутых PR в
+`dev`. В `dev` допустим пропуск только при явном `false` в обоих
+классификаторах — sync и build.
 
 ## Приложение — на этот стек
 

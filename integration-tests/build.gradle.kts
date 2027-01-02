@@ -1,3 +1,6 @@
+import org.gradle.api.internal.tasks.testing.filter.DefaultTestFilter
+import org.gradle.api.tasks.testing.junitplatform.JUnitPlatformOptions
+import org.gradle.kotlin.dsl.KotlinClosure2
 import java.util.Properties
 
 plugins {
@@ -47,6 +50,16 @@ dependencies {
     testImplementation(libs.testcontainers)
     // The PostgreSQL JDBC driver — the connection that reads the result.
     testImplementation(libs.postgresql.jdbc)
+
+    testImplementation(project(":shared"))
+    testImplementation(project(":core-database"))
+    testImplementation(project(":sync-ingress"))
+    testImplementation(project(":sync-proto"))
+    testImplementation(libs.sync.contract)
+    testImplementation(libs.sync.engine)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.ktor.server.test.host)
+    testImplementation(libs.ktor.client.cio)
 }
 
 // ── The heap of this module's test JVM ─────────────────────────────────────
@@ -101,6 +114,70 @@ tasks.withType<Test>().configureEach {
     // these tests answer are not a question about speed. The class carries the
     // `slow` tag because that is what it costs — a container, and a migration
     // chain — and the tag is documentation here, not a filter.
+}
+
+tasks.named<Test>("test") {
+    useJUnitPlatform { excludeTags("sync-database") }
+}
+
+tasks.register<Test>("syncDatabaseTest") {
+    group = "verification"
+    description = "Verifies sync SQL, JDBC and PostgREST against one disposable Supabase environment."
+    testClassesDirs = sourceSets["test"].output.classesDirs
+    classpath = sourceSets["test"].runtimeClasspath
+    useJUnitPlatform { includeTags("sync-database") }
+    // SQL, JDBC and PostgREST share the schema. Some scenarios change grants or
+    // constraints through independent connections. Concurrency inside a test is intentional.
+    systemProperty("junit.jupiter.execution.parallel.enabled", false)
+    inputs.dir(rootProject.file("infra/supabase/tests")).withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.file(rootProject.file("docs/sync-server-integration-test.sql")).withPathSensitivity(PathSensitivity.RELATIVE)
+    // Keep the verification action reachable when a file filter removes every candidate.
+    inputs
+        .file(layout.projectDirectory.file("build.gradle.kts"))
+        .withPropertyName("liveSuiteDefinition")
+        .withPathSensitivity(PathSensitivity.RELATIVE)
+        .skipWhenEmpty()
+    outputs.upToDateWhen { false }
+    outputs.doNotCacheIf("Requires a running database for every invocation") { true }
+    reports.junitXml.required.set(true)
+    val junitResults = reports.junitXml.outputLocation
+    testLogging { events("passed", "failed", "skipped") }
+    doFirst {
+        val suite = this as Test
+        val selection = suite.filter
+        val platform = suite.options as? JUnitPlatformOptions
+        // The pinned Gradle filter exposes command-line and configured patterns together.
+        check(selection is DefaultTestFilter && !selection.hasPatterns()) {
+            "Run syncDatabaseTest without --tests or configured test filters."
+        }
+        check(suite.candidateClassFiles.files == suite.testClassesDirs.asFileTree.files) {
+            "Run syncDatabaseTest without test class file filters."
+        }
+        check(
+            platform != null && platform.includeTags == setOf("sync-database") && platform.excludeTags.isEmpty() &&
+                platform.includeEngines.isEmpty() && platform.excludeEngines.isEmpty() && !suite.dryRun.get(),
+        ) { "syncDatabaseTest requires its complete JUnit selection and a real test run." }
+    }
+    afterSuite(
+        KotlinClosure2<TestDescriptor, TestResult, Unit>({ suite, result ->
+            if (suite.parent == null && result.resultType != TestResult.ResultType.FAILURE) {
+                check(result.skippedTestCount == 0L) {
+                    "The sync database suite skipped ${result.skippedTestCount} tests."
+                }
+            }
+        }),
+    )
+    doLast {
+        val reportsDirectory = junitResults.get().asFile
+        val requiredSuites =
+            listOf(
+                "integration.SyncSqlRegressionTest",
+                "sync.integration.PostgresSyncTransportIntegrationTest",
+                "sync.integration.PostgrestAuthorizationIntegrationTest",
+            )
+        val missing = requiredSuites.filterNot { reportsDirectory.resolve("TEST-com.singularity.todo.$it.xml").isFile }
+        check(missing.isEmpty()) { "Missing sync database suite results: ${missing.joinToString()}" }
+    }
 }
 
 detekt {

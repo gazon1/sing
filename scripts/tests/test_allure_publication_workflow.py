@@ -79,7 +79,7 @@ def _gate_run() -> str:
 
 
 #: The environment the policy step reads the event from.
-POLICY_ENV = ("EVENT", "BASE", "REF", "BUILD")
+POLICY_ENV = ("EVENT", "BASE", "REF", "BUILD", "SYNC_DATABASE_REQUIRED")
 
 #: The action that aggregates the leaves, pinned to the commit of its release.
 AGGREGATOR = "re-actors/alls-green"
@@ -129,6 +129,7 @@ def _run_policy(
     environment["BASE"] = base
     environment["REF"] = ref
     environment["BUILD"] = build
+    environment["SYNC_DATABASE_REQUIRED"] = str(event == "pull_request" and base == "main").lower()
     with tempfile.TemporaryDirectory() as directory:
         output = pathlib.Path(directory) / "output"
         output.write_text("", encoding="utf-8")
@@ -439,7 +440,7 @@ class GatePolicyTest(unittest.TestCase):
         result, skips = _run_policy(event="pull_request", base="dev")
         self._assert_passes(result)
         self.assertEqual(
-            {"static", "tests", "concurrency", "android", "detekt", "toolchain"},
+            {"static", "tests", "concurrency", "android", "detekt", "toolchain", "sync-database"},
             set(skips.split(",")) - {""},
         )
 
@@ -454,7 +455,7 @@ class GatePolicyTest(unittest.TestCase):
                 result, skips = _run_policy(event="push", base="", ref=ref)
                 self._assert_passes(result)
                 self.assertEqual(
-                    {"quick", "detekt", "toolchain", "pr-title"},
+                    {"quick", "detekt", "toolchain", "pr-title", "sync-database"},
                     set(skips.split(",")) - {""},
                 )
 
@@ -466,7 +467,7 @@ class GatePolicyTest(unittest.TestCase):
                 result, skips = _run_policy(event=event, base="", ref="refs/heads/main")
                 self._assert_passes(result)
                 self.assertEqual(
-                    {"quick", "toolchain", "pr-title"},
+                    {"quick", "toolchain", "pr-title", "sync-database"},
                     set(skips.split(",")) - {""},
                 )
 
@@ -558,6 +559,7 @@ class GateAggregationTest(unittest.TestCase):
             "detekt",
             "toolchain",
             "pr-title",
+            "sync-database",
         ):
             with self.subTest(job=job):
                 self.assertIn(job, needs)

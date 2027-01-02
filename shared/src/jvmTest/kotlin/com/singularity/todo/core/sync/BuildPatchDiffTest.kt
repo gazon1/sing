@@ -144,9 +144,7 @@ class BuildPatchDiffTest {
                 setOf("title"),
                 patch.ops.map { it.field }.toSet(),
                 "the server owns the row's key, its owner, its clock and its version. It " +
-                    "applies the allowlist to the patch before it writes a single field, so " +
-                    "a patch that names one of them is refused whole and nothing lands — " +
-                    "the client is the side that knows which fields those are",
+                    "applies only writable operations, so sending these fields would silently drop them",
             )
         }
 

@@ -205,6 +205,7 @@ class RoutingContractTest(unittest.TestCase):
             "android": "Android (${{ matrix.variant }})",
             "toolchain": "Toolchain build",
             "pr-title": "Conventional Commit title",
+            "sync-database": "Sync database",
             "ci-gate": "CI gate",
             "release": "Semantic release",
             "publish-allure": "Publish Allure Pages",
@@ -254,6 +255,7 @@ class RoutingContractTest(unittest.TestCase):
             [
                 "scripts",
                 "gates",
+                "sync_database",
                 "android",
                 "shared",
                 "build",
@@ -267,6 +269,74 @@ class RoutingContractTest(unittest.TestCase):
         )
         self.assertIn("scripts/**", filters["scripts"])
         self.assertIn("**/build.gradle.kts", filters["build"])
+
+    def test_the_database_job_forwards_live_results_to_the_required_gate(self) -> None:
+        jobs = self.ci["jobs"]
+        self.assertEqual("${{ steps.filter.outputs.sync_database }}", jobs["changes"]["outputs"]["sync_database"])
+        database = jobs["sync-database"]
+        self.assertEqual(["changes"], database["needs"])
+        sync_inputs = "needs.changes.outputs.sync_database != 'false' || needs.changes.outputs.build != 'false'"
+        quick = next(
+            step for step in jobs["quick"]["steps"] if step.get("name") == "Run the sync contract and ingress tests"
+        )
+        self.assertEqual(sync_inputs, quick["if"])
+        self.assertEqual(
+            "${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || "
+            + sync_inputs + ") }}",
+            database["if"],
+        )
+        runner = next(step for step in database["steps"] if step.get("run") == "./gw :integration-tests:syncDatabaseTest -Pcoverage.enabled=false")
+        self.assertFalse(runner.get("continue-on-error", False))
+        self.assertFalse(database.get("continue-on-error", False))
+        self.assertIn("sync-database", jobs["ci-gate"]["needs"])
+        self.assertIn("always()", jobs["ci-gate"]["if"])
+        verdict = next(step for step in steps_of(self.ci, "ci-gate") if step.get("uses", "").startswith("re-actors/alls-green@"))
+        self.assertEqual(
+            {"allowed-skips": "${{ steps.policy.outputs.allowed_skips }}", "jobs": "${{ toJSON(needs) }}"},
+            verdict["with"],
+        )
+        upload = next(step for step in database["steps"] if step.get("name") == "Upload live database test results")
+        self.assertEqual("${{ always() }}", upload["if"])
+        self.assertEqual("integration-tests/build/test-results/syncDatabaseTest/*.xml", upload["with"]["path"])
+        self.assertEqual("warn", upload["with"]["if-no-files-found"])
+
+    def test_database_job_and_gate_share_the_requirement(self) -> None:
+        policy = next(step for step in steps_of(self.ci, "ci-gate") if step.get("id") == "policy")
+        self.assertEqual(self.ci["jobs"]["sync-database"]["if"], policy["env"]["SYNC_DATABASE_REQUIRED"])
+        with tempfile.TemporaryDirectory(prefix="database-skip-policy-") as temporary:
+            output = pathlib.Path(temporary) / "output.txt"
+            for event, base, ref, required, can_skip in (
+                ("pull_request", "dev", "", "false", True),
+                ("pull_request", "dev", "", "true", False),
+                ("pull_request", "dev", "", "", False),
+                ("pull_request", "dev", "", "unknown", False),
+                ("pull_request", "main", "", "true", False),
+                ("push", "", "refs/heads/dev", "false", True),
+                ("push", "", "refs/heads/main", "false", True),
+                ("schedule", "", "refs/heads/dev", "false", True),
+                ("workflow_dispatch", "", "refs/heads/dev", "false", True),
+            ):
+                with self.subTest(event=event, base=base, required=required):
+                    output.write_text("", encoding="utf-8")
+                    environment = dict(
+                        os.environ,
+                        GITHUB_OUTPUT=str(output),
+                        EVENT=event,
+                        BASE=base,
+                        REF=ref,
+                        BUILD="false",
+                        SYNC_DATABASE_REQUIRED=required,
+                    )
+                    result = subprocess.run(
+                        ["bash", "-c", policy["run"]],
+                        env=environment,
+                        capture_output=True,
+                        text=True,
+                        check=False,
+                    )
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    skips = output.read_text(encoding="utf-8").strip().removeprefix("allowed_skips=").split(",")
+                    self.assertEqual(can_skip, "sync-database" in skips)
 
 
 class SecurityContractTest(unittest.TestCase):

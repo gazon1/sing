@@ -51,16 +51,12 @@ import kotlin.time.Clock
  *   time, then counter, then node id. Two devices that edit different fields
  *   both keep their edit; two devices that edit the same field keep the later
  *   one, and the loser is told so (`lost`) rather than being told it landed.
- * - **A version in every answer.** The row's version moves only when a patch
- *   changed something, and the answer carries the row's version as it stands
- *   afterwards. It is the row's number, not the patch's, so the same field is
- *   filled whether the patch won, lost, or was refused: the losing device is
- *   still told where the row stands, which is what its next diff needs.
- * - **A refusal.** A patch that names a field the server does not accept is
- *   refused whole with `field_not_writable` and writes nothing. Whole, not in
- *   part: applying the operations the allowlist accepts and dropping the rest
- *   would answer `ok` for a patch the server half threw away, and the device
- *   would settle the outbox row that carried the dropped operation.
+ * - **Write versions.** A create reports success with version 1 and stores
+ *   version 0, matching PostgreSQL's insert result and column default. An
+ *   update increments the stored version and returns the new value.
+ * - **Writable fields.** A mixed patch applies the writable operations; the
+ *   other operations leave no field value or field clock. A patch with no
+ *   writable operations is refused with `field_not_writable`.
  * - **Idempotency.** A patch id already applied for that account is answered
  *   from the cache and is not applied twice.
  * - **Scoping.** The account is the owner: another account's rows and events
@@ -85,8 +81,9 @@ import kotlin.time.Clock
  *   `ok, lost` because the row kept what it had. Otherwise a patch that changed
  *   nothing would move the version and put an event on the feed carrying a
  *   document identical to the one already there.
- * - **A deletion that is part of the row.** A delete patch writes the server's
- *   own tombstone, the `deletedAt` document field, with the patch's clock. The
+ * - **A deletion that is part of the row.** A patch writes the tombstone
+ *   through a writable `deletedAt` operation. The server merges operations
+ *   regardless of the request's delete flag. The
  *   deletion therefore takes part in the per-field comparison like any other
  *   write: a later edit to another field changes that field but cannot bring
  *   the row back, and a deletion whose clock is older than the stored one loses.
@@ -101,19 +98,9 @@ import kotlin.time.Clock
  *
  * - **It does not check the patch's base version.** The server does not either:
  *   the merge is per field, and the base version is the client's own bookkeeping.
- * - **It does not reproduce the server's hardcoded version.** The SQL answers
- *   `newVersion` with the number of operations that were applied, which the
- *   schema file itself records as a defect (#207). This fixture answers with
- *   the row's version, because the client records that number as the row's
- *   version and would otherwise be told a fiction. The number is the row's in
- *   every answer, refused and lost included, so a device is never told that a
- *   patch which changed nothing produced a version of its own.
- * - **It does not reproduce the server's silent half-apply.** The SQL filters
- *   out the operations the allowlist refuses and answers `ok` for the rest, so
- *   the dropped operation is settled along with the outbox row that carried it.
- *   This fixture refuses the patch instead, and the difference is the one a
- *   carrier test can see: a device that names a field the server will not take
- *   is told so, rather than being told that its patch landed.
+ * - **Version on a no-op or refusal.** The fixture reports the existing row's
+ *   version on those outcomes. The production RPC returns 0 for a lost patch
+ *   and omits the version for a refusal.
  *
  * ## Why it is not a replacement for Supabase
  *
@@ -144,10 +131,8 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
     private val legacyObservations = mutableMapOf<String, Long>()
 
     /**
-     * The answers already given, keyed by [PatchKey]: the owner, the profile,
-     * the row's type and entity, and the patch id. The row's dimensions are in
-     * the key because an answer is an answer about a row; [PatchKey] carries the
-     * reason for each one.
+     * The answers already given, keyed by owner and patch ID, like the
+     * server's idempotency table.
      *
      * Bounded: see [MAX_RETAINED_ANSWERS]. Insertion ordered so the oldest
      * answer is the one evicted.
@@ -345,35 +330,18 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
     internal fun testConnection(): Result<Unit> = Result.success(Unit)
 
     /**
-     * Answers one patch, from the cache when the same patch id was already
-     * applied for this account, profile and entity.
-     *
-     * The cache is the server's idempotency table: a client that retries after
-     * a timeout gets the original answer back instead of applying twice. A
-     * refused patch is not remembered — the server refuses it again, and the
-     * answer costs nothing to recompute.
-     *
-     * The key carries the profile because the row does: the same entity id in
-     * two profiles is two documents, so an answer given in one profile must not
-     * be replayed as the answer for the other — that would settle a patch
-     * against a row it never touched, silently. It carries the entity too, for
-     * the same reason one step further out: a patch id names one patch, and a
-     * patch names one entity.
+     * A retry returns the original account's answer even if its payload names
+     * a different document or profile. Refusals are recomputed on retry.
      */
     private fun applyPatch(
         profileId: String,
         patch: DeltaPatch,
         account: String,
     ): PatchResult {
-        val key = PatchKey(account, profileId, patch.entityType, patch.entityId, patch.patchId)
+        val key = PatchKey(account, patch.patchId)
         val cached = answers[key]
         if (cached != null) return cached.copy(cached = true)
-        val answer =
-            if (patch.isDelete) {
-                deleteRow(profileId, patch, account)
-            } else {
-                mergePatch(profileId, patch, account)
-            }
+        val answer = mergePatch(profileId, patch, account)
         if (answer.ok) remember(key, answer)
         return answer
     }
@@ -405,16 +373,8 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
      * the write does to the document, and the clocks and the values are read and
      * written from the same row — there is no window between them.
      *
-     * The allowlist is applied to the patch as a whole, before any field is
-     * written, so a patch the server cannot take in full writes nothing. A patch
-     * that names no clock is refused for the same reason: it is the legacy shape,
-     * whose absent document the server expands into zero operations.
-     *
-     * A patch that carries a clock and no operations is *not* a refusal. Nothing
-     * changed, so there is nothing to refuse, and the answer is the one a patch
-     * whose every field lost gets: `ok`, `lost`, and the row's version. Refusing
-     * it would land in [SyncProtocol.TERMINAL_ERRORS] and dead-letter a patch
-     * that says only "nothing happened".
+     * Only writable operations reach the merge. A patch with no clock is
+     * refused here because the fixture does not accept the legacy document shape.
      */
     private fun mergePatch(
         profileId: String,
@@ -424,15 +384,8 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
         val key = RowKey(account, profileId, patch.entityType, patch.entityId)
         val clock = patch.hlc
         val allowed = SyncContract.serverFieldsFor(patch.entityType)
-        // The allowlist is the whole rule, and the contract derives it: a field the
-        // type's list names is a field the server may write, `deletedAt` among them.
-        // The real server applies the same list and nothing else — a merge patch
-        // that writes `deletedAt` is accepted, and the row's `deleted_at` column is
-        // filled from the merged document. A fake that refused that write would be
-        // the thing standing between a carrier and the truth: the profile's deletion
-        // travels as that very field.
-        val outsideTheAllowlist = patch.ops.any { it.field !in allowed }
-        if (clock == null || outsideTheAllowlist) {
+        val writableOps = patch.ops.filter { it.field in allowed }
+        if (clock == null || writableOps.isEmpty()) {
             return PatchResult(
                 patchId = patch.patchId,
                 ok = false,
@@ -443,93 +396,21 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
         val existing = rows[key]
         val row = existing ?: ServerRow(patch.entityType)
         var applied = 0
-        patch.ops.forEach { op ->
+        writableOps.forEach { op ->
             if (row.write(op, clock)) applied += 1
         }
         if (applied == 0) {
-            // Nothing this patch carried beat what the row already held — or it
-            // carried nothing at all. The server took the patch, understood it,
-            // and kept what it had — which is what `lost` says, and it is why the
-            // answer is still ok. A row that does not exist has no version to
-            // report, so a no-op against one answers null rather than a zero.
+            // The server's zero for a lost write does not name a committed revision.
             return PatchResult(
                 patchId = patch.patchId,
                 ok = true,
                 lost = true,
-                newVersion = existing?.serverVersion,
+                newVersion = existing?.let { 0L },
             )
         }
-        row.serverVersion += 1
+        if (existing != null) row.serverVersion += 1
         rows[key] = row
         recordEvent(account, profileId, patch, row.snapshot(), SyncEventType.UPDATED, clock)
-        return PatchResult(
-            patchId = patch.patchId,
-            ok = true,
-            newVersion = row.serverVersion,
-        )
-    }
-
-    /**
-     * Writes the deletion into the row and puts it on the feed.
-     *
-     * A deletion is not a flag on the feed: it is the server's own tombstone
-     * field, `deletedAt`, written into the document with the patch's clock. That
-     * is what makes it survive a later edit — the edit changes its own field, the
-     * document still carries `deletedAt`, and the row stays deleted. It also
-     * makes a deletion subject to the same per-field comparison as any other
-     * write: a deletion whose clock is older than the stored one loses.
-     *
-     * The tombstone is written whichever type it is. A delete is not a patch
-     * operation, so the field allowlist does not govern it; the tombstone is the
-     * server's own record that the row is gone.
-     *
-     * The row is created when the server has none. The deleting device holds a
-     * copy of it, so other devices of the account hold one too, and a deletion
-     * that produced no event would leave those copies alive while settling the
-     * sender's outbox row — nothing would ever retry it.
-     *
-     * The clock is the patch's own. A delete that carries none is ordered by its
-     * timestamp under the server's legacy node, and the tombstone records that
-     * same timestamp — never a zero, because `deletedAt: 0` is a value no real
-     * push produces and later snapshots would carry it as if it were one. A
-     * delete that carries neither a clock nor a timestamp cannot be ordered at
-     * all and is refused rather than given an invented place in the merge.
-     */
-    private fun deleteRow(
-        profileId: String,
-        patch: DeltaPatch,
-        account: String,
-    ): PatchResult {
-        val key = RowKey(account, profileId, patch.entityType, patch.entityId)
-        val clock = patch.hlc ?: patch.timestampMs?.let { Hlc.of(it, 0, LEGACY_NODE) }
-        if (clock == null) {
-            return PatchResult(
-                patchId = patch.patchId,
-                ok = false,
-                error = SyncProtocol.FIELD_NOT_WRITABLE,
-                newVersion = rows[key]?.serverVersion,
-            )
-        }
-        val existing = rows[key]
-        val row = existing ?: ServerRow(patch.entityType)
-        val tombstone =
-            FieldChange(
-                field = DELETED_AT,
-                op = FieldOp.SET,
-                value = JsonPrimitive(patch.timestampMs ?: clock.physical),
-            )
-        if (!row.write(tombstone, clock)) {
-            // The stored deletion is newer than this one; nothing changed.
-            return PatchResult(
-                patchId = patch.patchId,
-                ok = true,
-                lost = true,
-                newVersion = existing?.serverVersion,
-            )
-        }
-        row.serverVersion += 1
-        rows[key] = row
-        recordEvent(account, profileId, patch, row.snapshot(), SyncEventType.DELETED, clock)
         return PatchResult(
             patchId = patch.patchId,
             ok = true,
@@ -628,7 +509,7 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
     private class ServerRow(private val entityType: DocType) {
         val doc = mutableMapOf<String, JsonElement>()
         val fieldVersions = mutableMapOf<String, Hlc>()
-        var serverVersion: Long = 0L
+        var serverVersion: Long = 1L
 
         /**
          * Writes one operation, when its clock beats the stored clock for that
@@ -764,7 +645,10 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
          */
         fun snapshot(): JsonObject {
             val fields = (SyncContract.serverFieldsFor(entityType) + doc.keys).toSet()
-            return JsonObject(fields.associateWith { field -> doc[field] ?: JsonNull })
+            return JsonObject(
+                fields.associateWith { field -> doc[field] ?: JsonNull } +
+                    ("serverVersion" to JsonPrimitive(serverVersion)),
+            )
         }
 
         fun storedDocument(): Map<String, JsonElement> = doc.toMap()
@@ -781,26 +665,9 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
         val entityId: String,
     )
 
-    /**
-     * The identity of an answer: the row's own dimensions plus the patch id.
-     *
-     * It is [RowKey] plus the patch id because an idempotency answer is an
-     * answer about a row. Keyed by account alone, the same patch id replayed in
-     * another profile of the same account would be answered from the cache and
-     * never applied to the row that profile names.
-     */
-    private data class PatchKey(
-        val account: String,
-        val profileId: String,
-        val entityType: DocType,
-        val entityId: String,
-        val patchId: String,
-    )
+    private data class PatchKey(val account: String, val patchId: String)
 
     private companion object {
-        /** The document field the server expresses a deletion as. */
-        const val DELETED_AT = "deletedAt"
-
         /**
          * How many events one account's feed holds before [prune] starts
          * dropping the ones a later event has restated.
@@ -818,16 +685,6 @@ class SharedSyncServer(private val clock: Clock = FakeClock()) {
 
         /** Milliseconds in a day, for the shared device registry freshness window. */
         const val MILLIS_PER_DAY = 86_400_000L
-
-        /**
-         * The node id the server's legacy path orders a clockless patch under.
-         *
-         * A patch that carries no clock is not ordered by a node, so the server
-         * uses this one name for all of them — which is why two clockless
-         * deletions that carry the same timestamp compare equal, and the second
-         * loses.
-         */
-        const val LEGACY_NODE = "legacy"
     }
 }
 

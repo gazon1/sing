@@ -35,13 +35,15 @@ PROFILES = """\
 fast=shared:jvmTest,desktopApp:test
 full=shared:jvmTest,desktopApp:test
 migrations=integration-tests:test
+sync-database=integration-tests:syncDatabaseTest
 device=androidApp:connectedDebugAndroidTest
 e2e=maestro:flows
-all=shared:jvmTest,desktopApp:test,integration-tests:test,androidApp:connectedDebugAndroidTest,maestro:flows
+all=shared:jvmTest,desktopApp:test,integration-tests:test,integration-tests:syncDatabaseTest,androidApp:connectedDebugAndroidTest,maestro:flows
 
 fast.tier: jvm
 full.tier: jvm
 migrations.tier: jvm
+sync-database.tier: jvm
 device.tier: android
 e2e.tier: maestro
 all.tier: all
@@ -52,13 +54,15 @@ full.population: full
 fast.reported: shared:jvmTest,desktopApp:test
 full.reported: shared:jvmTest,desktopApp:test
 migrations.reported: integration-tests:test
+sync-database.reported: integration-tests:syncDatabaseTest
 device.reported: androidApp:connectedDebugAndroidTest
 e2e.reported: maestro:flows
-all.reported: shared:jvmTest,desktopApp:test,integration-tests:test,androidApp:connectedDebugAndroidTest,maestro:flows
+all.reported: shared:jvmTest,desktopApp:test,integration-tests:test,integration-tests:syncDatabaseTest,androidApp:connectedDebugAndroidTest,maestro:flows
 
 fast.reports: **/build/test-results/**/*.xml
 full.reports: **/build/test-results/**/*.xml
 migrations.reports: **/build/test-results/**/*.xml
+sync-database.reports: integration-tests/build/test-results/syncDatabaseTest/*.xml
 device.reports: androidApp/build/outputs/androidTest-results/**/*.xml
 e2e.reports: build/maestro-results/**/*.xml
 all.reports: **/build/test-results/**/*.xml,androidApp/build/outputs/androidTest-results/**/*.xml,build/maestro-results/**/*.xml
@@ -85,6 +89,11 @@ jobs:
     steps:
       - name: tests
         run: ./gradlew --continue :shared:jvmTest :desktopApp:test
+  sync-database:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: live database
+        run: ./gw :integration-tests:syncDatabaseTest -Pcoverage.enabled=false
 """
 
 HK = """\
@@ -242,7 +251,7 @@ class ProfilesGateTest(unittest.TestCase):
 
     def test_all_must_be_the_union_of_the_others(self) -> None:
         profiles = PROFILES.replace(
-            "all=shared:jvmTest,desktopApp:test,integration-tests:test,"
+            "all=shared:jvmTest,desktopApp:test,integration-tests:test,integration-tests:syncDatabaseTest,"
             "androidApp:connectedDebugAndroidTest,maestro:flows",
             "all=shared:jvmTest,desktopApp:test,androidApp:connectedDebugAndroidTest",
         )
@@ -287,7 +296,7 @@ class ProfilesGateTest(unittest.TestCase):
 
     def test_a_task_nobody_runs_is_a_finding(self) -> None:
         profiles = PROFILES.replace(
-            "all=shared:jvmTest,desktopApp:test,integration-tests:test,"
+            "all=shared:jvmTest,desktopApp:test,integration-tests:test,integration-tests:syncDatabaseTest,"
             "androidApp:connectedDebugAndroidTest,maestro:flows",
             "all=shared:jvmTest,desktopApp:test,androidApp:connectedDebugAndroidTest,maestro:flows,"
             "shared:archTest",

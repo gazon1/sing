@@ -6,7 +6,10 @@ import org.junit.jupiter.api.io.TempDir
 import java.nio.file.Path
 import java.time.Duration
 import kotlin.io.path.writeText
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
 /**
@@ -26,6 +29,75 @@ import kotlin.test.assertTrue
 class SupabaseCliOutputLimitTest {
     @TempDir
     lateinit var tempDir: Path
+
+    @Test
+    fun `the CLI failure keeps its diagnostics without printing connection credentials`() {
+        val script = tempDir.resolve("refuse-migration.sh")
+        val url = "postgresql://test-user:encoded%40password@localhost:1/none"
+        val jwt = "synthetic-jwt-secret"
+        script.writeText("#!/bin/sh\necho \"migration refused: \$*\" >&2\necho 'encoded@password $jwt'\nexit 23\n")
+        script.toFile().setExecutable(true)
+
+        val result = SupabaseCli(script, secrets = SecretRedactor(jwt)).migrationUpAllowingFailure(url, tempDir)
+
+        assertEquals(23, result.exitCode)
+        assertTrue(result.output.contains("migration refused"))
+        for (secret in listOf(url, "encoded%40password", "encoded@password", jwt)) {
+            assertFalse(result.toString().contains(secret))
+        }
+    }
+
+    @Test
+    fun `diagnostic redaction preserves interruption and sanitizes causes and suppressed failures`() {
+        val url = "postgresql://localhost:1/none?password=encoded%40password"
+        val cause = IllegalArgumentException("invalid endpoint: $url")
+        val failure =
+            InterruptedException("output reader failed").apply {
+                initCause(cause)
+                addSuppressed(IllegalStateException("underlying error: encoded@password"))
+            }
+
+        val sanitized = SecretRedactor().withDatabaseUrl(url).diagnostic(failure)
+        assertIs<InterruptedException>(sanitized)
+        val diagnostic = sanitized.stackTraceToString()
+        assertTrue(diagnostic.contains("output reader failed"))
+        assertTrue(diagnostic.contains("invalid endpoint"))
+        assertTrue(diagnostic.contains("underlying error"))
+        assertFalse(diagnostic.contains(url))
+        assertFalse(diagnostic.contains("encoded@password"))
+        assertFalse(diagnostic.contains("encoded%40password"))
+    }
+
+    @Test
+    fun `database credentials are hidden in URL and form encodings`() {
+        val userInfo = "postgresql://tester:a%40b%2Bc%25d%20e@localhost:1/db"
+        val query = "postgresql://localhost:1/db?PASSWORD=a%40b%2bc%25d+e"
+        val variants = listOf("a@b+c%d e", "a%40b%2Bc%25d+e", "a%40b%2bc%25d%20e")
+        for (url in listOf(userInfo, query)) {
+            val redactor = SecretRedactor("jwt-fixture").withDatabaseUrl(url)
+            for (value in variants + listOf(url, "jwt-fixture")) {
+                assertEquals("failed to connect: [redacted]", redactor("failed to connect: $value"))
+            }
+        }
+    }
+
+    @Test
+    fun `invalid URLs and empty credentials keep diagnostics safe`() {
+        for (invalid in listOf(
+            "postgresql://tester:cannot-print%Z1@localhost:1/db",
+            "postgresql://tester:cannot-print@invalid@localhost:1/db",
+        )) {
+            val failure = assertFailsWith<IllegalStateException> { SecretRedactor().withDatabaseUrl(invalid) }
+            assertEquals("Invalid PostgreSQL endpoint for Supabase CLI", failure.message)
+            assertFalse(failure.stackTraceToString().contains("cannot-print"))
+        }
+
+        for (url in listOf("postgresql://localhost/db", "postgresql://tester:@localhost/db?password=")) {
+            val redactor = SecretRedactor("").withDatabaseUrl(url)
+            assertEquals("connection refused", redactor("connection refused"))
+            assertEquals("connection refused: [redacted]", redactor("connection refused: $url"))
+        }
+    }
 
     @Test
     fun `the output that does not fit is marked as cut`() {

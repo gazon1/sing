@@ -260,7 +260,9 @@ PROFILES_FILE = pathlib.Path(__file__).resolve().parents[2] / "config" / "test-p
 #: docs/decisions/2026-12-18-the-migration-suite-guards-the-merge.md), and a
 #: profile that said otherwise would promise a report that the everyday lanes
 #: never write.
-PROFILE_NAMES = ("fast", "full", "migrations", "device", "e2e", "all")
+#: `sync-database` is the SQL and transport suite on disposable Supabase, run
+#: by the live pull-request gate.
+PROFILE_NAMES = ("fast", "full", "migrations", "sync-database", "device", "e2e", "all")
 
 #: The pseudo-module a Maestro flow belongs to.
 #:

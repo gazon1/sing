@@ -6,6 +6,13 @@ import "../lib/CiPathFilters.pkl" as CiPathFilters
 
 name = "CI"
 
+// Unknown classification still requires live verification. The job and the
+// aggregate use the same decision so a skipped required job fails the gate.
+local syncInputsChanged =
+  "needs.changes.outputs.sync_database != 'false' || needs.changes.outputs.build != 'false'"
+local syncDatabaseRequired =
+  "${{ github.event_name == 'pull_request' && (github.event.pull_request.base.ref == 'main' || \(syncInputsChanged)) }}"
+
 // `dev` is the integration/default branch and `main` is production. Both are
 // protected: the required status checks are `CI gate` (this workflow's aggregate
 // job) and `easement` (the easement workflow's job), with strict and
@@ -103,6 +110,7 @@ jobs {
     `runs-on` = "ubuntu-24.04"
     outputs = new {
       ["scripts"] = "${{ steps.filter.outputs.scripts }}"
+      ["sync_database"] = "${{ steps.filter.outputs.sync_database }}"
       ["android"] = "${{ steps.filter.outputs.android }}"
       ["shared"] = "${{ steps.filter.outputs.shared }}"
       // Whether the BUILD changed: the version catalogue, the wrapper, the
@@ -1165,6 +1173,11 @@ jobs {
       // Kover agent is the difference between a signal and a wait. The
       // coverage job is where the measurement belongs.
       new {
+        name = "Run the sync contract and ingress tests"
+        `if` = syncInputsChanged
+        run = "./gw :sync-proto:jvmTest :sync-proto:testAndroidHostTest :sync-ingress:test -Pcoverage.enabled=false"
+      }
+      new {
         name = "Run the affected tests"
         `if` = "steps.selection.outputs.outcome == 'selected'"
         run =
@@ -1380,6 +1393,7 @@ jobs {
             :spike:protobuf:testAndroidHostTest \\
             :sync-proto:jvmTest \\
             :sync-proto:testAndroidHostTest \\
+            :sync-ingress:test \\
             :tools:unwritten-properties:test \\
             -Ptest.population="$TEST_POPULATION" \\
             -Pcoverage.enabled=false \\
@@ -2312,6 +2326,30 @@ jobs {
       }
     }
   }
+  // The protected CI aggregate requires the live database proof for sync or
+  // build changes on dev PRs and for every promotion PR into main.
+  ["sync-database"] {
+    name = "Sync database"
+    needs { "changes" }
+    `if` = syncDatabaseRequired
+    `runs-on` = "ubuntu-24.04"
+    `timeout-minutes` = 35
+    steps {
+      Policy.checkout()
+      Policy.setupJvmGradleWithKey("${{ secrets.GRADLE_ENCRYPTION_KEY }}")
+      new {
+        name = "Run SQL, PostgreSQL and PostgREST sync tests"
+        run = "./gw :integration-tests:syncDatabaseTest -Pcoverage.enabled=false"
+      }
+      Policy.uploadArtifact(new Policy.ArtifactUpload {
+        artifactName = "sync-database-junit-${{ github.run_id }}-${{ github.run_attempt }}"
+        path = "integration-tests/build/test-results/syncDatabaseTest/*.xml"
+        retentionDays = 7
+        stepName = "Upload live database test results"
+        condition = "${{ always() }}"
+      })
+    }
+  }
   // The only job branch protection should require. `if: always()` is load-bearing:
   // without it this job is skipped when a leaf fails, and a skipped job reads as
   // neutral. The assertion is load-bearing too: a failed leaf leaves its siblings
@@ -2381,6 +2419,7 @@ jobs {
       "detekt"
       "toolchain"
       "pr-title"
+      "sync-database"
     }
     `runs-on` = "ubuntu-24.04"
     `timeout-minutes` = 2
@@ -2422,6 +2461,7 @@ jobs {
           ["BASE"] = "${{ github.event.pull_request.base.ref }}"
           ["REF"] = "${{ github.ref }}"
           ["BUILD"] = "${{ needs.changes.outputs.build }}"
+          ["SYNC_DATABASE_REQUIRED"] = syncDatabaseRequired
         }
         run =
 """
@@ -2446,12 +2486,11 @@ jobs {
                   if [ "${BUILD:-false}" != "true" ]; then
                     skips="${skips},toolchain"
                   fi
-                  echo "allowed_skips=${skips}" >> "$GITHUB_OUTPUT"
                   ;;
                 main)
                   # The release pull request proves everything but the fast lane.
                   # The title check runs here too, and is not a skip either.
-                  echo "allowed_skips=quick,toolchain" >> "$GITHUB_OUTPUT"
+                  skips="quick,toolchain"
                   ;;
                 *)
                   echo "::error::unexpected pull_request base '${BASE:-<missing>}'"
@@ -2465,13 +2504,13 @@ jobs {
                   # The integration push: the four lanes below may not be skipped.
                   # There is no pull request on a push, so there is no title
                   # to lint: the title lane is skipped here, and only here.
-                  echo "allowed_skips=quick,detekt,toolchain,pr-title" >> "$GITHUB_OUTPUT"
+                  skips="quick,detekt,toolchain,pr-title"
                   ;;
                 refs/heads/main)
                   # The release-critical post-merge gate for the exact final
                   # SHA: none of static, tests, concurrency or android may be
                   # skipped.
-                  echo "allowed_skips=quick,detekt,toolchain,pr-title" >> "$GITHUB_OUTPUT"
+                  skips="quick,detekt,toolchain,pr-title"
                   ;;
                 *)
                   echo "::error::unexpected push ref '${REF:-<missing>}'"
@@ -2481,13 +2520,17 @@ jobs {
               ;;
             schedule|workflow_dispatch)
               # No pull request, no title: the title lane is skipped here too.
-              echo "allowed_skips=quick,toolchain,pr-title" >> "$GITHUB_OUTPUT"
+              skips="quick,toolchain,pr-title"
               ;;
             *)
               echo "::error::unsupported event '${EVENT:-<missing>}'"
               exit 1
               ;;
           esac
+          if [ "${SYNC_DATABASE_REQUIRED:-}" = "false" ]; then
+            skips="${skips},sync-database"
+          fi
+          echo "allowed_skips=${skips}" >> "$GITHUB_OUTPUT"
 
           """
       }

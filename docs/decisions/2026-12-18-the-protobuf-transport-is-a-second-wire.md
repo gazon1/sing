@@ -97,7 +97,7 @@ the backend. The second half is the one that matters: the answers could agree
 by accident on a simple case, but the arguments cannot agree unless they are
 literally the same bytes.
 
-`PostgresSyncTransportIntegrationTest` (in `:sync-integration`) makes the same
+`PostgresSyncTransportIntegrationTest` (in `:integration-tests`) makes the same
 claim against a real PostgreSQL with this repository's sync schema applied: the
 same patch over both wires produces the same document, the same event and the
 same cursor; the idempotency cache is ONE cache across the wires; the
@@ -152,9 +152,8 @@ in front of users on the strength of a test suite.
 - The Protobuf client is not reachable from the app: it is exercised by tests
   and by nothing else, until #3764 switches it on. It is listed in the
   unwired-surfaces baseline with that reason.
-- The PostgreSQL suite is opt-in and needs a database:
-  `./gw :sync-integration:integrationTest -Psync.postgres.dsn=...`. It is not
-  part of `check`, and it fails rather than skips when the DSN is missing.
+- The [disposable database suite](../architecture/local-stack.md) is opt-in
+  locally and runs in the required CI job for affected pull requests.
 - The contract's generated code lives in `:sync-proto`, and the Protobuf types
   are kept OUT of the feature modules: a feature that speaks the contract's
   types directly would be a second place where the contract is read.
@@ -171,6 +170,6 @@ in front of users on the strength of a test suite.
   - the arguments both transports send
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/binary/` - the
   client and the transport port
-- `sync-integration/src/test/kotlin/com/singularity/todo/sync/integration/` -
+- `integration-tests/src/test/kotlin/com/singularity/todo/sync/integration/` -
   the PostgreSQL proof
 - `docs/architecture/sync.md` - how sync works

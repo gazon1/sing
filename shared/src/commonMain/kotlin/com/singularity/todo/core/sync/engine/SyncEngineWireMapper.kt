@@ -10,6 +10,7 @@ import com.singularity.todo.core.sync.SyncContract
 import com.singularity.todo.core.sync.SyncEventType
 import com.singularity.todo.core.sync.SyncProtocol
 import com.singularity.todo.core.sync.docTypeOrNull
+import com.singularity.todo.core.sync.malformed
 import io.github.gazon1.syncengine.contract.HlcTimestamp
 import io.github.gazon1.syncengine.contract.PatchOperation
 import io.github.gazon1.syncengine.contract.PushOutcome
@@ -172,29 +173,32 @@ internal object SyncEngineWireMapper {
      * The event's identity is the log position it was delivered at: the position is
      * what the contract's cursor is made of, and the two have to agree.
      *
-     * The version is the document's own version where the server stated one, and zero
-     * where it did not: the server's feed carries the document, not its version, and a
-     * version that is invented would be a claim about a document nobody stated.
+     * A historical snapshot without a revision stays at zero. A revision present on
+     * the wire must be usable before the engine can apply the page and move its cursor.
+     * Keep the revision on the event, outside the fields the engine confirms.
      */
-    fun toEngineEvent(event: AppSyncEvent): EngineSyncEvent =
-        EngineSyncEvent(
+    fun toEngineEvent(event: AppSyncEvent): EngineSyncEvent {
+        val row = event.data as? JsonObject
+        val revision = row?.get(SERVER_VERSION_FIELD)
+        val version =
+            revision?.let {
+                val number = (it as? JsonPrimitive)?.takeUnless(JsonPrimitive::isString)?.longOrNull
+                number?.takeIf { value -> value > 0L }
+                    ?: throw malformed("The pull event at ${event.serverLsn} has an invalid document revision.")
+            } ?: 0L
+        val document = if (row != null && revision != null) JsonObject(row - SERVER_VERSION_FIELD) else event.data
+        return EngineSyncEvent(
             eventId = event.serverLsn.toString(),
             documentType = event.entityType.key,
             documentId = event.entityId,
-            version = event.documentVersion(),
+            version = version,
             kind = event.eventType.toEngineKind(),
             timestamp = event.hlc?.let { HlcTimestamp(it.physical, it.counter.toLong(), it.node) },
-            payload = event.data?.let { SyncEngineValues.fromJson(it) },
+            payload = document?.let { SyncEngineValues.fromJson(it) },
             protocolVersion = event.protocolVersion,
             profileId = event.profileId,
         )
-
-    /** The document version the event's payload states, or zero when it states none. */
-    private fun AppSyncEvent.documentVersion(): Long =
-        (data as? JsonObject)
-            ?.get(SERVER_VERSION_FIELD)
-            ?.let { (it as? JsonPrimitive)?.longOrNull }
-            ?: 0L
+    }
 
     /** The field the server's documents carry their version in. */
     private const val SERVER_VERSION_FIELD: String = "serverVersion"

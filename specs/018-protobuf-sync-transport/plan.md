@@ -48,7 +48,7 @@ flowchart LR
     Json --> Rpc
     Rpc --> Db[(PostgreSQL:<br/>merge, idempotency,<br/>version gate, RLS)]
 
-    Proof[Проверки против PostgreSQL<br/>:sync-integration] -.-> Rpc
+    Proof[Проверки против PostgreSQL<br/>:integration-tests] -.-> Rpc
     Proof -.-> Ingress
 ```
 
@@ -74,7 +74,7 @@ Protobuf: внутренняя модель → маппинг → байты �
 | `:sync-proto` | схемой сообщений, сгенерированными типами, мостом JSON↔значение | правилами синхронизации, доступом к базе |
 | `:shared` | выбором транспорта, преобразованием моделей, разбором ответов, сведением отказа к общей ошибке | правилами сервера, собственной копией слияния |
 | `:sync-ingress` | приёмом и декодированием байт, вызовом существующего API, кодированием ответа | изменениями, конфликтами, идемпотентностью, распознаванием пользователя |
-| `:sync-integration` | доказательством равенства двух проводов на настоящей базе | доказательством без базы |
+| `:integration-tests` | доказательством равенства двух проводов на настоящей базе | доказательством без базы |
 
 ## Зависимости модулей
 
@@ -85,7 +85,7 @@ Protobuf: внутренняя модель → маппинг → байты �
 :shared                (клиент: маппинг контракта, сборщик аргументов, клиент Protobuf)
     ▲                         ▲
     │ implementation          │ implementation
-:sync-ingress          :sync-integration   (не в check: требует базы)
+:sync-ingress          :integration-tests   (не в check: требует базы)
     │
     └──► PostgREST / RPC  ──►  PostgreSQL (merge, idempotency, version gate, RLS)
 ```
@@ -181,7 +181,7 @@ PostgreSQL JDBC — только в интеграционном наборе
 от Protobuf
 
 **Тестирование**: JUnit5; `:shared:jvmTest`, `:sync-ingress:test` — без базы;
-`:sync-integration:integrationTest` — opt-in, требует `-Psync.postgres.dsn=…`;
+`:integration-tests:syncDatabaseTest` — временная база Supabase;
 Buf-гейт — `python3 scripts/check-buf-breaking.py`
 
 **Целевые платформы**: Android и JVM Desktop; iOS не добавляется
@@ -232,7 +232,7 @@ specs/018-protobuf-sync-transport/
 proto/sync/v1/sync.proto                     # контракт (единственная копия схемы)
 sync-proto/                                  # сгенерированные типы + мост JSON<->значение
 sync-ingress/                                # бинарная входная точка (Ktor, JVM)
-sync-integration/                             # проверки против настоящей PostgreSQL
+integration-tests/                            # проверки против настоящей PostgreSQL
 shared/src/commonMain/.../core/sync/
 ├── SyncRpcPayload.kt                        # общие аргументы и разбор ответов
 └── binary/                                  # Protobuf-клиент, маппинг, транспорт, метрики
@@ -240,7 +240,7 @@ shared/src/commonMain/.../core/sync/
 
 **Решение по структуре**: новые модули — листья и «узлы», а не новые слои приложения.
 `:sync-proto` не зависит от приложения; `:sync-ingress` зависит от `:shared` ради общих
-аргументов; `:sync-integration` зависит от всех трёх, потому что проверяет их вместе.
+аргументов; `:integration-tests` зависит от всех трёх, потому что проверяет их вместе.
 
 ## Артефакты планирования (Phase 0 и Phase 1)
 

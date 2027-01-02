@@ -120,15 +120,20 @@ internal class RoomSyncSettlement(private val database: AppDatabase) {
         shadow: SyncShadowEntity,
         serverVersion: Long?,
     ) {
-        shadowDao.confirm(
-            ownerId = row.ownerId,
-            profileId = row.profileId,
-            entityType = row.entityType,
-            entityId = row.entityId,
-            patchId = row.patchId,
-            json = shadow.inFlightJson ?: shadow.confirmedJson,
-            serverVersion = serverVersion,
-        )
+        if (shadow.serverVersion > 0 && (serverVersion == null || serverVersion <= shadow.serverVersion)) {
+            // A cached response can settle delivery after Pull has confirmed that revision or a later one.
+            shadowDao.release(row.ownerId, row.profileId, row.entityType, row.entityId, row.patchId)
+        } else {
+            shadowDao.confirm(
+                ownerId = row.ownerId,
+                profileId = row.profileId,
+                entityType = row.entityType,
+                entityId = row.entityId,
+                patchId = row.patchId,
+                json = shadow.inFlightJson ?: shadow.confirmedJson,
+                serverVersion = serverVersion,
+            )
+        }
         outboxDao.deleteInScope(row.patchId, row.ownerId, row.profileId)
     }
 

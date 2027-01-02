@@ -30,8 +30,13 @@
 
 begin;
 
+-- Standalone runs can bootstrap their original schema. The CI gate has
+-- already applied the complete migration chain with the Supabase CLI.
+\if :{?migrated}
+\else
 \i infra/supabase/migrations/2026-10-07-sync_schema.sql
 \i infra/supabase/migrations/2026-12-17-sync-capabilities-devices.sql
+\endif
 
 create or replace function pg_temp.assert_eq(
     p_label    text,

@@ -591,7 +591,6 @@ kover {
         // the gate cannot see is an exclusion that does not happen.
         ":sync-proto",
         ":sync-ingress",
-        ":sync-integration",
         ":detekt-rules",
         ":adr-cli",
         ":tools:unwritten-properties",
@@ -726,13 +725,6 @@ include(":sync-proto")
 // `:shared`, because the arguments it sends have to be built by the same
 // builder the JSON transport uses.
 include(":sync-ingress")
-
-// The PostgreSQL proof for the Protobuf transport (#3757): the one place
-// where the two transports are measured against a real database with this
-// repository's sync schema applied. Its suite is a task of its own and is
-// NOT wired into `check` - it needs a database, and a suite that silently
-// skips where it has no database is a suite nobody reads.
-include(":sync-integration")
 
 // The source-available `pro` catalogue (FSL-1.1-ALv2, see LICENSE.pro).
 //

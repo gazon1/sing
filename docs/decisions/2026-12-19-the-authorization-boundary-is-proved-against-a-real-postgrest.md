@@ -51,18 +51,10 @@ tested, and an untested claim is a comment.
 
 ### Two suites, two claims
 
-`:sync-integration` has two tasks, and each one runs only its own suite:
-
-- `integrationTest` (needs `-Psync.postgres.dsn=…`) - the SQL invariants:
-  merge, idempotency, the shape of the answers. It reaches the functions
-  over JDBC and says so.
-- `postgrestIntegrationTest` (needs the DSN, `-Psync.postgrest.url=…` and
-  `-Psync.postgrest.jwt.secret=…`) - the authorization boundary: who the
-  server thinks the caller is, and what that caller may do.
-
-Neither task skips. A suite whose prerequisites are missing FAILS: a suite
-that quietly did not run is a suite that proved nothing, and that is the one
-thing this module must not do.
+The JDBC suite proves the SQL invariants and the PostgREST suite proves the
+authorization boundary. They run together through the
+[disposable database suite](../architecture/local-stack.md). The database,
+applied migrations and service readiness are prerequisites for the run.
 
 ### The tokens are real, and one of them is refused
 
@@ -163,9 +155,9 @@ whose green run means nothing.
 - #3755 — the contract the binary wire speaks
 - `specs/018-protobuf-sync-transport/spec.md` — FR-022, the authorization
   requirement this suite answers
-- `sync-integration/src/test/kotlin/com/singularity/todo/sync/integration/PostgrestAuthorizationIntegrationTest.kt`
+- `integration-tests/src/test/kotlin/com/singularity/todo/sync/integration/PostgrestAuthorizationIntegrationTest.kt`
   — the authorization proof
-- `sync-integration/src/test/kotlin/com/singularity/todo/sync/integration/PostgresSyncTransportIntegrationTest.kt`
+- `integration-tests/src/test/kotlin/com/singularity/todo/sync/integration/PostgresSyncTransportIntegrationTest.kt`
   — the SQL proof, and the claim it does not make
 - `sync-ingress/src/main/kotlin/com/singularity/todo/sync/ingress/PostgrestAuthenticatedSyncRpc.kt`
   — the forwarding, verbatim

@@ -34,6 +34,33 @@ filters: Mapping<String, Listing<String>> = new {
     // them.
     "infra/supabase/migrations/**"
   }
+  ["sync_database"] = new Listing {
+    "infra/supabase/**"
+    "docs/sync-server-integration-test.sql"
+    "integration-tests/**"
+    "sync-proto/**"
+    "sync-ingress/**"
+    "proto/sync/**"
+    "shared/src/*Main/kotlin/com/singularity/todo/core/sync/**"
+    "shared/src/*Main/kotlin/com/singularity/todo/core/error/**"
+    "core-base/src/*Main/kotlin/com/singularity/todo/core/process/**"
+    "core-database/src/*Main/kotlin/com/singularity/todo/core/sync/**"
+    "core-database/src/*Main/kotlin/com/singularity/todo/core/database/**"
+    "core-database/schemas/**"
+    // Additional inputs not already covered by the build lane.
+    "gw"
+    "gradlew"
+    "scripts/setup-gradle-home.py"
+    "config/app-config/**"
+    "config/docs/gradle-memory-budget.properties"
+    "config/test-profiles.properties"
+    ".github/workflows/ci.yml"
+    ".github/actions/setup-jvm-gradle/**"
+    ".github/PklProject*"
+    ".github/pkl/actions.lock.yml"
+    ".github/pkl/lib/**"
+    ".github/pkl/workflows/ci.pkl"
+  }
   ["android"] = new Listing {
     "androidApp/**"
     "shared/src/android*/**"

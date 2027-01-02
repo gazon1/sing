@@ -30,6 +30,10 @@
 
 begin;
 
+-- Standalone runs can bootstrap their original schema. The CI gate has
+-- already applied the complete migration chain with the Supabase CLI.
+\if :{?migrated}
+\else
 \i infra/supabase/migrations/2026-10-07-sync_schema.sql
 \i infra/supabase/migrations/2026-10-26-sync-workflow-state.sql
 \i infra/supabase/migrations/2026-11-15-sync-task-description-html.sql
@@ -39,6 +43,7 @@ begin;
 \i infra/supabase/migrations/2026-12-17-sync-capabilities-devices.sql
 \i infra/supabase/migrations/2026-12-18-sync-profile-snapshot.sql
 \i infra/supabase/migrations/2026-12-18-sync-protocol-compatibility.sql
+\endif
 
 create or replace function pg_temp.assert_eq(
     p_label    text,
@@ -56,12 +61,12 @@ end;
 $$;
 
 insert into auth.users (
-    id, aud, role, email, encrypted_password, email_confirmed_at,
+    id, aud, role, email, encrypted_password,
     raw_app_meta_data, raw_user_meta_data, created_at, updated_at, instance_id
 )
 values (
     '22222222-2222-2222-2222-222222222222', 'authenticated', 'authenticated',
-    'protocol-compatibility-test@example.com', '', now(),
+    'protocol-compatibility-test@example.com', '',
     '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb,
     now(), now(), '00000000-0000-0000-0000-000000000000'
 )

@@ -199,4 +199,4 @@ inventing a device id or name for clients that never sent one.
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/DeviceRegistry.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/core/sync/DeviceRegistrationService.kt`
 - `shared/src/commonMain/kotlin/com/singularity/todo/feature/sync/presentation/DevicesSection.kt`
-- `docs/sync-server-integration-test.sql`, `infra/supabase/tests/2026-12-16-profile-migration-regression.sql`
+- `docs/sync-server-integration-test.sql`, `infra/supabase/tests/upgrades/2026-12-16-profile-migration-regression.sql`

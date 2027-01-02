@@ -38,7 +38,8 @@ class SupabaseCliTimeoutTest {
         script.writeText(
             """
             #!/bin/sh
-            echo 'the CLI says hello'
+            echo "the CLI says hello: ${'$'}*"
+            echo 'timeout@secret' >&2
             sleep 300 &
             echo ${'$'}! > '$childPidFile'
             echo ${'$'}${'$'} > '$cliPidFile'
@@ -53,10 +54,12 @@ class SupabaseCliTimeoutTest {
         val failure =
             assertFailsWith<IllegalStateException> {
                 cli.migrationUpAllowingFailure(
-                    "postgresql://nobody@localhost:1/none",
+                    "postgresql://nobody:timeout%40secret@localhost:1/none",
                     tempDir,
                 )
             }
+        assertFalse(failure.stackTraceToString().contains("timeout%40secret"))
+        assertFalse(failure.stackTraceToString().contains("timeout@secret"))
         val elapsed = Duration.ofNanos(System.nanoTime() - started)
 
         val message = failure.message.orEmpty()

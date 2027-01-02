@@ -1331,6 +1331,17 @@ class DetektTasksTest(unittest.TestCase):
 
         self.assertNotIn('unwritten-properties', printed)
 
+    def test_the_live_database_suite_has_one_detekt_task(self):
+        result = subprocess.run(
+            [sys.executable, str(changed.__file__), '--detekt-tasks'],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        tasks = result.stdout.splitlines()
+        self.assertEqual(1, tasks.count(':integration-tests:detekt'))
+        self.assertNotIn(':sync-integration:detekt', tasks)
+
     def test_nothing_but_the_tasks_reaches_stdout(self):
         """The caller puts this list into a Gradle invocation."""
         import contextlib

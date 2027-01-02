@@ -10,7 +10,7 @@
 -- Run from the repository root against the local Supabase database:
 --
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
---     -f infra/supabase/tests/2026-12-16-profile-migration-regression.sql
+--     -f infra/supabase/tests/upgrades/2026-12-16-profile-migration-regression.sql
 
 \set ON_ERROR_STOP on
 
@@ -38,12 +38,12 @@ end;
 $$;
 
 insert into auth.users (
-    id, aud, role, email, encrypted_password, email_confirmed_at,
+    id, aud, role, email, encrypted_password,
     raw_app_meta_data, raw_user_meta_data, created_at, updated_at, instance_id
 )
 values (
     '11111111-1111-1111-1111-111111111111', 'authenticated', 'authenticated',
-    'profile-migration-test@example.com', '', now(),
+    'profile-migration-test@example.com', '',
     '{"provider":"email","providers":["email"]}'::jsonb, '{}'::jsonb,
     now(), now(), '00000000-0000-0000-0000-000000000000'
 )

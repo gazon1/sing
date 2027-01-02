@@ -9,6 +9,7 @@ import com.singularity.todo.core.sync.SyncContract
 import com.singularity.todo.core.sync.SyncEventsPage
 import com.singularity.todo.core.sync.SyncProtocolViolation
 import com.singularity.todo.core.sync.eventsSincePayload
+import com.singularity.todo.core.sync.malformed
 import com.singularity.todo.core.sync.readBatchPushOutcome
 import com.singularity.todo.core.sync.readEventsPage
 import com.singularity.todo.core.sync.readObject
@@ -78,6 +79,14 @@ class SupabaseSyncTransport(
         val outcome = readBatchPushOutcome(body.readObject("the batch push response"))
         return when (outcome) {
             is BatchPushOutcome.Applied -> {
+                val requestedIds = request.patches.map { it.patchId }.toSet()
+                val returnedIds = outcome.results.map { it.patchId }.toSet()
+                val patchCount = request.patches.size
+                if (requestedIds.size != patchCount || outcome.results.size != patchCount ||
+                    returnedIds != requestedIds
+                ) {
+                    throw malformed("The push response must contain exactly one result for each requested patch.")
+                }
                 PushBatchResult(outcome.results.map { SyncEngineWireMapper.toPushOutcome(it) })
             }
 

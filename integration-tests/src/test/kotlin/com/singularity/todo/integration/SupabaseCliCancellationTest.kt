@@ -9,6 +9,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -47,29 +48,17 @@ class SupabaseCliCancellationTest {
     fun `an interrupted call leaves no process behind`() {
         val cliPidFile = tempDir.resolve("cli.pid")
         val childPidFile = tempDir.resolve("child.pid")
-        val script = tempDir.resolve("cancellable-cli.sh")
-        script.writeText(
-            """
-            #!/bin/sh
-            sleep 300 &
-            echo ${'$'}! > '$childPidFile'
-            echo ${'$'}${'$'} > '$cliPidFile'
-            sleep 300
-            """.trimIndent() + "\n",
-        )
-        script.toFile().setExecutable(true)
-
+        val script = scriptWithChild(cliPidFile, childPidFile)
         val cli = SupabaseCli(script, timeout = Duration.ofMinutes(5))
+        val databaseUrl = "postgresql://nobody:fixture%40password@localhost:1/none"
         val thrown = CopyOnWriteArrayList<Throwable>()
         val interruptStatus = CopyOnWriteArrayList<Boolean>()
         val caller =
             Thread({
                 try {
-                    cli.migrationUpAllowingFailure("postgresql://nobody@localhost:1/none", tempDir)
+                    cli.migrationUpAllowingFailure(databaseUrl, tempDir)
                 } catch (failure: Throwable) {
                     thrown.add(failure)
-                    // The interrupt status of a thread that caught an
-                    // interruption is cleared — the exception IS the signal.
                     interruptStatus.add(Thread.currentThread().isInterrupted)
                 }
             }, "cli-caller")
@@ -77,11 +66,16 @@ class SupabaseCliCancellationTest {
 
         // The CLI has to be RUNNING before the call is interrupted: an
         // interruption of a call that has not started yet proves nothing.
-        val cliPid = awaitPid(cliPidFile)
-        val childPid = awaitPid(childPidFile)
-
-        caller.interrupt()
-        caller.join(CALLER_GRACE_MILLIS)
+        val (cliPid, childPid) =
+            try {
+                val leader = awaitPid(cliPidFile)
+                val child = awaitPid(childPidFile)
+                awaitLeaderWait(caller, thrown)
+                leader to child
+            } finally {
+                caller.interrupt()
+                caller.join(CALLER_GRACE_MILLIS)
+            }
 
         assertFalse(
             caller.isAlive,
@@ -89,13 +83,17 @@ class SupabaseCliCancellationTest {
         )
         assertTrue(
             thrown.singleOrNull() is InterruptedException,
-            "the interruption was lost — the call ended with ${thrown.singleOrNull()}",
+            "the interruption was lost — the call ended with ${thrown.singleOrNull()?.stackTraceToString()}",
         )
         assertEquals(
-            listOf(false),
+            listOf(true),
             interruptStatus.toList(),
-            "the interrupt status of the thread was not left as the platform leaves it",
+            "the CLI did not restore the caller's interrupt status",
         )
+        val diagnostic = thrown.single().stackTraceToString()
+        assertFalse(diagnostic.contains(databaseUrl))
+        assertFalse(diagnostic.contains("fixture%40password"))
+        assertFalse(diagnostic.contains("fixture@password"))
         assertFalse(
             isAlive(cliPid),
             "the CLI is still running — the interruption stopped the waiting, not the process",
@@ -168,6 +166,25 @@ class SupabaseCliCancellationTest {
         }
     }
 
+    private fun scriptWithChild(
+        cliPidFile: Path,
+        childPidFile: Path,
+    ): Path {
+        val script = tempDir.resolve("cancellable-cli.sh")
+        script.writeText(
+            """
+            #!/bin/sh
+            printf '%s\n' "${'$'}*" >&2
+            sleep 300 &
+            echo ${'$'}! > '$childPidFile'
+            echo ${'$'}${'$'} > '$cliPidFile'
+            sleep 300
+            """.trimIndent() + "\n",
+        )
+        script.toFile().setExecutable(true)
+        return script
+    }
+
     private fun waitingScript(
         cliPidFile: Path,
         releaseCli: Path,
@@ -182,6 +199,24 @@ class SupabaseCliCancellationTest {
         )
         script.toFile().setExecutable(true)
         return script
+    }
+
+    private fun awaitLeaderWait(
+        caller: Thread,
+        thrown: List<Throwable>,
+    ) {
+        val deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos()
+        while (caller.isAlive && System.nanoTime() < deadline) {
+            // The child writes its PID before the launcher has finished checking its session.
+            val waiting =
+                caller.stackTrace.any {
+                    it.className == CompletableFuture::class.java.name && it.methodName == "get"
+                }
+            if (waiting) return
+            Thread.sleep(20)
+        }
+        val diagnostic = thrown.singleOrNull()?.stackTraceToString().orEmpty()
+        error("the CLI caller never waited for the live child\n$diagnostic")
     }
 
     /** Waits for a complete PID, and fails the test when it is never written. */
