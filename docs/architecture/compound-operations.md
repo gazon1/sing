@@ -36,6 +36,13 @@ is named by a port the app owns
 carries it out lives next to the runtime
 (`core/adk/graph/AdkTaskDecompositionWorkflow.kt`).
 
+The request crosses into the graph as the JSON of the run's message: the run
+starts from a message, and one format for it is enough. The request is read
+back out of that message by the plan step, and a message that is not a request
+fails the run rather than being guessed at. What the model answers is read in
+the same JSON, with a plain-text answer read line by line — the format the
+tool has always accepted.
+
 ## What the user gets
 
 A **proposal**, and nothing else. The sub-tasks are proposed, never created:
@@ -79,25 +86,29 @@ Four promises are worth telling apart, because they are four different ones:
    proposal was stored and after it. A cancellation is never turned into an
    empty plan, and it is not a rollback of what the run has already proposed.
 
-## How long it may take, and how often it is tried again
+## How long it may take, and who tries it again
 
-Every step is bounded in time, and only the steps that may safely be tried
-again are:
+Every step is bounded in time:
 
-| Step | Attempt | Tried again? |
-|---|---|---|
-| plan | 60 s | yes — a question that was not answered leaves nothing behind |
-| decide | 30 s | yes — a second read changes nothing |
-| propose | 15 s | **no** — a second attempt would leave two proposals of the same change |
-| report | 30 s | yes |
+| Step | Attempt |
+|---|---|
+| plan | 60 s |
+| decide | 30 s |
+| propose | 15 s |
+| report | 30 s |
 
-One run asks the model at most twice, and the transport tries each call at
-most three times: six transport attempts at most, and no more. The two halves
-of that budget live in two places: the node's own budget is the app's policy
-(`core/adk/graph/NodePolicy.kt`), and the transport's budget is ADK's — the app
-declares it once, in `core/adk/AdkRetryingModel.kt`, and it is proven over the
-wire in `AdkRuntimeTest`. The reasoning is in ADR
-`2026-12-28-a-node-of-a-workflow-is-bounded-and-only-safe-nodes-are-tried-again.md`.
+The app has no retry of its own above that. A failed model call is tried
+again by the transport it goes through: one call and the two retries ADK's
+OpenAI-compatible integration allows, so three transport attempts at most in a
+run. The number is ADK's — the app declares it once, in
+`core/adk/AdkRetryingModel.kt`, and it is proven over the wire in
+`AdkRuntimeTest`. The bounds of the steps are the app's, in
+`core/adk/graph/NodePolicies.kt`.
+
+The one step that is never tried again is the one that writes: a second
+attempt at a proposal would leave the user two proposals of the same change,
+and the app has no idempotency contract for that. The reasoning is in ADR
+`2027-01-01-the-transport-retries-the-model-call-and-the-node-bounds-it.md`.
 
 ## Where the code is
 
@@ -106,5 +117,6 @@ wire in `AdkRuntimeTest`. The reasoning is in ADR
 | `feature/ai/decomposition/TaskDecompositionWorkflow.kt` | the app's port: the request in, the outcome out |
 | `feature/ai/tools/DecomposeAndCreateTool.kt` | the edge the model reaches |
 | `core/adk/graph/AdkTaskDecompositionWorkflow.kt` | the graph, and the ports its nodes call |
-| `core/adk/graph/NodePolicy.kt` | what may be tried again, and the budget of a run |
+| `core/adk/graph/DecompositionPlan.kt` | the plan, and the pure reading of the model's answer |
+| `core/adk/graph/NodePolicies.kt` | how long one attempt of a node may run |
 | `core/adk/AdkRunAssembly.kt` | the run: the runner, the session, the invocation |

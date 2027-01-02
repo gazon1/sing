@@ -2,6 +2,7 @@ package com.singularity.todo.core.adk.graph
 
 import co.touchlab.kermit.Logger
 import com.google.adk.kt.types.Content
+import com.google.adk.kt.workflow.NodeConfig
 import com.google.adk.kt.workflow.Route
 import com.google.adk.kt.workflow.Start
 import com.google.adk.kt.workflow.node
@@ -17,10 +18,9 @@ import com.singularity.todo.feature.ai.decomposition.TaskDecompositionRequest
 import com.singularity.todo.feature.ai.decomposition.TaskDecompositionWorkflow
 import com.singularity.todo.feature.ai.decomposition.TaskPlanSource
 import com.singularity.todo.feature.ai.prompts.Prompts
-import com.singularity.todo.feature.ai.tools.DecomposeTaskOutput
-import com.singularity.todo.feature.ai.tools.proposalItems
 import com.singularity.todo.feature.ai.tools.proposeChange
 import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
+import com.singularity.todo.feature.proposals.domain.logic.ProposalBuilder
 import com.singularity.todo.feature.proposals.domain.model.ProposalItemKind
 import com.singularity.todo.feature.proposals.domain.model.ProposedTask
 import com.singularity.todo.feature.proposals.domain.model.ReadResult
@@ -29,9 +29,6 @@ import com.singularity.todo.feature.proposals.domain.port.ProposalRepository
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.model.TaskKind
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.flow.toList
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
 import kotlin.time.Clock
 
 /**
@@ -46,11 +43,10 @@ import kotlin.time.Clock
  *
  * ## What is whose
  *
- * The runtime owns the graph: the edges, the routing, the scheduler, the run's lifecycle, its
- * cancellation and the retrying of a node. The app owns what the graph is made of: the steps,
- * the ports they call, the plan and the proposal. The boundary is the app's own types --
- * [TaskDecompositionRequest] in, [TaskDecompositionOutcome] out -- and no type of the runtime's
- * shape reaches them.
+ * The runtime owns the graph: the edges, the routing, the scheduler, the run's lifecycle and its
+ * cancellation. The app owns what the graph is made of: the steps, the ports they call, the
+ * plan and the proposal. The boundary is the app's own types -- [TaskDecompositionRequest] in,
+ * [TaskDecompositionOutcome] out -- and no type of the runtime's shape reaches them.
  *
  * ## What the graph never does
  *
@@ -103,10 +99,10 @@ internal class AdkTaskDecompositionWorkflow(
                     request =
                         AdkRunRequest(
                             userId = userId.value,
-                            message = json.encodeToString(TaskDecompositionRequest.serializer(), request),
+                            message = request.toRunMessage(),
                         ),
-                ).toList()
-            run.outcome ?: run.committed ?: TaskDecompositionOutcome(error = EMPTY_PLAN)
+                ).collect { }
+            run.outcome ?: run.committed ?: emptyPlan()
         } catch (cancelled: CancellationException) {
             // A cancelled run is not an empty plan: the caller asked to stop, and a stop that
             // answers "there is nothing to propose" would hide the cancellation. A proposal
@@ -123,7 +119,7 @@ internal class AdkTaskDecompositionWorkflow(
             // with an empty plan would hide it behind a run that merely could not reach the
             // model.
             Logger.withTag(TAG).w(failure) { "the decomposition graph failed" }
-            run.committed ?: TaskDecompositionOutcome(planSource = TaskPlanSource.EMPTY, error = EMPTY_PLAN)
+            run.committed ?: emptyPlan()
         }
     }
 
@@ -140,38 +136,30 @@ internal class AdkTaskDecompositionWorkflow(
                 node<Content, DecompositionPlan>(
                     name = PLAN,
                     description = "Ask the model for a plan of sub-tasks.",
-                    config = policies.model.toNodeConfig(),
+                    config = NodeConfig(timeout = policies.model, retryConfig = null),
                 ) { _, input ->
-                    val request = json.decodeFromString(TaskDecompositionRequest.serializer(), textOf(input))
-                    val titles = planTitles(request)
-                    DecompositionPlan(
-                        request = request,
-                        titles = titles.take(CAP),
-                        dropped = (titles.size - CAP).coerceAtLeast(0),
-                    )
+                    val request = requestFromMessage(textOf(input))
+                    buildPlan(request, planTitles(request), CAP)
                 }
             val decide =
                 node<DecompositionPlan, DecompositionPlan>(
                     name = DECIDE,
                     description = "Choose the branch: a plan to propose, or nothing to propose.",
-                    config = policies.readOnly.toNodeConfig(),
+                    config = NodeConfig(timeout = policies.local, retryConfig = null),
                 ) { context, plan ->
-                    context.routes =
-                        listOf(
-                            if (plan.titles.isEmpty()) Route.Tag(EMPTY_ROUTE) else Route.Tag(FOUND_ROUTE),
-                        )
+                    context.routes = listOf(Route.Tag(routeFor(plan.titles)))
                     plan
                 }
             val propose =
                 node<DecompositionPlan, TaskDecompositionOutcome>(
                     name = PROPOSE,
                     description = "Propose every sub-task of the plan in one proposal.",
-                    config = policies.proposal.toNodeConfig(),
+                    config = NodeConfig(timeout = policies.proposal, retryConfig = null),
                 ) { _, plan ->
                     // The proposal is created once. A node that runs again after the proposal
                     // was committed hands the committed result back instead of leaving the user
                     // a second proposal of the same plan.
-                    run.committed ?: proposePlan(run, plan)
+                    proposeOnce(run, plan)
                 }
             // A route selects one branch: the edge whose route the node emits fires, and the
             // branch it does not select does not run. The branch that found nothing still has
@@ -181,7 +169,7 @@ internal class AdkTaskDecompositionWorkflow(
                 node<DecompositionPlan, TaskDecompositionOutcome>(
                     name = NOTHING,
                     description = "The plan named no sub-tasks: there is nothing to propose.",
-                    config = policies.readOnly.toNodeConfig(),
+                    config = NodeConfig(timeout = policies.local, retryConfig = null),
                 ) { _, plan ->
                     TaskDecompositionOutcome(
                         planSource = TaskPlanSource.EMPTY,
@@ -192,7 +180,7 @@ internal class AdkTaskDecompositionWorkflow(
                 node<TaskDecompositionOutcome, TaskDecompositionOutcome>(
                     name = REPORT,
                     description = "Report what the decomposition produced.",
-                    config = policies.readOnly.toNodeConfig(),
+                    config = NodeConfig(timeout = policies.local, retryConfig = null),
                 ) { _, outcome ->
                     run.outcome = outcome
                     outcome
@@ -201,7 +189,7 @@ internal class AdkTaskDecompositionWorkflow(
             Start then plan
             plan then decide
             decide.route {
-                FOUND_ROUTE then propose
+                ROUTE_FOUND then propose
                 otherwise(nothing)
             }
             propose then report
@@ -211,47 +199,33 @@ internal class AdkTaskDecompositionWorkflow(
     /**
      * The sub-tasks the model named.
      *
-     * A failure that means "not now" travels on as a [TransientNodeFailure], and the runtime
-     * may try the node again. A failure that means "not ever" travels on as itself, and the
-     * node is not tried again.
+     * The reading of the answer is pure and lives in [parseTitles]; what is left here is the
+     * call to the model and the reading of its answer.
      */
     private suspend fun planTitles(request: TaskDecompositionRequest): List<String> {
         val text =
-            asTransient {
-                completion
-                    .complete(
-                        messages =
-                            listOf(
-                                ChatMessage.System(Prompts.decomposeTaskSystem),
-                                ChatMessage.User(Prompts.decomposeTaskUser(request.title, request.description)),
-                            ),
-                        model = models.resolve(),
-                    ).text
-            }
-        return parsePlan(text)
+            completion
+                .complete(
+                    messages =
+                        listOf(
+                            ChatMessage.System(Prompts.decomposeTaskSystem),
+                            ChatMessage.User(Prompts.decomposeTaskUser(request.title, request.description)),
+                        ),
+                    model = models.resolve(),
+                ).text
+        return parseTitles(text)
     }
 
     /**
-     * The sub-tasks of the model's answer.
+     * The proposal of the plan, once.
      *
-     * The answer is a JSON object with a `subTasks` array; a model that answered in plain text
-     * is read line by line, which is what the tool has always done.
+     * A node that runs again after the proposal was stored hands the stored result back instead
+     * of leaving the user a second proposal of the same plan.
      */
-    private fun parsePlan(text: String): List<String> =
-        runCatching {
-            json.decodeFromString(DecomposeTaskOutput.serializer(), text).subTasks
-        }.getOrElse { _ ->
-            text
-                .lines()
-                .filter { line -> line.isNotBlank() && !line.startsWith("[") && !line.startsWith("]") }
-                .map { line ->
-                    line
-                        .trim()
-                        .removePrefix("- ")
-                        .removePrefix("* ")
-                        .removeSurrounding("\"")
-                }
-        }
+    internal suspend fun proposeOnce(
+        run: DecompositionRun,
+        plan: DecompositionPlan,
+    ): TaskDecompositionOutcome = run.committed ?: proposePlan(run, plan)
 
     /**
      * The proposal of the plan.
@@ -277,24 +251,28 @@ internal class AdkTaskDecompositionWorkflow(
                     )
                 }
             }
-        val kinds =
+        val items =
             plan.titles.map { title ->
-                ProposalItemKind.CreateTask(
-                    ProposedTask(
-                        title = title,
-                        description = null,
-                        priority = priority,
-                        kind = TaskKind.Task,
-                        projectId = plan.request.projectId,
-                        parentTaskId = plan.request.parentTaskId,
-                        tagIds = plan.request.tagIds,
-                    ),
+                // The id of the item is the id the task *will* have, and the fingerprint of the
+                // item is read from it: an item that was built against another id would carry a
+                // fingerprint that does not describe it.
+                val id = TaskId.generate().value
+                ProposalBuilder.item(
+                    kind =
+                        ProposalItemKind.CreateTask(
+                            ProposedTask(
+                                title = title,
+                                description = null,
+                                priority = priority,
+                                kind = TaskKind.Task,
+                                projectId = plan.request.projectId,
+                                parentTaskId = plan.request.parentTaskId,
+                                tagIds = plan.request.tagIds,
+                            ),
+                        ),
+                    targetId = id,
                 )
             }
-        val ids = plan.titles.map { TaskId.generate().value }
-        val items =
-            proposalItems(kinds, ids.firstOrNull().orEmpty())
-                .mapIndexed { index, item -> item.copy(targetId = ids[index]) }
 
         val result =
             proposeChange(
@@ -304,7 +282,7 @@ internal class AdkTaskDecompositionWorkflow(
                 userId = run.userId,
                 clock = clock,
                 items = items,
-                targetId = plan.request.parentTaskId ?: ids.first(),
+                targetId = plan.request.parentTaskId ?: items.first().targetId,
             )
 
         val outcome =
@@ -316,11 +294,13 @@ internal class AdkTaskDecompositionWorkflow(
                         ?.id
                         ?.value
                         .orEmpty(),
-                proposedTaskCount = items.size,
+                // The count is the count of the sub-tasks the proposal holds. A proposal that
+                // was not stored holds nothing, and the count says so.
+                proposedTaskCount = if (result.isSuccess) items.size else 0,
                 planSource = TaskPlanSource.MODEL,
                 error =
                     result.exceptionOrNull()?.message
-                        ?: if (plan.dropped > 0) "Dropped ${plan.dropped} subtasks (cap $CAP)." else null,
+                        ?: droppedNote(plan),
             )
 
         // The commit point of the operation: the proposal is stored, and the result that says
@@ -333,35 +313,24 @@ internal class AdkTaskDecompositionWorkflow(
         return outcome
     }
 
+    /** What the operation says when the model named no sub-task. */
+    private fun emptyPlan(): TaskDecompositionOutcome =
+        TaskDecompositionOutcome(planSource = TaskPlanSource.EMPTY, error = EMPTY_PLAN)
+
     /** Why the priority of the request does not read, when it does not read. */
     private fun priorityError(plan: DecompositionPlan): String? =
         (TaskValue.readPriority(plan.request.priority) as? ReadResult.Rejected)?.reason
 
+    /** What the plan that was cut says about the cut. */
+    private fun droppedNote(plan: DecompositionPlan): String? =
+        plan.dropped
+            .takeIf { it > 0 }
+            ?.let { "Dropped $it subtasks (cap $CAP)." }
+
     /** The text of a message, which is where the request travels. */
     private fun textOf(content: Content): String = content.parts.joinToString("") { it.text.orEmpty() }
 
-    /**
-     * What one run of the graph produced, read by the graph's own run.
-     *
-     * @param userId the identity the run belongs to. It is picked once, when the run starts, and
-     *   it does not change while the run is in flight.
-     */
-    private class DecompositionRun(val userId: UserId) {
-        /** The result the terminal node produced. */
-        var outcome: TaskDecompositionOutcome? = null
-
-        /**
-         * The result the proposal creation committed.
-         *
-         * It is recorded the moment the proposal is stored, so that a run which fails after
-         * that does not lose the proposal the user already holds.
-         */
-        var committed: TaskDecompositionOutcome? = null
-    }
-
     private companion object {
-        val json = Json
-
         const val TAG = "TaskDecomposition"
 
         /** The name of the graph. A node path carries it, so it holds no `.`, `@` or `/`. */
@@ -376,29 +345,33 @@ internal class AdkTaskDecompositionWorkflow(
         const val NOTHING = "nothing_to_propose"
         const val REPORT = "report"
 
-        /** The route the branch that found something takes. */
-        const val FOUND_ROUTE = "found"
-
-        /** The route the branch that found nothing takes. It selects the default edge. */
-        const val EMPTY_ROUTE = "empty"
-
         /** What the operation says when the model named no sub-task. */
         const val EMPTY_PLAN = "The plan was empty, so there is nothing to propose."
     }
 }
 
 /**
- * What the plan step found.
+ * What one run of the graph produced, read by the graph's own run.
  *
- * The plan holds the request it answers and the sub-tasks it names. It is the app's own type,
- * so the edge between the two steps is checked on both sides.
+ * The state belongs to one run and to nothing else: two runs of the operation at the same time
+ * have two holders, and neither of them can see the other's.
+ *
+ * @param userId the identity the run belongs to. It is picked once, when the run starts, and it
+ *   does not change while the run is in flight.
  */
-@Serializable
-internal data class DecompositionPlan(
-    /** The request the plan answers. */
-    val request: TaskDecompositionRequest,
-    /** The sub-tasks the plan names. Empty when it names none. */
-    val titles: List<String>,
-    /** How many sub-tasks the plan named beyond the cap. */
-    val dropped: Int,
-)
+internal class DecompositionRun(val userId: UserId) {
+    /** The result the terminal node produced. */
+    var outcome: TaskDecompositionOutcome? = null
+
+    /**
+     * The result the proposal creation committed.
+     *
+     * It is recorded the moment the proposal is stored, so that a run which fails after that
+     * does not lose the proposal the user already holds.
+     *
+     * It is the run's own memory and nothing more: it keeps a node that runs twice from
+     * proposing twice. It is not an idempotency contract -- a replay after a restart is the
+     * repository's business, and the repository is where such a contract belongs.
+     */
+    var committed: TaskDecompositionOutcome? = null
+}

@@ -1,12 +1,18 @@
 ---
 title: 'A node of a workflow is bounded, and only the nodes that may safely be tried again are'
 date: 2026-12-28
-status: accepted
+status: superseded
+superseded-by: 2027-01-01-the-transport-retries-the-model-call-and-the-node-bounds-it
 tags: [ai, adk, kmp, workflow, reliability]
 issue: '#3897'
 ---
 
 # A node of a workflow is bounded, and only the nodes that may safely be tried again are
+
+> **Superseded** by
+> `2027-01-01-the-transport-retries-the-model-call-and-the-node-bounds-it.md`: the app's own
+> retry of a failed model call duplicated the retry the transport already makes, and the node
+> keeps the bound alone.
 
 ## Context
 

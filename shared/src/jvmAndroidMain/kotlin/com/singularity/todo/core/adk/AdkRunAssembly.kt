@@ -5,6 +5,7 @@ import com.google.adk.kt.agents.RunConfig
 import com.google.adk.kt.apps.App
 import com.google.adk.kt.events.Event
 import com.google.adk.kt.plugins.Plugin
+import com.google.adk.kt.runners.AbstractRunner
 import com.google.adk.kt.runners.InMemoryRunner
 import com.google.adk.kt.sessions.SessionKey
 import com.google.adk.kt.sessions.SessionService
@@ -72,14 +73,7 @@ internal open class AdkRunAssembly(
                     sessionService = serviceFor(request),
                     plugins = plugins,
                 )
-            emitAll(
-                runner.runAsync(
-                    userId = request.userId,
-                    sessionId = request.sessionId,
-                    newMessage = Content.fromText(Role.USER, request.message),
-                    runConfig = request.runConfig,
-                ),
-            )
+            emitAll(runner.run(request))
         }
 
     /**
@@ -99,15 +93,22 @@ internal open class AdkRunAssembly(
                     app = App(appName = AdkNames.APP, rootNode = root, plugins = plugins),
                     sessionService = serviceFor(request),
                 )
-            emitAll(
-                runner.runAsync(
-                    userId = request.userId,
-                    sessionId = request.sessionId,
-                    newMessage = Content.fromText(Role.USER, request.message),
-                    runConfig = request.runConfig,
-                ),
-            )
+            emitAll(runner.run(request))
         }
+
+    /**
+     * The run itself: whose it is, the message it starts with, and the bound it carries.
+     *
+     * Both roots are run the same way -- the same message, the same session, the same bound --
+     * and this is where that one way is written.
+     */
+    private fun AbstractRunner.run(request: AdkRunRequest): Flow<Event> =
+        runAsync(
+            userId = request.userId,
+            sessionId = request.sessionId,
+            newMessage = Content.fromText(Role.USER, request.message),
+            runConfig = request.runConfig,
+        )
 
     /**
      * The service the run's memory lives in.

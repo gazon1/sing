@@ -38,22 +38,25 @@ import kotlin.time.Duration.Companion.milliseconds
  * - the plan is proposed and nothing is created;
  * - the branch that found nothing proposes nothing;
  * - a failure of the model leaves nothing behind;
- * - a transient failure is tried again, and only a transient one is;
+ * - a failed model call is not tried again by the node: the retry of it is the transport's;
  * - a cancelled run is neither retried nor answered;
  * - a node that runs too long is stopped;
  * - the proposal is offered once, whatever the model did before it;
+ * - a proposal that was not stored is not counted as proposed;
  * - a run that fails after the proposal was created keeps the proposal;
  * - a cancelled run keeps the proposal it had already stored, and leaves none when it
  *   was stopped before the proposal was stored.
  * - a profile that is switched while the model answers does not move the proposal;
+ * - two runs at the same time do not share their state;
  * - a fatal error of the JVM is not answered as an empty plan.
  *
  * ## Why this lane is the JVM's
  *
- * The graph is the runtime's, and the runtime runs on the JVM and on Android alike. The claims
- * are about the runtime's own behaviour -- retrying, timing out, cancelling -- and running them
- * on a phone would run the same claims on a slower machine. The phone's part of the claim is
- * that the app builds and starts, which the Android build answers.
+ * The graph is the runtime's, and the runtime runs on the JVM and on Android alike. The tests
+ * drive the real runner and the real graph, so they are where the runtime's own behaviour -- the
+ * order of the nodes, the branch, the timeout, the cancellation -- is seen working; running
+ * them on a phone would run the same claims on a slower machine. The phone's part of the claim
+ * is that the app builds and starts, which the Android build answers.
  */
 @Tag("fast")
 class AdkTaskDecompositionWorkflowTest {
@@ -196,23 +199,7 @@ class AdkTaskDecompositionWorkflowTest {
         }
 
     @Test
-    fun `a transient failure is tried again and the second attempt answers`() =
-        runTest {
-            val completion =
-                ScriptedCompletion(
-                    failure = LlmFailure(LlmFailure.Kind.NETWORK, message = "the endpoint is unreachable"),
-                    failures = 1,
-                )
-
-            val outcome = world.workflow(completion).decompose(world.request())
-
-            assertEquals(2, completion.calls.get(), "the node was tried twice: once, and once more")
-            assertTrue(outcome.proposalCreated, "the second attempt answered: ${outcome.error}")
-            assertEquals(2, outcome.proposedTaskCount, "the plan holds two sub-tasks")
-        }
-
-    @Test
-    fun `a transient failure that never stops ends the run within the attempts it is allowed`() =
+    fun `a failed model call is not tried again by the node`() =
         runTest {
             val completion =
                 ScriptedCompletion(
@@ -222,7 +209,11 @@ class AdkTaskDecompositionWorkflowTest {
 
             val outcome = world.workflow(completion).decompose(world.request())
 
-            assertEquals(2, completion.calls.get(), "the node was tried twice and not once more")
+            assertEquals(
+                1,
+                completion.calls.get(),
+                "the node asked once: the retry of a failed call is the transport's",
+            )
             assertFalse(outcome.proposalCreated, "no proposal was made: ${outcome.error}")
             assertEquals(TaskPlanSource.EMPTY, outcome.planSource, "there was no plan")
             assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
@@ -247,14 +238,12 @@ class AdkTaskDecompositionWorkflowTest {
         runTest {
             val completion = ScriptedCompletion(wait = true)
             val policies =
-                NodePolicies.Default.copy(
-                    model = NodePolicies.Default.model.copy(timeout = 300.milliseconds),
-                )
+                NodePolicies.Default.copy(model = 300.milliseconds)
 
             val outcome = world.workflow(completion, policies).decompose(world.request())
 
             assertFalse(outcome.proposalCreated, "a node that ran out of time proposes nothing")
-            assertEquals(2, completion.calls.get(), "the timed-out attempt was tried once more, and no more")
+            assertEquals(1, completion.calls.get(), "the timed-out attempt was not tried again")
             assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
         }
 
@@ -300,6 +289,38 @@ class AdkTaskDecompositionWorkflowTest {
             assertEquals("the store is closed", outcome.error, "the tool says why")
             assertTrue(storedProposals().isEmpty(), "no proposal is in the store: ${storedProposals()}")
             assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
+        }
+
+    @Test
+    fun `a proposal that was not stored is not counted as proposed`() =
+        runTest {
+            proposals.beforeSave = { error("the store is closed") }
+
+            val outcome = world.workflow().decompose(world.request())
+
+            assertFalse(outcome.proposalCreated, "the proposal was not stored")
+            assertEquals(0, outcome.proposedTaskCount, "there is no proposal, so there is nothing to propose")
+            assertEquals("the store is closed", outcome.error, "the tool says why")
+        }
+
+    @Test
+    fun `the propose node does not propose twice in one run`() =
+        runTest {
+            val workflow = world.workflow()
+            val run = DecompositionRun(user)
+            val plan =
+                DecompositionPlan(
+                    request = world.request(),
+                    titles = listOf("Buy milk", "Buy bread"),
+                    dropped = 0,
+                )
+
+            val first = workflow.proposeOnce(run, plan)
+            val second = workflow.proposeOnce(run, plan)
+
+            assertTrue(first.proposalCreated, "the proposal was stored: ${first.error}")
+            assertEquals(first, second, "the second attempt hands the stored result back")
+            assertEquals(1, storedProposals().size, "the store holds one proposal: ${storedProposals()}")
         }
 
     // ─── The commit of the proposal ───────────────────────────────────────────────────────
@@ -373,6 +394,32 @@ class AdkTaskDecompositionWorkflowTest {
 
             assertEquals(first.proposedTaskCount, second.proposedTaskCount, "the same plan both times")
             assertEquals(first.planSource, second.planSource, "the same source both times")
+        }
+
+    @Test
+    fun `two runs at the same time do not share their state`() =
+        runTest {
+            val release = CompletableDeferred<Unit>()
+            val firstCompletion = ScriptedCompletion(gate = release)
+            val secondCompletion = ScriptedCompletion(gate = release)
+
+            val first = async { world.workflow(firstCompletion).decompose(world.request()) }
+            val second = async { world.workflow(secondCompletion).decompose(world.request()) }
+            firstCompletion.started.await()
+            secondCompletion.started.await()
+            release.complete(Unit)
+
+            val outcomes = listOf(first.await(), second.await())
+
+            assertTrue(
+                outcomes.all { it.proposalCreated },
+                "both runs proposed: ${outcomes.map { it.error }}",
+            )
+            assertTrue(
+                outcomes.all { it.proposedTaskCount == 2 },
+                "each run counted its own sub-tasks: ${outcomes.map { it.proposedTaskCount }}",
+            )
+            assertEquals(2, storedProposals().size, "each run proposed its own: ${storedProposals()}")
         }
 
     // ─── Whose the run is ───────────────────────────────────────────────────────────────
