@@ -36,6 +36,27 @@ data class StoredPreviewImage(val id: String, val sizeBytes: Long)
  * file name — one that carries a separator, that steps out of the directory, that is
  * absolute — names nothing here: the storage refuses it rather than reaching a file
  * that belongs to somebody else. A refused id is never repaired into a valid one.
+ *
+ * ## One owner, one process
+ *
+ * The storage holds bytes and nothing else. It keeps no lock of its own, because the
+ * owner of the directory — the cache — is the one that serialises the operations
+ * which conflict with one another: a write, a delete and a listing of the same
+ * directory at the same time. Every operation that reaches these bytes goes through
+ * that owner.
+ *
+ * The model this rests on is **single-process ownership**: one process owns the
+ * directory and is the only writer in it. There is no cross-process lock, no lock
+ * file and no platform-specific file locking in this port, and nothing here claims
+ * to be safe against a second process writing into the same directory. Two processes
+ * over one directory are not supported — that is a stated limit, not an oversight.
+ *
+ * What makes the single-process model safe is not a lock but the order of the steps:
+ * the file is written whole, the metadata that names it is published, and only then
+ * is the file it replaces deleted. A process that dies between those steps leaves an
+ * orphan file behind, and the orphan is found and removed by the reconciliation at
+ * the next start. The reconciliation is the recovery from an abrupt end; it is not a
+ * transaction spanning the metadata and the filesystem, and it does not make one.
  */
 interface PreviewImageStorage {
     /**

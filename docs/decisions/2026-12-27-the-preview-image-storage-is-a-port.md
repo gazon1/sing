@@ -73,6 +73,16 @@ files that an entry names are kept. A cleanup that fails is logged and does not
 evade the metadata: the text of a preview is worth more than its picture, and a failed
 delete must not cost the user the preview.
 
+**The picture an entry is waiting for is an address, not a file.** The bytes are
+written and published in one step, so there is no file on the disk that waits for a
+publication to name it, and nothing for the reconciler to tell apart from an orphan.
+A publication that is rolled back keeps the address — that is what lets the picture be
+fetched again — and a publication that succeeds takes it away.
+
+**A file whose name is not a usable id is not an image of the storage.** The storage
+can write, look up and delete only the ids it accepts, so a file it cannot name is
+neither an orphan to clean up nor bytes against the aggregate budget.
+
 The write is not atomic against a *reader*, and the decision does not claim it is:
 there is no cross-process lock and no transaction spanning DataStore and the
 filesystem. The supported model is single-process ownership, and it is stated rather

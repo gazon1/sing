@@ -52,6 +52,19 @@ import okio.Sink
  * before any file is touched: a metadata entry that was corrupted must not be able
  * to reach a file outside this directory. A refused id is never repaired into a
  * valid one — a repaired id would name somebody else's file.
+ *
+ * ## One owner, one process
+ *
+ * The storage takes no lock of its own, and it does not need one: the owner of the
+ * directory — the cache — serialises the operations that would conflict with one
+ * another, and every operation that reaches these bytes goes through it.
+ *
+ * The model that rests on is single-process ownership: one process owns the
+ * directory, and the owner is the only writer. There is no cross-process lock, no
+ * lock file and no platform-specific file locking here, and nothing in this class
+ * claims to be safe against a second process writing into the same directory. Two
+ * processes over one directory are not supported, and that is a stated limit rather
+ * than an oversight.
  */
 class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val directory: Path) : PreviewImageStorage {
     private val log: Logger = Logger.withTag("PreviewImageStorage")
@@ -249,7 +262,16 @@ class OkioPreviewImageStorage(private val fileSystem: FileSystem, private val di
             if (!metadata.isRegularFile) return@mapNotNull null
             val name = path.name
             if (!name.endsWith(SUFFIX)) return@mapNotNull null
-            StoredPreviewImage(id = name.removeSuffix(SUFFIX), sizeBytes = metadata.size ?: 0L)
+            val id = name.removeSuffix(SUFFIX)
+            // The listing answers the same question the other methods answer: is
+            // this one of my images? A file whose name is not an id cannot be
+            // written, deleted or looked up through this port, so it is not an
+            // image of this storage — it is a file that happens to sit in the
+            // directory. Listing it would hand the owner an id it can never
+            // delete, and bytes it can never reclaim: the reconciler would try
+            // to clean it on every start and fail every time.
+            if (!isImageIdName(id)) return@mapNotNull null
+            StoredPreviewImage(id = id, sizeBytes = metadata.size ?: 0L)
         }
     }
 

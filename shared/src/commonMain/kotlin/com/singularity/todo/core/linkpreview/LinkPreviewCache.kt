@@ -68,6 +68,31 @@ import kotlin.random.Random
  * yesterday's picture beside today's title, and a reader never sees a file change
  * under it.
  *
+ * ## The picture that is on its way
+ *
+ * An entry that names a picture it does not have yet is **pending**: the address of
+ * the picture is kept, and the bytes are fetched on the side. The pending picture is
+ * an address and not a file — the bytes are written and published in one step, so
+ * there is no half-written file waiting for a publication to name it, and no file on
+ * the disk that the reconciler has to tell apart from an orphan.
+ *
+ * The two ends of the step are different on purpose. A publication that succeeds
+ * takes the pending address away: the entry has its picture. A publication that is
+ * rolled back keeps it: the picture is still missing, and the address is what lets
+ * it be fetched again instead of being fetched again from the page.
+ *
+ * ## One owner, one process
+ *
+ * The files belong to this cache, and this cache is the only writer of them: every
+ * operation that touches a file — a write, a delete, a listing — happens under the
+ * lock below, so no two of them can decide about the same file at the same time.
+ * That is what keeps the ownership protocol true inside the process.
+ *
+ * It says nothing about a second process. There is no cross-process lock and none is
+ * claimed: the supported model is single-process ownership, and the reconciliation
+ * is what brings the files and the metadata back into agreement after a process
+ * died in the middle of the transition.
+ *
  * ## The disk budget
  *
  * The count bound alone is not a disk budget: five hundred entries of half a
@@ -451,6 +476,10 @@ class LinkPreviewCache(
             val evicted = mutableListOf<PreviewRecord>()
             dataStore.edit { prefs -> evicted += sweep(prefs, now) }
             evicted.forEach { it.imageId?.let { id -> deleteImage(id) } }
+            // An evicted entry takes its pending picture with it: the address of a
+            // picture nobody is going to fetch is an address that belongs to
+            // nobody. The write path drops it the same way.
+            evicted.forEach { pendingImages.remove(PreviewUrls.keyOf(it.url)) }
             // The budget is enforced here too: a cache that was closed while it was
             // over budget stays over budget until something is written, and the
             // startup sweep is the point where that is noticed.

@@ -179,4 +179,84 @@ class LinkPreviewCacheOnDiskTest {
 
         assertFalse(healthy.exists("img-0"), "the orphan goes once the disk can delete it")
     }
+
+    @Test
+    fun `a reconciliation that runs twice leaves the directory as it was`(
+        @TempDir dir: File,
+    ) = runTest {
+        val directory = tempDirectory(dir)
+        val store = MemoryPreferences()
+        val storage = storageIn(directory)
+        val cache = cache(store, storage)
+        val key = "https://example.com/a"
+        cache.put(preview(key, "https://example.com/a.png"))
+        assertNotNull(cache.putImage(key, "https://example.com/a.png", ByteArray(4)))
+        // The file a process that died between the write and the publication left.
+        FileSystem.SYSTEM.write(directory / "orphan.img") { writeUtf8("orphan") }
+
+        cache.reconcile()
+
+        val afterTheFirst = storage.list().map { it.id to it.sizeBytes }
+        assertEquals(listOf("img-0" to 4L), afterTheFirst, "the orphan goes and the live picture stays")
+
+        cache.reconcile()
+
+        assertEquals(
+            afterTheFirst,
+            storage.list().map { it.id to it.sizeBytes },
+            "the second reconciliation finds nothing to do",
+        )
+        assertNotNull(cache.imagePathOrNull(key), "the live entry keeps its picture")
+    }
+
+    @Test
+    fun `a file that is not an image is left alone by the reconciliation`(
+        @TempDir dir: File,
+    ) = runTest {
+        val directory = tempDirectory(dir)
+        val store = MemoryPreferences()
+        val storage = storageIn(directory)
+        val cache = cache(store, storage)
+        val key = "https://example.com/a"
+        cache.put(preview(key, "https://example.com/a.png"))
+        assertNotNull(cache.putImage(key, "https://example.com/a.png", ByteArray(4)))
+        // A file that is not an image: a temporary file of something else, or a
+        // leftover of a program that shared the directory.
+        FileSystem.SYSTEM.write(directory / "scratch.tmp") { writeUtf8("not an image") }
+
+        cache.reconcile()
+
+        assertTrue(
+            FileSystem.SYSTEM.exists(directory / "scratch.tmp"),
+            "a file that is not an image is not ours to delete",
+        )
+        assertEquals(
+            listOf("img-0"),
+            storage.list().map { it.id },
+            "the picture of the live entry is the only image the storage holds",
+        )
+    }
+
+    @Test
+    fun `a file whose name is not a usable id is not an image of the cache`(
+        @TempDir dir: File,
+    ) = runTest {
+        val directory = tempDirectory(dir)
+        val store = MemoryPreferences()
+        val storage = storageIn(directory)
+        // A file that carries the suffix but names nothing: the storage cannot
+        // write it, cannot look it up and cannot delete it through the port.
+        FileSystem.SYSTEM.write(directory / ".img") { writeUtf8("nameless") }
+
+        assertEquals(emptyList(), storage.list(), "a file that cannot be named is not an image of this storage")
+        assertFalse(storage.delete(""), "and it cannot be deleted through the port either")
+
+        val cache = cache(store, storage)
+        cache.reconcile()
+
+        assertTrue(
+            FileSystem.SYSTEM.exists(directory / ".img"),
+            "the file is not ours, so the sweep leaves it alone",
+        )
+    }
 }
