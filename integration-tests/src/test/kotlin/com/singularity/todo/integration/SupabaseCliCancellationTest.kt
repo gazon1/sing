@@ -48,19 +48,7 @@ class SupabaseCliCancellationTest {
     fun `an interrupted call leaves no process behind`() {
         val cliPidFile = tempDir.resolve("cli.pid")
         val childPidFile = tempDir.resolve("child.pid")
-        val script = tempDir.resolve("cancellable-cli.sh")
-        script.writeText(
-            """
-            #!/bin/sh
-            printf '%s\n' "${'$'}*" >&2
-            sleep 300 &
-            echo ${'$'}! > '$childPidFile'
-            echo ${'$'}${'$'} > '$cliPidFile'
-            sleep 300
-            """.trimIndent() + "\n",
-        )
-        script.toFile().setExecutable(true)
-
+        val script = scriptWithChild(cliPidFile, childPidFile)
         val cli = SupabaseCli(script, timeout = Duration.ofMinutes(5))
         val databaseUrl = "postgresql://nobody:fixture%40password@localhost:1/none"
         val thrown = CopyOnWriteArrayList<Throwable>()
@@ -176,6 +164,25 @@ class SupabaseCliCancellationTest {
             }
             assertFalse(caller.isAlive, "the test left the CLI caller running")
         }
+    }
+
+    private fun scriptWithChild(
+        cliPidFile: Path,
+        childPidFile: Path,
+    ): Path {
+        val script = tempDir.resolve("cancellable-cli.sh")
+        script.writeText(
+            """
+            #!/bin/sh
+            printf '%s\n' "${'$'}*" >&2
+            sleep 300 &
+            echo ${'$'}! > '$childPidFile'
+            echo ${'$'}${'$'} > '$cliPidFile'
+            sleep 300
+            """.trimIndent() + "\n",
+        )
+        script.toFile().setExecutable(true)
+        return script
     }
 
     private fun waitingScript(
