@@ -208,8 +208,12 @@
 # tests across 28 classes with zero skips.
 # https://github.com/gazon1/sing/actions/runs/52410768862
 #
+# The account-incarnation fencing case brings the API 36 run to 88 tests
+# across 28 classes with zero skips.
+# https://github.com/gazon1/sing/actions/runs/53292607494
+#
 # GENERATED:BEGIN — rewritten by --update-floor; do not hand-edit
 classes 28
-tests 87
+tests 88
 skipped 0
 # GENERATED:END
