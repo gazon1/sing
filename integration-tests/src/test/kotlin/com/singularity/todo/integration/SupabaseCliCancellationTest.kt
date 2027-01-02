@@ -9,6 +9,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.time.Duration
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -79,7 +80,10 @@ class SupabaseCliCancellationTest {
         // interruption of a call that has not started yet proves nothing.
         val (cliPid, childPid) =
             try {
-                awaitPid(cliPidFile) to awaitPid(childPidFile)
+                val leader = awaitPid(cliPidFile)
+                val child = awaitPid(childPidFile)
+                awaitLeaderWait(caller, thrown)
+                leader to child
             } finally {
                 caller.interrupt()
                 caller.join(CALLER_GRACE_MILLIS)
@@ -91,7 +95,7 @@ class SupabaseCliCancellationTest {
         )
         assertTrue(
             thrown.singleOrNull() is InterruptedException,
-            "the interruption was lost — the call ended with ${thrown.singleOrNull()}",
+            "the interruption was lost — the call ended with ${thrown.singleOrNull()?.stackTraceToString()}",
         )
         assertEquals(
             listOf(true),
@@ -188,6 +192,24 @@ class SupabaseCliCancellationTest {
         )
         script.toFile().setExecutable(true)
         return script
+    }
+
+    private fun awaitLeaderWait(
+        caller: Thread,
+        thrown: List<Throwable>,
+    ) {
+        val deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos()
+        while (caller.isAlive && System.nanoTime() < deadline) {
+            // The child writes its PID before the launcher has finished checking its session.
+            val waiting =
+                caller.stackTrace.any {
+                    it.className == CompletableFuture::class.java.name && it.methodName == "get"
+                }
+            if (waiting) return
+            Thread.sleep(20)
+        }
+        val diagnostic = thrown.singleOrNull()?.stackTraceToString().orEmpty()
+        error("the CLI caller never waited for the live child\n$diagnostic")
     }
 
     /** Waits for a complete PID, and fails the test when it is never written. */
