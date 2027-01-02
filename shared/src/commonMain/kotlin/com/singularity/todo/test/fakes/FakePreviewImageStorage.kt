@@ -33,6 +33,15 @@ class FakePreviewImageStorage : PreviewImageStorage {
      */
     var writeGate: CompletableDeferred<Unit>? = null
 
+    /**
+     * When set, it is called once a write has stored its bytes.
+     *
+     * This is how a write that is over and a caller that has not heard about it
+     * yet are modelled: the file is on the disk and something happens to the
+     * caller before the cache can name the file in its metadata.
+     */
+    var onWrite: (() -> Unit)? = null
+
     /** The files whose delete is refused, whoever asks. */
     val deleteFailsFor = mutableSetOf<String>()
 
@@ -47,6 +56,7 @@ class FakePreviewImageStorage : PreviewImageStorage {
         writeGate?.await()
         if (imageId in files) return false
         files[imageId] = bytes
+        onWrite?.invoke()
         return true
     }
 

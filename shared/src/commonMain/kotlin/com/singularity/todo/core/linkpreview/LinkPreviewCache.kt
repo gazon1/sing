@@ -16,11 +16,13 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okio.ByteString
 import okio.ByteString.Companion.encodeUtf8
+import kotlin.coroutines.CoroutineContext
 import kotlin.random.Random
 
 /**
@@ -94,7 +96,7 @@ import kotlin.random.Random
  * @param maxImageBytes how many bytes the pictures may take together. The default is
  *   the budget the app runs with; a test may set another one.
  */
-@Suppress("TooManyFunctions") // 23 functions: one cache, three policies, one entry
+@Suppress("TooManyFunctions") // 24 functions: one cache, three policies, one entry
 class LinkPreviewCache(
     private val dataStore: DataStore<Preferences>,
     private val images: PreviewImageStorage,
@@ -265,6 +267,13 @@ class LinkPreviewCache(
      * finds the entry gone publishes nothing and deletes what it wrote, so an
      * eviction that lands while a picture is in flight leaves neither an orphan nor
      * a picture a live entry lost.
+     *
+     * The transition is finished even when the caller is cancelled. A cancellation
+     * that arrives before the publication leaves the entry as it was and takes the
+     * new file away again; one that arrives after it leaves the metadata and the
+     * disk in agreement. Either way the caller hears about the cancellation: a
+     * cancelled coroutine that was told the picture was published is a caller that
+     * goes on to use a picture that was never published.
      */
     internal suspend fun putImage(
         key: String,
@@ -280,8 +289,59 @@ class LinkPreviewCache(
             if (record.imageUrl != expected) return@withLock null
             val imageId = newImageId()
             if (!images.write(imageId, bytes)) return@withLock null
-            var published = false
-            var replaced: String? = null
+            // The file is on the disk. From here on the transition has to end in
+            // one of two states: published and owned by the entry, or deleted and
+            // owned by nobody. A cancellation in between must not leave it in a
+            // third one — a file that nobody points at and nobody cleans up until
+            // the next start of the app.
+            val publication =
+                withContext(NonCancellable) {
+                    publishImage(key, expected, imageId, record.imageId, caller)
+                }
+            // The transition is over. A caller that was cancelled hears about it.
+            caller.ensureActive()
+            publication
+        }
+
+    /**
+     * Finishes the ownership transition of a picture that is already on the disk.
+     *
+     * It runs where a cancellation cannot interrupt it: the file is written, and
+     * from here the transition has to end in a state the metadata and the disk
+     * agree on. The caller is told about a cancellation afterwards, so the picture
+     * is published and the coroutine is cancelled at the same time — which is what
+     * the caller has to hear, because the caller may go on to use the picture.
+     *
+     * The store's own failure is not caught here: it belongs to the caller, and a
+     * caller that never learned the result must not be told that everything went
+     * well. What is caught is the state the transition ends in, and that is the
+     * same whether the store answered or not — the bookkeeping runs in a `finally`
+     * for that reason.
+     *
+     * @param previousImageId the picture the entry held before this one, so the file
+     *   it names can go even when the store committed the change and failed before
+     *   the caller learned of it.
+     * @param caller the context of the caller, whose cancellation decides whether the
+     *   publication may happen at all.
+     */
+    private suspend fun publishImage(
+        key: String,
+        expected: String,
+        imageId: String,
+        previousImageId: String?,
+        caller: CoroutineContext,
+    ): String? {
+        // A caller that was cancelled before the publication leaves the entry as it
+        // was: the bytes it wrote belong to nobody, so they go. The deletion runs
+        // where a cancellation cannot interrupt it — the file must not survive the
+        // cancellation that abandoned it.
+        if (!caller.isActive) {
+            deleteImage(imageId)
+            caller.ensureActive()
+        }
+        var published = false
+        var replaced: String? = null
+        try {
             dataStore.edit { prefs ->
                 val current = prefs[codec.entryKey(key)]?.let(codec::decode)
                 if (current != null && current.imageUrl == expected) {
@@ -290,20 +350,34 @@ class LinkPreviewCache(
                     published = true
                 }
             }
-            if (!published) {
+        } finally {
+            // The transition ends here, whether the store answered or not. A store
+            // that committed the change and failed afterwards leaves a record that
+            // names the new picture: the file is owned then, and the picture the
+            // entry gave up has to go. A store that failed before the change was
+            // applied leaves a file nobody owns, and it goes too.
+            if (!published && recordOf(key)?.imageId == imageId) {
+                // The store committed the change and the caller never learned of
+                // it: the entry shows this picture now, so the transition is
+                // finished as if the publication had been read.
+                published = true
+                replaced = replaced ?: previousImageId
+            }
+            if (published) {
+                pendingImages.remove(key)
+                latestImageVersion += 1
+                imageVersions.value += key to latestImageVersion
+                // The old picture goes only now that the metadata points elsewhere.
+                replaced?.takeIf { it != imageId }?.let { deleteImage(it) }
+                enforceImageBudget()
+            } else {
                 // The entry is gone or names another picture: these bytes belong to
                 // nobody, and a file nobody owns is an orphan.
                 deleteImage(imageId)
-                return@withLock null
             }
-            pendingImages.remove(key)
-            latestImageVersion += 1
-            imageVersions.value += key to latestImageVersion
-            // The old picture goes only now that the metadata points elsewhere.
-            replaced?.takeIf { it != imageId }?.let { deleteImage(it) }
-            enforceImageBudget()
-            images.pathOf(imageId)
         }
+        return if (published) images.pathOf(imageId) else null
+    }
 
     /** The local image for [key], or null when none was stored. */
     suspend fun imagePathOrNull(key: String): String? =
