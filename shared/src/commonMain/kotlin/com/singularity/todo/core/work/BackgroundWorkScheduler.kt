@@ -19,10 +19,19 @@ import kotlin.time.Duration
  *
  * ## Platform behaviour is deliberately not symmetric
  *
- * Android runs work through WorkManager and it survives process death. The JVM
- * implementation runs it in-process, so **work does not survive the app exiting** and a job
- * missed while the app was closed is not replayed. Jobs that must not be missed have to
- * re-arm themselves on start; `RescheduleRemindersJob` is the pattern.
+ * Android runs work through WorkManager, which the operating system owns: the work
+ * survives process death, and the system wakes the process up to do it.
+ *
+ * The desktop runs work through a durable backend of its own — the published Room-backed
+ * KMP WorkManager backend, over the application's own database — so the *schedule* is
+ * persisted and **survives a restart of the application**. What the desktop does not have
+ * is an operating system behind it: there is no mechanism that wakes a closed application
+ * up, so the work runs in the application process. A boundary that passed while the
+ * application was closed is **not run at the moment it passed**: the chain stays armed,
+ * and the registration that was due is caught up by **one** late run when the application
+ * runs again — not once per missed boundary, and the successor of that run is the next
+ * boundary after it. Jobs that must not be missed have to re-arm themselves on start;
+ * `RescheduleRemindersJob` is the pattern.
  *
  * Callers should not depend on the difference. Schedule by intent and let each platform do
  * what it can.
@@ -78,13 +87,33 @@ interface BackgroundWorkScheduler {
  *
  * Every scheduler logs the outcome it receives, which is what keeps this type from
  * becoming a sealed hierarchy with no reader.
+ *
+ * ## Two kinds of failure, because the scheduler can do two different things about them
+ *
+ * [Failed] is a failure the scheduler may retry: the work is intact and the same attempt
+ * may succeed later — the network was down, the database was momentarily locked. The
+ * platform's own retry policy decides how often that happens and when it gives up.
+ *
+ * [FailedPermanently] is a failure a retry cannot fix: the credentials were rejected, the
+ * configuration is wrong, the request itself was refused. Retrying it spends the user's
+ * battery to arrive at the same answer, so it is terminal — the work item ends, and the
+ * reason is reported.
+ *
+ * The distinction was missing, and the two backends disagreed about the consequence:
+ * Android's worker retried *every* failure (including a rejected password, four times),
+ * while the desktop scheduler only logged it. A job that knows the difference says so
+ * here, once, and each platform maps it onto its own retry mechanism.
  */
 sealed interface JobOutcome {
     data object Success : JobOutcome
 
     data class Skipped(val reason: String) : JobOutcome
 
+    /** A failure the scheduler may retry under its own policy. */
     data class Failed(val error: Throwable) : JobOutcome
+
+    /** A failure a retry cannot fix. Terminal: the work item ends here. */
+    data class FailedPermanently(val error: Throwable) : JobOutcome
 }
 
 /**

@@ -236,6 +236,15 @@ wire = "7.2.2"
 # reach the same database the HTTP calls reach.
 postgresql = "42.7.7"
 
+# KMP WorkManager — the published Room-backed durable JVM backend.
+#
+# v4.2.1 is the release that carries the Room scheduler engine as the durable
+# backend and the fix that lets JitPack build it; it is the version the JVM
+# side of this app integrates against. The version string carries the `v`
+# because that is the name JitPack published the artifacts under — the files
+# in the repository are `kmpworkmanager-jvm-durable-v4.2.1.jar`.
+kmpworkmanager-version = "v4.2.1"
+
 [libraries]
 # Kotlin / Build
 jvm-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
@@ -304,6 +313,8 @@ compose-components-resources = { module = "org.jetbrains.compose.components:comp
 androidx-room3-runtime = { module = "androidx.room3:room3-runtime", version.ref = "room" }
 androidx-room3-compiler = { module = "androidx.room3:room3-compiler", version.ref = "room" }
 androidx-room3-testing = { module = "androidx.room3:room3-testing", version.ref = "room" }
+# KMP WorkManager — the published Room-backed durable JVM backend.
+kmpworkmanager-jvm-durable = { module = "com.github.gazon1.kmpworkmanager:kmpworkmanager-jvm-durable", version.ref = "kmpworkmanager-version" }
 androidx-sqlite = { module = "androidx.sqlite:sqlite", version.ref = "sqlite" }
 androidx-sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.ref = "sqlite" }
 

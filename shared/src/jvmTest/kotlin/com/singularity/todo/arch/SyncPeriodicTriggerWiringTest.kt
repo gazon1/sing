@@ -87,14 +87,31 @@ class SyncPeriodicTriggerWiringTest {
     }
 
     @Test
-    fun `the JVM binds the delay loop and Android binds WorkManager`() {
+    fun `the JVM binds the app's own scheduler and Android binds WorkManager`() {
         assertTrue(
-            read(jvmPlatformModule).contains("DelayLoopSyncPeriodicTrigger"),
-            "the JVM has no background job scheduler and must use the delay loop",
+            read(jvmPlatformModule).contains("JvmSyncPeriodicTrigger"),
+            "the JVM must drive periodic sync through the app's own background work scheduler",
         )
         assertTrue(
             read(androidPlatformModule).contains("AndroidSyncPeriodicTrigger"),
             "Android must drive periodic sync through WorkManager",
+        )
+    }
+
+    @Test
+    fun `the JVM no longer drives periodic sync with the delay loop`() {
+        // The delay loop is not gone — the Google calendar sync still uses it — but it is
+        // no longer the JVM's *sync* driver: the periodic sync is a background job now,
+        // armed in the durable scheduler, so it survives a restart of the application.
+        //
+        // The source is stripped of comments first, because the module explains this
+        // change in prose, and a gate that matches the prose is a gate that cannot be
+        // satisfied without deleting the explanation.
+        val code = stripCommentsAndStrings(read(jvmPlatformModule))
+        assertTrue(
+            !code.contains("DelayLoopSyncPeriodicTrigger"),
+            "the JVM's periodic sync must run through the background work scheduler, " +
+                "not through a delay loop that exists only while the process lives",
         )
     }
 
@@ -136,9 +153,9 @@ class SyncPeriodicTriggerWiringTest {
     }
 
     @Test
-    fun `the delay loop is a real implementation of the seam`() {
+    fun `both drivers are real implementations of the seam`() {
         // Cheap, but it is the assertion that the interface is not decorative: a
-        // future rename that leaves the JVM binding dangling fails here.
+        // future rename that leaves a binding dangling fails here.
         assertTrue(
             SyncPeriodicTrigger::class.java.isAssignableFrom(DelayLoopSyncPeriodicTrigger::class.java),
             "DelayLoopSyncPeriodicTrigger must implement SyncPeriodicTrigger",

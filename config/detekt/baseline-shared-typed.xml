@@ -864,7 +864,6 @@
     <ID>UseCheckOrError:FakeRemoteConfigCacheDao.kt:FakeRemoteConfigCacheDao$throw IllegalStateException("cache unavailable")</ID>
     <ID>UseCheckOrError:FakeTaskSeriesMutations.kt:FakeTaskSeriesMutations$throw IllegalStateException( "Task ${taskId.value} is already in a series: ${held.value}", )</ID>
     <ID>UseCheckOrError:GoogleEventJson.kt:throw IllegalStateException("Google returned an event with no id; it cannot be addressed")</ID>
-    <ID>UseCheckOrError:JvmBackgroundWorkSchedulerTest.kt:JvmBackgroundWorkSchedulerTest$throw IllegalStateException("boom $attempt")</ID>
     <ID>UseCheckOrError:JvmReminderRearmTest.kt:JvmReminderRearmTest.RecordingScheduler$throw IllegalStateException("systemd-run exited 1 for ${reminder.id.value}")</ID>
     <ID>UseCheckOrError:JvmReminderScheduler.kt:JvmReminderScheduler$throw IllegalStateException( "systemd-run exited $exit arming unit '$unit'. The reminder was NOT " + "scheduled. Check that a systemd user session is available " + "(`systemctl --user is-system-running`).", )</ID>
     <ID>UseCheckOrError:JvmSecureStorage.kt:JvmSecureStorage$throw IllegalStateException("could not persist fallback AES key")</ID>
