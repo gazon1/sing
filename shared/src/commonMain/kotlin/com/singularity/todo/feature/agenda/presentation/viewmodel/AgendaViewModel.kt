@@ -23,6 +23,7 @@ import com.singularity.todo.feature.agenda.domain.model.AgendaIntent
 import com.singularity.todo.feature.agenda.domain.model.AgendaUiEvent
 import com.singularity.todo.feature.agenda.presentation.state.AgendaUiState
 import com.singularity.todo.feature.tasks.domain.logic.Blocking
+import com.singularity.todo.feature.tasks.domain.logic.TaskShareText
 import com.singularity.todo.feature.tasks.domain.model.BlockedBulkCloseRequest
 import com.singularity.todo.feature.tasks.domain.model.BlockedCloseRequest
 import com.singularity.todo.feature.tasks.domain.model.Task
@@ -36,6 +37,7 @@ import com.singularity.todo.feature.tasks.domain.usecase.BlockedTasksException
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableSet
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -473,6 +475,12 @@ class AgendaViewModel(
             is AgendaIntent.TaskExpandClicked -> {
                 with(intent) {
                     scope.launch { emit(AgendaUiEvent.ExpandTask(taskId)) }
+                }
+            }
+
+            is AgendaIntent.TaskShareClicked -> {
+                with(intent) {
+                    scope.launch { handleTaskShare(taskId) }
                 }
             }
 
@@ -930,6 +938,35 @@ class AgendaViewModel(
         emit(AgendaUiEvent.ShowError(message))
     }
 
+    /**
+     * Hands the task's own text to the platform's share.
+     *
+     * The text is read from the task, not from the row on the screen: the row carries
+     * a title and little else, and a share built from it would leave the description
+     * behind — the very text the user wrote.
+     *
+     * What came back is reported as it is. The app knows the platform took the text;
+     * it does not know that any receiving app ever delivered it, so it does not say so.
+     */
+    @Suppress("TooGenericExceptionCaught") // any failure of the repository is a share that did not happen
+    private suspend fun handleTaskShare(taskId: TaskId) {
+        val task =
+            try {
+                deps.taskRepo.get(taskId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                report(failure, SHARE_FAILED, "Could not share the task")
+                return
+            }
+        if (task == null) {
+            emit(AgendaUiEvent.ShowError("The task is no longer there"))
+            return
+        }
+        val outcome = deps.sharePort.shareText(task.title, TaskShareText.of(task))
+        emit(AgendaUiEvent.ShareFinished(outcome))
+    }
+
     private fun findTaskTitle(taskId: TaskId): String {
         val loaded = currentState as? AgendaUiState.Loaded ?: return "Task"
         for (section in loaded.sections) {
@@ -1035,6 +1072,7 @@ class AgendaViewModel(
         private const val RESTORE_FAILED = "agenda.restore_failed"
         private const val BULK_MERGE_FAILED = "agenda.bulk_merge_failed"
         private const val BULK_COMPLETE_FAILED = "agenda.bulk_complete_failed"
+        private const val SHARE_FAILED = "agenda.share_failed"
     }
 }
 

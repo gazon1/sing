@@ -22,6 +22,7 @@ import com.singularity.todo.core.ui.components.BlockedBulkCompletionDialog
 import com.singularity.todo.core.ui.components.BlockedCompletionDialog
 import com.singularity.todo.core.ui.components.CollectEvents
 import com.singularity.todo.core.ui.components.TaggedSnackbarHost
+import com.singularity.todo.core.ui.components.shareOutcomeMessage
 import com.singularity.todo.core.ui.components.sheet.MultiDatePickerSheet
 import com.singularity.todo.core.ui.onboarding.SpotlightContent
 import com.singularity.todo.core.ui.onboarding.SpotlightOverlay
@@ -41,6 +42,7 @@ import com.singularity.todo.feature.tasks.presentation.model.TaskUi
 import kotlinx.collections.immutable.persistentSetOf
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.ResourceEnvironment
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -97,6 +99,7 @@ fun AgendaScreen(
     val seedStore: SavedAgendaSeedStore = koinInject()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
+    val environment = rememberAppResourceEnvironment()
 
     val greeting = rememberGreetingText((state as? AgendaUiState.Loaded)?.greeting)
 
@@ -117,6 +120,7 @@ fun AgendaScreen(
             navigator = navigator,
             snackbarHostState = snackbarHostState,
             scope = scope,
+            environment = environment,
         )
     }
 
@@ -239,6 +243,7 @@ private fun handleAgendaEvent(
     navigator: AgendaNavigator,
     snackbarHostState: SnackbarHostState,
     scope: CoroutineScope,
+    environment: ResourceEnvironment,
 ) {
     when (event) {
         is AgendaUiEvent.NavigateToTask -> {
@@ -266,6 +271,18 @@ private fun handleAgendaEvent(
         is AgendaUiEvent.ShowError -> {
             scope.launch {
                 snackbarHostState.showSnackbar(event.message, duration = SnackbarDuration.Short)
+            }
+        }
+
+        is AgendaUiEvent.ShareFinished -> {
+            // The outcome is reported as it is: the platform took the text, and the
+            // words say that much — not that a receiving app delivered it, which
+            // this process cannot know.
+            scope.launch {
+                snackbarHostState.showSnackbar(
+                    message = shareOutcomeMessage(environment, event.outcome),
+                    duration = SnackbarDuration.Short,
+                )
             }
         }
 

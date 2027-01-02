@@ -13,6 +13,7 @@ import com.singularity.todo.core.files.FileSource
 import com.singularity.todo.core.files.FileSourceFactory
 import com.singularity.todo.core.files.FileStat
 import com.singularity.todo.core.files.FileSystem
+import com.singularity.todo.core.files.ShareOutcome
 import com.singularity.todo.core.files.SharePort
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.notifications.Notifier
@@ -159,9 +160,9 @@ class InertSharePort : SharePort {
     override fun shareText(
         title: String,
         text: String,
-    ): Boolean {
+    ): ShareOutcome {
         shared += title to text
-        return true
+        return ShareOutcome.Shared
     }
 }
 

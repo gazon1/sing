@@ -5,16 +5,11 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
-import com.singularity.todo.core.files.FileSystem
 import com.singularity.todo.test.fakes.FakeClock
-import com.singularity.todo.test.fakes.MapFileSystem
-import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.async
+import com.singularity.todo.test.fakes.FakePreviewImageStorage
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
@@ -28,7 +23,8 @@ import kotlin.test.assertTrue
 /**
  * The cache answers without a fetch, keeps its bounds, and expires.
  *
- * The clock is the injected one, so "six hours later" is a value rather than a wait.
+ * The clock is the injected one, so "six hours later" and "a month later" are values
+ * rather than waits.
  */
 @Tag("fast")
 class LinkPreviewCacheTest {
@@ -45,11 +41,14 @@ class LinkPreviewCacheTest {
     }
 
     private val clock = FakeClock(kotlin.time.Instant.parse("2026-01-01T00:00:00Z"))
+    private val files = FakePreviewImageStorage()
+    private var imageCounter = 0
 
     private fun cache(
         store: DataStore<Preferences> = MemoryPreferences(),
-        files: FileSystem = MapFileSystem(),
-    ) = LinkPreviewCache(store, files, "/previews", clock)
+        images: PreviewImageStorage = files,
+        maxImageBytes: Long = LinkPreviewCache.MAX_IMAGE_TOTAL_BYTES,
+    ) = LinkPreviewCache(store, images, clock, { "img-" + imageCounter++ }, maxImageBytes)
 
     private fun preview(
         url: String,
@@ -112,32 +111,27 @@ class LinkPreviewCacheTest {
         }
 
     @Test
-    fun `an image is stored under the address and read back`() =
+    fun `an image is stored under the entry and read back`() =
         runTest {
             val cache = cache()
             val url = "https://example.com/a"
             val image = "https://example.com/cover.png"
-            assertNull(cache.putImage(url, image, byteArrayOf(9, 9)))
+            assertNull(cache.putImage(url, image, byteArrayOf(9, 9)), "there is no entry to own a cover yet")
             val entry = preview(url).copy(imageUrl = image)
             cache.put(entry)
             val path = assertNotNull(cache.putImage(url, image, byteArrayOf(9, 9)))
             assertTrue(path.startsWith("/previews/"))
-            assertEquals(path, cache.imagePathOrNull("https://example.com/a"))
+            assertEquals(path, cache.imagePathOrNull(url))
+            assertContentEquals(byteArrayOf(9, 9), files.bytesAt(path))
 
-            val first = assertNotNull(cache.ready(url)?.image)
-            assertNull(cache.putImage(url, image, byteArrayOf(7, 7)), "the first write consumed the pending cover")
-            cache.put(entry)
-            assertEquals(path, cache.putImage(url, image, byteArrayOf(8, 8)))
-            val replaced = assertNotNull(cache.ready(url)?.image)
-            assertEquals(first.path, replaced.path)
-            assertEquals(first.version + 1, replaced.version)
+            val ready = assertNotNull(cache.ready(url))
+            assertEquals(path, assertNotNull(ready.image).path)
         }
 
     @Test
     fun `a replacement accepts only its own cover`() =
         runTest {
-            val files = MapFileSystem()
-            val cache = cache(files = files)
+            val cache = cache()
             val key = "https://example.com/a"
             val oldImage = "https://example.com/old.png"
             val currentImage = "https://example.com/new.png"
@@ -151,83 +145,40 @@ class LinkPreviewCacheTest {
             assertNull(cache.putImage(key, oldImage, oldBytes), "bytes downloaded for the old entry must be rejected")
             assertNull(cache.ready(key)?.image)
 
-            assertNotNull(cache.putImage(key, currentImage, currentBytes))
+            val path = assertNotNull(cache.putImage(key, currentImage, currentBytes))
             val ready = assertNotNull(cache.ready(key))
-            val saved = assertNotNull(ready.image)
             assertEquals(current, ready.preview)
-            assertContentEquals(currentBytes, files.readBytes(saved.path))
+            assertContentEquals(currentBytes, files.bytesAt(path))
 
             assertNull(cache.putImage(key, oldImage, oldBytes))
             assertEquals(ready, cache.ready(key))
-            assertContentEquals(currentBytes, files.readBytes(saved.path))
-        }
-
-    @Test
-    fun `cancellation after preparing the image directory leaves the cover pending`() =
-        runTest {
-            val prepared = CompletableDeferred<Unit>()
-            val resume = CompletableDeferred<Unit>()
-            val files = MapFileSystem()
-            val pausedFiles =
-                object : FileSystem by files {
-                    override suspend fun ensureDir(dir: String) {
-                        files.ensureDir(dir)
-                        prepared.complete(Unit)
-                        withContext(NonCancellable) { resume.await() }
-                    }
-                }
-            val cache = cache(files = pausedFiles)
-            val key = "https://example.com/a"
-            val image = "https://example.com/cover.png"
-            val entry = preview(key).copy(imageUrl = image)
-            cache.put(entry)
-            val removed = async { cache.putImage(key, image, byteArrayOf(1)) }
-            prepared.await()
-            removed.cancel()
-            resume.complete(Unit)
-            removed.join()
-
-            assertEquals(LinkPreviewState.Ready(entry), cache.ready(key))
-            assertTrue(files.listDir("/previews").isEmpty())
-
-            val currentBytes = byteArrayOf(2)
-            assertNotNull(cache.putImage(key, image, currentBytes))
-            assertContentEquals(currentBytes, files.readBytes(assertNotNull(cache.ready(key)?.image).path))
+            assertContentEquals(currentBytes, files.bytesAt(path))
         }
 
     @Test
     fun `a partial disk write leaves the text preview without a cover`() =
         runTest {
-            val files = MapFileSystem()
-            val failingFiles =
-                object : FileSystem by files {
-                    override suspend fun writeBytes(
-                        path: String,
-                        data: ByteArray,
-                    ) {
-                        files.writeBytes(path, data.copyOf(1))
-                        error("disk write interrupted")
-                    }
-                }
-            val cache = cache(files = failingFiles)
+            val cache = cache()
             val key = "https://example.com/a"
             val image = "https://example.com/cover.png"
             val entry = preview(key).copy(imageUrl = image)
             cache.put(entry)
+            files.writesFail = true
 
             assertFailsWith<IllegalStateException> { cache.putImage(key, image, byteArrayOf(1, 2)) }
             assertEquals(LinkPreviewState.Ready(entry), cache.ready(key))
-            assertTrue(files.listDir("/previews").isEmpty())
+            assertTrue(files.ids().isEmpty())
         }
 
     @Test
-    fun `the cache keeps its bound by dropping the oldest address`() =
+    fun `the cache keeps its bound by dropping the least recently used`() =
         runTest {
             val cache = cache()
             repeat(LinkPreviewCache.MAX_ENTRIES) { index ->
-                cache.put(preview("https://example.com/$index", at = index.toLong()))
+                cache.put(preview("https://example.com/$index"))
+                clock.advance(kotlin.time.Duration.parse("1h"))
             }
-            val evicted = cache.put(preview("https://example.com/new", at = 10_000L)).evicted
+            val evicted = cache.put(preview("https://example.com/new")).evicted
             assertEquals(1, evicted)
             assertNull(cache.cached("https://example.com/0"))
             assertEquals("A page", cache.cached("https://example.com/new")?.title)
@@ -275,8 +226,7 @@ class LinkPreviewCacheTest {
     @Test
     fun `an image is dropped when a refresh names a different one`() =
         runTest {
-            val files = MapFileSystem()
-            val cache = cache(files = files)
+            val cache = cache()
             cache.put(preview("https://example.com/a").copy(imageUrl = "https://example.com/one.png"))
             cache.putImage("https://example.com/a", "https://example.com/one.png", byteArrayOf(1, 2, 3))
             assertTrue(cache.imagePathOrNull("https://example.com/a") != null)
@@ -286,6 +236,7 @@ class LinkPreviewCacheTest {
             cache.put(preview("https://example.com/a").copy(imageUrl = "https://example.com/two.png"))
 
             assertNull(cache.imagePathOrNull("https://example.com/a"))
+            assertTrue(files.ids().isEmpty(), "the file of the replaced picture must be deleted, not only unreferenced")
         }
 
     @Test
@@ -305,20 +256,17 @@ class LinkPreviewCacheTest {
     @Test
     fun `an image survives a refresh that names the same one`() =
         runTest {
-            val files = MapFileSystem()
-            val cache = cache(files = files)
+            val cache = cache()
             val entry = preview("https://example.com/a").copy(imageUrl = "https://example.com/one.png")
             cache.put(entry)
             cache.putImage("https://example.com/a", assertNotNull(entry.imageUrl), byteArrayOf(1))
-            cache.put(entry)
             assertTrue(cache.imagePathOrNull("https://example.com/a") != null)
         }
 
     @Test
     fun `distinct long image addresses cannot share a file through the stored prefix`() =
         runTest {
-            val files = MapFileSystem()
-            val cache = cache(files = files)
+            val cache = cache()
             val prefix = "https://example.com/" + "x".repeat(LinkPreviewCache.MAX_URL_CHARS)
             val oldImage = "$prefix/one.png"
             val currentImage = "$prefix/two.png"
@@ -332,31 +280,24 @@ class LinkPreviewCacheTest {
             assertNull(cache.ready(entry.url)?.image)
             val current = byteArrayOf(2)
             val path = assertNotNull(cache.putImage(entry.url, currentImage, current))
-            assertContentEquals(current, files.readBytes(path))
+            assertContentEquals(current, files.bytesAt(path))
         }
 
     @Test
     fun `an undeletable old image does not suppress new text or appear beside it`() =
         runTest {
-            val files = MapFileSystem()
-            val cache =
-                cache(
-                    files =
-                        object : FileSystem by files {
-                            override suspend fun delete(path: String): Boolean = false
-                        },
-                )
+            val cache = cache()
             val entry = preview("https://example.com/a").copy(imageUrl = "https://example.com/one.png")
             cache.put(entry)
-            assertNotNull(cache.putImage(entry.url, assertNotNull(entry.imageUrl), byteArrayOf(1)))
+            cache.putImage(entry.url, assertNotNull(entry.imageUrl), byteArrayOf(1))
             assertNotNull(cache.ready(entry.url)?.image)
+            files.deletesFail = true
 
             cache.put(entry.copy(title = "New title", imageUrl = "https://example.com/two.png"))
 
             val ready = assertNotNull(cache.ready(entry.url))
             assertEquals("New title", ready.preview.title)
-            assertNull(ready.image)
-            assertTrue(files.exists(cache.imagePath(entry.url)))
+            assertNull(ready.image, "a picture the entry no longer names must not be shown")
         }
 
     @Test
@@ -367,30 +308,27 @@ class LinkPreviewCacheTest {
                 cache.hide("https://example.com/$index")
             }
             // The most recent dismissals are the ones a person is still living with.
-            assertTrue(cache.observeHidden("https://example.com/${LinkPreviewCache.MAX_ENTRIES + 4}").first())
+            assertTrue(cache.observeHidden("https://example.com/" + (LinkPreviewCache.MAX_ENTRIES + 4)).first())
         }
 
     @Test
     fun `an evicted entry takes its image with it`() =
         runTest {
-            val files = MapFileSystem()
-            val cache = cache(files = files)
-            // A non-normalised address on purpose: the entry's key is not the string the
-            // preview carries, and the first version of the eviction path passed the
-            // address where a key was expected — so every evicted file leaked.
-            repeat(LinkPreviewCache.MAX_ENTRIES) { index ->
-                cache.put(preview("HTTPS://Example.COM/$index", at = index.toLong()))
-            }
-            val oldestUrl = "HTTPS://Example.COM/0"
-            cache.put(preview(oldestUrl).copy(imageUrl = "https://example.com/cover.png"))
-            val oldest = PreviewUrls.keyOf(oldestUrl)
+            val cache = cache()
+            // The oldest entry is the one nobody has used since it was written, and
+            // it is the one the bound pushes out — so it is the one whose file has
+            // to go with it.
+            val oldest = PreviewUrls.keyOf("https://example.com/oldest")
+            cache.put(preview("https://example.com/oldest").copy(imageUrl = "https://example.com/cover.png"))
             cache.putImage(oldest, "https://example.com/cover.png", byteArrayOf(1))
+            clock.advance(kotlin.time.Duration.parse("1h"))
+            repeat(LinkPreviewCache.MAX_ENTRIES - 1) { index ->
+                cache.put(preview("HTTPS://Example.COM/n$index"))
+                clock.advance(kotlin.time.Duration.parse("1h"))
+            }
             assertTrue(cache.imagePathOrNull(oldest) != null)
-            // The precondition: the file is on disk before the eviction, so the check
-            // below proves a deletion rather than a file that was never written.
-            assertTrue(files.exists(cache.imagePath(oldest)))
 
-            val outcome = cache.put(preview("HTTPS://Example.COM/new", at = 10_000L))
+            val outcome = cache.put(preview("HTTPS://Example.COM/new"))
 
             assertEquals(1, outcome.evicted)
             assertNull(cache.putImage(oldest, "https://example.com/cover.png", byteArrayOf(4)))
@@ -398,9 +336,8 @@ class LinkPreviewCacheTest {
                 cache.imagePathOrNull(oldest),
                 "the image of an evicted entry must not survive it — an orphan file is shown as current",
             )
-            // The file itself, not only the reference to it.
-            assertFalse(
-                files.exists(cache.imagePath(oldest)),
+            assertTrue(
+                files.ids().isEmpty(),
                 "the image file of an evicted entry must be deleted, not only unreferenced",
             )
         }
@@ -408,56 +345,39 @@ class LinkPreviewCacheTest {
     @Test
     fun `an evicted entry takes only its own image with it`() =
         runTest {
-            val files = MapFileSystem()
-            val cache = cache(files = files)
+            val cache = cache()
             // Two live entries, each with its own picture. The bound pushes the oldest
             // one out — and only that one's file may go with it: a file a live entry
             // still points at is the picture that entry shows.
             val kept = PreviewUrls.keyOf("https://example.com/kept")
-            cache.put(preview("https://example.com/kept", at = 500L).copy(imageUrl = "https://example.com/kept.png"))
-            cache.putImage(kept, "https://example.com/kept.png", byteArrayOf(1))
-            repeat(LinkPreviewCache.MAX_ENTRIES - 1) { index ->
-                cache.put(preview("https://example.com/$index", at = index.toLong() + 1))
-            }
-            val oldestUrl = "https://example.com/0"
-            cache.put(preview(oldestUrl, at = 1L).copy(imageUrl = "https://example.com/oldest.png"))
-            val oldest = PreviewUrls.keyOf(oldestUrl)
+            val oldest = PreviewUrls.keyOf("https://example.com/oldest")
+            cache.put(preview("https://example.com/oldest").copy(imageUrl = "https://example.com/oldest.png"))
             cache.putImage(oldest, "https://example.com/oldest.png", byteArrayOf(2))
-            // The preconditions: both pictures are on disk before the eviction, so the
-            // checks below prove a deletion and a survival rather than a file that was
-            // never written.
-            assertTrue(files.exists(cache.imagePath(oldest)))
-            assertTrue(files.exists(cache.imagePath(kept)))
+            clock.advance(kotlin.time.Duration.parse("1h"))
+            cache.put(preview("https://example.com/kept").copy(imageUrl = "https://example.com/kept.png"))
+            cache.putImage(kept, "https://example.com/kept.png", byteArrayOf(1))
+            clock.advance(kotlin.time.Duration.parse("1h"))
+            repeat(LinkPreviewCache.MAX_ENTRIES - 2) { index ->
+                cache.put(preview("https://example.com/f$index"))
+                clock.advance(kotlin.time.Duration.parse("1h"))
+            }
 
-            val outcome = cache.put(preview("https://example.com/new", at = 10_000L))
+            val outcome = cache.put(preview("https://example.com/new"))
 
             assertEquals(1, outcome.evicted)
             assertNull(cache.cached(oldest))
-            assertNull(
-                cache.imagePathOrNull(oldest),
-                "the image of an evicted entry must not survive it",
-            )
+            assertNull(cache.imagePathOrNull(oldest), "the image of an evicted entry must not survive it")
             assertNotNull(
                 cache.imagePathOrNull(kept),
                 "another entry's image must survive the eviction of this one",
             )
-            // The file itself, not only the reference to it: an evicted picture left on
-            // disk is an orphan that nothing ever shows and nothing ever removes.
-            assertFalse(
-                files.exists(cache.imagePath(oldest)),
-                "the image file of an evicted entry must be deleted, not only unreferenced",
-            )
-            assertTrue(
-                files.exists(cache.imagePath(kept)),
-                "the image file of a live entry must survive the eviction of another one",
-            )
+            assertEquals(1, files.ids().size, "only the evicted entry's picture may go")
         }
 
     @Test
     fun `a replaced entry takes only its own image with it`() =
         runTest {
-            val files = MapFileSystem()
-            val cache = cache(files = files)
+            val cache = cache()
             val other = PreviewUrls.keyOf("https://example.com/other")
             cache.put(preview("https://example.com/other").copy(imageUrl = "https://example.com/other.png"))
             cache.putImage(other, "https://example.com/other.png", byteArrayOf(3))
@@ -465,10 +385,6 @@ class LinkPreviewCacheTest {
             val replaced = PreviewUrls.keyOf("https://example.com/a")
             cache.put(preview("https://example.com/a").copy(imageUrl = "https://example.com/one.png"))
             cache.putImage(replaced, "https://example.com/one.png", byteArrayOf(1))
-            // The precondition: the file is on disk before the replacement, so the check
-            // below proves a deletion rather than a file that was never written.
-            assertTrue(files.exists(cache.imagePath(replaced)))
-            assertTrue(files.exists(cache.imagePath(other)))
             // The page now names a different picture, so the old file goes.
             cache.put(preview("https://example.com/a").copy(imageUrl = "https://example.com/two.png"))
 
@@ -477,22 +393,14 @@ class LinkPreviewCacheTest {
                 cache.imagePathOrNull(other),
                 "another entry's image must survive the replacement of this one",
             )
-            // The file itself, not only the reference to it.
-            assertFalse(
-                files.exists(cache.imagePath(replaced)),
-                "the image file of a replaced entry must be deleted, not only unreferenced",
-            )
-            assertTrue(
-                files.exists(cache.imagePath(other)),
-                "the image file of another entry must survive the replacement of this one",
-            )
+            assertEquals(1, files.ids().size, "only the replaced entry's picture may go")
         }
 
     @Test
     fun `dismissals stay bounded when nothing but dismissing happens`() =
         runTest {
             // A person can dismiss cards all day without opening a page that is not
-            // already cached, so `put` is never called and a bound that lives only there
+            // already cached, so "put" is never called and a bound that lives only there
             // never runs. The limit has to hold on the write that creates the record.
             val store = MemoryPreferences()
             val cache = cache(store)

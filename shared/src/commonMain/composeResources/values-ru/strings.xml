@@ -703,6 +703,11 @@
          и два выхода с экрана, который не открылся. -->
 
     <string name="attachment_share">Поделиться</string>
+    <string name="share_action">Поделиться</string>
+    <string name="share_handed_over">Отправлено</string>
+    <string name="share_copied_to_clipboard">Скопировано в буфер обмена</string>
+    <string name="share_unsupported">Отправка недоступна на этом устройстве</string>
+    <string name="share_failed">Не удалось поделиться: %1$s</string>
 
     <string name="attachment_open_again">Открыть снова</string>
 

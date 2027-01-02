@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.tasks.domain.model
 
 import com.singularity.todo.core.attachments.AttachmentRepository
+import com.singularity.todo.core.files.SharePort
 import com.singularity.todo.core.linkpreview.LinkPreviewRepository
 import com.singularity.todo.core.notifications.Notifier
 import com.singularity.todo.core.platform.TimeZoneProvider
@@ -71,6 +72,15 @@ data class TaskDetailDeps(
      * is decoration — the task is fully usable without it.
      */
     val linkPreview: LinkPreviewRepository? = null,
+    /**
+     * The platform's share, for the overflow menu's Share row.
+     *
+     * Required, and not defaulted: a screen whose share row cannot do anything is
+     * a row that lies to the user, and a default that quietly swallowed the share
+     * would hide that. The port is the platform's own — the same one the agenda
+     * and the notes list use — and the text handed over is the task's own.
+     */
+    val sharePort: SharePort,
 )
 
 /**

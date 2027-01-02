@@ -19,6 +19,9 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.sheet.rememberAppSheetState
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.feature.tasks.presentation.model.TaskUi
+import org.jetbrains.compose.resources.stringResource
+import singularity_todo.shared.generated.resources.Res
+import singularity_todo.shared.generated.resources.share_action
 
 /**
  * Android long-press context menu for a task row.
@@ -40,6 +43,7 @@ import com.singularity.todo.feature.tasks.presentation.model.TaskUi
  * @param onTogglePin toggle the pinned flag
  * @param onArchive   soft-delete — moves the task to the Archive screen, from
  *                    which its detail screen offers Восстановить
+ * @param onShare    hand the task's text to the platform's share sheet
  * @param onDismiss   close the sheet; every action closes it after firing
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -50,6 +54,7 @@ fun TaskContextMenuSheet(
     onToggleComplete: () -> Unit,
     onTogglePin: () -> Unit,
     onArchive: () -> Unit,
+    onShare: () -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -97,6 +102,13 @@ fun TaskContextMenuSheet(
             )
 
             HorizontalDivider()
+
+            SheetRow(
+                label = stringResource(Res.string.share_action),
+                actionId = TestTags.TASK_CONTEXT_MENU_SHARE,
+                onClick = onShare,
+                onDismiss = onDismiss,
+            )
 
             SheetRow(
                 label = "Archive",

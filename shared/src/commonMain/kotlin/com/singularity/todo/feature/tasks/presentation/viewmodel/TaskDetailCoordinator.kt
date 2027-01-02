@@ -15,6 +15,7 @@ import com.singularity.todo.feature.proposals.domain.model.AiProposal
 import com.singularity.todo.feature.proposals.presentation.ProposalDecisionStyles
 import com.singularity.todo.feature.proposals.presentation.ProposalDecisions
 import com.singularity.todo.feature.proposals.presentation.ProposalErrorSink
+import com.singularity.todo.feature.tasks.domain.logic.TaskShareText
 import com.singularity.todo.feature.tasks.domain.model.BlockedCloseRequest
 import com.singularity.todo.feature.tasks.domain.model.Task
 import com.singularity.todo.feature.tasks.domain.model.TaskDetailDeps
@@ -50,6 +51,7 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.collections.immutable.toImmutableSet
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -616,6 +618,10 @@ class TaskDetailCoordinator(
                 linkPreview?.onIntent(intent)
             }
 
+            is TaskDetailIntent.Domain.Share -> {
+                vmScope.launch { shareCurrentTask() }
+            }
+
             is TaskDetailIntent.Domain.Start -> {
                 timeSlot.onIntent(TaskTimeSlotIntent.Start)
             }
@@ -669,6 +675,37 @@ class TaskDetailCoordinator(
                 }
             }
         }
+    }
+
+    /**
+     * Hands the task's own text to the platform's share.
+     *
+     * The text is read from the task the screen is showing, and not from a callback
+     * the UI hands over: a share built from a projection would leave the description
+     * behind — the very text the user wrote. The same builder the agenda uses is used
+     * here, so one task is shared the same way everywhere.
+     *
+     * What came back is reported as it is. The app knows the platform took the text;
+     * it does not know that any receiving app ever delivered it, so it does not say
+     * so.
+     */
+    @Suppress("TooGenericExceptionCaught") // any failure of the platform is a share that did not happen
+    private fun shareCurrentTask() {
+        val task = taskFlow.value
+        if (task == null) {
+            reportError("The task is no longer there")
+            return
+        }
+        val outcome =
+            try {
+                deps.sharePort.shareText(task.title, TaskShareText.of(task))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                reportError(failure.message ?: "Could not share the task")
+                return
+            }
+        tryEmit(TaskDetailUiEvent.ShareFinished(outcome))
     }
 
     /**

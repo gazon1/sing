@@ -3,12 +3,14 @@ package com.singularity.todo.feature.flows.tasks
 import androidx.compose.ui.test.DesktopComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.performClick
+import com.singularity.todo.core.files.SharePort
 import com.singularity.todo.core.platform.TimeZoneProvider
 import com.singularity.todo.core.platform.todayAt
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 import com.singularity.todo.feature.tasks.domain.port.TaskRepository
 import com.singularity.todo.test.fakes.FakeClock
+import com.singularity.todo.test.fakes.FakeSharePort
 import com.singularity.todo.test.helpers.assertTagTextEquals
 import com.singularity.todo.test.helpers.awaitTag
 import com.singularity.todo.test.helpers.awaitTagGone
@@ -106,6 +108,51 @@ class TaskDetailOverflowActionsTest {
         }
 
     /**
+     * One tap on Share hands the whole task to the platform and says what happened.
+     *
+     * The share is the one row of this menu that lets the text leave the app, so
+     * the text that leaves is the claim: a share built from the list row would
+     * carry the title and drop the description — the very text the user wrote. The
+     * port is faked here, so what the platform would have received is what the test
+     * reads.
+     */
+    @Test
+    @DisplayName("one tap on Share hands the whole task to the platform and reports it")
+    fun one_tap_on_share_hands_the_whole_task_to_the_platform_and_reports_it() =
+        runDesktopAppTest(
+            clock = TEST_CLOCK,
+            overrides =
+                module {
+                    single<TimeZoneProvider> { TestTimeZone }
+                    single<SharePort> { sharePort }
+                },
+        ) { koin ->
+            seedAndOpen(koin, OPEN_SHARE_TASK, SHARE_DESCRIPTION)
+
+            clickTag(TestTags.TASK_EDITOR_MORE_MENU)
+            awaitTag(TestTags.EditorOverflow.SHARE)
+            clickTag(TestTags.EditorOverflow.SHARE)
+
+            awaitTag(TestTags.SNACKBAR_MESSAGE)
+            assertTagTextEquals(TestTags.SNACKBAR_MESSAGE, SHARED_OFFER)
+
+            val shared = sharePort.lastShare
+            assertTrue(
+                shared != null,
+                "the Share row did not reach the platform: the menu closed and nothing was shared",
+            )
+            val sharedText = shared?.second.orEmpty()
+            assertTrue(
+                sharedText.contains(OPEN_SHARE_TASK),
+                "the title did not leave the app: shared=$sharedText",
+            )
+            assertTrue(
+                sharedText.contains(SHARE_DESCRIPTION),
+                "the description did not leave the app: shared=$sharedText",
+            )
+        }
+
+    /**
      * Seeds a task under [title] and leaves its detail on screen.
      *
      * The detail is opened by pressing the row, so the caller's first action is the
@@ -117,8 +164,14 @@ class TaskDetailOverflowActionsTest {
     private suspend fun DesktopComposeUiTest.seedAndOpen(
         koin: Koin,
         title: String,
+        description: String? = null,
     ): TaskId {
-        val taskId = requireNotNull(tasks(koin).given(due = TODAY, title = title).lastTaskId)
+        val taskId =
+            requireNotNull(
+                tasks(koin)
+                    .given(due = TODAY, title = title, description = description)
+                    .lastTaskId,
+            )
         tapTab("Today")
         awaitTag(TestTags.taskItem(title)).performClick()
         awaitTag(TestTags.TASK_EDITOR_TITLE_INPUT)
@@ -130,6 +183,14 @@ class TaskDetailOverflowActionsTest {
     private object TestTimeZone : TimeZoneProvider {
         override fun current(): TimeZone = TEST_ZONE
     }
+
+    /**
+     * The platform's share, faked so the test can read what the platform received.
+     *
+     * The real port would put the text on the clipboard or into a system dialog —
+     * neither of which a test can read, and the second of which would hang the test.
+     */
+    private val sharePort = FakeSharePort()
 
     private companion object {
         val TEST_ZONE: TimeZone = TimeZone.UTC
@@ -144,6 +205,10 @@ class TaskDetailOverflowActionsTest {
         /** Distinct titles, so one test's fixture cannot be the other's row. */
         const val OPEN_ARCHIVE_TASK = "Overflow archive task"
         const val OPEN_DELETE_TASK = "Overflow delete task"
+        const val OPEN_SHARE_TASK = "Overflow share task"
+
+        /** The text under the title — the part a share built from the row would lose. */
+        const val SHARE_DESCRIPTION = "The description the user wrote"
 
         /**
          * The offers the two rows publish, and the only user-visible difference.
@@ -157,5 +222,8 @@ class TaskDetailOverflowActionsTest {
          */
         const val ARCHIVED_OFFER = "Task archived"
         const val DELETED_OFFER = "Task deleted"
+
+        /** What the share says when the platform took the text. */
+        const val SHARED_OFFER = "Shared"
     }
 }

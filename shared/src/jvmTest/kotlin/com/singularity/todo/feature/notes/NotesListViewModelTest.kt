@@ -86,6 +86,9 @@ class NotesListViewModelTest {
     private fun TestScope.createVm(repo: FakeNotesRepository = fakeNotesRepo) =
         NotesListViewModel(
             repo = repo,
+            sharePort =
+                com.singularity.todo.test.fakes
+                    .FakeSharePort(),
             scope = testScope(backgroundScope),
         )
 
@@ -306,7 +309,14 @@ class NotesListViewModelTest {
     fun `a repository failure keeps the query, the filter and the sort order`() =
         runTest {
             val repo = FailingTemplatesRepository()
-            val vm = NotesListViewModel(repo = repo, scope = testScope(backgroundScope))
+            val vm =
+                NotesListViewModel(
+                    repo = repo,
+                    sharePort =
+                        com.singularity.todo.test.fakes
+                            .FakeSharePort(),
+                    scope = testScope(backgroundScope),
+                )
             advanceUntilIdle()
             runCurrent()
 
@@ -351,6 +361,9 @@ class NotesListViewModelTest {
             val vm =
                 NotesListViewModel(
                     repo = repo,
+                    sharePort =
+                        com.singularity.todo.test.fakes
+                            .FakeSharePort(),
                     crashReporter = reporter,
                     scope = testScope(backgroundScope),
                 )

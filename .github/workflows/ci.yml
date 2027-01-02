@@ -899,6 +899,66 @@ jobs:
           --class com.singularity.todo.feature.tasks.TaskRepositoryMultiRowWriteTest \
           --class com.singularity.todo.feature.tasks.TaskRepositoryTagWriteTest \
           --class com.singularity.todo.feature.tasks.RecurringSeriesWriteAtomicityTest
+  preview-storage:
+    name: Preview storage tests
+    if: |
+      github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/setup-jvm-gradle
+      with:
+        cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+        cache-disabled: ${{ (github.event_name == 'workflow_dispatch' && inputs.cold_cache == true) || (github.event_name == 'schedule' && github.event.schedule == '0 6 * * 0') }}
+    - name: The preview storage tests
+      run: |
+        set -o pipefail
+        ./gradlew --no-parallel :shared:jvmTest \
+          -Ptest.tags=slow:data \
+          --tests 'com.singularity.todo.core.linkpreview.OkioPreviewImageStorageTest' \
+          --tests 'com.singularity.todo.core.linkpreview.LinkPreviewCacheOnDiskTest' \
+          -Pcoverage.enabled=false
+    - name: The preview storage class ran
+      run: |
+        python3 scripts/ci/check-concurrency-classes-ran.py \
+          --results-dir shared/build/test-results/jvmTest \
+          --class com.singularity.todo.core.linkpreview.OkioPreviewImageStorageTest \
+          --class com.singularity.todo.core.linkpreview.LinkPreviewCacheOnDiskTest
+  preview-transport:
+    name: Preview transport tests
+    if: |
+      github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        persist-credentials: false
+    - uses: ./.github/actions/setup-jvm-gradle
+      with:
+        cache-encryption-key: ${{ secrets.GRADLE_ENCRYPTION_KEY }}
+        cache-disabled: ${{ (github.event_name == 'workflow_dispatch' && inputs.cold_cache == true) || (github.event_name == 'schedule' && github.event.schedule == '0 6 * * 0') }}
+    - name: The preview transport tests
+      run: |
+        set -o pipefail
+        ./gradlew --no-parallel :shared:jvmTest \
+          -Ptest.tags=slow:platform \
+          --tests 'com.singularity.todo.core.linkpreview.PageFetcherTransportTest' \
+          -Pcoverage.enabled=false
+    - name: The preview transport class ran
+      run: |
+        python3 scripts/ci/check-concurrency-classes-ran.py \
+          --results-dir shared/build/test-results/jvmTest \
+          --class com.singularity.todo.core.linkpreview.PageFetcherTransportTest
   android:
     name: Android (${{ matrix.variant }})
     if: |
@@ -1030,6 +1090,8 @@ jobs:
     - static
     - tests
     - concurrency
+    - preview-storage
+    - preview-transport
     - android
     - changes
     - quick

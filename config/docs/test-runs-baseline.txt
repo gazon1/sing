@@ -183,12 +183,25 @@
 # rather than a caller of it — so two tests now pin its local-file and `content://`
 # paths, including that it closes the stream it opened.
 #
+# **The android host line rose from 28 to 62, and only four of those are this
+# change.** `AndroidSharePortTest` was written for #4087 — the phone's share
+# handoff, which lives in androidMain and which the JVM lane cannot reach — and it
+# was not in the task's `include(...)` list, so the class was compiled and in no run
+# at all; naming it explicitly is what put it in the lane, and it brings four tests.
+# The other thirty were already there: the lane's allowlist grew past this floor in
+# three later issues (`AndroidFileSystemSafTest`, `LinkPreviewDnsHookTest`,
+# `AlarmExpectedFireAtContractTest`), and the floor was never raised to follow it.
+# A floor behind the suite stops asking its question, so it is raised here to the
+# number the lane actually delivers — 16 classes, 62 tests, none skipped — measured
+# on the default run (no `-Ptest.tags`), which is the run a floor is supposed to
+# describe. It is a rise, not a replacement: no test moved out of the lane.
+#
 # GENERATED:BEGIN — rewritten by --update-baseline; do not hand-edit
 androidApp:test 51 0
 desktopApp:test 251 0
 shared:archTest 255 0
 shared:jvmTest 4972 0
-shared:testAndroidHostTest 28 0
+shared:testAndroidHostTest 62 0
 core-domain:jvmTest 5 0
 mcp-server:test 0 0
 # GENERATED:END

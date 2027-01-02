@@ -202,6 +202,8 @@ class RoutingContractTest(unittest.TestCase):
             "quick": "Affected tests",
             "tests": "JVM tests",
             "concurrency": "Concurrency tests",
+            "preview-storage": "Preview storage tests",
+            "preview-transport": "Preview transport tests",
             "android": "Android (${{ matrix.variant }})",
             "toolchain": "Toolchain build",
             "pr-title": "Conventional Commit title",
@@ -233,6 +235,54 @@ class RoutingContractTest(unittest.TestCase):
         tests = self.ci["jobs"]["tests"]
         self.assertIn("changes", quick.get("needs") or [])
         self.assertNotIn("quick", tests.get("needs") or [])
+
+    def test_the_transport_lane_runs_the_transport_class_on_the_platform_slice(self) -> None:
+        """The transport guarantee has a lane of its own, and it selects the class.
+
+        The class is `slow:platform` — it binds sockets and drives a real client —
+        so the ordinary pull-request population (`fast`) does not select it. The
+        lane is what turns it into a gate: it names the class, so a class that is
+        renamed empties the lane instead of quietly emptying it, and it checks
+        that the class really ran, so a lane that discovered nothing is not green.
+        """
+        job = self.ci["jobs"]["preview-transport"]
+        runs = "\n".join(str(step.get("run") or "") for step in steps_of(self.ci, "preview-transport"))
+        self.assertIn("-Ptest.tags=slow:platform", runs)
+        self.assertIn(
+            "--tests 'com.singularity.todo.core.linkpreview.PageFetcherTransportTest'",
+            runs,
+        )
+        self.assertIn(
+            "--class com.singularity.todo.core.linkpreview.PageFetcherTransportTest",
+            runs,
+            "the lane must ask the report whether the class really ran",
+        )
+
+    def test_the_transport_lane_runs_on_every_pull_request(self) -> None:
+        """A pull request may not leave the transport lane out."""
+        condition = self.ci["jobs"]["preview-transport"].get("if") or ""
+        self.assertIn("github.event_name == 'pull_request'", condition)
+
+    def test_the_gate_cannot_be_green_without_the_transport_lane(self) -> None:
+        """The lane is in the gate's `needs`, and it is not a skip the gate forgives.
+
+        The gate judges every job of its `needs`: a job that had to succeed and did
+        not fails the gate, and a job that was skipped is a failure unless the
+        event's policy allows that skip. The transport lane is in neither list —
+        it is in `needs` and out of every `allowed_skips` — so neither its failure
+        nor its absence can be masked by the other lanes being green.
+        """
+        gate = self.ci["jobs"]["ci-gate"]
+        self.assertIn("preview-transport", gate.get("needs") or [])
+        policy = "\n".join(str(step.get("run") or "") for step in steps_of(self.ci, "ci-gate"))
+        skips = re.findall(r"allowed_skips=([^\"'\n]+)", policy)
+        self.assertTrue(skips, "the gate must publish the jobs the event may leave out")
+        for allowed in skips:
+            self.assertNotIn(
+                "preview-transport",
+                allowed.split(","),
+                f"the gate may not forgive the transport lane: {allowed}",
+            )
 
     def test_the_lanes_read_the_population_the_changes_job_decided(self) -> None:
         """A lane consumes the decision; it never makes one of its own."""

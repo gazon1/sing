@@ -294,6 +294,9 @@ fun tasksModule(): org.koin.core.module.Module =
                         // reads; the screen asks for one only when the task detail has
                         // an address in its title.
                         linkPreview = get(),
+                        // The platform's share, for the overflow menu's Share row. The
+                        // same port the agenda and the notes list use.
+                        sharePort = get(),
                     ),
                 taskId = route.taskId,
                 sourceViewId = route.sourceViewId,

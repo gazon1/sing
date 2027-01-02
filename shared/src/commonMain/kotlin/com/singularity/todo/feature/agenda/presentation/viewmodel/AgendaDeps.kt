@@ -2,6 +2,7 @@ package com.singularity.todo.feature.agenda.presentation.viewmodel
 
 import co.touchlab.kermit.Logger
 import com.singularity.todo.core.draft.DraftStore
+import com.singularity.todo.core.files.SharePort
 import com.singularity.todo.core.schedule.GreetingSettingsRepository
 import com.singularity.todo.core.schedule.WorkScheduleSettingsRepository
 import com.singularity.todo.feature.agenda.domain.port.DateGroupingSettingsRepository
@@ -75,4 +76,12 @@ data class AgendaDeps(
      * filters closed projects out.
      */
     val projectsRepository: ProjectsRepository,
+    /**
+     * The platform's share.
+     *
+     * A platform action, so it is a port and not a use case: there is no domain
+     * decision to make, and the agenda only hands the text over and reports what
+     * came back.
+     */
+    val sharePort: SharePort,
 )

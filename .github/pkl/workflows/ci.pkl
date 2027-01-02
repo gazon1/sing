@@ -2018,6 +2018,139 @@ jobs {
       }
     }
   }
+  // ── The preview storage lane ───────────────────────────────────────────────
+  //
+  // The preview image storage keeps guarantees that only a real filesystem can
+  // prove: that a file is written whole and closed before it may be published,
+  // that a write that cannot be closed leaves nothing behind, that a cleanup
+  // that fails does not hide why the write failed, and that a cancelled write
+  // does not leave a partial file on the disk. A fake filesystem cannot make
+  // any of these true, so the class that proves them runs against the real one
+  // — and it is slow, hence the tag, hence this lane.
+  //
+  // The lane runs on EVERY pull request, not only on the full-validation paths.
+  // A guarantee that only the nightly proves is a guarantee a pull request can
+  // break without anybody seeing, and this one is about the bytes on the disk:
+  // a file that is published half-written is a file every reader sees.
+  //
+  // The selection is the `slow:data` slice and the named classes. The slice is not
+  // a population — `config/test-populations.properties` says so on purpose —
+  // and the classes are named one by one so that a class that is renamed or deleted
+  // empties the lane instead of quietly emptying it.
+  //
+  // There are two of them, and the second is the chain the first cannot see:
+  // `OkioPreviewImageStorageTest` proves the storage against a real disk, and
+  // `LinkPreviewCacheOnDiskTest` proves the cache over that storage — a write that
+  // fails on a real disk, the file it left behind, the metadata that must not name
+  // it, and the reconciliation that removes it on the next start.
+  ["preview-storage"] {
+    name = "Preview storage tests"
+    `runs-on` = "ubuntu-24.04"
+    `timeout-minutes` = 20
+    `if` = "github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'\n"
+    permissions {
+      actions = "read"
+      contents = "read"
+    }
+    steps {
+      Policy.checkout()
+      Policy.setupJvmGradleWithKeyAndColdCache("${{ secrets.GRADLE_ENCRYPTION_KEY }}", "${{ (github.event_name == 'workflow_dispatch' && inputs.cold_cache == true) || (github.event_name == 'schedule' && github.event.schedule == '0 6 * * 0') }}")
+      new {
+        name = "The preview storage tests"
+        run =
+"""
+          set -o pipefail
+          ./gradlew --no-parallel :shared:jvmTest \\
+            -Ptest.tags=slow:data \\
+            --tests 'com.singularity.todo.core.linkpreview.OkioPreviewImageStorageTest' \\
+            --tests 'com.singularity.todo.core.linkpreview.LinkPreviewCacheOnDiskTest' \\
+            -Pcoverage.enabled=false
+
+          """
+      }
+      // The lane is worth what it runs. A class that is renamed, moved or
+      // deleted leaves a filter that matches nothing, and the run above still
+      // discovers the classes that are there — so the build stays green and the
+      // guarantee is no longer proved. The gate is the repository's one reader
+      // of that question: it reads the JUnit reports and asks for at least one
+      // executed test per named class.
+      new {
+        name = "The preview storage class ran"
+        run =
+"""
+          python3 scripts/ci/check-concurrency-classes-ran.py \\
+            --results-dir shared/build/test-results/jvmTest \\
+            --class com.singularity.todo.core.linkpreview.OkioPreviewImageStorageTest \\
+            --class com.singularity.todo.core.linkpreview.LinkPreviewCacheOnDiskTest
+
+          """
+      }
+    }
+  }
+  // ── The preview transport lane ─────────────────────────────────────────────
+  //
+  // The limit on the body a preview reads is a limit on the DECODED body: a
+  // server may answer compressed, and the compression is undone between the
+  // socket and the parser. Proving that needs the transport the app uses —
+  // OkHttp — over a real socket, with a real server answering with gzip.
+  //
+  // The class is `slow:platform` (it binds sockets and drives a real client),
+  // so the ordinary PR population — `fast` — does not select it. Without this
+  // lane the transport guarantee would be proved by the nightly alone, and a
+  // pull request could break the decompression limit without anybody seeing.
+  //
+  // The lane runs on EVERY pull request, for the same reason the storage lane
+  // does: a guarantee that only the nightly proves is a guarantee a pull
+  // request can break without anybody seeing.
+  //
+  // The test keeps the production DNS hook out of it on purpose: that hook
+  // refuses a loopback answer, which is the SSRF policy doing its job, and a
+  // test server bound to 127.0.0.1 cannot be reached through it. Loosening the
+  // production client to reach a test server would be a production bypass, so
+  // it is not done — the lane runs the class, and the class proves that the
+  // production client still refuses the address.
+  ["preview-transport"] {
+    name = "Preview transport tests"
+    `runs-on` = "ubuntu-24.04"
+    `timeout-minutes` = 20
+    `if` = "github.event_name == 'pull_request' || github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'\n"
+    permissions {
+      actions = "read"
+      contents = "read"
+    }
+    steps {
+      Policy.checkout()
+      Policy.setupJvmGradleWithKeyAndColdCache("${{ secrets.GRADLE_ENCRYPTION_KEY }}", "${{ (github.event_name == 'workflow_dispatch' && inputs.cold_cache == true) || (github.event_name == 'schedule' && github.event.schedule == '0 6 * * 0') }}")
+      new {
+        name = "The preview transport tests"
+        run =
+"""
+          set -o pipefail
+          ./gradlew --no-parallel :shared:jvmTest \\
+            -Ptest.tags=slow:platform \\
+            --tests 'com.singularity.todo.core.linkpreview.PageFetcherTransportTest' \\
+            -Pcoverage.enabled=false
+
+          """
+      }
+      // The lane is worth what it runs. A class that is renamed, moved or
+      // deleted leaves a filter that matches nothing, and the run above still
+      // discovers the classes that are there — so the build stays green and the
+      // guarantee is no longer proved. The gate is the repository's one reader
+      // of that question: it reads the JUnit reports and asks for at least one
+      // executed test per named class.
+      new {
+        name = "The preview transport class ran"
+        run =
+"""
+          python3 scripts/ci/check-concurrency-classes-ran.py \\
+            --results-dir shared/build/test-results/jvmTest \\
+            --class com.singularity.todo.core.linkpreview.PageFetcherTransportTest
+
+          """
+      }
+    }
+  }
   // free and pro are two different Gradle graphs (-PwithPro), so two matrix legs.
   ["android"] {
     name = "Android (${{ matrix.variant }})"
@@ -2375,6 +2508,8 @@ jobs {
       "static"
       "tests"
       "concurrency"
+      "preview-storage"
+      "preview-transport"
       "android"
       "changes"
       "quick"

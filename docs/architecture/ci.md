@@ -83,19 +83,21 @@ main».
 catch-all фильтра `all: '**'` и output `all`: path filters снова решают, какие
 пути действительно запускают `static` и Android-компиляцию. `quick` существует
 только для PR в `dev`, `tests` и `detekt` — только для полного контура и
-trunk-путей, `concurrency` пропускается на `dev` PR, а `publish-allure` — только
-для schedule и manual dispatch. Проверка ADR-корпуса идёт шагом внутри `static`
+trunk-путей, `concurrency` пропускается на `dev` PR, `preview-storage` запускается
+на каждом событии (это медленный класс хранилища картинок: он доказывает
+гарантии файловой системы, и PR не должен ломать их незамеченными), а
+`publish-allure` — только для schedule и manual dispatch. Проверка ADR-корпуса идёт шагом внутри `static`
 (`adr status vocabulary holds`), отдельного `adr-gate` job больше нет.
 
 | событие | population | что запускается |
 |---|---|---|
-| PR в `dev` | `fast` | `quick`; `pr-title` (заголовок PR должен быть Conventional Commit — squash-merge берёт subject коммита из заголовка); path-filtered `static` для `scripts`/`gates` и отдельно для `release_policy` (корпус release-тулчейна: `package.json`, `package-lock.json`, `.releaserc.json`, `mise.toml` — он не входит в `scripts`/`gates`, а проверка release policy живёт внутри `static`); path-filtered компиляция Android (free leg) только для изменений Android/shared; `changes`/`ci-gate`; `tests`, `detekt`, `concurrency`, coverage и Allure пропущены. Исключение — PR, меняющий СБОРКУ (`gradle/**`, wrapper, build-скрипты): он дополнительно запускает `toolchain` (компиляция всех модулей + detekt) и fast `tests` |
-| PR `dev -> main` (и любой PR в `main`) | `full` | `static`, `tests` с slow-тестами и coverage floors, `detekt`, полный `android`, `concurrency`, `pr-title`, `changes`, `ci-gate`; `quick` и `publish-allure` пропущены |
-| push в `dev` | `fast` | `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`, `ci-gate`; `detekt`, `quick` и `publish-allure` пропущены |
-| push в `main` | `fast` | минимальный exact-SHA post-merge gate: `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `changes`; `CI gate` требует success всех пяти, `detekt`/`quick`/`publish-allure` пропущены |
-| nightly schedule | `full` | безусловные `static`/`tests`/`detekt`/`android`/`concurrency` + `changes`/`ci-gate`; slow-тесты, coverage и публикация Allure |
+| PR в `dev` | `fast` | `quick`; `pr-title` (заголовок PR должен быть Conventional Commit — squash-merge берёт subject коммита из заголовка); path-filtered `static` для `scripts`/`gates` и отдельно для `release_policy` (корпус release-тулчейна: `package.json`, `package-lock.json`, `.releaserc.json`, `mise.toml` — он не входит в `scripts`/`gates`, а проверка release policy живёт внутри `static`); path-filtered компиляция Android (free leg) только для изменений Android/shared; `preview-storage`; `changes`/`ci-gate`; `tests`, `detekt`, `concurrency`, coverage и Allure пропущены. Исключение — PR, меняющий СБОРКУ (`gradle/**`, wrapper, build-скрипты): он дополнительно запускает `toolchain` (компиляция всех модулей + detekt) и fast `tests` |
+| PR `dev -> main` (и любой PR в `main`) | `full` | `static`, `tests` с slow-тестами и coverage floors, `detekt`, полный `android`, `concurrency`, `preview-storage`, `pr-title`, `changes`, `ci-gate`; `quick` и `publish-allure` пропущены |
+| push в `dev` | `fast` | `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `preview-storage`, `changes`, `ci-gate`; `detekt`, `quick` и `publish-allure` пропущены |
+| push в `main` | `fast` | минимальный exact-SHA post-merge gate: `static`, fast `tests` без coverage/slow, `android`, `concurrency`, `preview-storage`, `changes`; `CI gate` требует success всех шести, `detekt`/`quick`/`publish-allure` пропущены |
+| nightly schedule | `full` | безусловные `static`/`tests`/`detekt`/`android`/`concurrency`/`preview-storage` + `changes`/`ci-gate`; slow-тесты, coverage и публикация Allure |
 | weekly schedule | `full` | тот же полный набор без Gradle/Robolectric-кэшей: холодный прогон проверяет свежий Gradle home |
-| `workflow_dispatch` | явно выбранный | те же безусловные jobs, `concurrency` и `publish-allure`; default `full`; `cold_cache=true` отключает Gradle/Robolectric-кэши; синтаксис имени и точное наличие ключа проверяются общим reader'ом `config/test-populations.properties` |
+| `workflow_dispatch` | явно выбранный | те же безусловные jobs, `concurrency`, `preview-storage` и `publish-allure`; default `full`; `cold_cache=true` отключает Gradle/Robolectric-кэши; синтаксис имени и точное наличие ключа проверяются общим reader'ом `config/test-populations.properties` |
 | PR `dev` -> `main` — миграции | — | отдельный workflow `supabase-migrations.yml`: миграции, применённые к настоящему PostgreSQL. Тяжёлый лейн (2.9 GB образ, пять контейнеров) — единственное место, где он живёт; он блокирующий (`Migrations` в branch protection `main`) |
 
 **Тяжёлый лейн миграций живёт отдельно.** Набор `:integration-tests:test`
@@ -252,7 +254,7 @@ smoke-набора — когда изменился корпус Maestro (ил�
 
 **Что требуется для merge, а что — отдельные workflow.** `CI gate` объединяет
 продуктовые проверки: static gates, JVM-набор (fast/full по событию), concurrency,
-detekt, Android production/test compilation. Android instrumentation
+preview-storage, detekt, Android production/test compilation. Android instrumentation
 (`android-device-tests.yml`) и Maestro (`e2e.yml`) — отдельные workflow: их
 результаты видны в Actions, но они не входят в `CI gate`. Миграции к
 настоящему PostgreSQL (`supabase-migrations.yml`) — тоже отдельный workflow, но

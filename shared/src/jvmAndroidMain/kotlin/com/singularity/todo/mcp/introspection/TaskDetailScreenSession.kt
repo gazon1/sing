@@ -449,6 +449,7 @@ internal class TaskDetailScreenSession private constructor(
                         ),
                     context = TaskContextDeps(clock = koin.get()),
                     linkPreview = koin.getOrNull(),
+                    sharePort = koin.get(),
                 )
             val crashReporter: CrashReportingPort = koin.getOrNull() ?: NoOpCrashReportingPort()
             return TaskDetailCoordinator(

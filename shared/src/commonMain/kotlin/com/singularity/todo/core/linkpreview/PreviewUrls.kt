@@ -3,7 +3,6 @@ package com.singularity.todo.core.linkpreview
 import com.singularity.todo.core.ui.text.TextLink
 import com.singularity.todo.core.ui.text.TextLinkDetector
 import io.ktor.http.URLBuilder
-import io.ktor.http.Url
 import io.ktor.http.takeFrom
 
 /**
@@ -21,7 +20,7 @@ import io.ktor.http.takeFrom
  * ## What is Ktor's job, and what is this file's
  *
  * The *shape* of a URL — scheme, authority, host, port, user info, IPv6 brackets,
- * percent-encoding — is [Url]'s, not this file's. The rules about it are this
+ * percent-encoding — is Ktor's `Url`, not this file's. The rules about it are this
  * file's: which schemes may be previewed, that the fragment is not part of a cache
  * key, and that a relative reference resolves against the page it was found on.
  *
@@ -78,7 +77,7 @@ object PreviewUrls {
      * sites, and merging them would show the wrong title.
      */
     fun keyOf(url: String): String {
-        val parsed = parse(url) ?: return url.substringBefore('#')
+        val parsed = PreviewAddress.parse(url) ?: return url.substringBefore('#')
         val origin =
             buildString {
                 append(parsed.protocol.name.lowercase())
@@ -104,7 +103,12 @@ object PreviewUrls {
      * than print a fragment of a broken address. An IPv6 literal comes back without
      * its brackets — it is an address, not a URL component.
      */
-    fun host(url: String): String = parse(url)?.host?.removeSurrounding("[", "]").orEmpty()
+    fun host(url: String): String =
+        PreviewAddress
+            .parse(url)
+            ?.host
+            ?.removeSurrounding("[", "]")
+            .orEmpty()
 
     /**
      * [ref] as an absolute address, resolved against the page address [base].
@@ -130,20 +134,6 @@ object PreviewUrls {
     }
 
     /**
-     * [url] as Ktor reads it, or null when it is not an address this file will use.
-     *
-     * The scheme is required, and it is required as *text*, not as something Ktor
-     * infers: `Url("example.com/x")` parses to host `localhost` with scheme `http`,
-     * which is an address nobody wrote and a host the address check would then judge.
-     * Requiring the `//` in the input means a string without an authority is refused
-     * rather than parsed into someone else's idea of one.
-     */
-    private fun parse(url: String): Url? =
-        runCatching {
-            Url(url).takeIf { url.contains("://") }
-        }.getOrNull()
-
-    /**
      * Removes `.` and `..` from the path of [url], leaving the rest of it alone.
      *
      * Kept because Ktor does not do it: `takeFrom` implements RFC 3986 §5.2's
@@ -156,7 +146,7 @@ object PreviewUrls {
      */
     private fun collapseDots(url: String): String {
         if (!url.contains("/.")) return url
-        val parsed = parse(url) ?: return url
+        val parsed = PreviewAddress.parse(url) ?: return url
         val path = parsed.encodedPath
         if (!path.contains("/.")) return url
         val collapsed = removeDotSegments(path)

@@ -42,4 +42,13 @@ sealed interface NotesIntent : MviIntent {
      * Called by the UI when the user taps "Undo" on the snackbar.
      */
     data class UndoDelete(val id: NoteId) : NotesIntent
+
+    /**
+     * The user asked to share a note.
+     *
+     * The intent carries the id and nothing else: the text that is shared is read
+     * from the note itself, so the share carries the body and not only the title
+     * the list row happens to show.
+     */
+    data class Share(val id: NoteId) : NotesIntent
 }

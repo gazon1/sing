@@ -30,6 +30,7 @@ class LinkPreviewSlotTest {
     private class FakePreviews : LinkPreviewRepository {
         val refreshed = mutableListOf<String>()
         val hidden = mutableListOf<String>()
+        val used = mutableListOf<String>()
 
         /** What every address shows when nothing else is stored for it. */
         var stored: LinkPreviewState = LinkPreviewState.Loading
@@ -59,6 +60,10 @@ class LinkPreviewSlotTest {
 
         override suspend fun hide(url: String) {
             hidden += url
+        }
+
+        override suspend fun markUsed(url: String) {
+            used += url
         }
     }
 

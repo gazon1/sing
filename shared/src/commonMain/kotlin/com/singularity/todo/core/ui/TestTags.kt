@@ -259,6 +259,7 @@ object TestTags {
     const val TASK_CONTEXT_MENU_COMPLETE = "task_action_mark_as_completed"
     const val TASK_CONTEXT_MENU_PIN = "task_action_pin"
     const val TASK_CONTEXT_MENU_ARCHIVE = "task_action_archive"
+    const val TASK_CONTEXT_MENU_SHARE = "task_action_share"
 
     /**
      * Trailing icon buttons of a task card — the pointer-layout presentation only.
@@ -994,6 +995,7 @@ object TestTags {
     // ─── Notes ───────────────────────────────────────────────────────────────
     const val NOTES_LIST = "notes_list"
     const val NOTES_DELETE_SELECTED_BUTTON = "notes_delete_selected_button"
+    const val NOTES_SHARE_BUTTON = "notes_share_button"
     const val NOTES_QUICK_ADD_INPUT = "notes_quick_add_input"
 
     /**
@@ -1726,6 +1728,15 @@ object TestTags {
         const val RESTORE = "overflow_restore"
         const val PIN = "overflow_pin"
         const val UNPIN = "overflow_unpin"
+
+        /**
+         * The row that hands the task to the platform's share.
+         *
+         * A tag of its own because the row is a claim: a task the user can share
+         * is a task whose whole text leaves the app, and a test has to be able to
+         * address that row and not one of the destructive ones beside it.
+         */
+        const val SHARE = "overflow_share"
     }
 
     // ─── Time tracking ─────────────────────────────────────────────────────

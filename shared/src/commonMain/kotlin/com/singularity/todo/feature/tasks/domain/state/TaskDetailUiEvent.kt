@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.tasks.domain.state
 
+import com.singularity.todo.core.files.ShareOutcome
 import com.singularity.todo.core.ui.MviEvent
 import com.singularity.todo.feature.checklist.ChecklistItem
 import com.singularity.todo.feature.tags.TagId
@@ -42,6 +43,14 @@ sealed interface TaskDetailUiEvent : MviEvent {
      * @param dates How many dates the series had — what the message says.
      */
     data class UndoDeleteSeries(val taskIds: List<TaskId>, val dates: Int) : TaskDetailUiEvent
+
+    /**
+     * The platform has taken the task's text — or has not.
+     *
+     * The outcome is reported as it is: the app knows what the platform did with
+     * the text, and nothing about what any receiving app did with it afterwards.
+     */
+    data class ShareFinished(val outcome: ShareOutcome) : TaskDetailUiEvent
 
     data object NavigateBack : TaskDetailUiEvent
 }

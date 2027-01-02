@@ -4,7 +4,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.emptyPreferences
 import com.singularity.todo.test.fakes.FakeClock
-import com.singularity.todo.test.fakes.MapFileSystem
+import com.singularity.todo.test.fakes.FakePreviewImageStorage
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -100,7 +100,7 @@ class LinkPreviewRepositoryTest {
     private fun repository(
         source: PageSource,
         enabled: Boolean = true,
-        cache: LinkPreviewCache = LinkPreviewCache(MemoryPreferences(), MapFileSystem(), "/previews", clock),
+        cache: LinkPreviewCache = LinkPreviewCache(MemoryPreferences(), FakePreviewImageStorage(), clock),
         dispatcher: CoroutineDispatcher = Dispatchers.Unconfined,
     ) = LinkPreviewRepositoryImpl(
         source = source,
@@ -141,8 +141,8 @@ class LinkPreviewRepositoryTest {
             val source = FakeSource(pages, mapOf(firstImage to firstBytes, nextImage to nextBytes))
             val firstGate = CompletableDeferred<Unit>().also { source.holds[firstImage] = it }
             val nextGate = CompletableDeferred<Unit>().also { source.holds[nextImage] = it }
-            val files = MapFileSystem()
-            val repo = repository(source, cache = LinkPreviewCache(MemoryPreferences(), files, "/previews", clock))
+            val files = FakePreviewImageStorage()
+            val repo = repository(source, cache = LinkPreviewCache(MemoryPreferences(), files, clock))
             val first = async { repo.refresh(url) }
             runCurrent()
 
@@ -156,7 +156,7 @@ class LinkPreviewRepositoryTest {
             firstGate.complete(Unit)
             val firstReady = first.await() as LinkPreviewState.Ready
             assertEquals(firstReady, waiter.await())
-            assertContentEquals(firstBytes, files.readBytes(assertNotNull(firstReady.image).path))
+            assertContentEquals(firstBytes, files.bytesAt(assertNotNull(firstReady.image).path))
 
             val next = async { repo.refresh(url) }
             runCurrent()
@@ -165,7 +165,7 @@ class LinkPreviewRepositoryTest {
             assertNull(beforeNextCover.image)
             nextGate.complete(Unit)
             val nextReady = next.await() as LinkPreviewState.Ready
-            assertContentEquals(nextBytes, files.readBytes(assertNotNull(nextReady.image).path))
+            assertContentEquals(nextBytes, files.bytesAt(assertNotNull(nextReady.image).path))
             assertEquals(listOf(url, firstImage, url, nextImage), source.requested)
         }
 
@@ -175,7 +175,7 @@ class LinkPreviewRepositoryTest {
             val imageUrl = "https://example.com/cover.png"
             val source = FakeSource(mapOf(url to html), mapOf(imageUrl to byteArrayOf(1, 2, 3)))
             val gate = CompletableDeferred<Unit>().also { source.holds[imageUrl] = it }
-            val cache = LinkPreviewCache(MemoryPreferences(), MapFileSystem(), "/previews", clock)
+            val cache = LinkPreviewCache(MemoryPreferences(), FakePreviewImageStorage(), clock)
             val repo = repository(source, cache = cache)
             val readyWithImage =
                 async {
@@ -194,7 +194,7 @@ class LinkPreviewRepositoryTest {
 
             gate.complete(Unit)
             val after = readyWithImage.await()
-            assertEquals(cache.imagePath(PreviewUrls.keyOf(url)), assertNotNull(after.image).path)
+            assertTrue(assertNotNull(after.image).path.endsWith(".img"))
             assertEquals(after, refresh.await())
         }
 
@@ -237,7 +237,7 @@ class LinkPreviewRepositoryTest {
                     committed.complete(Unit)
                     reply.await()
                 }
-            val cache = LinkPreviewCache(preferences, MapFileSystem(), "/previews", clock)
+            val cache = LinkPreviewCache(preferences, FakePreviewImageStorage(), clock)
             val source = FakeSource(mapOf(url to html), mapOf(imageUrl to byteArrayOf(1)))
             val repo = repository(source, cache = cache)
             val removed = async { repo.refresh(url) }
@@ -270,7 +270,7 @@ class LinkPreviewRepositoryTest {
         runTest {
             val oldImage = "https://example.com/cover.png"
             val nextImage = "https://example.com/new.png"
-            val cache = LinkPreviewCache(MemoryPreferences(), MapFileSystem(), "/previews", clock)
+            val cache = LinkPreviewCache(MemoryPreferences(), FakePreviewImageStorage(), clock)
             val source = FakeSource(mapOf(url to html), mapOf(nextImage to byteArrayOf(2)))
             source.holds[oldImage] = CompletableDeferred()
             val repo = repository(source, cache = cache)
@@ -326,7 +326,7 @@ class LinkPreviewRepositoryTest {
     fun `a failed refetch keeps the preview that was already there`() =
         runTest {
             val source = FakeSource(mapOf(url to html))
-            val cache = LinkPreviewCache(MemoryPreferences(), MapFileSystem(), "/previews", clock)
+            val cache = LinkPreviewCache(MemoryPreferences(), FakePreviewImageStorage(), clock)
             val repo = repository(source, cache = cache)
             repo.refresh(url)
 
@@ -461,7 +461,7 @@ class LinkPreviewRepositoryTest {
             val repo =
                 LinkPreviewRepositoryImpl(
                     source = slow,
-                    cache = LinkPreviewCache(MemoryPreferences(), MapFileSystem(), "/previews", clock),
+                    cache = LinkPreviewCache(MemoryPreferences(), FakePreviewImageStorage(), clock),
                     linkPreviewsEnabled = enabled,
                     clock = clock,
                     dispatcher = StandardTestDispatcher(testScheduler),
@@ -790,7 +790,7 @@ class LinkPreviewRepositoryTest {
             // page's own title is what replaces it.
             val pages = mutableMapOf(url to html)
             val source = FakeSource(pages)
-            val cache = LinkPreviewCache(MemoryPreferences(), MapFileSystem(), "/previews", clock)
+            val cache = LinkPreviewCache(MemoryPreferences(), FakePreviewImageStorage(), clock)
             val repo = repository(source, cache = cache, dispatcher = StandardTestDispatcher(testScheduler))
             repo.refresh(url)
             runCurrent()
@@ -814,5 +814,45 @@ class LinkPreviewRepositoryTest {
             val answer = pending.await()
             assertTrue(answer is LinkPreviewState.Ready)
             assertEquals("The new title", (answer as LinkPreviewState.Ready).preview.title)
+        }
+
+    @Test
+    fun `an entry evicted while its cover is in flight never gets the cover`() =
+        runTest {
+            val imageUrl = "https://example.com/cover.png"
+            val source = FakeSource(mapOf(url to html), mapOf(imageUrl to byteArrayOf(1, 2, 3)))
+            val gate = CompletableDeferred<Unit>().also { source.holds[imageUrl] = it }
+            val files = FakePreviewImageStorage()
+            val cache = LinkPreviewCache(MemoryPreferences(), files, clock)
+            val repo = repository(source, cache = cache)
+
+            val refresh = async { repo.refresh(url) }
+            runCurrent()
+
+            // The page is stored, and the cover is on the wire.
+            assertNotNull(cache.cached(url))
+
+            // The entry is pushed out by the bound while the cover is in flight.
+            clock.advance(kotlin.time.Duration.parse("1h"))
+            repeat(LinkPreviewCache.MAX_ENTRIES) { index ->
+                cache.put(
+                    LinkPreview(
+                        url = "https://example.com/$index",
+                        siteName = "Example",
+                        title = "A page",
+                        description = null,
+                        imageUrl = null,
+                        fetchedAt = clock.now().toEpochMilliseconds(),
+                    ),
+                )
+                clock.advance(kotlin.time.Duration.parse("1h"))
+            }
+            assertNull(cache.cached(url), "the entry must be gone before the cover arrives")
+
+            gate.complete(Unit)
+            refresh.await()
+
+            assertTrue(files.ids().isEmpty(), "a cover for an entry that is gone must not be written")
+            assertNull(cache.cached(url), "the entry that was evicted is not brought back by the cover")
         }
 }

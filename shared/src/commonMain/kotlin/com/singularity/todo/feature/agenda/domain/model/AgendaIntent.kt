@@ -20,6 +20,15 @@ sealed interface AgendaIntent : MviIntent {
     data class TaskExpandClicked(val taskId: TaskId) : AgendaIntent
 
     /**
+     * The user asked to share a task.
+     *
+     * The intent carries the id and nothing else: the text that is shared is read
+     * from the task itself, so the share carries the description and not only the
+     * title the list row happens to show.
+     */
+    data class TaskShareClicked(val taskId: TaskId) : AgendaIntent
+
+    /**
      * The user confirmed closing a task whose prerequisites are still open.
      *
      * Nothing was written when the confirmation was raised — the close happens

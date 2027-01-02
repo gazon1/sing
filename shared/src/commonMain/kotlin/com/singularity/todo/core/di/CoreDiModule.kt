@@ -47,8 +47,10 @@ import com.singularity.todo.core.ids.UuidIdGenerator
 import com.singularity.todo.core.linkpreview.LinkPreviewCache
 import com.singularity.todo.core.linkpreview.LinkPreviewRepository
 import com.singularity.todo.core.linkpreview.LinkPreviewRepositoryImpl
+import com.singularity.todo.core.linkpreview.OkioPreviewImageStorage
 import com.singularity.todo.core.linkpreview.PageFetcher
 import com.singularity.todo.core.linkpreview.PageSource
+import com.singularity.todo.core.linkpreview.PreviewImageStorage
 import com.singularity.todo.core.linkpreview.createLinkPreviewHttpClient
 import com.singularity.todo.core.network.createHttpClient
 import com.singularity.todo.core.notifications.DataStoreNotificationsSettingsRepository
@@ -101,6 +103,7 @@ import com.singularity.todo.feature.reminders.domain.port.ProjectRemindersReposi
 import com.singularity.todo.feature.reminders.domain.port.ReminderRepository
 import com.singularity.todo.feature.settings.SettingsViewModel
 import kotlinx.coroutines.flow.first
+import okio.Path.Companion.toPath
 import org.koin.core.module.dsl.singleOf
 import org.koin.core.module.dsl.viewModel
 import org.koin.core.scope.Scope
@@ -466,11 +469,20 @@ fun coreModule(): org.koin.core.module.Module =
         // directory qualifier is a platform binding, and because the value it stores is
         // derived and disposable — it belongs with the other core caches, not with the
         // task entity, which it never touches.
+        //
+        // The pictures live in the library's own storage: the graph supplies the
+        // directory to write into and nothing else, and the library owns the files.
+        single<PreviewImageStorage> {
+            OkioPreviewImageStorage(
+                fileSystem = okio.FileSystem.SYSTEM,
+                directory = get<String>(PreviewImageDirQualifier).toPath(),
+            )
+        }
+
         single {
             LinkPreviewCache(
                 dataStore = get(),
-                fileSystem = get(),
-                imageDir = get(PreviewImageDirQualifier),
+                images = get(),
                 clock = get(),
             )
         }

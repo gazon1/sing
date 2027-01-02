@@ -1,14 +1,12 @@
 package com.singularity.todo.feature.agenda.presentation.nav
 
 import androidx.compose.runtime.remember
-import com.singularity.todo.core.files.SharePort
 import com.singularity.todo.core.ui.menu.ContextMenuHost
 import com.singularity.todo.core.ui.menu.ContextMenuOpenState
 import com.singularity.todo.feature.agenda.domain.model.AgendaIntent
 import com.singularity.todo.feature.tasks.presentation.contextmenu.TaskMenuActions
 import com.singularity.todo.feature.tasks.presentation.contextmenu.buildTaskContextMenu
 import com.singularity.todo.feature.tasks.presentation.model.TaskUi
-import org.koin.compose.koinInject
 
 /**
  * Desktop's task context menu: a popup, opened by a right click.
@@ -21,10 +19,6 @@ import org.koin.compose.koinInject
  */
 fun desktopAgendaContextMenuHost(): AgendaContextMenuHost =
     { taskUi: TaskUi, offset, onDismiss, onIntent ->
-        // Share is a platform action, so the port is resolved here rather than
-        // pushed through the ViewModel. Keyed on the task because the shared text
-        // is the task's own title and description.
-        val sharePort: SharePort = koinInject()
         val menuActions =
             remember(taskUi) {
                 TaskMenuActions(
@@ -41,7 +35,11 @@ fun desktopAgendaContextMenuHost(): AgendaContextMenuHost =
                     // items stay because the list and the archive screen each name
                     // that write in the user's own vocabulary.
                     onArchive = { onIntent(AgendaIntent.TaskDeleteClicked(taskUi.id)) },
-                    onShare = { sharePort.shareText(taskUi.title, taskUi.title) },
+                    // The intent, not the port: the shared text is read from the task
+                    // itself, so the row on the screen is not enough of it. The
+                    // ViewModel owns the read and the platform call, and the outcome
+                    // comes back as an event the screen can say something about.
+                    onShare = { onIntent(AgendaIntent.TaskShareClicked(taskUi.id)) },
                     onDismiss = onDismiss,
                 )
             }

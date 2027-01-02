@@ -132,6 +132,7 @@ non-alphanumeric characters with `_`.
 | `TASK_CONTEXT_MENU_COMPLETE` | `task_action_mark_as_completed` | |
 | `TASK_CONTEXT_MENU_OPEN` | `task_action_open` | |
 | `TASK_CONTEXT_MENU_PIN` | `task_action_pin` | |
+| `TASK_CONTEXT_MENU_SHARE` | `task_action_share` | |
 | `TASK_CONTEXT_MENU_SHEET` | `task_context_menu_sheet` | |
 | `TASK_CREATE_DISCARD_PANEL` | `task_create_discard_panel` | |
 | `TASK_CREATE_DISCARD_RETRY` | `task_create_discard_retry` | |
@@ -270,6 +271,7 @@ non-alphanumeric characters with `_`.
 | `NOTES_LIST_EMPTY` | `notes_list_empty` | |
 | `NOTES_QUICK_ADD_INPUT` | `notes_quick_add_input` | |
 | `NOTES_SEARCH_INPUT` | `notes_search_input` | |
+| `NOTES_SHARE_BUTTON` | `notes_share_button` | |
 | `NOTE_EDITOR_BACK` | `note_editor_back` | |
 | `NOTE_EDITOR_BODY` | `note_editor_body` | |
 | `NOTE_EDITOR_FIND` | `note_editor_find` | |
@@ -399,6 +401,7 @@ non-alphanumeric characters with `_`.
 | `EditorOverflow.DELETE` | `overflow_delete` | |
 | `EditorOverflow.PIN` | `overflow_pin` | |
 | `EditorOverflow.RESTORE` | `overflow_restore` | |
+| `EditorOverflow.SHARE` | `overflow_share` | |
 | `EditorOverflow.UNPIN` | `overflow_unpin` | |
 
 ### Snackbar / transient UI
@@ -737,7 +740,7 @@ Closed since this list was first written (tags now in `TestTags.kt`):
 - Tags FAB → `TAGS_FAB`; profile creation → `PROFILE_CREATE_BUTTON`; profile rows
   → `profileItem(name)`
 - Editor overflow items → `EditorOverflow.ARCHIVE` / `DELETE` / `RESTORE` / `PIN`
-  / `UNPIN`
+  / `SHARE` / `UNPIN`
 
 ## slug() behaviour
 

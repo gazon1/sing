@@ -103,6 +103,7 @@ suspend fun TaskDetailUiEvent.toUndoNotification(
         // it means is.
         is TaskDetailUiEvent.Error,
         is TaskDetailUiEvent.Saved,
+        is TaskDetailUiEvent.ShareFinished,
         TaskDetailUiEvent.SavedPulse,
         TaskDetailUiEvent.NavigateBack,
         -> {

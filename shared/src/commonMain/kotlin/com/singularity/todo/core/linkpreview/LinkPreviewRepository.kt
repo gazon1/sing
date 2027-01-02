@@ -1,5 +1,6 @@
 package com.singularity.todo.core.linkpreview
 
+import co.touchlab.kermit.Logger
 import com.singularity.todo.core.error.runCatchingCancellable
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
@@ -47,6 +48,19 @@ interface LinkPreviewRepository {
 
     /** Dismisses the preview of [url] until the user asks for it again. */
     suspend fun hide(url: String)
+
+    /**
+     * Records that the preview of [url] was shown.
+     *
+     * The cache evicts by use, so a use has to be recorded somewhere — and it has to
+     * be recorded where a preview is *shown*, not where it is observed: an observer
+     * that never shows anything would keep every entry alive.
+     *
+     * The record is bookkeeping, not the card: a failure to write it must not
+     * affect the preview and must not stop the observation that produced it. The
+     * implementation therefore reports such a failure and carries on.
+     */
+    suspend fun markUsed(url: String)
 }
 
 /**
@@ -79,6 +93,38 @@ class LinkPreviewRepositoryImpl(
     private val clock: kotlin.time.Clock,
     private val dispatcher: CoroutineDispatcher,
 ) : LinkPreviewRepository {
+    private val log: Logger = Logger.withTag("LinkPreviewRepository")
+
+    /**
+     * Whether the store and the files have been brought into agreement yet.
+     *
+     * The work is done once: it is a sweep of the whole store, and a sweep on every
+     * opening would cost more than the cache is worth.
+     *
+     * It is set **after** the sweep, not before it: a sweep that failed — a disk that
+     * was busy, a store that was momentarily unreachable — has not brought anything
+     * into agreement, and a flag that says it has would leave the cache unreconciled
+     * until the process restarts.
+     */
+    private var reconciled = false
+
+    /**
+     * The reconciliation attempt in flight, if there is one.
+     *
+     * Concurrent callers share one attempt rather than queueing a series of them:
+     * two openings at once must not turn into two sweeps of the whole store.
+     */
+    private var reconciliation: CompletableDeferred<Unit>? = null
+
+    /**
+     * Guards [reconciliation] and [reconciled].
+     *
+     * A lock of its own, and not the single-flight lock above: the reconciliation is
+     * file work, and holding the network's lock across it would keep the fetch of an
+     * unrelated address waiting for a disk.
+     */
+    private val reconciliationLock = Mutex()
+
     override fun observe(url: String?): Flow<LinkPreviewState> {
         if (url == null) return flowOf(LinkPreviewState.None)
         val key = PreviewUrls.keyOf(url)
@@ -98,7 +144,59 @@ class LinkPreviewRepositoryImpl(
 
     override suspend fun refresh(url: String): LinkPreviewState {
         val key = PreviewUrls.keyOf(url)
-        return suppressedState(key) ?: fetchOnce(url, key)
+        val state = suppressedState(key) ?: fetchOnce(url, key)
+        // The files are brought back into agreement with the store *after* the
+        // answer, not before it: a store that is slow to answer must not hold up
+        // the card the user is waiting for, and the sweep is work nobody is
+        // waiting for.
+        reconcileOnce()
+        return state
+    }
+
+    /**
+     * Brings the stored entries and the files on disk back into agreement, once.
+     *
+     * A picture can be written and never published, and a picture can be published
+     * and never deleted — both leave a file nobody points at. The sweep that removes
+     * them runs when the cache is first used, and the age sweep that forgets entries
+     * nobody has come back to runs with it.
+     */
+    private suspend fun reconcileOnce() {
+        val (attempt, isOwner) =
+            reconciliationLock.withLock {
+                if (reconciled) {
+                    // Nothing to do: the store and the files already agree.
+                    null to false
+                } else {
+                    val running = reconciliation
+                    if (running != null && !running.isCompleted) {
+                        running to false
+                    } else {
+                        CompletableDeferred<Unit>().also { reconciliation = it } to true
+                    }
+                }
+            }
+        if (attempt == null) return
+        if (!isOwner) {
+            // Somebody else is sweeping. Waiting for their answer is sharing the
+            // attempt; sweeping again would be a second sweep of the whole store.
+            attempt.await()
+            return
+        }
+        try {
+            val outcome = runCatchingCancellable { cache.reconcile() }
+            if (outcome.isSuccess) {
+                reconciliationLock.withLock { reconciled = true }
+            } else {
+                outcome.exceptionOrNull()?.let { failure ->
+                    log.w(failure) { "The preview cache could not be brought into agreement with the files on disk" }
+                }
+            }
+        } finally {
+            // The waiters are released on every path, a cancellation included: a
+            // caller that waits for an attempt that died waits for ever otherwise.
+            attempt.complete(Unit)
+        }
     }
 
     /**
@@ -172,6 +270,18 @@ class LinkPreviewRepositoryImpl(
 
     override suspend fun hide(url: String) {
         cache.hide(PreviewUrls.keyOf(url))
+    }
+
+    override suspend fun markUsed(url: String) {
+        // The use is recorded where the card is published, and the publication is
+        // already done by the time this runs. A store that cannot take the stamp
+        // is a bookkeeping failure: it is written down, and the caller — the
+        // collector that publishes the card — carries on. A cancellation is not a
+        // bookkeeping failure and is not swallowed here.
+        runCatchingCancellable { cache.markUsed(PreviewUrls.keyOf(url)) }
+            .onFailure { failure ->
+                log.w(failure) { "The use of the preview could not be recorded" }
+            }
     }
 
     private suspend fun suppressedState(key: String): LinkPreviewState? =

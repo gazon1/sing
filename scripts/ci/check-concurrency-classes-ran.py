@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 """check-concurrency-classes-ran.py — every named test class really ran a test.
 
+The name says which lane it was written for; the rule is the repository's one
+rule for a lane that names its classes. The `concurrency` lane asks it about the
+four classes that hold the database's write guarantee, and the `preview-storage`
+lane asks it about the class that holds the preview image storage's guarantees.
+Both ask the same question: did the class the lane names actually execute a test?
+
 What went wrong
 ---------------
 The `concurrency` job of `.github/workflows/ci.yml` runs four named classes and

@@ -1,5 +1,6 @@
 package com.singularity.todo.feature.agenda.domain.model
 
+import com.singularity.todo.core.files.ShareOutcome
 import com.singularity.todo.core.ui.MviEvent
 import com.singularity.todo.feature.tasks.domain.model.TaskId
 
@@ -23,6 +24,16 @@ sealed interface AgendaUiEvent : MviEvent {
      * nowhere to go is why that was possible — see #132.
      */
     data class ShowError(val message: String) : AgendaUiEvent
+
+    /**
+     * A share was handed to the platform, and this is what came of it.
+     *
+     * The outcome travels as it is rather than as a message: what the user is told
+     * depends on the platform — a share sheet that opened and a text that went to
+     * the clipboard are different things to say — and the screen is where the
+     * words live.
+     */
+    data class ShareFinished(val outcome: ShareOutcome) : AgendaUiEvent
 
     /** Navigate to the dedicated full Overdue agenda. */
     data object NavigateToOverdue : AgendaUiEvent
