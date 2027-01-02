@@ -10,6 +10,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Tag
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -83,7 +84,7 @@ class LinkPreviewPendingImageTest {
             // The store refuses the publication.
             store.refuses = true
 
-            runCatching { cache.putImage(key, image, byteArrayOf(1)) }
+            assertFailsWith<IllegalStateException> { cache.putImage(key, image, byteArrayOf(1)) }
 
             assertEquals(
                 image,
@@ -105,8 +106,8 @@ class LinkPreviewPendingImageTest {
             cache.put(preview(key, image))
             store.refuses = true
 
-            runCatching { cache.putImage(key, image, byteArrayOf(1)) }
-            runCatching { cache.putImage(key, image, byteArrayOf(2)) }
+            assertFailsWith<IllegalStateException> { cache.putImage(key, image, byteArrayOf(1)) }
+            assertFailsWith<IllegalStateException> { cache.putImage(key, image, byteArrayOf(2)) }
 
             assertEquals(
                 image,
@@ -123,7 +124,7 @@ class LinkPreviewPendingImageTest {
             val cache = cache(store)
             cache.put(preview(key, image))
             store.refuses = true
-            runCatching { cache.putImage(key, image, byteArrayOf(1)) }
+            assertFailsWith<IllegalStateException> { cache.putImage(key, image, byteArrayOf(1)) }
 
             // The store works again: the pending address is what lets the picture
             // be fetched and published without fetching the page again.
@@ -143,7 +144,7 @@ class LinkPreviewPendingImageTest {
             val cache = cache(store)
             cache.put(preview(key, image))
             store.refuses = true
-            runCatching { cache.putImage(key, image, byteArrayOf(1)) }
+            assertFailsWith<IllegalStateException> { cache.putImage(key, image, byteArrayOf(1)) }
 
             store.refuses = false
             cache.reconcile()
