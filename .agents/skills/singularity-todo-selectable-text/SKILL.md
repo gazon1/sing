@@ -168,6 +168,7 @@ when the answer is "excluded".
 | `feature/projects/presentation/components/ConfirmDeleteSheet.kt` | selectable | the dialog body names the project; the title and the buttons stay labels |
 | `feature/projects/presentation/components/IconPickerSheet.kt` | selectable | the no-match line names the query that found nothing; the category headings stay labels |
 | `feature/proposals/presentation/components/ProposalCard.kt` | linkified | the model's summary of what it proposes |
+| `feature/recap/presentation/RecapsScreen.kt` | selectable | the counts and the titles of the completed tasks; the period's title stays a label |
 | `feature/search/SearchScreen.kt` | selectable | the titles of the note, project and tag results |
 | `feature/search/presentation/SavedSearchesRow.kt` | selectable | the line that says the query hid every saved search |
 | `feature/search/presentation/SearchModeSwitch.kt` | selectable | the sentence that says what the contains mode costs; the two segment labels stay labels |

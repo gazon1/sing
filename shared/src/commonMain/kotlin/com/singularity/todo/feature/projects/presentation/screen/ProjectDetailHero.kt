@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.text.OwnedText
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.contrastingForeground
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.textfields.FlushFieldsOnDispose
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
@@ -149,7 +150,10 @@ fun ProjectHeroSection(
                     modifier =
                         Modifier
                             .fillMaxWidth()
-                            .testTag(TestTags.PROJECT_DETAIL_NAME_INPUT),
+                            .testTag(TestTags.PROJECT_DETAIL_NAME_INPUT)
+                            // A field being typed into owns the keyboard: the
+                            // app-wide shortcuts stand down while the caret is in it.
+                            .keyboardOwnedByTextEntry(),
                 )
                 if (descriptionSource.text.isNotEmpty() || ui.project.description != null) {
                     Spacer(Modifier.height(4.dp))
@@ -186,7 +190,10 @@ private fun ProjectDescriptionField(state: TextFieldState) {
         modifier =
             Modifier
                 .fillMaxWidth()
-                .testTag(TestTags.PROJECT_DETAIL_DESCRIPTION_INPUT),
+                .testTag(TestTags.PROJECT_DETAIL_DESCRIPTION_INPUT)
+                // A field being typed into owns the keyboard: the
+                // app-wide shortcuts stand down while the caret is in it.
+                .keyboardOwnedByTextEntry(),
     )
 }
 

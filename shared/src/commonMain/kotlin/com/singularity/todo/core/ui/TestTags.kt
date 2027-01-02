@@ -183,6 +183,7 @@ object TestTags {
     const val MENU_PROFILES = "menu_profiles"
     const val MENU_QUICK_SEARCH = "menu_quick_search"
     const val MENU_STATISTICS = "menu_statistics"
+    const val MENU_RECAPS = "menu_recaps"
     const val MENU_NOTES = "menu_notes"
     const val MENU_AI_CHAT = "menu_aichat"
     const val MENU_SEARCH = "menu_search"
@@ -995,6 +996,18 @@ object TestTags {
     const val NOTES_LIST = "notes_list"
     const val NOTES_DELETE_SELECTED_BUTTON = "notes_delete_selected_button"
     const val NOTES_QUICK_ADD_INPUT = "notes_quick_add_input"
+
+    /**
+     * The quick capture of a note on a surface that is not the notes list —
+     * the task lists, the project list and the tag list.
+     *
+     * A separate tag from [NOTES_QUICK_ADD_INPUT]: the two rows live on different
+     * screens, and a test that types into one of them must not type into the other.
+     */
+    const val QUICK_NOTE_CAPTURE_INPUT = "quick_note_capture_input"
+
+    /** The message the quick capture shows when the note could not be created. */
+    const val QUICK_NOTE_CAPTURE_ERROR = "quick_note_capture_error"
 
     /**
      * The search field of the notes list.
@@ -2259,6 +2272,26 @@ object TestTags {
 
     /** The line that says how many attention items the list did not show. */
     const val ATTENTION_NUDGES_MORE = "attention_nudges_more"
+
+    // ─── The command palette (Desktop) ───────────────────────────────────────
+
+    /** The palette itself — the overlay that draws over the screen. */
+    const val COMMAND_PALETTE = "command_palette"
+
+    /** The field the palette searches in. */
+    const val COMMAND_PALETTE_SEARCH = "command_palette_search"
+
+    /** The palette's empty state — no command matches the query. */
+    const val COMMAND_PALETTE_EMPTY = "command_palette_empty"
+
+    /**
+     * One row of the palette.
+     *
+     * The tag names the *command*, not its position: the rows move as the query
+     * changes, and a test that asserts on the third row would be asserting on
+     * the ranking rather than on the command.
+     */
+    fun commandPaletteRow(commandId: String) = "command_palette_row_${slug(commandId)}"
 }
 
 /**

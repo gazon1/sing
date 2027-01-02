@@ -16,6 +16,7 @@ import com.singularity.todo.feature.pomodoro.PomodoroTimer
 import com.singularity.todo.feature.profile.ProfileSwitcherScreen
 import com.singularity.todo.feature.profile.presentation.ChangePasswordScreen
 import com.singularity.todo.feature.proposals.presentation.ProposalsScreen
+import com.singularity.todo.feature.recap.presentation.RecapsScreen
 import com.singularity.todo.feature.statistics.StatisticsScreen
 
 /**
@@ -44,6 +45,10 @@ fun EntryProviderScope<AppDestination>.appEntries(
 
     entry<AppDestination.Statistics>(clazzContentKey = { it.stableContentKey() }) {
         StatisticsScreen(navCallbacks = nav)
+    }
+
+    entry<AppDestination.Recaps>(clazzContentKey = { it.stableContentKey() }) {
+        RecapsScreen()
     }
 
     entry<AppDestination.AiChat>(clazzContentKey = { it.stableContentKey() }) {

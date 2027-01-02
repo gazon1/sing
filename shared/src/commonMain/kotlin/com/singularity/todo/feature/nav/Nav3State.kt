@@ -222,8 +222,17 @@ class Nav3State internal constructor(
             activeStack == null && startStack != null && startStack.isEmpty() -> startStack.add(startRoute)
         }
 
+        // The stacks that are in use.
+        //
+        // The outer path draws several stacks side by side — the start tab's
+        // and the selected tab's — and the entries of a stack are drawn in the
+        // order of the stack. The place of a screen is therefore the place of
+        // its stack followed by its own place in it, and the two together say
+        // which screen is on top without asking who published last.
+        val routesInUse = getTopLevelRoutesInUse()
+
         val decoratedEntries =
-            backStacks.mapValues { (_, stack) ->
+            backStacks.mapValues { (route, stack) ->
                 val decorators =
                     buildList {
                         addAll(appEntryDecorators)
@@ -235,14 +244,23 @@ class Nav3State internal constructor(
                 rememberDecoratedNavEntries(
                     backStack = stack,
                     entryDecorators = decorators,
-                    entryProvider = { key: NavKey ->
-                        @Suppress("UNCHECKED_CAST")
-                        entryProvider(key as AppDestination) as NavEntry<NavKey>
-                    },
+                    // The place of every screen of this stack. The place of the
+                    // stack is read when a screen is composed: a stack that is
+                    // not in use is not drawn, and the place it is given then
+                    // is behind every stack that is.
+                    entryProvider =
+                        screenOrderEntryProvider(
+                            stack = stack,
+                            entryProvider = { key: NavKey ->
+                                @Suppress("UNCHECKED_CAST")
+                                entryProvider(key as AppDestination) as NavEntry<NavKey>
+                            },
+                            place = { listOf(getTopLevelRoutesInUse().indexOf(route)) },
+                        ),
                 )
             }
         val result =
-            getTopLevelRoutesInUse().flatMap {
+            routesInUse.flatMap {
                 decoratedEntries[it]
                     ?: emptyList()
             }

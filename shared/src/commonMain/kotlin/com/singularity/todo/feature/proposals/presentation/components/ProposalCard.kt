@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.ProposalItemId
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.text.LinkifiedText
 import com.singularity.todo.feature.proposals.domain.model.AiProposal
 import com.singularity.todo.feature.proposals.domain.model.ProposalItem
@@ -282,20 +283,10 @@ private fun ProposalItemRow(
             }
         }
         if (isRejecting) {
-            OutlinedTextField(
-                state = rejectionState,
-                modifier = Modifier.fillMaxWidth(),
-                placeholder = { Text(stringResource(Res.string.proposal_reason_placeholder)) },
-                lineLimits = TextFieldLineLimits.SingleLine,
-            )
+            ProposalRejectionField(rejectionState)
         }
         if (isEditing) {
-            OutlinedTextField(
-                state = editState,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(Res.string.proposal_value_label)) },
-                lineLimits = TextFieldLineLimits.SingleLine,
-            )
+            ProposalEditField(editState)
         }
         if (failure != null) {
             LinkifiedText(
@@ -316,6 +307,38 @@ private fun ProposalItemRow(
             )
         }
     }
+}
+
+/** The field the row shows while the item is being turned down. */
+@Composable
+private fun ProposalRejectionField(state: TextFieldState) {
+    OutlinedTextField(
+        state = state,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                // A field being typed into owns the keyboard: the
+                // app-wide shortcuts stand down while the caret is in it.
+                .keyboardOwnedByTextEntry(),
+        placeholder = { Text(stringResource(Res.string.proposal_reason_placeholder)) },
+        lineLimits = TextFieldLineLimits.SingleLine,
+    )
+}
+
+/** The field the row shows while the item's own value is being edited. */
+@Composable
+private fun ProposalEditField(state: TextFieldState) {
+    OutlinedTextField(
+        state = state,
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                // A field being typed into owns the keyboard: the
+                // app-wide shortcuts stand down while the caret is in it.
+                .keyboardOwnedByTextEntry(),
+        label = { Text(stringResource(Res.string.proposal_value_label)) },
+        lineLimits = TextFieldLineLimits.SingleLine,
+    )
 }
 
 /**

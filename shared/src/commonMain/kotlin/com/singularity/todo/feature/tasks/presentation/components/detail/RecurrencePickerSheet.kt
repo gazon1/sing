@@ -33,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
@@ -40,6 +42,8 @@ import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.localizedShortDateWithYear
 import com.singularity.todo.core.ui.components.rememberDateLabels
 import com.singularity.todo.core.ui.components.sheet.DatePickerSheet
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
+import com.singularity.todo.core.ui.focus.restorableFocus
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
 import com.singularity.todo.core.ui.textfields.dayOfMonthTransformation
@@ -563,6 +567,11 @@ private fun IntervalEditor(
     // keeps, and the field follows it when it changes — a rejected edit snaps back
     // here, and so does an amount changed from outside the field.
     val amountState = rememberAnchoredTextFieldState(amount.toString())
+    // The field is a target the focus can go back to: the palette gives the
+    // focus back to the field it was opened from, and this field is one of
+    // them — the requester is the field's own, so the focus goes back to the
+    // field and not to a node that only looks like it.
+    val focusRequester = remember { FocusRequester() }
     LaunchedEffect(amountState) {
         snapshotFlow { amountState.text.toString() }
             .distinctUntilChanged()
@@ -580,7 +589,12 @@ private fun IntervalEditor(
         OutlinedTextField(
             state = amountState,
             label = { Text(stringResource(Res.string.recurrence_every)) },
-            modifier = Modifier.width(80.dp),
+            modifier =
+                Modifier
+                    .width(80.dp)
+                    .focusRequester(focusRequester)
+                    .restorableFocus(focusRequester)
+                    .keyboardOwnedByTextEntry(),
             inputTransformation = recurrenceIntervalTransformation(),
         )
         Spacer(Modifier.width(8.dp))
@@ -641,6 +655,11 @@ private fun DayOfMonthEditor(
     // Same contract as the interval amount: the text snaps back when it is not a day
     // of the month. Anchored to the committed day, for the same reason.
     val dayState = rememberAnchoredTextFieldState(day.toString())
+    // The field is a target the focus can go back to: the palette gives the
+    // focus back to the field it was opened from, and this field is one of
+    // them — the requester is the field's own, so the focus goes back to the
+    // field and not to a node that only looks like it.
+    val focusRequester = remember { FocusRequester() }
     LaunchedEffect(dayState) {
         snapshotFlow { dayState.text.toString() }
             .distinctUntilChanged()
@@ -658,7 +677,12 @@ private fun DayOfMonthEditor(
         OutlinedTextField(
             state = dayState,
             label = { Text(stringResource(Res.string.recurrence_day_of_month)) },
-            modifier = Modifier.width(140.dp),
+            modifier =
+                Modifier
+                    .width(140.dp)
+                    .focusRequester(focusRequester)
+                    .restorableFocus(focusRequester)
+                    .keyboardOwnedByTextEntry(),
             inputTransformation = dayOfMonthTransformation(),
         )
         Text(

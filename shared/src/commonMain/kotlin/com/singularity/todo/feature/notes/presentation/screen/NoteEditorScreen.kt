@@ -28,6 +28,8 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -47,6 +49,8 @@ import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.detail.SavedIndicator
 import com.singularity.todo.core.ui.detail.SavedPillState
 import com.singularity.todo.core.ui.detail.rememberSavedPillState
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
+import com.singularity.todo.core.ui.focus.restorableFocus
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.rich.CodeBlockLanguageDialog
 import com.singularity.todo.core.ui.rich.EditorSession
@@ -566,6 +570,9 @@ private fun EditorTitleAndBody(
                 Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 8.dp)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry()
                     .testTag(TestTags.NOTE_EDITOR_TITLE_INPUT),
             lineLimits = TextFieldLineLimits.SingleLine,
             readOnly = readOnly,
@@ -573,6 +580,11 @@ private fun EditorTitleAndBody(
 
         findBar?.invoke()
 
+        // The body is a target the focus can go back to: the palette gives the
+        // focus back to the field it was opened from, and this field is one of
+        // them — the requester is the field's own, so the focus goes back to
+        // the field and not to a node that only looks like it.
+        val bodyFocusRequester = remember { FocusRequester() }
         RichTextEditor(
             session = session,
             modifier =
@@ -580,6 +592,8 @@ private fun EditorTitleAndBody(
                     .fillMaxWidth()
                     .weight(1f)
                     .padding(horizontal = 16.dp)
+                    .focusRequester(bodyFocusRequester)
+                    .restorableFocus(bodyFocusRequester)
                     .testTag(TestTags.NOTE_EDITOR_BODY),
             containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
             placeholder = { Text("Start writing...") },

@@ -12,6 +12,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
@@ -52,7 +53,13 @@ fun SaveSearchDialog(
                     state = nameState,
                     label = { Text(stringResource(Res.string.search_name_label)) },
                     lineLimits = TextFieldLineLimits.SingleLine,
-                    modifier = Modifier.fillMaxWidth().testTag(TestTags.SavedSearches.SAVE_DIALOG_NAME),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .testTag(TestTags.SavedSearches.SAVE_DIALOG_NAME)
+                            // A field being typed into owns the keyboard: the
+                            // app-wide shortcuts stand down while the caret is in it.
+                            .keyboardOwnedByTextEntry(),
                 )
             }
         },
@@ -103,7 +110,13 @@ fun RenameSearchDialog(
                 state = nameState,
                 label = { Text(stringResource(Res.string.search_name_label)) },
                 lineLimits = TextFieldLineLimits.SingleLine,
-                modifier = Modifier.fillMaxWidth().testTag(TestTags.SavedSearches.RENAME_DIALOG_NAME),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(TestTags.SavedSearches.RENAME_DIALOG_NAME)
+                        // A field being typed into owns the keyboard: the
+                        // app-wide shortcuts stand down while the caret is in it.
+                        .keyboardOwnedByTextEntry(),
             )
         },
         confirmButton = {

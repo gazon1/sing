@@ -69,7 +69,7 @@ schema rather than believed.
 
 ## The inventory
 
-Thirty-eight tables. Twenty-three are wiped, eleven are left alone, four are
+Forty-one tables. Twenty-four are wiped, thirteen are left alone, four are
 emptied by consequence, and none is unresolved.
 
 ### 1. Wiped — profile content the reset reaches
@@ -99,6 +99,7 @@ emptied by consequence, and none is unresolved.
 | `chat_conversations` | wiped | A built-in AI chat conversation is profile content: its transcript belongs to the profile that created it and must not leak across profiles or survive a profile reset. | `ChatConversationDao.deleteAllForUser(userId)` |
 | `chat_messages` | wiped | The ordered transcript messages of a built-in chat conversation. They carry a foreign key to the conversation and are wiped before the conversation row. | `ChatMessageDao.deleteAllForUser(userId)` |
 | `google_event_shadow` | wiped | The record of the calendar event this profile manages, kept so the planner can tell a change from a deletion. With the task gone, a leftover shadow makes the planner believe the event is still managed and keep it alive. | `GoogleEventShadowDao.deleteAllForUser(userId)` |
+| `recaps` | wiped | A recap is the profile's own record of what it did in a closed period. A profile that has just been reset has done nothing, and a leftover recap would show the next flow a summary of work the profile no longer has. | `RecapDao.deleteAllForUser(userId)` |
 
 ### 2. Not profile content — the tables the reset leaves alone
 

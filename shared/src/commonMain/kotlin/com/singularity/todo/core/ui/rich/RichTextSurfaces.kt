@@ -14,6 +14,7 @@ import com.mohamedrejeb.richeditor.model.RichTextState
 import com.mohamedrejeb.richeditor.ui.BasicRichTextEditor
 import com.mohamedrejeb.richeditor.ui.material3.RichText
 import com.mohamedrejeb.richeditor.ui.material3.RichTextEditorDefaults
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.mohamedrejeb.richeditor.ui.material3.RichTextEditor as MaterialRichTextEditor
 
 /**
@@ -126,7 +127,10 @@ internal fun RichTextEditorSurface(
     ApplyRichTextTheme(state)
     MaterialRichTextEditor(
         state = state,
-        modifier = modifier,
+        // The editor owns the keyboard while the caret is in it: the keys it
+        // has (bold, undo, paste) are the editor's, and an app-wide shortcut
+        // must not take them.
+        modifier = modifier.keyboardOwnedByTextEntry(),
         colors = RichTextEditorDefaults.richTextEditorColors(containerColor = containerColor),
         placeholder = placeholder,
         readOnly = readOnly,
@@ -149,7 +153,10 @@ internal fun RichTextEditorFieldSurface(
     ApplyRichTextTheme(state)
     BasicRichTextEditor(
         state = state,
-        modifier = modifier,
+        // The editor owns the keyboard while the caret is in it: the keys it
+        // has (bold, undo, paste) are the editor's, and an app-wide shortcut
+        // must not take them.
+        modifier = modifier.keyboardOwnedByTextEntry(),
         textStyle = textStyle ?: LocalTextStyle.current,
         cursorBrush = cursorBrush ?: SolidColor(Color.Unspecified),
         decorationBox = decorationBox,

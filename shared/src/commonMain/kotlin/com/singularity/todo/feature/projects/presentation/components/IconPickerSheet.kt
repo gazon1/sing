@@ -45,6 +45,7 @@ import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.emoji.Emoji
 import com.singularity.todo.core.emoji.EmojiCatalog
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.core.ui.touchTarget
 import com.singularity.todo.feature.projects.domain.logic.customEmojiFromInput
@@ -189,7 +190,13 @@ private fun EmojiSection(
         OutlinedTextField(
             state = custom,
             label = { Text(stringResource(Res.string.project_icon_custom)) },
-            modifier = Modifier.weight(1f).testTag(TestTags.PROJECT_ICON_CUSTOM_FIELD),
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .testTag(TestTags.PROJECT_ICON_CUSTOM_FIELD)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
         )
         // The field takes free text, so the value is whatever the user typed,
         // trimmed — see `customEmojiFromInput`. Blank input picks nothing: the
@@ -205,7 +212,13 @@ private fun EmojiSection(
 private fun EmojiSearchField(searchState: TextFieldState) {
     OutlinedTextField(
         state = searchState,
-        modifier = Modifier.fillMaxWidth().testTag(TestTags.PROJECT_ICON_SEARCH),
+        modifier =
+            Modifier
+                .fillMaxWidth()
+                .testTag(TestTags.PROJECT_ICON_SEARCH)
+                // A field being typed into owns the keyboard: the
+                // app-wide shortcuts stand down while the caret is in it.
+                .keyboardOwnedByTextEntry(),
         placeholder = { Text(stringResource(Res.string.project_icon_search)) },
         lineLimits = TextFieldLineLimits.SingleLine,
         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },

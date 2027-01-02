@@ -46,6 +46,7 @@ import com.singularity.todo.core.settings.SettingsDefaults
 import com.singularity.todo.core.settings.SettingsIntent
 import com.singularity.todo.core.text.FieldOwnedText
 import com.singularity.todo.core.ui.components.SettingsSection
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.core.ui.textfields.rememberAnchoredTextFieldState
@@ -111,7 +112,10 @@ fun AiProviderSettingsScreen(
                             .menuAnchor(
                                 type = ExposedDropdownMenuAnchorType.PrimaryNotEditable,
                                 enabled = true,
-                            ).fillMaxWidth(),
+                            ).fillMaxWidth()
+                            // A field being typed into owns the keyboard: the
+                            // app-wide shortcuts stand down while the caret is in it.
+                            .keyboardOwnedByTextEntry(),
                 )
                 DropdownMenu(
                     expanded = expanded,
@@ -149,7 +153,13 @@ fun AiProviderSettingsScreen(
             )
             OutlinedSecureTextField(
                 state = apiKeyState,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        // A field being typed into owns the keyboard: the
+                        // app-wide shortcuts stand down while the caret is in it.
+                        .keyboardOwnedByTextEntry(),
                 label = { Text("OpenAI API Key") },
                 textObfuscationMode =
                     if (passwordVisible) {
@@ -184,7 +194,13 @@ fun AiProviderSettingsScreen(
                 )
             OutlinedTextField(
                 state = baseUrlState,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        // A field being typed into owns the keyboard: the
+                        // app-wide shortcuts stand down while the caret is in it.
+                        .keyboardOwnedByTextEntry(),
                 label = { Text("https://...") },
                 lineLimits = TextFieldLineLimits.SingleLine,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
@@ -216,7 +232,10 @@ fun AiProviderSettingsScreen(
                         modifier =
                             Modifier
                                 .menuAnchor(type = ExposedDropdownMenuAnchorType.PrimaryNotEditable)
-                                .fillMaxWidth(),
+                                .fillMaxWidth()
+                                // A field being typed into owns the keyboard: the
+                                // app-wide shortcuts stand down while the caret is in it.
+                                .keyboardOwnedByTextEntry(),
                     )
                     DropdownMenu(
                         expanded = modelExpanded,
@@ -238,7 +257,13 @@ fun AiProviderSettingsScreen(
             } else {
                 OutlinedTextField(
                     state = modelNameState,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    modifier =
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp)
+                            // A field being typed into owns the keyboard: the
+                            // app-wide shortcuts stand down while the caret is in it.
+                            .keyboardOwnedByTextEntry(),
                     label = { Text("Model name") },
                     lineLimits = TextFieldLineLimits.SingleLine,
                 )
@@ -275,7 +300,13 @@ fun AiProviderSettingsScreen(
             )
             OutlinedTextField(
                 state = systemPromptState,
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp)
+                        // A field being typed into owns the keyboard: the
+                        // app-wide shortcuts stand down while the caret is in it.
+                        .keyboardOwnedByTextEntry(),
                 label = { Text("System prompt") },
                 lineLimits =
                     TextFieldLineLimits.MultiLine(

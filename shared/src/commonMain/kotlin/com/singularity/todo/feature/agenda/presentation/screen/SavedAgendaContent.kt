@@ -45,6 +45,7 @@ import com.singularity.todo.core.text.StaticText
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.LoadingIndicator
 import com.singularity.todo.core.ui.components.platformVerticalScrollbar
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
@@ -286,7 +287,10 @@ private fun SavedAgendaNameField(
         modifier =
             Modifier
                 .fillMaxWidth()
-                .testTag(TestTags.SAVED_AGENDA_NAME_INPUT),
+                .testTag(TestTags.SAVED_AGENDA_NAME_INPUT)
+                // A field being typed into owns the keyboard: the
+                // app-wide shortcuts stand down while the caret is in it.
+                .keyboardOwnedByTextEntry(),
         keyboardOptions =
             KeyboardOptions(
                 capitalization = KeyboardCapitalization.Words,

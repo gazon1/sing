@@ -156,6 +156,7 @@ internal fun fabActionForNav3(
         // rather than start it.
         AppDestination.Pomodoro,
         AppDestination.Statistics,
+        AppDestination.Recaps,
         AppDestination.AiUsage,
         AppDestination.Settings,
         AppDestination.ProfileSwitcher,

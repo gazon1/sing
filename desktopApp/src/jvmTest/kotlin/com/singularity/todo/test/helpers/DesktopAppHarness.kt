@@ -11,6 +11,8 @@ import com.singularity.todo.core.llm.TextGenPort
 import com.singularity.todo.core.ui.onboarding.OnboardingSettingsRepository
 import com.singularity.todo.core.ui.onboarding.SpotlightContent
 import com.singularity.todo.feature.gate.gateModule
+import com.singularity.todo.shell.DesktopShortcutDispatch
+import com.singularity.todo.shell.LocalDesktopShortcutDispatch
 import com.singularity.todo.shell.LocalWindowCloseRequest
 import com.singularity.todo.test.fakes.FakeOnboardingSettingsRepository
 import com.singularity.todo.test.fakes.FakeTextGen
@@ -128,9 +130,13 @@ private fun currentTestClassSimpleName(): String {
 private fun MountedApp(
     app: KoinApplication,
     onCloseRequest: () -> Unit,
+    shortcutDispatch: DesktopShortcutDispatch,
 ) {
     KoinIsolatedContext(app) {
-        CompositionLocalProvider(LocalWindowCloseRequest provides onCloseRequest) {
+        CompositionLocalProvider(
+            LocalWindowCloseRequest provides onCloseRequest,
+            LocalDesktopShortcutDispatch provides shortcutDispatch,
+        ) {
             App(null)
         }
     }
@@ -243,6 +249,12 @@ fun runDesktopAppTest(
     // done.
     var interruptedFailure = false
 
+    // The window's shortcut seam. A real window reads every key before the
+    // Compose tree does; the harness is the window here, so the harness owns
+    // the seam and the shell installs its handler into it.
+    val shortcutDispatch = DesktopShortcutDispatch()
+    DesktopWindowShortcuts.dispatch = shortcutDispatch
+
     // The failure of the test, as it was raised.
     //
     // The coroutine machinery copies an exception on its way out of the
@@ -278,7 +290,7 @@ fun runDesktopAppTest(
 
             // App(deepLinkTarget): no flow under test opens through a deeplink, so it stays null.
             // The mount lives in [MountedApp] so this function stays under the LongMethod limit.
-            setContent { MountedApp(app, onCloseRequest) }
+            setContent { MountedApp(app, onCloseRequest, shortcutDispatch) }
 
             // The owner of this invocation's directories. It is created once, before the
             // retry loop: the retries of one invocation share a directory tree, and the
@@ -334,6 +346,7 @@ fun runDesktopAppTest(
     } catch (thrown: Throwable) {
         throwTheFailure(originalFailure, thrown)
     } finally {
+        DesktopWindowShortcuts.dispatch = null
         // What the teardown left behind. The teardown of the Compose test
         // framework talks to the AWT event queue, and an interrupt flag set
         // before it makes the framework report its own InterruptedException

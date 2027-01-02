@@ -58,6 +58,7 @@ fun applicationModule(): Module =
                         calendarImportEventDao = get(),
                         calendarSyncTaskMapDao = get(),
                         googleEventShadowDao = get(),
+                        recapDao = get(),
                         chatConversationDao = get(),
                         chatMessageDao = get(),
                         // The journal of the work the wipe owes outside the database.

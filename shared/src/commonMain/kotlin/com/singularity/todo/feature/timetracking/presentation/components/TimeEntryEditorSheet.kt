@@ -32,6 +32,7 @@ import com.singularity.todo.core.ui.components.sheet.DatePickerSheet
 import com.singularity.todo.core.ui.components.sheet.SheetActions
 import com.singularity.todo.core.ui.components.sheet.SheetScaffold
 import com.singularity.todo.core.ui.components.sheet.TimePickerSheet
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
 import com.singularity.todo.feature.timetracking.domain.TimeEntryKind
@@ -221,7 +222,12 @@ fun TimeEntryEditorSheet(
                     OutlinedTextField(
                         state = noteState,
                         label = { Text("Note (optional)") },
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier =
+                            Modifier
+                                .fillMaxWidth()
+                                // A field being typed into owns the keyboard: the
+                                // app-wide shortcuts stand down while the caret is in it.
+                                .keyboardOwnedByTextEntry(),
                         lineLimits = TextFieldLineLimits.SingleLine,
                     )
                 }

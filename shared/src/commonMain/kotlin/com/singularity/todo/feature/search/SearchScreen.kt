@@ -78,6 +78,7 @@ import com.singularity.todo.core.ui.components.TopAppBar
 import com.singularity.todo.core.ui.components.decodePayload
 import com.singularity.todo.core.ui.components.rememberOverlayState
 import com.singularity.todo.core.ui.focus.RequestPrimaryInputFocus
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.core.ui.text.highlightedText
@@ -370,7 +371,10 @@ private fun SearchInputBar(
                 .padding(horizontal = 16.dp, vertical = 8.dp)
                 .focusRequester(focusRequester)
                 .onFocusChanged { onFocusChanged(it.isFocused) }
-                .testTag(TestTags.SEARCH_INPUT),
+                .testTag(TestTags.SEARCH_INPUT)
+                // A field being typed into owns the keyboard: the app-wide
+                // shortcuts stand down while the caret is in it.
+                .keyboardOwnedByTextEntry(),
         placeholder = { Text("Search tasks, notes, projects...") },
         leadingIcon = { Icon(Icons.Filled.Search, null) },
         trailingIcon = {

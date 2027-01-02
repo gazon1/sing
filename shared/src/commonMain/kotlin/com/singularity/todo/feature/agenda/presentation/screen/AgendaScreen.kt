@@ -36,6 +36,7 @@ import com.singularity.todo.feature.agenda.presentation.state.AgendaUiState
 import com.singularity.todo.feature.agenda.presentation.viewmodel.AgendaViewModel
 import com.singularity.todo.feature.agenda.presentation.viewmodel.PendingDelete
 import com.singularity.todo.feature.agenda.presentation.viewmodel.SavedAgendaSeedStore
+import com.singularity.todo.feature.notes.components.QuickNoteCapture
 import com.singularity.todo.feature.tasks.domain.logic.TaskSeriesPlanner
 import com.singularity.todo.feature.tasks.presentation.model.TaskUi
 import kotlinx.collections.immutable.persistentSetOf
@@ -145,6 +146,9 @@ fun AgendaScreen(
                 overrideShell = overrideShell,
                 contextMenuHost = contextMenuHost,
                 spotlightRegistry = tour.registry,
+                quickCapture = {
+                    AgendaQuickNoteCapture()
+                },
                 modifier = Modifier,
             )
 
@@ -203,6 +207,21 @@ private fun rememberGreetingText(greeting: Greeting?): String {
         value = greeting?.let { localizer.localize(it, environment) }.orEmpty()
     }
     return words
+}
+
+/**
+ * The quick capture of a note, on the task lists.
+ *
+ * The list of tasks is where a thought arrives, and the capture is how it is
+ * written down without leaving the list. The note it makes is a plain note,
+ * and the note opens where it was written — the list keeps its place.
+ *
+ * Its own composable so that [AgendaScreen] stays inside the complexity
+ * budget.
+ */
+@Composable
+private fun AgendaQuickNoteCapture() {
+    QuickNoteCapture()
 }
 
 /**

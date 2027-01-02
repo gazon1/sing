@@ -26,10 +26,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -37,6 +40,8 @@ import com.singularity.todo.core.attachments.Attachment
 import com.singularity.todo.core.attachments.AttachmentId
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.sectionTitle
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
+import com.singularity.todo.core.ui.focus.restorableFocus
 import com.singularity.todo.core.ui.touchTarget
 import com.singularity.todo.feature.attachments.AttachmentTile
 import com.singularity.todo.feature.checklist.ChecklistItem
@@ -192,6 +197,11 @@ private fun ChecklistInlineAddRow(
     onAddItem: (String) -> Unit,
 ) {
     val newTitleState = rememberTextFieldState()
+    // The field is a target the focus can go back to: the palette gives the
+    // focus back to the field it was opened from, and this field is one of
+    // them — the requester is the field's own, so the focus goes back to the
+    // field and not to a node that only looks like it.
+    val focusRequester = remember { FocusRequester() }
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -202,6 +212,9 @@ private fun ChecklistInlineAddRow(
                 Modifier
                     .weight(1f)
                     .bringIntoViewOnFocus(revision = revision)
+                    .focusRequester(focusRequester)
+                    .keyboardOwnedByTextEntry()
+                    .restorableFocus(focusRequester)
                     .testTag(TestTags.CHECKLIST_INLINE_ADD_INPUT),
             placeholder = { Text("Add item...", style = MaterialTheme.typography.bodySmall) },
             lineLimits = TextFieldLineLimits.SingleLine,

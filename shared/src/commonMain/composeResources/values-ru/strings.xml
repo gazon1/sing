@@ -821,6 +821,46 @@
         <item quantity="other">Последние %1$d дней</item>
     </plurals>
 
+    <!-- The recaps: what the user did, period by period. -->
+    <string name="recap_title">Итоги</string>
+
+    <string name="recap_period_day">За день</string>
+
+    <string name="recap_period_week">За неделю</string>
+
+    <string name="recap_current_day">Сегодня</string>
+
+    <string name="recap_current_week">Эта неделя</string>
+
+    <string name="recap_empty_title">Итогов пока нет</string>
+
+    <string name="recap_empty_subtitle">Здесь появятся итоги за каждый закрытый день и неделю</string>
+
+    <string name="recap_failed">Итоги не удалось записать</string>
+
+    <string name="recap_refresh">Записать итоги заново</string>
+
+    <plurals name="recap_tasks_completed">
+        <item quantity="one">%1$d задача выполнена</item>
+        <item quantity="few">%1$d задачи выполнено</item>
+        <item quantity="many">%1$d задач выполнено</item>
+        <item quantity="other">%1$d задачи выполнено</item>
+    </plurals>
+
+    <plurals name="recap_notes_created">
+        <item quantity="one">%1$d заметка написана</item>
+        <item quantity="few">%1$d заметки написано</item>
+        <item quantity="many">%1$d заметок написано</item>
+        <item quantity="other">%1$d заметки написано</item>
+    </plurals>
+
+    <plurals name="recap_minutes_tracked">
+        <item quantity="one">%1$d минута учтена</item>
+        <item quantity="few">%1$d минуты учтено</item>
+        <item quantity="many">%1$d минут учтено</item>
+        <item quantity="other">%1$d минуты учтено</item>
+    </plurals>
+
     <plurals name="statistics_range_days">
         <item quantity="one">%1$d день</item>
         <item quantity="few">%1$d дня</item>
@@ -866,5 +906,22 @@
     <string name="devices_delete_body">Удалить %1$s из списка устройств аккаунта? Будет удалена только запись в реестре; задачи, заметки, профили, вложения и история синхронизации сохранятся. Это не выход из аккаунта и не отзыв авторизационной сессии устройства.</string>
     <string name="devices_delete_confirm">Удалить</string>
     <string name="pending_sync_marker">Ожидает отправки</string>
+    <!-- The app commands (#3951, #3952): the words the palette shows and the
+         words the search matches on. -->
+    <string name="command_palette">Палитра команд</string>
+    <string name="command_palette_hint">Введите команду</string>
+    <string name="command_palette_empty">Нет подходящих команд</string>
+    <string name="command_palette_title">Команды</string>
+    <string name="command_new_task">Новая задача</string>
+    <string name="command_search">Поиск задач</string>
+    <string name="command_settings">Настройки</string>
+    <string name="command_task_complete">Закрыть задачу</string>
+    <string name="command_task_reopen">Переоткрыть задачу</string>
+    <string name="command_task_edit_title">Изменить название</string>
+    <string name="command_task_schedule_today">Запланировать на сегодня</string>
+    <string name="command_task_schedule_tomorrow">Запланировать на завтра</string>
+    <string name="command_task_schedule_open">Открыть выбор даты</string>
+    <string name="command_task_priority">Изменить приоритет</string>
+    <string name="command_task_delete">Удалить задачу</string>
 </resources>
 

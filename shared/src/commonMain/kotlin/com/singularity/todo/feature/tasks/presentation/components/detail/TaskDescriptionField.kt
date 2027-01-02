@@ -26,6 +26,8 @@ import androidx.compose.ui.text.TextStyle
 import com.singularity.todo.core.text.OwnedText
 import com.singularity.todo.core.text.StaticText
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
+import com.singularity.todo.core.ui.focus.restorableFocus
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.rich.EditorSession
 import com.singularity.todo.core.ui.rich.EditorToolbar
@@ -243,6 +245,10 @@ private fun TaskDescriptionEditorBody(
             .bringIntoViewOnFocus()
             .padding(vertical = TaskSpacing.sm)
             .focusRequester(focusRequester)
+            // A field being typed into owns the keyboard: the app-wide
+            // shortcuts stand down while the caret is in it.
+            .keyboardOwnedByTextEntry()
+            .restorableFocus(focusRequester)
             .testTag(TestTags.TASK_EDITOR_DESCRIPTION_INPUT)
             .semantics { contentDescription = "Task description" }
 

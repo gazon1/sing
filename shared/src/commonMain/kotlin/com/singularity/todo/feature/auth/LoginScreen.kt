@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.feature.nav.AgendaStartRoute
@@ -237,7 +238,10 @@ private fun ServerConfigForm(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .testTag(TestTags.AUTH_SERVER_URL_INPUT),
+                    .testTag(TestTags.AUTH_SERVER_URL_INPUT)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
             lineLimits = TextFieldLineLimits.SingleLine,
         )
 
@@ -249,7 +253,10 @@ private fun ServerConfigForm(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .testTag(TestTags.AUTH_SERVER_KEY_INPUT),
+                    .testTag(TestTags.AUTH_SERVER_KEY_INPUT)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
             lineLimits = TextFieldLineLimits.SingleLine,
         )
 
@@ -264,7 +271,10 @@ private fun ServerConfigForm(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .testTag(TestTags.AUTH_SERVER_INGRESS_URL_INPUT),
+                    .testTag(TestTags.AUTH_SERVER_INGRESS_URL_INPUT)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
             lineLimits = TextFieldLineLimits.SingleLine,
         )
 

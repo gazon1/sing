@@ -40,6 +40,54 @@ data class MenuEntry(val id: String, val label: String, val destination: AppDest
  * are the same either way, and the grouping is a matter of layout.
  */
 object AppMenu {
+    /**
+     * The stable id of the menu entry of each destination that has one.
+     *
+     * The ids are constants rather than derived from the label, because a
+     * label is copy the app is free to change and a test that addresses an
+     * entry by its label breaks the day somebody rewords it.
+     *
+     * A table rather than a `when` over the destinations: the destinations are
+     * a sealed family that grows, and a `when` over it would have to name every
+     * one of them to stay exhaustive — including the ones that are never in
+     * the menu.
+     *
+     * The table is declared before the entries that read it: the entries are
+     * built when this object is initialized, and a table that was still empty
+     * at that moment would leave every entry without an id.
+     */
+    private val menuItemIds: Map<AppDestination, String> =
+        mapOf(
+            AppDestination.Statistics to TestTags.MENU_STATISTICS,
+            AppDestination.Recaps to TestTags.MENU_RECAPS,
+            AppDestination.Notes to TestTags.MENU_NOTES,
+            AppDestination.AiChat to TestTags.MENU_AI_CHAT,
+            AppDestination.Search to TestTags.MENU_SEARCH,
+            AppDestination.Archive to TestTags.MENU_ARCHIVE,
+            AppDestination.Proposals to TestTags.MENU_PROPOSALS,
+            AppDestination.Pomodoro to TestTags.MENU_POMODORO,
+            AppDestination.AiUsage to TestTags.MENU_AI_USAGE,
+            AppDestination.ProfileSwitcher to TestTags.MENU_PROFILES,
+            AppDestination.Settings to TestTags.MENU_SETTINGS,
+        )
+
+    /**
+     * The stable id of the menu entry of [destination].
+     *
+     * A missing tag is a failure and not a derivation: a destination that
+     * joins the menu without a tag of its own has no id to address it by, and
+     * an id made of its label would move the day somebody rewords that label.
+     * The menu is drawn at startup, so the missing tag is caught the moment
+     * the app opens rather than by a test that quietly stops finding the
+     * entry.
+     */
+    private fun menuItemId(destination: AppDestination): String =
+        menuItemIds[destination]
+            ?: error(
+                "The destination '$destination' is in the menu but has no tag of its own. " +
+                    "Add a MENU_* tag to TestTags and name it here.",
+            )
+
     /** The entries about the account. */
     val account: List<MenuEntry> =
         listOf(
@@ -121,68 +169,4 @@ object AppMenu {
      */
     val allDestinations: Set<AppDestination> =
         (account + search + sheetDestinations).map { it.destination }.toSet()
-
-    /**
-     * The stable id of the menu entry of [destination].
-     *
-     * The ids are constants rather than derived from the label, because a
-     * label is copy the app is free to change and a test that addresses an
-     * entry by its label breaks the day somebody rewords it.
-     *
-     * The last branch is a failure and not a derivation: a destination that
-     * joins the menu without a tag of its own has no id to address it by, and
-     * an id made of its label would move the day somebody rewords that label.
-     * The menu is drawn at startup, so the missing tag is caught the moment
-     * the app opens rather than by a test that quietly stops finding the
-     * entry.
-     */
-    private fun menuItemId(destination: AppDestination): String =
-        when (destination) {
-            AppDestination.Statistics -> {
-                TestTags.MENU_STATISTICS
-            }
-
-            AppDestination.Notes -> {
-                TestTags.MENU_NOTES
-            }
-
-            AppDestination.AiChat -> {
-                TestTags.MENU_AI_CHAT
-            }
-
-            AppDestination.Search -> {
-                TestTags.MENU_SEARCH
-            }
-
-            AppDestination.Archive -> {
-                TestTags.MENU_ARCHIVE
-            }
-
-            AppDestination.Proposals -> {
-                TestTags.MENU_PROPOSALS
-            }
-
-            AppDestination.Pomodoro -> {
-                TestTags.MENU_POMODORO
-            }
-
-            AppDestination.AiUsage -> {
-                TestTags.MENU_AI_USAGE
-            }
-
-            AppDestination.ProfileSwitcher -> {
-                TestTags.MENU_PROFILES
-            }
-
-            AppDestination.Settings -> {
-                TestTags.MENU_SETTINGS
-            }
-
-            else -> {
-                error(
-                    "The destination '$destination' is in the menu but has no tag of its own. " +
-                        "Add a MENU_* tag to TestTags and name it here.",
-                )
-            }
-        }
 }

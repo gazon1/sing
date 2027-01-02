@@ -7,6 +7,7 @@ internal fun AppDestination.stableContentKey(): String =
     when (this) {
         is AppDestination.Pomodoro -> "pomodoro"
         is AppDestination.Statistics -> "statistics"
+        is AppDestination.Recaps -> "recaps"
         is AppDestination.Calendar -> "calendar"
         is AppDestination.Notes -> "notes"
         is AppDestination.AiChat -> "ai-chat"

@@ -90,6 +90,17 @@ It is a helper, not a framework: no registry, no manager, no second state
 store. Four call sites use it, and all four are the same behaviour — request
 once, on appearance, while the field is there.
 
+**An overlay that borrows the focus is not the person leaving.** The command
+palette is a Desktop overlay: it takes the focus while it is open and gives it
+back when it closes — unless the command that ran took the focus for itself, in
+which case the palette hands nothing back. A field that is blurred by it stays a field — the person
+is still in that field, one layer down, and the palette hands the focus back
+to the control it was opened from when it closes. The shell says that an overlay is up
+(`LocalFocusOverlayHolder`), and the field asks before it closes. The rule is
+one line in the field and one in the shell, and it is the same rule on both
+platforms: on Android there is no overlay, the holder is null, and the field
+behaves as it always did.
+
 ### The inventory of production focus call sites
 
 Every production call site, with the decision that applies to it. A call site
@@ -145,13 +156,15 @@ at all.
 | `feature/tags/components/TagsPickerSheet.kt` | Tags picker sheet | **Autofocus** | 1 | The sheet's purpose is to narrow a list by typing; the list is behind the field. |
 | `feature/tasks/presentation/components/detail/RelatedTaskPickerSheet.kt` | Related-task picker sheet | **Autofocus** | 1 | The same sheet, with the same purpose. |
 | `feature/tasks/presentation/components/detail/TaskTitleRow.kt` — `TitleFieldRow` | Task capture (create) | **Autofocus, capture only** | 1 | The create screen exists to take a title. The detail passes `autoFocus = false`, and the request is guarded by `autoFocus && editing` so the detail's title — text until it is tapped — is never asked for. |
-| `feature/tasks/presentation/components/detail/TaskTitleRow.kt` — `TitleFieldRow` — on tap | Task detail | **User action only** | 1 | The same title, asked for the focus when it is tapped: the detail's title is text until then, and the tap is what turns it into a field. A second request in the same file, and the table says so. |
+| `feature/tasks/presentation/components/detail/TaskTitleRow.kt` — `TitleFieldRow` — on tap | Task detail | **User action only** | 1 | The same title, asked for the focus when it is tapped: the detail's title is text until then, and the tap is what turns it into a field. The keyboard's way of the same tap — the command that edits the title — asks for the focus in the same place, and it is a user action too. A second request in the same file, and the table says so. |
 | `feature/tasks/presentation/components/detail/TaskDescriptionField.kt` | Task description | **User action only** | 1 | The request follows a tap on the description; a detail's description is rendered text until it is tapped. |
+| `shell/commands/CommandPalette.kt` | Command palette | **Autofocus** | 1 | The palette is opened to be typed into: the field is the reason it is on screen, and the screen underneath it is not. The request is made once, when the palette appears, and not taken back on every recomposition — a palette that pulled the focus back would fight the person who moved it. |
+| `shell/DesktopShellNav3.kt` | Desktop shell | **User action only** | 2 | The shell gives the focus back to the control the palette was opened from, when that control is still there, and to its own menu button when it is not. It is a hand-back dressed as a request: the person opened the palette with a key, and the key that closed it is what asks for the focus again. The request is made before the palette leaves the composition — a palette that is removed first takes the focus with it, and the control underneath it never gets it back. A command that took the focus for itself — one that opens a field, or a sheet that owns the focus while it is up — is the exception: the palette hands nothing back to it. |
 | `feature/tasks/presentation/components/ProjectPickerSheet.kt` — `ProjectPickerSearchField` | Project picker sheet | **No autofocus** | 0 | The sheet opens on the list of projects; the query is an optional narrowing of it, not the reason the sheet was opened. |
 | `feature/notes/presentation/screen/NotesListScreen.kt` — `NoteSearchField` | Notes list | **No autofocus** | 0 | The notes list is a browse screen with two inputs competing for the same first keystroke. The person who opened it came to read it. |
-| `feature/notes/presentation/screen/NotesListScreen.kt` — `QuickAddRow` | Notes quick add | **No autofocus** | 0 | The same screen, the same reason. |
+| `feature/notes/components/NoteQuickAddRow.kt` — `NoteQuickAddRow` | Notes quick add | **No autofocus** | 0 | The same screen, the same reason. The row is one component now, so the row on the task lists, the project list and the tag list is this row as well — none of those screens is about text entry either. |
 | `feature/search/SearchScreen.kt` — `focusManager.clearFocus()` | Search | **User action only** | 1 | Clearing the focus when the person leaves the field is the screen giving the focus back, not taking it. |
-| `feature/notes/presentation/screen/NotesListScreen.kt` — `QuickAddRow` — `focusManager.clearFocus()` | Notes quick add | **User action only** | 1 | After a submit the field is emptied and the focus is dropped, so the screen's own focus order resumes from the top. |
+| `feature/notes/components/NoteQuickAddRow.kt` — `NoteQuickAddRow` — `focusManager.clearFocus()` | Notes quick add | **User action only** | 1 | After a submit the field is emptied and the focus is dropped, so the screen's own focus order resumes from the top. |
 | `feature/projects/presentation/screen/ProjectDetailBody.kt` — `focus.clearFocus()` | Project detail | **User action only** | 1 | The same: giving the focus back. |
 | `core/ui/rich/CodeBlockLanguageDialog.kt` — `clearFocus()` | Rich-text dialogs | **User action only** | 2 | The dialogs clear the focus when they close. |
 | `core/ui/rich/LinkUrlDialog.kt` — `clearFocus()` | Rich-text dialogs | **User action only** | 3 | The same: the link dialog gives the focus back on every way out of it. |

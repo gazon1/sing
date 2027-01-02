@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -69,6 +70,9 @@ import kotlinx.serialization.json.jsonObject
  * @param viewModel The [TagsViewModel] scoped to this screen. Provides state,
  *   intent handling, and the undo-delete countdown progress.
  * @param modifier Standard Compose modifier.
+ * @param quickCapture The quick capture of a note, drawn above the tag list.
+ *   The screen does not decide what it holds: the caller says where the note
+ *   it captures is written and where it opens, and the screen only draws it.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -76,6 +80,7 @@ fun TagsScreen(
     viewModel: TagsViewModel,
     modifier: Modifier = Modifier,
     onOpenTag: (TagId) -> Unit = {},
+    quickCapture: @Composable () -> Unit = {},
 ) {
     val state by viewModel.stateFlow.collectAsStateWithLifecycle()
     val pendingDelete by viewModel.pendingDelete.collectAsStateWithLifecycle()
@@ -116,22 +121,28 @@ fun TagsScreen(
         modifier = modifier,
     ) { paddingValues ->
         RefreshableContent {
-            StatefulContent(
-                state = contentState,
-                emptyTitle = "No tags yet",
-                emptyTestTag = TestTags.TAGS_LIST_EMPTY,
-                modifier = Modifier.padding(paddingValues),
-            ) { tags, contentModifier ->
-                // The button lives in the Scaffold's FAB slot, not over this
-                // Box: Material3 places the snackbar clear of that slot, which
-                // an overlaid button inside the content is invisible to (#2814).
-                TagList(
-                    tags = tags,
-                    onDelete = { id -> viewModel.onIntent(TagsIntent.Delete(id)) },
-                    onRename = { tag -> overlay.show(TagDialog.Rename(tag)) },
-                    onOpen = onOpenTag,
-                    modifier = contentModifier,
-                )
+            Column(modifier = Modifier.padding(paddingValues)) {
+                // The quick capture of a note: the tag list is where a person
+                // is looking at what they have labelled, and a thought that
+                // arrives there should not have to be walked to the notes list
+                // to be written down.
+                quickCapture()
+                StatefulContent(
+                    state = contentState,
+                    emptyTitle = "No tags yet",
+                    emptyTestTag = TestTags.TAGS_LIST_EMPTY,
+                ) { tags, contentModifier ->
+                    // The button lives in the Scaffold's FAB slot, not over this
+                    // Box: Material3 places the snackbar clear of that slot, which
+                    // an overlaid button inside the content is invisible to (#2814).
+                    TagList(
+                        tags = tags,
+                        onDelete = { id -> viewModel.onIntent(TagsIntent.Delete(id)) },
+                        onRename = { tag -> overlay.show(TagDialog.Rename(tag)) },
+                        onOpen = onOpenTag,
+                        modifier = contentModifier,
+                    )
+                }
             }
         }
     }

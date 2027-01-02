@@ -37,6 +37,12 @@ material3 = "1.13.0"
 coroutines = "1.11.0"
 datetime = "0.8.0"
 
+# The keymap runtime: the reusable keyboard model of the app (#4104).
+#
+# The artifacts are published by the library repository through JitPack, so
+# the version carries the tag of the release the app builds against.
+keymapRuntime = "v1.0.2"
+
 # Database / SQLDelight
 postgrestKt = "3.9.0"
 room = "3.0.3"
@@ -296,6 +302,11 @@ compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "composeMul
 compose-ui-desktop = { module = "org.jetbrains.compose.ui:ui-desktop", version.ref = "composeMultiplatform" }
 # Compose Multiplatform desktop test — provides runDesktopComposeUiTest
 compose-ui-test = { module = "org.jetbrains.compose.ui:ui-test", version.ref = "composeMultiplatform" }
+
+# The keymap runtime (#4104): the keyboard model, the resolver, and the
+# Compose adapter of the reusable library.
+keymap-core = { module = "com.github.gazon1.keymap-runtime:keymap-core", version.ref = "keymapRuntime" }
+keymap-compose = { module = "com.github.gazon1.keymap-runtime:keymap-compose", version.ref = "keymapRuntime" }
 # Android instrumented Compose test — provides createAndroidComposeRule
 compose-ui-test-junit4 = { module = "org.jetbrains.compose.ui:ui-test-junit4", version.ref = "composeMultiplatform" }
 compose-components-resources = { module = "org.jetbrains.compose.components:components-resources", version.ref = "composeMultiplatform" }

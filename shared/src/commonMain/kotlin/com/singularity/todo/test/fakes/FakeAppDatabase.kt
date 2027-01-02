@@ -81,6 +81,10 @@ import com.singularity.todo.feature.proposals.data.AiProposalEntity
 import com.singularity.todo.feature.proposals.data.ProposalDao
 import com.singularity.todo.feature.proposals.data.ProposalItemDao
 import com.singularity.todo.feature.proposals.data.ProposalItemEntity
+import com.singularity.todo.feature.recap.data.CompletedTaskRow
+import com.singularity.todo.feature.recap.data.RecapActivityDao
+import com.singularity.todo.feature.recap.data.RecapDao
+import com.singularity.todo.feature.recap.data.RecapEntity
 import com.singularity.todo.feature.timetracking.data.TimeEntryDao
 import com.singularity.todo.feature.timetracking.data.TimeEntryEntity
 import kotlinx.coroutines.flow.Flow
@@ -185,6 +189,9 @@ class FakeAppDatabase : AppDatabase() {
     @Suppress("BackingPropertyNaming")
     private val _chatMessages = MutableStateFlow<Map<String, ChatMessageEntity>>(emptyMap())
 
+    @Suppress("BackingPropertyNaming") // Internal store, no matching public property
+    private val _recaps = MutableStateFlow<Map<String, RecapEntity>>(emptyMap())
+
     /**
      * Whether the read that is happening now happens inside a read snapshot.
      *
@@ -276,6 +283,16 @@ class FakeAppDatabase : AppDatabase() {
 
     override fun chatMessageDao(): ChatMessageDao = FakeChatMessageDao(_chatMessages, this)
 
+    override fun recapDao(): RecapDao = FakeRecapDao(_recaps)
+
+    override fun recapActivityDao(): RecapActivityDao =
+        FakeRecapActivityDao(
+            tasks = _tasks,
+            projects = _projects,
+            notes = _notes,
+            timeEntries = _timeEntries,
+        )
+
     /**
      * Makes every ownership transfer fail, the way a disk that goes away mid-write does.
      *
@@ -363,6 +380,7 @@ class FakeAppDatabase : AppDatabase() {
         _proposalItems.value = emptyMap()
         _chatConversations.value = emptyMap()
         _chatMessages.value = emptyMap()
+        _recaps.value = emptyMap()
     }
 
     // ─── Seed helpers ────────────────────────────────────────────────────────
@@ -5445,4 +5463,134 @@ private class FakeChatMessageDao(
         store.update { it - id }
         return 1
     }
+}
+
+/**
+ * The recaps of a user — one row per period that has been recapped.
+ *
+ * The same shape as the Room table: the unique key is `(user_id, period,
+ * period_start)`, so a second recap of the same period is refused rather than
+ * sitting next to the first.
+ */
+private class FakeRecapDao(private val store: MutableStateFlow<Map<String, RecapEntity>>) : RecapDao {
+    override fun watchAll(userId: String): Flow<List<RecapEntity>> =
+        store.map { rows ->
+            rows.values
+                .filter { it.userId == userId }
+                .sortedByDescending { it.periodStart }
+        }
+
+    override suspend fun find(
+        userId: String,
+        period: String,
+        periodStart: Long,
+    ): RecapEntity? =
+        store.value.values.firstOrNull {
+            it.userId == userId && it.period == period && it.periodStart == periodStart
+        }
+
+    override suspend fun insert(entity: RecapEntity): Long {
+        var written = false
+        store.update { rows ->
+            val sameKey =
+                rows.values.filter {
+                    it.id == entity.id ||
+                        (
+                            it.userId == entity.userId &&
+                                it.period == entity.period &&
+                                it.periodStart == entity.periodStart
+                        )
+                }
+            if (sameKey.isNotEmpty()) {
+                // The Room table refuses the write: the unique index says that
+                // a period holds one recap, and the refusal is the index's own.
+                rows
+            } else {
+                written = true
+                rows + (entity.id to entity)
+            }
+        }
+        return if (written) 1L else -1L
+    }
+
+    override suspend fun deleteAllForUser(userId: String): Int {
+        val doomed =
+            store.value.values
+                .filter { it.userId == userId }
+                .map { it.id }
+        store.update { it - doomed.toSet() }
+        return doomed.size
+    }
+}
+
+/**
+ * What the user did inside a window, read from the fake's own stores.
+ *
+ * The same filters the SQL applies: the owner's rows only, the window's bounds
+ * half-open, and the soft-deleted rows excluded where the table has them.
+ */
+private class FakeRecapActivityDao(
+    private val tasks: MutableStateFlow<Map<String, TaskEntity>>,
+    private val projects: MutableStateFlow<Map<String, ProjectEntity>>,
+    private val notes: MutableStateFlow<Map<String, NoteEntity>>,
+    private val timeEntries: MutableStateFlow<Map<String, TimeEntryEntity>>,
+) : RecapActivityDao {
+    override suspend fun completedTasks(
+        userId: String,
+        startMs: Long,
+        endMs: Long,
+        limit: Int,
+    ): List<CompletedTaskRow> =
+        tasks.value.values
+            .filter { task -> task.completedAt?.let { it in startMs until endMs } == true && task.userId == userId }
+            .sortedByDescending { it.completedAt ?: 0L }
+            .take(limit)
+            .map { task ->
+                CompletedTaskRow(
+                    title = task.title,
+                    projectName =
+                        task.projectId
+                            ?.let { id -> projects.value[id] }
+                            ?.takeIf { it.deletedAt == null }
+                            ?.name,
+                )
+            }
+
+    override suspend fun completedCount(
+        userId: String,
+        startMs: Long,
+        endMs: Long,
+    ): Int =
+        tasks.value.values.count { task ->
+            task.userId == userId && task.completedAt?.let { it in startMs until endMs } == true
+        }
+
+    override suspend fun notesCreated(
+        userId: String,
+        startMs: Long,
+        endMs: Long,
+    ): Int =
+        notes.value.values.count { note ->
+            note.userId == userId &&
+                note.createdAt >= startMs &&
+                note.createdAt < endMs &&
+                note.deletedAt == null
+        }
+
+    override suspend fun trackedMillis(
+        userId: String,
+        startMs: Long,
+        endMs: Long,
+    ): Long =
+        timeEntries.value.values
+            .filter { entry ->
+                entry.userId == userId &&
+                    entry.deletedAt == null &&
+                    entry.startedAt < endMs &&
+                    (entry.endedAt ?: endMs) > startMs
+            }.sumOf { entry ->
+                val from = maxOf(entry.startedAt, startMs)
+                val until = minOf(entry.endedAt ?: endMs, endMs)
+                (until - from).coerceAtLeast(0)
+            }
 }

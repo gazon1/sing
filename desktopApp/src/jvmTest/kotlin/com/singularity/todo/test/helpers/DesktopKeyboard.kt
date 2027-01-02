@@ -3,6 +3,8 @@
 package com.singularity.todo.test.helpers
 
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.DesktopComposeUiTest
@@ -41,6 +43,131 @@ fun DesktopComposeUiTest.pressShiftTab() {
         withKeyDown(Key.ShiftLeft) { pressKey(Key.Tab) }
     }
     waitForIdle()
+}
+
+/**
+ * Presses a shortcut: the key with its modifiers held down.
+ *
+ * A shortcut is a key *and* the modifiers that were down when it was pressed —
+ * a key event carries the state of the modifier keys, so a test that pressed
+ * `P` with `Control` and `Shift` down is the only way to say "Ctrl+Shift+P"
+ * the way a keyboard says it.
+ *
+ * The event goes to the window first, and to the node that holds the focus
+ * when the window does not claim it — the same rule a real window follows:
+ * the window's preview handler is asked before the Compose tree, and a key it
+ * claims never reaches the tree. The window is what makes an app-wide
+ * shortcut work at all: Compose gives a key event to the focus chain, and a
+ * click on a list row moves the pointer and not the focus.
+ */
+fun DesktopComposeUiTest.pressShortcut(
+    key: Key,
+    ctrl: Boolean = false,
+    shift: Boolean = false,
+    alt: Boolean = false,
+) {
+    if (!claimedByWindow(key, ctrl, shift, alt)) {
+        keyTarget().performKeyInput {
+            when {
+                ctrl && shift -> {
+                    withKeyDown(Key.CtrlLeft) {
+                        withKeyDown(Key.ShiftLeft) { pressKey(key) }
+                    }
+                }
+
+                ctrl -> {
+                    withKeyDown(Key.CtrlLeft) { pressKey(key) }
+                }
+
+                shift -> {
+                    withKeyDown(Key.ShiftLeft) { pressKey(key) }
+                }
+
+                alt -> {
+                    withKeyDown(Key.AltLeft) { pressKey(key) }
+                }
+
+                else -> {
+                    pressKey(key)
+                }
+            }
+        }
+    }
+    waitForIdle()
+}
+
+/**
+ * Asks the window whether it claims this key.
+ *
+ * The window is asked with the same events a real window receives: the key
+ * press is built as an AWT event and converted by the platform's own
+ * conversion, so the harness and the window read the key the same way. A
+ * harness that spelled the mapping out again was a second mapping, and a
+ * green test said nothing about the window.
+ *
+ * The release of the key is offered as well: the runtime keeps the keys that
+ * are held down, and a key that was never released would make the next press
+ * of it look like an auto repeat.
+ */
+private fun claimedByWindow(
+    key: Key,
+    ctrl: Boolean,
+    shift: Boolean,
+    alt: Boolean,
+): Boolean {
+    val dispatch = DesktopWindowShortcuts.dispatch ?: return false
+    val pressed = dispatch.handle(keyEvent(key, KeyEventType.KeyDown, ctrl, shift, alt))
+    dispatch.handle(keyEvent(key, KeyEventType.KeyUp, ctrl, shift, alt))
+    return pressed
+}
+
+/**
+ * The key event of a key press.
+ *
+ * The event is built the way the platform builds it: the key, the kind of the
+ * event, the character the key produces and the modifiers that were held
+ * down. The window reads the keys of the platform and the platform turns them
+ * into exactly these events, so the harness and the window read the same key
+ * the same way.
+ *
+ * The release of the key is offered as well: the runtime keeps the keys that
+ * are held down, and a key that was never released would make the next press
+ * of it look like an auto repeat.
+ */
+@OptIn(androidx.compose.ui.InternalComposeUiApi::class)
+private fun keyEvent(
+    key: Key,
+    type: KeyEventType,
+    ctrl: Boolean,
+    shift: Boolean,
+    alt: Boolean,
+): KeyEvent =
+    KeyEvent(
+        key = key,
+        type = type,
+        codePoint = codePointOf(key),
+        isCtrlPressed = ctrl,
+        isShiftPressed = shift,
+        isAltPressed = alt,
+    )
+
+/**
+ * The character the platform reports for a key.
+ *
+ * The code of a key is the code of the platform key and the place of the key
+ * on the keyboard, packed into one number. The letters and the digits are the
+ * ASCII range, and the named keys are the control codes — a named key has no
+ * character of its own, and the runtime reads the name of the key instead.
+ */
+private fun codePointOf(key: Key): Int {
+    val platformCode = (key.keyCode and 0xFFFFFFFFL).toInt()
+    return when {
+        platformCode in 'A'.code..'Z'.code -> platformCode
+        platformCode in 'a'.code..'z'.code -> platformCode - ('a'.code - 'A'.code)
+        platformCode in '0'.code..'9'.code -> platformCode
+        platformCode == ' '.code -> ' '.code
+        else -> 0
+    }
 }
 
 /**

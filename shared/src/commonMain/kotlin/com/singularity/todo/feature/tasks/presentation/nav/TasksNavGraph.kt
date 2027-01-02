@@ -11,6 +11,7 @@ import com.singularity.todo.feature.nav.AppDestination
 import com.singularity.todo.feature.nav.TasksRoute
 import com.singularity.todo.feature.nav.rememberAppEntryDecorators
 import com.singularity.todo.feature.nav.rememberAppNavBackStack
+import com.singularity.todo.feature.nav.screenOrderEntryProvider
 import com.singularity.todo.feature.nav.stableContentKey
 import com.singularity.todo.feature.tasks.presentation.screen.TaskCreateScreen
 import com.singularity.todo.feature.tasks.presentation.screen.TaskDetailScreen
@@ -69,12 +70,16 @@ fun TasksNavGraph(
         // handler registered here would shadow it. Leaving the graph's start
         // route is the app's pop, which pops the graph's entry from the stack
         // this graph was pushed on.
+        // The entries of this graph. The place every screen of it is given
+        // is read from the navigation when the screen is composed.
+        val screenEntryProvider = tasksScreenEntryProvider()
         NavDisplay(
             backStack = stack,
             modifier = modifier,
             onBack = { navigator.back() },
             entryDecorators = rememberAppEntryDecorators(),
-            entryProvider = tasksScreenEntryProvider(),
+            entryProvider =
+                screenOrderEntryProvider(stack = stack, entryProvider = screenEntryProvider),
         )
     }
 }

@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 
 /**
@@ -65,6 +66,9 @@ fun ChatInputBar(
             modifier =
                 Modifier
                     .weight(1f)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry()
                     .testTag(TestTags.CHAT_INPUT),
             placeholder = { Text(placeholder) },
             lineLimits =

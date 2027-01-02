@@ -162,6 +162,16 @@ dependencyResolutionManagement {
             url = uri("https://maven-central.storage-download.googleapis.com/maven2/")
         }
         mavenCentral()
+        // The keymap runtime (#4104) is published by its own repository
+        // through JitPack. The group is named here, so the repository is
+        // consulted for the keymap artifacts and for nothing else.
+        maven {
+            name = "JitPack"
+            url = uri("https://jitpack.io")
+            content {
+                includeGroup("com.github.gazon1.keymap-runtime")
+            }
+        }
         // The published Sync Engine (#4004).
         //
         // `com.github.gazon1.sync-engine` is published through JitPack, and the

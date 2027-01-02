@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.mapTestTagsAsResourceIds
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.preview.noopClick
@@ -244,7 +245,12 @@ private fun SavedSearchChipWithMenu(
                         OutlinedTextField(
                             state = renameState,
                             lineLimits = TextFieldLineLimits.SingleLine,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier =
+                                Modifier
+                                    .fillMaxWidth()
+                                    // A field being typed into owns the keyboard: the
+                                    // app-wide shortcuts stand down while the caret is in it.
+                                    .keyboardOwnedByTextEntry(),
                         )
                         TextButton(
                             onClick = {

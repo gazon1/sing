@@ -33,6 +33,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -40,6 +42,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.singularity.todo.core.ui.TestTags
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
+import com.singularity.todo.core.ui.focus.restorableFocus
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.feature.projects.domain.logic.ProjectPickerMatch
 import com.singularity.todo.feature.projects.domain.logic.ProjectPickerSearch
@@ -139,12 +143,20 @@ fun ProjectPickerSheet(
 
 @Composable
 private fun ProjectPickerSearchField(searchState: androidx.compose.foundation.text.input.TextFieldState) {
+    // The field is a target the focus can go back to: the palette gives the
+    // focus back to the field it was opened from, and this field is one of
+    // them — the requester is the field's own, so the focus goes back to the
+    // field and not to a node that only looks like it.
+    val focusRequester = remember { FocusRequester() }
     OutlinedTextField(
         state = searchState,
         modifier =
             Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 16.dp, vertical = 8.dp)
+                .focusRequester(focusRequester)
+                .keyboardOwnedByTextEntry()
+                .restorableFocus(focusRequester)
                 .testTag(TestTags.PROJECT_PICKER_SEARCH),
         placeholder = { Text("Search projects") },
         lineLimits = TextFieldLineLimits.SingleLine,

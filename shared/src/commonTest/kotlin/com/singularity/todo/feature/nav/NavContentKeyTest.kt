@@ -137,6 +137,7 @@ class NavContentKeyTest {
             listOf(
                 AppDestination.Pomodoro,
                 AppDestination.Statistics,
+                AppDestination.Recaps,
                 AppDestination.Calendar,
                 AppDestination.Notes,
                 AppDestination.AiChat,

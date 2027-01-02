@@ -33,6 +33,7 @@ import com.singularity.todo.core.settings.SettingsSection
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.SettingsSection
 import com.singularity.todo.core.ui.components.SettingsSwitchRow
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.textfields.rememberAnchoredTextFieldState
 import com.singularity.todo.feature.settings.SettingsUiState
@@ -149,7 +150,10 @@ private fun TimeSlider(
             modifier =
                 Modifier
                     .fillMaxWidth()
-                    .clickable(role = Role.Button) { showDialog = true },
+                    .clickable(role = Role.Button) { showDialog = true }
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
             trailingIcon = {
                 Text(
                     text = formatter(value),

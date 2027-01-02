@@ -75,6 +75,7 @@ non-alphanumeric characters with `_`.
 | `MENU_PROJECTS_SECTION` | `menu_projects_section` | |
 | `MENU_PROPOSALS` | `menu_proposals` | |
 | `MENU_QUICK_SEARCH` | `menu_quick_search` | |
+| `MENU_RECAPS` | `menu_recaps` | |
 | `MENU_SEARCH` | `menu_search` | |
 | `MENU_SETTINGS` | `menu_settings` | |
 | `MENU_SHEET` | `menu_sheet` | |
@@ -545,6 +546,9 @@ non-alphanumeric characters with `_`.
 | `Annotation.START_INPUT` | `annotation_start_input` | |
 | `CHAT_INPUT` | `chat_input` | |
 | `CHAT_MESSAGES` | `chat_messages` | |
+| `COMMAND_PALETTE` | `command_palette` | |
+| `COMMAND_PALETTE_EMPTY` | `command_palette_empty` | |
+| `COMMAND_PALETTE_SEARCH` | `command_palette_search` | |
 | `Calendar.CANCEL_SELECTION` | `calendar_cancel_selection` | |
 | `Calendar.CREATE_ON_SELECTED` | `calendar_create_on_selected` | |
 | `Calendar.SELECTION_BAR` | `calendar_selection_bar` | |
@@ -570,6 +574,8 @@ non-alphanumeric characters with `_`.
 | `PROJECTS_LIST_EMPTY` | `projects_list_empty` | |
 | `PROJECTS_SEARCH_INPUT` | `projects_search_input` | |
 | `PROPOSALS_EMPTY` | `proposals_empty` | |
+| `QUICK_NOTE_CAPTURE_ERROR` | `quick_note_capture_error` | |
+| `QUICK_NOTE_CAPTURE_INPUT` | `quick_note_capture_input` | |
 | `REFRESH_INDICATOR` | `refresh_indicator` | |
 | `RELATED_TASK_PICKER_ADD` | `related_task_picker_add` | |
 | `RELATED_TASK_PICKER_CLEAR` | `related_task_picker_clear` | |
@@ -658,6 +664,7 @@ use the expanded string directly).
 | `CalendarSync.providerSegment("Google Calendar")` | `"Google Calendar"` | `calendar_sync_provider_google_calendar` | Provider segments in the panel |
 | `attentionNudge("task:t1")` | `"task:t1"` | `attention_nudge_task_t1` | Attention items on the Statistics Health tab |
 | `attentionNudgeDismiss("task:t1")` | `"task:t1"` | `attention_nudge_dismiss_task_t1` | The button that sets an attention item aside |
+| `commandPaletteRow("task.toggleComplete")` | `"task.toggleComplete"` | `command_palette_row_task_togglecomplete` | Command palette rows, one per command |
 <!-- GENERATED:END -->
 
 ## Agenda top-bar overflow (rows that live in a menu)

@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -37,6 +38,7 @@ import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.core.ui.IntentActions
 import com.singularity.todo.core.ui.TestTags
 import com.singularity.todo.core.ui.components.sheet.rememberAppSheetState
+import com.singularity.todo.core.ui.focus.keyboardOwnedByTextEntry
 import com.singularity.todo.core.ui.preview.PreviewThemed
 import com.singularity.todo.core.ui.text.SelectableText
 import com.singularity.todo.core.ui.textfields.TextFieldFlush
@@ -281,33 +283,34 @@ private fun AnnotationEditorForm(
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         val title = if (isEditing) Res.string.annotation_edit_title else Res.string.annotation_new
         Text(stringResource(title), style = MaterialTheme.typography.titleMedium)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(
-                state = startState,
-                label = { Text(stringResource(Res.string.annotation_start)) },
-                lineLimits = TextFieldLineLimits.SingleLine,
-                enabled = !isEditing,
-                modifier = Modifier.weight(1f).testTag(TestTags.Annotation.START_INPUT),
-            )
-            OutlinedTextField(
-                state = endState,
-                label = { Text(stringResource(Res.string.annotation_end)) },
-                lineLimits = TextFieldLineLimits.SingleLine,
-                enabled = !isEditing,
-                modifier = Modifier.weight(1f).testTag(TestTags.Annotation.END_INPUT),
-            )
-        }
+        AnnotationOffsetFields(
+            startState = startState,
+            endState = endState,
+            isEditing = isEditing,
+        )
         if (!isEditing) {
             OutlinedTextField(
                 state = quoteState,
                 label = { Text(stringResource(Res.string.annotation_selected_text)) },
-                modifier = Modifier.fillMaxWidth().testTag(TestTags.Annotation.QUOTE_INPUT),
+                modifier =
+                    Modifier
+                        .fillMaxWidth()
+                        .testTag(TestTags.Annotation.QUOTE_INPUT)
+                        // A field being typed into owns the keyboard: the
+                        // app-wide shortcuts stand down while the caret is in it.
+                        .keyboardOwnedByTextEntry(),
             )
         }
         OutlinedTextField(
             state = noteState,
             label = { Text(stringResource(Res.string.annotation_note)) },
-            modifier = Modifier.fillMaxWidth().testTag(TestTags.Annotation.NOTE_INPUT),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .testTag(TestTags.Annotation.NOTE_INPUT)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
         )
         AnnotationEditorActions(
             onSave = {
@@ -329,6 +332,49 @@ private fun AnnotationEditorForm(
                 onIntent(AttachmentAnnotationIntent.SubmitEditor)
             },
             onCancel = { onIntent(AttachmentAnnotationIntent.CloseEditor) },
+        )
+    }
+}
+
+/**
+ * The two offset fields, side by side.
+ *
+ * They are editable only while the note is created: re-anchoring an existing note is a
+ * different operation from editing its words, and letting one form do both would let a note
+ * edit silently move what the note points at.
+ */
+@Composable
+private fun AnnotationOffsetFields(
+    startState: TextFieldState,
+    endState: TextFieldState,
+    isEditing: Boolean,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(
+            state = startState,
+            label = { Text(stringResource(Res.string.annotation_start)) },
+            lineLimits = TextFieldLineLimits.SingleLine,
+            enabled = !isEditing,
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .testTag(TestTags.Annotation.START_INPUT)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
+        )
+        OutlinedTextField(
+            state = endState,
+            label = { Text(stringResource(Res.string.annotation_end)) },
+            lineLimits = TextFieldLineLimits.SingleLine,
+            enabled = !isEditing,
+            modifier =
+                Modifier
+                    .weight(1f)
+                    .testTag(TestTags.Annotation.END_INPUT)
+                    // A field being typed into owns the keyboard: the
+                    // app-wide shortcuts stand down while the caret is in it.
+                    .keyboardOwnedByTextEntry(),
         )
     }
 }

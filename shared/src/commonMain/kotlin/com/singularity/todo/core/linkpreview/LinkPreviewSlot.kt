@@ -83,8 +83,11 @@ class LinkPreviewSlot(
      * Started as a field, not from an `init` block: a coroutine launched from `init` can
      * observe the object before it is finished, and the rule that forbids it is the one
      * this field exists to satisfy.
+     *
+     * The job is never read: it is kept so that the collection belongs to this slot and
+     * dies with the scope that owns it, not so that somebody can hold on to it.
      */
-    @Suppress("UnusedPrivateProperty") // the handle is never read: the field exists to host the launch
+    @Suppress("UnusedPrivateProperty")
     private val collector =
         scope.launch {
             urls
