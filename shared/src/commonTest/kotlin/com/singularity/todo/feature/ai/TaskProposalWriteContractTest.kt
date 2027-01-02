@@ -3,13 +3,7 @@
 package com.singularity.todo.feature.ai
 
 import com.singularity.todo.core.ids.ProposalId
-import com.singularity.todo.core.ids.ProposalItemId
 import com.singularity.todo.core.ids.UserId
-import com.singularity.todo.feature.ai.tools.DecomposeAndCreateInput
-import com.singularity.todo.feature.ai.tools.DecomposeAndCreateOutput
-import com.singularity.todo.feature.ai.tools.DecomposeAndCreateTool
-import com.singularity.todo.feature.ai.tools.FakeCompletionPort
-import com.singularity.todo.feature.ai.tools.FakeModelResolver
 import com.singularity.todo.feature.ai.tools.UpdateTaskInput
 import com.singularity.todo.feature.ai.tools.UpdateTaskOutput
 import com.singularity.todo.feature.ai.tools.UpdateTaskTool
@@ -60,17 +54,20 @@ import kotlin.test.assertTrue
  * So this test drives the whole round trip and asserts on the state of the user's
  * data after each step — not on the tool's own report of what it did.
  *
- * ## The three tools
+ * ## The two tools
  *
  * - [UpdateTaskTool] — the model names the fields to change, and the tool reads the
  *   task first so it can propose only what really differs.
  * - [WriteTaskProposalTool] — the model names the change as an operation, and the
  *   tool holds exactly one change.
- * - [DecomposeAndCreateTool] — the model asks a language model for a plan and the
- *   tool proposes every sub-task of that plan at once.
  *
- * All three are read back from the repository, so a tool that lies about what it did
+ * Both are read back from the repository, so a tool that lies about what it did
  * fails here rather than in a user's list.
+ *
+ * The third tool of the family — the one that asks a language model for a plan and
+ * proposes every sub-task of it — is a compound operation that runs as a graph of
+ * typed nodes behind the runtime, so its round trip is driven where the graph is:
+ * `DecomposeAndCreateToolContractTest` in the JVM lane.
  */
 @Tag("fast")
 class TaskProposalWriteContractTest {
@@ -297,98 +294,7 @@ class TaskProposalWriteContractTest {
             )
         }
 
-    // ── decompose_and_create: a plan from the model, held like any other change ─
-
-    @Test
-    fun `decompose_and_create proposes the plan and creates nothing`() =
-        runTest {
-            val output =
-                decodeDecompose(
-                    decomposeTool(FakeCompletionPort(PLAN)).execute(DecomposeAndCreateInput(title = "Buy groceries")),
-                )
-
-            assertTrue(output.proposalCreated, "the tool reported a proposal: ${output.error}")
-            assertTrue(output.proposalId.isNotBlank(), "the proposal is named, so the user can find it")
-            assertEquals("llm", output.planSource, "the plan came from the model")
-            assertEquals(2, output.proposedTaskCount, "the plan holds two sub-tasks")
-            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
-
-            val stored = proposals.watchProposal(ProposalId(output.proposalId)).first()
-            assertNotNull(stored, "the proposal is in the store")
-            assertEquals(2, stored.items.size, "one change per sub-task")
-            assertTrue(
-                stored.items.all { it.status == ProposalItemStatus.Pending },
-                "every sub-task waits for the user",
-            )
-        }
-
-    @Test
-    fun `confirming a decompose_and_create proposal creates the planned tasks`() =
-        runTest {
-            val output =
-                decodeDecompose(
-                    decomposeTool(FakeCompletionPort(PLAN)).execute(DecomposeAndCreateInput(title = "Buy groceries")),
-                )
-
-            itemIds(output.proposalId).forEach { itemId ->
-                val result = apply.confirm(itemId, user)
-                assertTrue(result.isSuccess, "the confirmation succeeded: ${result.exceptionOrNull()?.message}")
-            }
-
-            val titles =
-                tasks.tasks.value.values
-                    .map { it.title }
-                    .sorted()
-            assertEquals(listOf("Buy bread", "Buy milk"), titles, "the planned tasks are in the user's list")
-            assertTrue(
-                tasks.tasks.value.values
-                    .all { it.userId == user },
-                "the tasks belong to the user who confirmed them",
-            )
-        }
-
-    @Test
-    fun `declining a decompose_and_create proposal creates nothing`() =
-        runTest {
-            val output =
-                decodeDecompose(
-                    decomposeTool(FakeCompletionPort(PLAN)).execute(DecomposeAndCreateInput(title = "Buy groceries")),
-                )
-
-            val ids = itemIds(output.proposalId)
-            ids.forEach { itemId ->
-                val result = apply.reject(itemId, user, reason = "too many tasks")
-                assertTrue(result.isSuccess, "the refusal succeeded: ${result.exceptionOrNull()?.message}")
-            }
-
-            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
-            assertTrue(
-                ids.all { proposals.getItem(it)?.status == ProposalItemStatus.Rejected },
-                "every sub-task was refused, not left pending",
-            )
-        }
-
-    @Test
-    fun `decompose_and_create proposes nothing when the model cannot be reached`() =
-        runTest {
-            val broken = FakeCompletionPort(answer = "", failure = IllegalStateException("no api key"))
-
-            val output =
-                decodeDecompose(
-                    decomposeTool(broken).execute(DecomposeAndCreateInput(title = "Buy groceries")),
-                )
-
-            assertFalse(output.proposalCreated, "no proposal was made: ${output.error}")
-            assertEquals("empty", output.planSource, "the tool says where the plan did not come from")
-            assertEquals(0, output.proposedTaskCount, "there is no plan, so there is nothing to propose")
-            assertTrue(tasks.tasks.value.isEmpty(), "nothing was created: ${tasks.tasks.value.keys}")
-        }
-
     // ── Fixtures ────────────────────────────────────────────────────────────────
-
-    /** The tool under test, wired to the completion the test hands it. */
-    private fun decomposeTool(completion: FakeCompletionPort) =
-        DecomposeAndCreateTool(proposals, clock, completion, FakeModelResolver(), currentUser)
 
     private fun seedTask(title: String): Task {
         val task =
@@ -411,9 +317,6 @@ class TaskProposalWriteContractTest {
     private fun decodeWrite(raw: String): WriteTaskProposalOutput =
         Json.decodeFromString(WriteTaskProposalOutput.serializer(), raw)
 
-    private fun decodeDecompose(raw: String): DecomposeAndCreateOutput =
-        Json.decodeFromString(DecomposeAndCreateOutput.serializer(), raw)
-
     private suspend fun singleItemId(proposalId: String) =
         requireNotNull(
             proposals
@@ -422,12 +325,4 @@ class TaskProposalWriteContractTest {
                 ?.items
                 ?.singleOrNull(),
         ).id
-
-    private suspend fun itemIds(proposalId: String): List<ProposalItemId> =
-        requireNotNull(proposals.watchProposal(ProposalId(proposalId)).first()?.items).map { it.id }
-
-    private companion object {
-        /** The plan the fake model answers with — two sub-tasks of one task. */
-        const val PLAN = """{"subTasks":["Buy milk","Buy bread"]}"""
-    }
 }

@@ -52,6 +52,10 @@ import kotlinx.serialization.json.Json
  * This is a prototype, not a feature: nothing in the app calls it, and no production operation
  * runs on it yet. The verdict it supports -- GO or NO-GO -- is in ADR
  * `2026-12-23-typed-adk-graph-workflows.md`.
+ *
+ * It therefore lives in the test sources. The app's own graph -- the decomposition of a task
+ * -- is the production one, and the spike is kept here as the evidence the verdict was based
+ * on: a prototype that ships in the app is a runtime nobody calls.
  */
 internal class AdkGraphPrototype(private val source: GraphActionSource, private val sink: GraphProposalSink) {
     /**

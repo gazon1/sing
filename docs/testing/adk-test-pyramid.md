@@ -44,13 +44,14 @@ Three rules ride on top of it:
 | `AdkToolProposalBoundaryTest` | shared JVM | component | every proposal-gated tool of the *wired* catalogue proposes its change and writes nothing -- the whole of the user's data, every kind of row, compared before and after |
 | `AdkToolFailureBoundaryTest` | shared JVM | component | the call that fails and the call that is cancelled: neither writes, neither leaves a proposal |
 | `AdkRuntimeSmokeTest` | shared JVM | component | ADK's runner against the app's own toolset: the path to a tool, the arguments on it, the failed call, the cancelled run, the switch read per request |
-| `AdkGraphPrototypeTest` | shared JVM | component | the typed graph: the order of the steps, the branch, the failing step, the cancelled step, the app's own vocabulary |
+| `AdkGraphPrototypeTest` | shared JVM | component | the typed graph of the spike, which lives in the test sources: the order of the steps, the branch, the failing step, the cancelled step, the app's own vocabulary |
 | `AdkToolSurfaceParityTest` | shared JVM | integration | the JVM wiring: the catalogue and the DI list of the production graph name the same tools, and the same classes |
 | `AdkRuntimeTest` | shared JVM | integration | the wire: the request and its key, the stream, the tool round trip, the refusals, the retries, the round bound, the conversation's memory, the cancellation |
 | `AdkToolSetWiringTest` | android host | integration | the Android wiring: the Android DI list and the catalogue name the same tools, and the same classes |
 
-The device lane is empty: the graph prototype is the app's own spike and the app does not
-run it, so there is nothing on a phone that the JVM lane cannot see.
+The device lane is empty: the graph prototype is the app's own spike and it does not ship
+in the app -- it lives in the test sources -- so there is nothing on a phone that the JVM
+lane cannot see.
 
 `AdrDirectWriteToolsTest` (shared JVM, `slow`) owns the two tools that write without a
 proposal: they write a decision file and nothing of the user's data.
@@ -72,7 +73,7 @@ and the check that says so is one check per lane, not one check per platform per
 
 | What | Where it was | Why it is gone |
 |---|---|---|
-| the graph prototype on the phone | `AdkGraphPrototypeDeviceTest` (android device) | the graph is a spike the app does not run yet. Its claims are the app's own claims about its own graph, and the JVM lane proves all of them. A phone run of the same claims is the same claims, paid for with a device. |
+| the graph prototype on the phone | `AdkGraphPrototypeDeviceTest` (android device) | the graph is a spike that does not ship in the app. Its claims are the app's own claims about its own graph, and the JVM lane proves all of them. A phone run of the same claims is the same claims, paid for with a device. |
 | the cancellation of a turn on Android | `AdkCancellationAndroidTest` (android host) | three scenarios that called the JVM lane's own cancellation tests: the same rules, on the same artifact, reached through the JVM lane's own methods. The rules are the app's; the artifact they ran on is not a contract the app has. |
 | the whole-entity snapshot | `UserDataSnapshot` | a mechanism that encoded every row of every entity into JSON to compare them. The checks now compare the whole of the user's data before and after -- every row of every kind of row, as the domain holds them, without a serialization of their own. |
 | the confirmation and the refusal, in the ADK lane | `AdkToolProposalBoundaryTest` | the decisions belong to the applier: `ApplyProposalItemUseCaseTest` owns who may confirm what, and the per-entity contract tests own the round trip at the unit level. The ADK lane keeps what only it can see -- the *wired* tool proposes and writes nothing. |

@@ -1,6 +1,7 @@
 package com.singularity.todo.feature.ai.tools
 
 import com.singularity.todo.core.error.runCatchingCancellable
+import com.singularity.todo.core.ids.ProposalId
 import com.singularity.todo.core.ids.UserId
 import com.singularity.todo.feature.proposals.domain.logic.ProposalBuilder
 import com.singularity.todo.feature.proposals.domain.model.AiProposal
@@ -28,6 +29,9 @@ import kotlin.time.Clock
  * @param targetId The thing the change is about. For a creation this is the id
  *   the thing *will* have: it does not exist yet, and the proposal says which
  *   one it will be.
+ * @param proposalId The id of the proposal. It is generated when the caller does
+ *   not name one; a caller that has to know whether the proposal is in the store
+ *   after a write that failed to answer names it itself.
  */
 internal suspend fun proposeChange(
     proposals: ProposalRepository,
@@ -35,6 +39,7 @@ internal suspend fun proposeChange(
     clock: Clock,
     items: List<ProposalItem>,
     targetId: String,
+    proposalId: ProposalId = ProposalId.generate(),
 ): Result<AiProposal> =
     runCatchingCancellable {
         val (proposal, _) =
@@ -44,6 +49,7 @@ internal suspend fun proposeChange(
                 userId = userId,
                 source = ProposalSource.Agent,
                 clock = clock,
+                proposalId = proposalId,
             )
         proposals.save(proposal).getOrThrow()
         proposal

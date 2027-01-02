@@ -356,11 +356,13 @@ class WriteToolsOnlyProposeTest {
      */
     private fun contractTestTools(): Set<String> {
         val found = mutableSetOf<String>()
-        Files.list(contractTestDir).use { stream ->
-            stream.filter { it.fileName.toString().endsWith("ContractTest.kt") }.forEach { file ->
-                Files.readAllLines(file).forEach { line ->
-                    val imported = toolImport.find(line)
-                    if (imported != null) found += imported.groupValues[1]
+        contractTestDirs.forEach { dir ->
+            Files.list(dir).use { stream ->
+                stream.filter { it.fileName.toString().endsWith("ContractTest.kt") }.forEach { file ->
+                    Files.readAllLines(file).forEach { line ->
+                        val imported = toolImport.find(line)
+                        if (imported != null) found += imported.groupValues[1]
+                    }
                 }
             }
         }
@@ -549,19 +551,31 @@ class WriteToolsOnlyProposeTest {
         /**
          * Where the round-trip contract tests live.
          *
-         * The same walk-up as [toolsDir], in the common test source set: the
-         * contract tests are shared between the platforms, and this test runs on
-         * the JVM.
+         * The same walk-up as [toolsDir], in two lanes: the common test source set,
+         * where the contract tests of the tools that live in commonMain sit, and the
+         * JVM test source set, for the tools whose operation lives on the JVM only.
+         * The decomposition is one of those: the tool is in commonMain and the graph
+         * it asks is not, so its contract is driven in the lane the graph is in. A tool
+         * with no contract test in either lane has no contract.
          */
-        val contractTestDir: Path =
+        val contractTestDirs: List<Path> =
+            listOf(
+                sourceSetDir("commonTest"),
+                sourceSetDir("jvmTest"),
+            )
+
+        /**
+         * The directory of a test source set, found by the same walk-up as [toolsDir].
+         */
+        fun sourceSetDir(sourceSet: String): Path =
             run {
                 var dir: Path? = Path.of("").toAbsolutePath()
                 while (dir != null) {
-                    val candidate = dir.resolve("src/commonTest/kotlin/com/singularity/todo/feature/ai")
+                    val candidate = dir.resolve("src/$sourceSet/kotlin/com/singularity/todo/feature/ai")
                     if (Files.isDirectory(candidate)) return@run candidate
                     dir = dir.parent
                 }
-                error("the common test directory was not found above ${Path.of("").toAbsolutePath()}")
+                error("the $sourceSet directory was not found above ${Path.of("").toAbsolutePath()}")
             }
 
         /** An import of a tool class — how a contract test names the tool it drives. */

@@ -176,10 +176,13 @@ of this app. The cost is one number in three build files.
 - The Android bytecode level is 17. A future dependency that ships JVM-11
   bytecode still compiles into it; a future one that ships JVM-21 bytecode will
   not, and the same compiler error is what will say so.
-- The prototype stays a prototype until a production issue asks for it. It is
-  covered by tests that pin the ordering, the branch selection, the failure
-  propagation and the cancellation, so the shape is known to work when someone
-  needs it.
+- The prototype stayed a prototype until a production issue asked for it
+  (#3903, ADR `2026-12-28-the-decomposition-of-a-task-runs-as-a-graph.md`).
+  The production graph is the decomposition of a task, and the prototype now
+  lives in the test sources -- as the evidence the verdict was based on, not as
+  a runtime the app ships and calls nobody. It is covered by tests that pin the
+  ordering, the branch selection, the failure propagation and the cancellation,
+  so the shape is known to work when someone needs it.
 - The graph is not the answer for a single-step operation, and the ADR does not
   make it one. If a second compound operation arrives whose shape does not fit
   "sequential chain, one branch, one terminal", the graph is re-decided then.
@@ -197,5 +200,5 @@ of this app. The cost is one number in three build files.
 - `docs/decisions/2026-12-18-the-model-catalogue-and-the-retries-live-next-to-the-runtime.md`
 - `docs/decisions/2026-10-14-jdk21-toolchain-koin-entry-hoist.md` — the toolchain
   decision that left the Android bytecode level at 11
-- `shared/src/jvmAndroidMain/kotlin/com/singularity/todo/core/adk/graph/AdkGraphPrototype.kt`
+- `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/graph/AdkGraphPrototype.kt`
 - `shared/src/jvmTest/kotlin/com/singularity/todo/core/adk/graph/AdkGraphPrototypeTest.kt`

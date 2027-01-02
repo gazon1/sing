@@ -2,34 +2,28 @@ package com.singularity.todo.feature.ai.tools
 
 import com.singularity.todo.core.ai.JsonTool
 import com.singularity.todo.core.ai.ToolOutputJson
-import com.singularity.todo.core.llm.ModelResolver
-import com.singularity.todo.core.llm.answer
-import com.singularity.todo.core.llm.contract.CompletionPort
-import com.singularity.todo.feature.ai.prompts.Prompts
-import com.singularity.todo.feature.profile.ProfileAwareCurrentUser
-import com.singularity.todo.feature.proposals.domain.model.ProposalItemKind
-import com.singularity.todo.feature.proposals.domain.model.ProposedTask
-import com.singularity.todo.feature.proposals.domain.model.ReadResult
-import com.singularity.todo.feature.proposals.domain.model.TaskValue
-import com.singularity.todo.feature.proposals.domain.port.ProposalRepository
-import com.singularity.todo.feature.tasks.domain.model.TaskId
-import com.singularity.todo.feature.tasks.domain.model.TaskKind
-import kotlinx.coroutines.CancellationException
+import com.singularity.todo.feature.ai.decomposition.TaskDecompositionRequest
+import com.singularity.todo.feature.ai.decomposition.TaskDecompositionWorkflow
+import com.singularity.todo.feature.ai.decomposition.TaskPlanSource
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.json.Json
-import kotlin.time.Clock
 
 /**
- * Companion to [DecomposeTaskTool] that does both steps in one call: asks the LLM
- * for a sub-task plan, then proposes each sub-task.
+ * The tool the model reaches for to break a task up.
  *
- * Why a separate tool:
+ * ## What the tool is now
+ *
+ * The tool is the edge of the operation, not the operation. The compound operation -- ask the
+ * model for a plan, propose every sub-task of it, and say nothing when there is no plan -- runs
+ * as a graph of typed nodes behind `core/adk`, and this tool asks it to run and reports what
+ * it produced.
+ *
+ * Why it is a separate tool:
  * - [DecomposeTaskTool] is intentionally plan-only (returns a JSON list and exits);
  *   callers have to repeat the orchestration of [CreateTaskTool] per sub-task.
  *   That pattern failed at least once in dogfooding when the LLM was down and the
  *   caller had to remember to fall back to a hand-rolled list.
  * - [DecomposeAndCreateTool] consolidates the workflow: one call, one proposal
- *   holding every sub-task. The tool itself handles the "no LLM available"
+ *   holding every sub-task. The operation itself handles the "no LLM available"
  *   fallback by proposing nothing, so callers can detect that case from the
  *   response and provide a manual fallback at the agent level.
  *
@@ -69,117 +63,32 @@ data class DecomposeAndCreateOutput(
     val error: String? = null,
 )
 
-class DecomposeAndCreateTool(
-    private val proposals: ProposalRepository,
-    private val clock: Clock,
-    private val completionPort: CompletionPort,
-    private val models: ModelResolver,
-    private val currentUser: ProfileAwareCurrentUser,
-) : JsonTool<DecomposeAndCreateInput>(DecomposeAndCreateInput.serializer(), NAME, DESCRIPTION) {
+class DecomposeAndCreateTool(private val decomposition: TaskDecompositionWorkflow) :
+    JsonTool<DecomposeAndCreateInput>(DecomposeAndCreateInput.serializer(), NAME, DESCRIPTION) {
     override suspend fun execute(args: DecomposeAndCreateInput): String {
-        val userId = currentUser.scopedUserId.value
-
-        // 1) plan via LLM
-        val (rawSubTitles, planSource) = planSubtitles(args)
-        val dropped = (rawSubTitles.size - 20).coerceAtLeast(0)
-        val subTitles = rawSubTitles.take(20)
-
-        // 2) propose each sub-task. The ids are the ids the tasks *will* have, so
-        // the proposal and the tasks agree on what they are.
-        val priority =
-            when (val read = TaskValue.readPriority(args.priority)) {
-                is ReadResult.Ok -> {
-                    read.value
-                }
-
-                is ReadResult.Rejected -> {
-                    return ToolOutputJson.encodeToString(
-                        DecomposeAndCreateOutput.serializer(),
-                        DecomposeAndCreateOutput(
-                            proposalCreated = false,
-                            proposalId = "",
-                            proposedTaskCount = 0,
-                            planSource = planSource,
-                            error = read.reason,
-                        ),
-                    )
-                }
-            }
-        val kinds =
-            subTitles.map { title ->
-                ProposalItemKind.CreateTask(
-                    ProposedTask(
-                        title = title,
-                        description = null,
-                        priority = priority,
-                        kind = TaskKind.Task,
-                        projectId = args.projectId,
-                        parentTaskId = args.parentTaskId,
-                        tagIds = args.tagIds,
-                    ),
-                )
-            }
-        val ids = subTitles.map { TaskId.generate().value }
-        val items =
-            proposalItems(kinds, ids.firstOrNull().orEmpty())
-                .mapIndexed { index, item -> item.copy(targetId = ids[index]) }
-
-        if (items.isEmpty()) {
-            return ToolOutputJson.encodeToString(
-                DecomposeAndCreateOutput.serializer(),
-                DecomposeAndCreateOutput(
-                    proposalCreated = false,
-                    proposalId = "",
-                    proposedTaskCount = 0,
-                    planSource = planSource,
-                    error = "The plan was empty, so there is nothing to propose.",
+        val outcome =
+            decomposition.decompose(
+                TaskDecompositionRequest(
+                    title = args.title,
+                    description = args.description,
+                    priority = args.priority,
+                    projectId = args.projectId,
+                    tagIds = args.tagIds,
+                    parentTaskId = args.parentTaskId,
                 ),
-            )
-        }
-
-        val result =
-            proposeChange(
-                proposals = proposals,
-                userId = userId,
-                clock = clock,
-                items = items,
-                targetId = args.parentTaskId ?: ids.first(),
             )
 
         return ToolOutputJson.encodeToString(
             DecomposeAndCreateOutput.serializer(),
             DecomposeAndCreateOutput(
-                proposalCreated = result.isSuccess,
-                proposalId =
-                    result
-                        .getOrNull()
-                        ?.id
-                        ?.value
-                        .orEmpty(),
-                proposedTaskCount = items.size,
-                planSource = planSource,
-                error =
-                    result.exceptionOrNull()?.message
-                        ?: if (dropped > 0) "Dropped $dropped subtasks (cap 20)." else null,
+                proposalCreated = outcome.proposalCreated,
+                proposalId = outcome.proposalId,
+                proposedTaskCount = outcome.proposedTaskCount,
+                planSource = outcome.planSource.wireName,
+                error = outcome.error,
             ),
         )
     }
-
-    private fun parsePlan(text: String): List<String> =
-        runCatching {
-            Json.decodeFromString<DecomposeTaskOutput>(text).subTasks
-        }.getOrElse {
-            text
-                .lines()
-                .filter { it.isNotBlank() && !it.startsWith("[") && !it.startsWith("]") }
-                .map {
-                    it
-                        .trim()
-                        .removePrefix("- ")
-                        .removePrefix("* ")
-                        .removeSurrounding("\"")
-                }
-        }
 
     companion object {
         const val NAME = "decompose_and_create"
@@ -188,27 +97,18 @@ class DecomposeAndCreateTool(
                 "The sub-tasks are proposed, not created — the user sees them and decides. " +
                 "planSource='llm' or 'empty' (LLM unavailable)."
     }
-
-    /**
-     * The subtasks the plan names, and where the plan came from.
-     *
-     * When the model cannot be reached — no API key, the network is down, the quota
-     * is spent — the plan is empty rather than an exception: the caller then knows to
-     * fall back, and the agent can keep going.
-     */
-    private suspend fun planSubtitles(args: DecomposeAndCreateInput): Pair<List<String>, String> =
-        try {
-            val text =
-                completionPort.answer(
-                    systemPrompt = Prompts.decomposeTaskSystem,
-                    userPrompt = Prompts.decomposeTaskUser(args.title, args.description),
-                    models = models,
-                )
-            val parsed = parsePlan(text)
-            parsed to if (parsed.isEmpty()) "empty" else "llm"
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Throwable) {
-            emptyList<String>() to "empty"
-        }
 }
+
+/**
+ * The name the tool's own wire format uses for a source of a plan.
+ *
+ * The vocabulary of the wire is "llm" and "empty"; the app's own is
+ * [TaskPlanSource.MODEL] and [TaskPlanSource.EMPTY]. The mapping lives here, so the two cannot
+ * drift apart.
+ */
+private val TaskPlanSource.wireName: String
+    get() =
+        when (this) {
+            TaskPlanSource.MODEL -> "llm"
+            TaskPlanSource.EMPTY -> "empty"
+        }
